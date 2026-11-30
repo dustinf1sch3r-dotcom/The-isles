@@ -2,7 +2,7 @@
 
 A game of tribal realms that settle a land and grow, over the generations, into a kingdom.
 
-This is the first step: a top-down pixel-art map of a coastal village, made fresh from a seed, that you can pan and pinch-zoom. There is no play yet.
+A top-down pixel-art map of a coastal village, made fresh from a seed, that you can pan and pinch-zoom. The village lives season by season: folk are born, grow old and die, and eat what the fields, the sea, the herd and the woods give. You break or abandon fields and set the rations.
 
 ## Run it locally
 
@@ -17,9 +17,12 @@ then open http://localhost:8000/ (add `?seed=2` for another map). On an iPhone i
 - `index.html` – page shell, styles, import map for three.js
 - `src/rand.js` – seeded random numbers and value noise
 - `src/world.js` – builds the map data from a seed (tiles, roads, houses, trees, windmill, dock, boat)
-- `src/art.js` – draws all the pixel art in code
+- `src/sim.js` – the settlement, one season at a time: folk in age bands, food stores, births and deaths (no DOM; runs under node)
+- `src/art.js` – draws all the pixel art in code, fields by season too
+- `src/ui.js` – top bar, bottom bar and the ledger
 - `src/main.js` – scene, camera, touch and mouse input, draw loop
 - `lib/` – three.js (vendored)
 - `sw.js`, `manifest.webmanifest`, `icon-*.png` – home-screen web app
 - `tools/shot.js` – screenshots and input checks with Playwright
+- `tools/simcheck.mjs` – runs the settlement headless for several seeds and checks it grows, holds or shrinks as it should
 - `old/` – the previous game, kept as it was

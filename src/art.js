@@ -227,3 +227,34 @@ export function drawBoat() {
   put(10, 4, '#2a1c10'); put(10, 5, '#2a1c10');
   return c;
 }
+
+// Fields as a see-through overlay the size of the map: furrowed strips, coloured by the season.
+const FIELD_COLS = [
+  { base: '#6e5438', row: '#5a4430', fleck: '#7f8c4c', edge: '#4d3a26' }, // spring: tilled earth, first green
+  { base: '#71893f', row: '#5e7535', fleck: '#8ba44f', edge: '#4f6330' }, // summer: green corn
+  { base: '#c7a04a', row: '#a8843a', fleck: '#ddb95f', edge: '#86692e' }, // autumn: ripe gold
+  { base: '#9b8663', row: '#857150', fleck: '#b39d78', edge: '#6e5d42' }, // winter: stubble
+];
+export function drawFields(world, fields, season, c0) {
+  const c = c0 || canvas(SIZE, SIZE)[0];
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, SIZE, SIZE);
+  const set = new Set(fields), col = FIELD_COLS[season];
+  for (const i of fields) {
+    const tx = i % N, ty = Math.floor(i / N), X = tx * TILE, Y = ty * TILE;
+    g.fillStyle = col.base; g.fillRect(X, Y, TILE, TILE);
+    // furrows run east-west; every other field tile is offset so patches read as strips
+    for (let y = 1; y < TILE; y += 3) { g.fillStyle = col.row; g.fillRect(X, Y + y, TILE, 1); }
+    for (let k = 0; k < 10; k++) {
+      const h = ((i * 73 + k * 151) % 997);
+      const fx = X + h % TILE, fy = Y + ((h >> 4) % 5) * 3 + (season === 3 ? 1 : 0);
+      g.fillStyle = col.fleck; g.fillRect(fx, fy, season === 1 ? 2 : 1, 1);
+    }
+    g.fillStyle = col.edge;
+    if (!set.has(i - N)) g.fillRect(X, Y, TILE, 1);
+    if (!set.has(i + N)) g.fillRect(X, Y + TILE - 1, TILE, 1);
+    if (tx === 0 || !set.has(i - 1)) g.fillRect(X, Y, 1, TILE);
+    if (tx === N - 1 || !set.has(i + 1)) g.fillRect(X + TILE - 1, Y, 1, TILE);
+  }
+  return c;
+}

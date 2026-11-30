@@ -56,7 +56,7 @@ export const storeTotal = st => GOODS.reduce((a, g) => a + st.store[g], 0);
 // Starting fields: small patches of the nearest farmable tiles outside the houses.
 export function startFields(world, count = 6) {
   const { N, TILE, farmable } = world;
-  const vx = world.village.x / TILE, vy = world.village.y / TILE, minD = world.village.r / TILE + 2;
+  const vx = world.village.x / TILE, vy = world.village.y / TILE, minD = world.plaza.r / TILE + 4;
   const cand = [];
   for (let i = 0; i < N * N; i++) {
     if (!farmable[i]) continue;

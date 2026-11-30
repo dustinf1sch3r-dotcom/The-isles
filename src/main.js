@@ -1,7 +1,9 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES } from './world.js';
-import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawDock, drawBoat, toTexture } from './art.js';
+import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawDock, drawBoat, drawFields, toTexture } from './art.js';
+import { newSim, step, folkOf, canFarm, toggleField as simToggle } from './sim.js';
+import { makeUI } from './ui.js';
 
 const params = new URLSearchParams(location.search);
 const seed = Math.max(0, parseInt(params.get('seed') || '1', 10) || 1);
@@ -29,9 +31,38 @@ ground.position.set(SIZE / 2, SIZE / 2, 0);
 ground.renderOrder = 0;
 scene.add(ground);
 
+// --- The settlement: saved after each season under its own key ---
+const SAVE = 'isles2.sim';
+function loadSim() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE) || 'null');
+    if (d && d.v === 1 && d.seed === seed && d.settlements) return d;
+  } catch (e) { /* no save */ }
+  return newSim(seed, world);
+}
+function saveSim() { try { localStorage.setItem(SAVE, JSON.stringify(sim)); } catch (e) { /* storage off */ } }
+let sim = loadSim();
+
+// Fields overlay, redrawn only when the season or the fields change.
+const fieldCanvas = drawFields(world, sim.settlements[0].fields, sim.season);
+const fieldTex = toTexture(fieldCanvas);
+const fieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldTex));
+fieldMesh.position.set(SIZE / 2, SIZE / 2, 0);
+fieldMesh.renderOrder = 0.5;
+scene.add(fieldMesh);
+let fieldKey = '';
+function refreshFields() {
+  const st = sim.settlements[0], key = sim.season + ':' + st.fields.join(',');
+  if (key === fieldKey) return;
+  fieldKey = key;
+  drawFields(world, st.fields, sim.season, fieldCanvas);
+  fieldTex.needsUpdate = true;
+}
+
 // One instanced mesh per sprite picture; instances sorted top to bottom so lower ones draw over.
 function addLayer(canvas, items, order, off = [1, -1]) {
   if (!items.length) return null;
+  items = [...items];
   const geo = new THREE.PlaneGeometry(canvas.width, canvas.height);
   geo.translate(off[0], off[1], 0);
   const mesh = new THREE.InstancedMesh(geo, material(toTexture(canvas)), items.length);
@@ -40,6 +71,7 @@ function addLayer(canvas, items, order, off = [1, -1]) {
     q.setFromAxisAngle(z, -o.rot);
     m.compose(new THREE.Vector3(o.x, wy(o.y), 0), q, s);
     mesh.setMatrixAt(i, m);
+    o.mesh = mesh; o.index = i; o.matrix = m.clone();
   });
   mesh.renderOrder = order;
   mesh.frustumCulled = false;
@@ -62,6 +94,18 @@ scene.add(boat);
 HOUSE_SIZES.forEach(([L, D], vi) => {
   for (let tint = 0; tint < 3; tint++) addLayer(drawHouse(L, D, tint), objs.filter(o => o.type === 'house' && o.variant === vi && o.tint === tint), 3);
 });
+// Houses stand in proportion to the folk, the nearest to the plaza first.
+const houseRank = byType('house').sort((a, b) => Math.hypot(a.x - world.village.x, a.y - world.village.y) - Math.hypot(b.x - world.village.x, b.y - world.village.y));
+const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
+let shownHouses = -1;
+function refreshHouses() {
+  const n = Math.min(houseRank.length, Math.max(1, Math.round(folkOf(sim.settlements[0]) / 4.5)));
+  if (n === shownHouses) return;
+  shownHouses = n;
+  const touched = new Set();
+  houseRank.forEach((o, k) => { o.mesh.setMatrixAt(o.index, k < n ? o.matrix : HIDDEN); touched.add(o.mesh); });
+  for (const m of touched) m.instanceMatrix.needsUpdate = true;
+}
 for (let v = 0; v < 4; v++) addLayer(drawTree(v), objs.filter(o => o.type === 'tree' && o.variant === v), 4);
 
 const mill = byType('windmill')[0];
@@ -129,7 +173,7 @@ function zoomAt(sx, sy, factor) {
 // --- Input: pointer events for drag and pinch, wheel for zoom ---
 const el = renderer.domElement;
 const pointers = new Map();
-let gesture = null;
+let gesture = null, tap = null;
 const local = e => { const r = view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 
 function startGesture() {
@@ -145,11 +189,13 @@ el.addEventListener('pointerdown', e => {
   el.setPointerCapture?.(e.pointerId);
   pointers.set(e.pointerId, local(e));
   startGesture();
+  tap = pointers.size === 1 ? { x: local(e)[0], y: local(e)[1], moved: 0 } : null;
   e.preventDefault();
 });
 el.addEventListener('pointermove', e => {
   if (!pointers.has(e.pointerId)) return;
   pointers.set(e.pointerId, local(e));
+  if (tap) { const [x, y] = local(e); tap.moved = Math.max(tap.moved, Math.hypot(x - tap.x, y - tap.y)); }
   const p = [...pointers.values()];
   if (gesture?.mode === 'pan' && p.length === 1) {
     cam.cx -= (p[0][0] - gesture.x) / cam.scale;
@@ -166,7 +212,15 @@ el.addEventListener('pointermove', e => {
   }
   e.preventDefault();
 });
-const up = e => { pointers.delete(e.pointerId); startGesture(); };
+const up = e => {
+  const wasTap = tap && pointers.size === 1 && pointers.has(e.pointerId) && tap.moved < 6 && e.type === 'pointerup';
+  pointers.delete(e.pointerId); startGesture();
+  if (wasTap && ui.fields) {
+    const x = cam.cx + (tap.x - W / 2) / cam.scale, y = cam.cy + (tap.y - H / 2) / cam.scale;
+    toggleFieldAt(Math.floor(x / world.TILE), Math.floor(y / world.TILE));
+  }
+  tap = null;
+};
 el.addEventListener('pointerup', up);
 el.addEventListener('pointercancel', up);
 el.addEventListener('wheel', e => {
@@ -176,8 +230,40 @@ el.addEventListener('wheel', e => {
 }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());
 
-// For the test script: read and set the camera.
+// --- Seasons pass on a clock ---
+const ui = { speed: 1, fields: false };
+const PERIOD = 6;
+let acc = 0;
+function toggleFieldAt(tx, ty) {
+  if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
+  const ok = simToggle(sim, world, ty * world.N + tx);
+  if (ok) { refreshFields(); saveSim(); }
+  return ok;
+}
+function runSeasons(n) {
+  for (let k = 0; k < n; k++) step(sim);
+  saveSim(); refresh();
+}
+function refresh() { refreshFields(); refreshHouses(); bars.update(sim, ui); }
+const bars = makeUI(view, {
+  speed: v => { ui.speed = v; acc = 0; refresh(); },
+  fields: () => { ui.fields = !ui.fields; refresh(); },
+  ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
+  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } sim = newSim(seed, world); acc = 0; refresh(); },
+});
+refresh();
+
+// For the test script: read and set the camera, and drive the settlement.
 window.__isles = {
+  sim: () => sim,
+  step: n => runSeasons(n),
+  setSpeed: v => { ui.speed = v; acc = 0; refresh(); },
+  setFieldsMode: v => { ui.fields = !!v; refresh(); },
+  toggleField: (tx, ty) => toggleFieldAt(tx, ty),
+  canFarm: (tx, ty) => canFarm(sim, world, ty * world.N + tx),
+  tile: world.TILE, n: world.N,
+  shownHouses: () => shownHouses,
+  openLedger: v => bars.openLedger(v),
   world: { seed, size: SIZE, houses: byType('house').length, trees: byType('tree').length },
   cam: () => ({ ...cam }),
   set: (cx, cy, scale) => { cam.cx = cx; cam.cy = cy; cam.scale = scale; applyCamera(); },
@@ -188,8 +274,14 @@ window.__isles = {
 
 // --- Loop ---
 const clock = new THREE.Clock();
+let lastT = 0;
 function frame() {
   const t = clock.getElapsedTime();
+  const dt = Math.min(0.5, t - lastT); lastT = t;
+  if (ui.speed) {
+    acc += dt * ui.speed;
+    if (acc >= PERIOD) { acc -= PERIOD; runSeasons(1); }
+  }
   if (sails) sails.rotation.z = -t * 0.5;
   boat.position.set(boatData.x, wy(boatData.y) + Math.sin(t * 1.3) * 0.6, 0);
   boat.rotation.z = -boatData.rot + Math.sin(t * 0.9) * 0.04;

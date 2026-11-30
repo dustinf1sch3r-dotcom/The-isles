@@ -100,6 +100,91 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     const e = await open(browser, base + '?seed=2', phone, { hasTouch: true });
     await e.page.screenshot({ path: path.join(out, 'e-seed2.png') });
     await e.ctx.close();
+
+    // (f-i) the settlement at 390 px; each context starts with empty storage.
+    const f = await open(browser, base, phone, { hasTouch: false });
+    await f.page.evaluate(() => { localStorage.clear(); });
+    await f.page.reload();
+    await f.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    await f.page.evaluate(() => window.__isles.setSpeed(0));
+    await f.page.waitForTimeout(300);
+    await f.page.screenshot({ path: path.join(out, 'f-ui.png') });
+
+    // Tap in Fields mode adds a field; a drag does not.
+    const spot = await f.page.evaluate(() => {
+      const I = window.__isles, v = I.village(), T = I.tile, fl = new Set(I.sim().settlements[0].fields);
+      for (let r = 4; r < 20; r++) for (let a = 0; a < 32; a++) {
+        const tx = Math.floor(v.x / T + r * Math.cos(a / 5.1)), ty = Math.floor(v.y / T + r * Math.sin(a / 5.1));
+        if (I.canFarm(tx, ty) && !fl.has(ty * I.n + tx)) return { tx, ty, T };
+      }
+      return null;
+    });
+    if (!spot) fail('no farmable tile found');
+    else {
+      await f.page.evaluate(s => { window.__isles.setFieldsMode(true); window.__isles.set((s.tx + 0.5) * s.T, (s.ty + 0.5) * s.T, 2); }, spot);
+      const box = await f.page.evaluate(() => { const r = document.querySelector('#view').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+      const count = () => f.page.evaluate(() => window.__isles.sim().settlements[0].fields.length);
+      const n0 = await count();
+      await f.page.mouse.move(box.x, box.y); await f.page.mouse.down(); await f.page.mouse.move(box.x + 2, box.y + 1); await f.page.mouse.up();
+      const n1 = await count();
+      await f.page.mouse.move(box.x, box.y); await f.page.mouse.down(); await f.page.mouse.move(box.x + 40, box.y + 30, { steps: 5 }); await f.page.mouse.up();
+      const n2 = await count();
+      console.log('fields tap', n0, '->', n1, 'drag ->', n2);
+      if (n1 !== n0 + 1) fail('tap in Fields mode did not add a field');
+      if (n2 !== n1) fail('drag in Fields mode changed the fields');
+      await f.page.evaluate(s => { window.__isles.toggleField(s.tx, s.ty); window.__isles.setFieldsMode(false); }, spot);
+    }
+
+    // Ledger after ten years.
+    await f.page.evaluate(() => { window.__isles.step(40); window.__isles.openLedger(true); });
+    await f.page.waitForTimeout(200);
+    await f.page.screenshot({ path: path.join(out, 'g-ledger.png') });
+    const fitsLedger = await f.page.evaluate(() => { const s = document.querySelector('.ledger .sheet'); return s.scrollWidth <= s.clientWidth + 1; });
+    if (!fitsLedger) fail('ledger wider than the screen');
+    await f.page.evaluate(() => window.__isles.openLedger(false));
+
+    // Fields in autumn, close up.
+    await f.page.evaluate(() => {
+      const I = window.__isles;
+      while (I.sim().season !== 2) I.step(1);
+      const st = I.sim().settlements[0], T = I.tile, N = I.n;
+      const xs = st.fields.map(i => (i % N + 0.5) * T), ys = st.fields.map(i => (Math.floor(i / N) + 0.5) * T);
+      I.set(xs[0] + T, ys[0] + T, 3);
+    });
+    await f.page.waitForTimeout(200);
+    await f.page.screenshot({ path: path.join(out, 'h-fields-autumn.png') });
+    await f.ctx.close();
+
+    // A grown village: fields added as stores run low, for eighty years.
+    const g = await open(browser, base, phone);
+    await g.page.evaluate(() => localStorage.clear());
+    await g.page.reload();
+    await g.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    const grown = await g.page.evaluate(() => {
+      const I = window.__isles; I.setSpeed(0);
+      const v = I.village(), T = I.tile, cand = [];
+      for (let ty = 0; ty < I.n; ty++) for (let tx = 0; tx < I.n; tx++) if (I.canFarm(tx, ty)) cand.push([Math.hypot(tx + 0.5 - v.x / T, ty + 0.5 - v.y / T), tx, ty]);
+      cand.sort((a, b) => a[0] - b[0]);
+      const h0 = I.shownHouses();
+      let k = 0;
+      for (let q = 0; q < 320; q++) {
+        const st = I.sim().settlements[0];
+        const need = st.bands[0] * 0.5 + st.bands[1] * 0.8 + st.bands[2] + st.bands[3] + st.bands[4] * 0.8;
+        if (st.store.grain < need * 4) {
+          while (k < cand.length && st.fields.includes(cand[k][2] * I.n + cand[k][1])) k++;
+          if (k < cand.length) I.toggleField(cand[k][1], cand[k][2]);
+        }
+        I.step(1);
+      }
+      I.set(v.x, v.y, 1.2);
+      const st = I.sim().settlements[0];
+      return { h0, h1: I.shownHouses(), folk: st.bands.reduce((a, b) => a + b, 0), fields: st.fields.length };
+    });
+    console.log('grown', JSON.stringify(grown));
+    if (!(grown.h1 > grown.h0)) fail('village did not grow');
+    await g.page.waitForTimeout(200);
+    await g.page.screenshot({ path: path.join(out, 'i-grown.png') });
+    await g.ctx.close();
   } catch (err) {
     fail('script: ' + err.message);
   }
