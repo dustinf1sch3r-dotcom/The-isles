@@ -71,24 +71,48 @@ function roadAngle(world, x, y) {
   return Math.round(((ang % Math.PI) + Math.PI) % Math.PI * 1000) / 1000;
 }
 
-// Lay a plot from a tile: flood out over open tiles, keeping it compact and long along the road.
+// Lay a plot from a tile. First choice: a tidy box (4x3, 3x4, 5x3, 3x5 or 4x4) holding the tile,
+// mostly open ground and lying along the nearest road. Failing that, flood out compactly.
+const BOXES = [[4, 3], [3, 4], [5, 3], [3, 5], [4, 4]];
 export function layPlot(world, tile, ok, size = PLOT_TILES) {
   const { N, TILE } = world;
   if (!ok(tile)) return null;
-  const sx = tile % N + 0.5, sy = Math.floor(tile / N) + 0.5;
+  const tx0 = tile % N, ty0 = Math.floor(tile / N), sx = tx0 + 0.5, sy = ty0 + 0.5;
   const ang = roadAngle(world, sx * TILE, sy * TILE), ca = Math.cos(ang), sa = Math.sin(ang);
+  const alongX = Math.abs(ca) >= Math.abs(sa);
+  let best = null, bs = -Infinity;
+  for (const [w, h] of BOXES) for (let oy = 0; oy < h; oy++) for (let ox = 0; ox < w; ox++) {
+    const x0 = tx0 - ox, y0 = ty0 - oy;
+    if (x0 < 0 || y0 < 0 || x0 + w > N || y0 + h > N) continue;
+    const free = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const j = (y0 + y) * N + x0 + x; if (ok(j)) free.push(j); }
+    const frac = free.length / (w * h);
+    if (frac < 0.8) continue;
+    const align = w === h ? 0.5 : ((w > h) === alongX ? 1 : 0);
+    const sc = frac + align * 0.12 + (w * h === size ? 0.05 : 0) - Math.abs((ox + 0.5) / w - 0.5) * 0.02 - Math.abs((oy + 0.5) / h - 0.5) * 0.02;
+    if (sc > bs) { bs = sc; best = free; }
+  }
+  if (best) return { id: tile, ang, box: true, tiles: best.sort((a, b) => a - b) };
+
   const cost = j => { const dx = j % N + 0.5 - sx, dy = Math.floor(j / N) + 0.5 - sy; const u = dx * ca + dy * sa, v = -dx * sa + dy * ca; return (u / 2.2) ** 2 + (v / 1.4) ** 2 + j * 1e-7; };
-  const tiles = [tile], inPlot = new Set(tiles);
+  let tiles = [tile];
+  const inPlot = new Set(tiles);
+  const span = () => { const xs = tiles.map(t => t % N), ys = tiles.map(t => Math.floor(t / N)); return [Math.max(...xs) - Math.min(...xs) + 1, Math.max(...ys) - Math.min(...ys) + 1]; };
   while (tiles.length < size) {
-    let best = -1, bc = Infinity;
+    let pick = -1, bc = Infinity;
     for (const t of tiles) for (const k of [t - 1, t + 1, t - N, t + N]) {
       if (inPlot.has(k) || k < 0 || k >= N * N || (Math.abs(k - t) === 1 && Math.floor(k / N) !== Math.floor(t / N)) || !ok(k)) continue;
-      const c = cost(k) - 0.9 * [k - 1, k + 1, k - N, k + N].filter(z => inPlot.has(z)).length; // keep it compact
-      if (c < bc) { bc = c; best = k; }
+      const c = cost(k) - 0.9 * [k - 1, k + 1, k - N, k + N].filter(z => inPlot.has(z)).length;
+      if (c < bc) { bc = c; pick = k; }
     }
-    if (best < 0 || bc > 7) break;
-    tiles.push(best); inPlot.add(best);
+    if (pick < 0 || bc > 7) break;
+    tiles.push(pick); inPlot.add(pick);
+    const [w, h] = span();
+    if (Math.max(w, h) > 6 || Math.max(w, h) > 2.5 * Math.min(w, h) + 1) { tiles.pop(); inPlot.delete(pick); break; }
   }
+  // trim one-tile arms
+  const nb = t => [t - 1, t + 1, t - N, t + N].filter(z => inPlot.has(z)).length;
+  tiles = tiles.filter(t => t === tile || nb(t) >= 2 || tiles.length <= 3);
   if (tiles.length < 3) return null;
   return { id: tile, ang, tiles: tiles.sort((a, b) => a - b) };
 }
@@ -108,9 +132,11 @@ export function startFields(world, count = 6) {
   const ok = j => farmable[j] && !taken.has(j) && Math.hypot(j % N + 0.5 - vx, Math.floor(j / N) + 0.5 - vy) >= minD - 1;
   for (const [, i] of cand) {
     if (plots.length >= count) break;
-    if (taken.has(i) || plots.some(p => p.tiles.some(t => Math.hypot(t % N - i % N, Math.floor(t / N) - Math.floor(i / N)) < 2))) continue;
+    if (taken.has(i)) continue;
     const p = layPlot(world, i, ok);
-    if (!p || p.tiles.length < 9) continue;
+    if (!p || !p.box || p.tiles.length < 11) continue;
+    // a lane of grass between plots
+    if (p.tiles.some(t => [-1, 1, -N, N, -N - 1, -N + 1, N - 1, N + 1].some(o => taken.has(t + o)))) continue;
     p.tiles.forEach(t => taken.add(t));
     plots.push(p);
   }

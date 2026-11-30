@@ -248,7 +248,7 @@ export function drawBoat() {
 // ploughland: long strips of slightly different tones running along the nearest road, a ragged
 // hedgerow round the outside, a strip of grass between neighbours, now and then a bush in the hedge.
 const FIELD_PAL = [
-  { t: ['#7d6b4a', '#756344', '#84714f'], row: '#6a5a3e', fleck: '#879058' },             // spring: dark earth, first green
+  { t: ['#8a714a', '#826a44', '#907851'], row: '#6f5a3b', fleck: '#8c9a58' },             // spring: dark earth, first green
   { t: ['#7c8949', '#748247', '#838e4f'], row: '#69763f', fleck: '#8e9a58' },             // summer: green corn
   { t: ['#b39a58', '#a98f50', '#b9a161'], row: '#97814a', fleck: '#8a7140', hi: '#c8b06c' }, // autumn: ripe, with stooks
   { t: ['#9c8d6d', '#948566', '#a49576'], row: '#887a5a', fleck: '#b2a484' },             // winter: stubble
@@ -271,7 +271,7 @@ export function drawFields(world, plots, season, c0, territory) {
     const own = new Set(p.tiles), ca = Math.cos(p.ang), sa = Math.sin(p.ang);
     const shift = Math.round((hash(p.id, 7) - 0.5) * 14);       // each plot a shade apart
     const ph = hash(p.id, 3) * 6.28;
-    const wob = t => 2.2 + 0.9 * Math.sin(t * 0.37 + ph) + 0.6 * Math.sin(t * 1.13 + ph * 2); // ragged edge
+    const wob = t => 2.1 + 0.8 * Math.sin(t * 0.21 + ph) + 0.45 * Math.sin(t * 0.53 + ph * 2); // a gentle wander
     for (const tile of p.tiles) {
       const tx = tile % N, ty = Math.floor(tile / N), X = tx * TILE, Y = ty * TILE;
       const open = { l: !own.has(tile - 1) || tx === 0, r: !own.has(tile + 1) || tx === N - 1, u: !own.has(tile - N), dn: !own.has(tile + N) };
@@ -284,12 +284,12 @@ export function drawFields(world, plots, season, c0, territory) {
         if (open.u) inY = Math.min(inY, y + 0.5 - wob(px + 80));
         if (open.dn) inY = Math.min(inY, TILE - y - 0.5 - wob(px + 120));
         let inside = Math.min(inX, inY);
-        if (inX < 3 && inY < 3) inside = 3 - Math.hypot(3 - Math.max(inX, -3), 3 - Math.max(inY, -3)); // round the corners
+        if (inX < 4 && inY < 4) inside = 4 - Math.hypot(4 - Math.max(inX, -4), 4 - Math.max(inY, -4)); // round the corners
         if (inside < 0) continue;
         if (inside < 1.4) { // hedgerow
-          const hcol = HEDGE[Math.floor(hash(px, py) * 3)];
+          const hcol = inside < 0.5 ? HEDGE[1] : (hash(Math.floor(px / 3), Math.floor(py / 3)) < 0.3 ? HEDGE[2] : HEDGE[0]);
           set(px, py, hcol, 235);
-          if (hash(px, py, p.id) < 0.006) bushes.push([px, py]);
+          if (hash(Math.floor(px / 4), Math.floor(py / 4), p.id) < 0.05 && hash(px, py) < 0.08) bushes.push([px, py]);
           continue;
         }
         const v = -px * sa + py * ca, u = px * ca + py * sa;   // across and along the strips
@@ -299,10 +299,10 @@ export function drawFields(world, plots, season, c0, territory) {
         if (within < 1) col = row.map(q => q + shift);
         else if (season === 1 && Math.floor(within) % 2 === 0) col = col.map(q => q - 6);
         const n = hash(px, py, 5);
-        if (season === 0 && Math.floor(within) === 3 && n < 0.18) col = fleck;
+        if (season === 0 && Math.floor(within) === 3 && n < 0.55) col = fleck;
         if (season === 3 && n < 0.07) col = fleck;
         if (season === 1 && n < 0.05) col = fleck;
-        if (n < 0.08 && season !== 3) col = col.map(q => q + (n < 0.04 ? 5 : -5));
+        if (n < 0.03 && season !== 3) col = col.map(q => q + (n < 0.015 ? 4 : -4));
         set(px, py, col);
         // stooks standing in the middle of a strip, spaced along it
         if (season === 2 && Math.floor(within) === 3 && Math.floor(u) % 11 === 0 && hash(strip, Math.floor(u / 11), p.id) < 0.45) {
