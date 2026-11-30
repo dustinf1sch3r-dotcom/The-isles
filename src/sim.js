@@ -28,7 +28,10 @@ export const CAMP_REACH = 5; // tiles of forest a woodcutters' camp works
 const WORK_RATE = { wood: 1.3, quarry: 0.9, claypit: 1.0, mine: 0.35 };
 const WORK_SEASON = { wood: [1.0, 0.6, 1.0, 1.5], quarry: [1, 1, 1, 0.3], claypit: [1, 1, 1, 0.3], mine: [1, 1, 1, 0.3] };
 const WOOD_PER_TILE = 80;
-const FUEL = [0.04, 0.012, 0.04, 0.14];
+// Wood burned per head each season: cooking fires all year, and warmth in the cold months.
+const COOK = 0.03;
+const HEAT = [0.015, 0, 0.015, 0.11];
+const FUEL = HEAT.map(h => COOK + h);
 const COLD_DEATH = [0.006, 0.002, 0.006, 0.025]; // per season at no fuel at all, for the grown
 const HOUSE_ROOM = 4.5, LONGHOUSE_ROOM = 25;
 const HOUSE_WOOD = 12, HUT_WOOD = 8;
@@ -526,7 +529,7 @@ function stepSettlement(state, st, world) {
   for (const bd of st.buildings) {
     if (bd.built) continue;
     const cost = BUILD_COST[bd.type];
-    if (!bd.paid && Object.keys(cost).every(k => st.store[k] >= cost[k])) { for (const k in cost) st.store[k] -= cost[k]; bd.paid = true; }
+    if (!bd.paid && Object.keys(cost).every(k => st.store[k] >= cost[k])) { for (const k in cost) st.store[k] -= cost[k]; bd.paid = true; st.year.builtWood = (st.year.builtWood || 0) + (cost.wood || 0); }
     if (!bd.paid || season > 1 || hungry) continue;
     bd.progress += take(BUILD_HANDS) / BUILD_HANDS;
     if (bd.progress >= 0.999) { bd.built = true; bd.progress = 1; say(s, `${when}. The ${bd.type} is raised.`); }
@@ -575,11 +578,17 @@ function stepSettlement(state, st, world) {
     st.store[k] = Math.max(0, st.store[k] * (st.kind === 'band' && (k === 'meat' || k === 'wild') ? 0.5 : keep));
   }
 
-  // Firewood: what is short is felt as cold.
-  const burn = folk * FUEL[season];
-  const burnt = Math.min(burn, st.store.wood);
-  st.store.wood -= burnt;
-  const cold = burn > 0 ? (burn - burnt) / burn : 0;
+  // Firewood: the cooking fires come first, then warmth. Too little for cooking breeds sickness; too little for warmth, cold.
+  const cookNeed = folk * COOK, heatNeed = folk * HEAT[season];
+  const cooked = Math.min(cookNeed, st.store.wood);
+  st.store.wood -= cooked;
+  const warmed = Math.min(heatNeed, st.store.wood);
+  st.store.wood -= warmed;
+  const burnt = cooked + warmed;
+  const raw = cookNeed > 0 ? (cookNeed - cooked) / cookNeed : 0;
+  const cold = heatNeed > 0 ? (heatNeed - warmed) / heatNeed : 0;
+  if (raw > 0.3 && !st.told.raw) { st.told.raw = 1; say(s, `${when}. There is not wood enough for the cooking fires. Folk eat their food half raw.`); }
+  if (raw === 0) st.told.raw = 0;
 
   // Births.
   const lean = 1 - (2 - s.ration) * 0.08;
@@ -609,7 +618,7 @@ function stepSettlement(state, st, world) {
   if (deaths.cold >= 1) say(s, `${when}. Firewood ran short; the cold took ${deaths.cold}.`);
   // Outbreaks of sickness, likelier when crowded or hungry.
   const crowd = Math.max(0, folk / Math.max(20, st.kind === 'band' ? 180 : room * 2) - 0.6);
-  if (rand(s) < 0.025 + crowd * 0.08 + (1 - fed) * 0.2 + (2 - s.ration) * 0.01) {
+  if (rand(s) < 0.025 + crowd * 0.08 + (1 - fed) * 0.2 + (2 - s.ration) * 0.01 + raw * 0.12) {
     const k = 0.02 + rand(s) * 0.04;
     let dead = 0;
     for (let i = 0; i < 5; i++) { const d = binom(s, b[i], k * (i === 0 || i === 4 ? 1.8 : 1)); b[i] -= d; dead += d; }
@@ -621,7 +630,7 @@ function stepSettlement(state, st, world) {
   // New houses in spring and summer when crowded, keeping a winter's firewood back.
   if (st.kind !== 'band' && season <= 1) {
     const cost = st.kind === 'hamlet' ? HUT_WOOD : HOUSE_WOOD;
-    for (let k = 0; k < 2 && folkOf(st) > roomOf(st) * 0.85 && st.store.wood - folkOf(st) * FUEL[3] >= cost; k++) { st.store.wood -= cost; st.houses++; }
+    for (let k = 0; k < 2 && folkOf(st) > roomOf(st) * 0.85 && st.store.wood - folkOf(st) * FUEL[3] >= cost; k++) { st.store.wood -= cost; st.houses++; st.year.builtWood = (st.year.builtWood || 0) + cost; }
   }
 
   // Ageing.
@@ -632,7 +641,7 @@ function stepSettlement(state, st, world) {
   st.last.births = births; st.last.deaths = deaths;
   const y = st.year;
   y.births += births; for (const k in deaths) y.deaths[k] = (y.deaths[k] || 0) + deaths[k]; y.fed += fed / 4;
-  y.burned = (y.burned || 0) + burnt;
+  y.burned = (y.burned || 0) + burnt; y.cooked = (y.cooked || 0) + cooked; y.warmed = (y.warmed || 0) + warmed;
 
   if (season === 3) {
     st.history.push({ year: s.year, folk: folkOf(st), births: y.births, deaths: Object.values(y.deaths).reduce((a, c) => a + c, 0), grain: Math.round(st.store.grain) });

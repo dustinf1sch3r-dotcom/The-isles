@@ -118,7 +118,7 @@ export function makeUI(view, on) {
       table(`Last year (year ${state.year - 1})`, [
         ...(band ? [] : [['Grain reaped', y.harvest]]), ['Born', y.births],
         ['Died of age', d.age], ['Died in childbed', d.childbirth], ['Died of sickness', d.sickness], ['Died of hunger', d.hunger],
-        ['Died of cold', d.cold || 0], ['Wood burned', Math.round(y.burned || 0)],
+        ['Died of cold', d.cold || 0], ['Wood for cooking', Math.round(y.cooked || 0)], ['Wood for warmth', Math.round(y.warmed || 0)], ['Wood for building', Math.round(y.builtWood || 0)],
       ]);
     } else sheet.append(h('p', 'sub', 'No full year yet.'));
 
