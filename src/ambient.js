@@ -1,6 +1,6 @@
 // Ambient life, visual only: chimney smoke, birds overhead, glints and swell on the water.
 import { HOUSE_SIZES, SIZE } from './world.js';
-import { toTexture } from './art.js';
+import { toTexture, coastField } from './art.js';
 import { makeRng } from './rand.js';
 
 function cv(w, h, draw) {
@@ -98,17 +98,20 @@ export function makeAmbient(THREE, scene, world, wy, material) {
     const j = useCoast ? coast[Math.floor(rnd() * coast.length)].j : water[Math.floor(rnd() * water.length)];
     glints.push({ x: (j % N) * T + Math.floor(rnd() * T), y: Math.floor(j / N) * T + Math.floor(rnd() * T), ph: rnd() * 10, per: 3 + rnd() * 4, k: i % 4 });
   }
-  const swellB = [4, 5, 6].map(L => batch(cv(L, 1, g => px(g, 'rgba(200,216,226,0.8)', 0, 0, L, 1)), 30, 0.8));
+  // swells: short lines of foam that lie along the drawn shoreline and roll in to it, fading as they land
+  const wAt = coastField(world);
+  const dot = batch(cv(1, 1, g => px(g, 'rgba(214,228,236,1)', 0, 0)), 200 * 9, 0.8);
   const swells = [];
-  for (let i = 0; i < 60 && coast.length; i++) {
+  for (let tries = 0; swells.length < 200 && coast.length && tries < 20000; tries++) {
     const c = coast[Math.floor(rnd() * coast.length)];
-    // shore direction: towards the nearest land neighbour; swell runs along it
-    let lx = 0, ly = 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && !isW(c.tx + dx, c.ty + dy) && c.tx + dx >= 0 && c.ty + dy >= 0 && c.tx + dx < N && c.ty + dy < N) { lx += dx; ly += dy; }
-    if (!lx && !ly) continue;
-    // horizontal swell for a shore above/below, vertical-ish slide otherwise (lines stay level for crispness)
-    const along = Math.abs(ly) >= Math.abs(lx) ? [1, 0] : [0, 1];
-    swells.push({ x: c.tx * T + rnd() * T, y: c.ty * T + rnd() * T, ax: along[0], ay: along[1], ph: rnd() * 10, per: 5 + rnd() * 4, k: i % 3, dir: rnd() < 0.5 ? -1 : 1 });
+    // look for a point on the shoreline in this tile
+    const x = c.tx * T + rnd() * T, y = c.ty * T + rnd() * T;
+    if (Math.abs(wAt(x, y) - 0.5) > 0.04) continue;
+    // seaward is up the slope of the field; the shore runs across it
+    const gx = wAt(x + 1, y) - wAt(x - 1, y), gy = wAt(x, y + 1) - wAt(x, y - 1), gl = Math.hypot(gx, gy);
+    if (gl < 0.02) continue;
+    const nx = gx / gl, ny = gy / gl;
+    swells.push({ x, y, nx, ny, tx: -ny, ty: nx, L: 3 + Math.floor(rnd() * 2), ph: rnd() * 10, per: 5 + rnd() * 4 });
   }
 
   function visible(cam, x, y, m) {
@@ -163,14 +166,17 @@ export function makeAmbient(THREE, scene, world, wy, material) {
         glintB[g.k].put(g.x, g.y, a * (1 - snow * 0.3));
       }
       for (const b of glintB) b.end();
-      for (const b of swellB) b.begin();
+      dot.begin();
       for (const w of swells) {
         if (!visible(cam, w.x, w.y, 12)) continue;
         const f = ((t + w.ph) / w.per) % 1;
-        const o = (f - 0.5) * 6 * w.dir;
-        swellB[w.k].put(R(w.x + w.ax * o), R(w.y + w.ay * o), Math.sin(f * Math.PI) * 0.55, 1, 1);
+        const d = 1.5 + (1 - f) * 7, a = Math.sin(f * Math.PI) * 0.85;   // starts out to sea, rolls in, fades as it lands
+        for (let k = -w.L; k <= w.L; k++) {
+          const bend = (k * k) * 0.12;                                   // a slight curl, its ends nearer the shore
+          dot.put(R(w.x + w.nx * (d - bend) + w.tx * k), R(w.y + w.ny * (d - bend) + w.ty * k), a * (1 - Math.abs(k) / (w.L + 1) * 0.5));
+        }
       }
-      for (const b of swellB) b.end();
+      dot.end();
     },
   };
 }

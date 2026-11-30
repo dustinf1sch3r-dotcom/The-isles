@@ -52,6 +52,18 @@ function smallNoise(seed) {
     return a + (b - a) * u + (cc - a) * v + (a - b - cc + d) * u * v;
   };
 }
+// How watery the map is at a pixel: tile water blended between tile centres and roughened with noise.
+// Over 0.5 is water; the shoreline is where it crosses 0.5. The ground and the swells both follow it.
+export function coastField(world) {
+  const { tiles } = world, T = TILE, nz = smallNoise(world.seed * 31 + 5);
+  const cl = (v, a, b) => v < a ? a : v > b ? b : v;
+  const isW = (x, y) => tiles[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)] === WATER ? 1 : 0;
+  return (px, py) => {
+    const fx = px / T - 0.5, fy = py / T - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), u = fx - x0, v = fy - y0;
+    const b = (isW(x0, y0) * (1 - u) + isW(x0 + 1, y0) * u) * (1 - v) + (isW(x0, y0 + 1) * (1 - u) + isW(x0 + 1, y0 + 1) * u) * v;
+    return b + (nz(px, py, 9) - 0.5) * 0.5 + (nz(px + 500, py, 4) - 0.5) * 0.22;
+  };
+}
 function paintTerrain(g, world, rng) {
   const { tiles, shade } = world, T = TILE;
   const nz = smallNoise(world.seed * 31 + 5);
@@ -74,7 +86,7 @@ function paintTerrain(g, world, rng) {
     const a = fn(x0, y0), b = fn(x0 + 1, y0), c2 = fn(x0, y0 + 1), d = fn(x0 + 1, y0 + 1);
     return (a * (1 - u) + b * u) * (1 - v) + (c2 * (1 - u) + d * u) * v;
   };
-  const isW = (x, y) => tAt(x, y) === WATER ? 1 : 0;
+  const wAt = coastField(world);
   const isF = (x, y) => tAt(x, y) === FOREST ? 1 : 0;
   const shd = (x, y) => shade[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)];
   const dep = (x, y) => Math.min(6, depth[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)]);
@@ -82,8 +94,7 @@ function paintTerrain(g, world, rng) {
   const set = (i, col) => { d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = 255; };
   for (let py = 0; py < SIZE; py++) for (let px = 0; px < SIZE; px++) {
     const i = (py * SIZE + px) * 4, th = BAYER[(py & 3) * 4 + (px & 3)];
-    const wob = (nz(px, py, 9) - 0.5) * 0.5 + (nz(px + 500, py, 4) - 0.5) * 0.22;
-    const w = bil(isW, px, py) + wob;
+    const w = wAt(px, py);
     if (w > 0.5) {
       // water: shallow and lighter near the shore, deeper and darker out to sea, banded with a dither
       const dd = bil(dep, px, py) + (nz(px, py + 900, 22) - 0.5) * 1.2;
