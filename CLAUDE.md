@@ -100,3 +100,7 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Work on a branch, open a PR with screenshots, and wait for Dustin's OK before merging.
 - Delegate well-specified coding and research to cheaper models; check their work (run the code,
   confirm sources) and say what was and was not verified.
+- Start a new thread for each new piece of work, and once a thread's goal is done. Don't keep going
+  in a long thread, because a long thread grows the context and cache use. A new thread reads this
+  file and the in-flight memory note instead of re-reading the codebase or old chats, so bring both
+  up to date before a thread ends.
