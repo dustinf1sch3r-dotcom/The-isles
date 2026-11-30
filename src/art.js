@@ -181,16 +181,16 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
   // Pale roads and paths, with the plaza.
   if (!opts.town) {
     if (opts.paths && opts.paths.length) layer(mg => {
-      for (const r of opts.paths) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
-      for (const r of opts.paths) stroke(mg, r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
+      for (const r of opts.paths) stroke(mg, r.shown || r.pts, r.w + 2, 'rgb(255,0,0)');
+      for (const r of opts.paths) stroke(mg, r.shown || r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
     }, (r, gg) => gg > 128 ? [ROAD, 0.55] : [ROAD, 0.25]);
     trodden();
     return c;
   }
   layer(mg => {
-    for (const r of world.roads) if (r.kind !== 'track') stroke(mg, r.pts, r.w + 3, 'rgb(255,0,0)');
+    for (const r of world.roads) if (r.kind !== 'track') stroke(mg, r.shown || r.pts, r.w + 3, 'rgb(255,0,0)');
     mg.fillStyle = 'rgb(255,0,0)'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r + 3, 0, 7); mg.fill();
-    for (const r of world.roads) if (r.kind !== 'track') stroke(mg, r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
+    for (const r of world.roads) if (r.kind !== 'track') stroke(mg, r.shown || r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
     mg.fillStyle = 'rgb(0,255,0)'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r, 0, 7); mg.fill();
   }, (r, gg, b, a) => gg > 128 ? [ROAD, 0.72] : [ROAD, 0.36]);
   // The plaza: paler, with a well in the middle.
@@ -200,8 +200,8 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
   g.fillStyle = '#8b8577'; g.fillRect(wx - 3, wy - 3, 6, 6); g.fillStyle = '#2f4a66'; g.fillRect(wx - 2, wy - 2, 4, 4);
   // The darker track with a visible edge.
   layer(mg => {
-    for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
-    for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.pts, r.w - 1, 'rgb(0,255,0)');
+    for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.shown || r.pts, r.w + 2, 'rgb(255,0,0)');
+    for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.shown || r.pts, r.w - 1, 'rgb(0,255,0)');
   }, (r, gg) => gg > 128 ? [TRACK, 0.85] : [TRACK_EDGE, 0.7]);
   trodden();
   return c;
@@ -305,6 +305,8 @@ export function drawTree(v, sub = 0) {
   return c;
 }
 
+// The windmill from above: a round tower under its cap. The sails turn in an upright wheel on the cap's
+// south side, so from above they show edge-on (see drawSailBlade), and their shadow turns on the ground.
 export function drawWindmillBody() {
   const S = 16, [c, g] = canvas(S, S), put = painter(g), cx = 7, cy = 7, r = 6;
   const body = hex('#8c4a30'), lit = hex('#a85f3c'), dk = hex('#4e2818');
@@ -319,8 +321,18 @@ export function drawWindmillBody() {
   return c;
 }
 
+// One sail seen from above, lying along +x from the hub: the stock (a dark line) and the cloth beside it.
+export function drawSailBlade() {
+  const [c, g] = canvas(20, 5);
+  g.fillStyle = '#5b4632'; g.fillRect(0, 2, 20, 1);
+  g.fillStyle = '#e6dbbf'; g.fillRect(3, 0, 16, 2);
+  g.fillStyle = '#cfc2a0'; for (let x = 5; x < 19; x += 4) g.fillRect(x, 0, 1, 2);
+  g.fillStyle = '#5b4632'; g.fillRect(3, 0, 16, 1); g.fillRect(18, 0, 1, 3);
+  return c;
+}
+
 export function drawSails() {
-  const S = 44, [c, g] = canvas(S, S), m = S / 2;
+  const S = 40, [c, g] = canvas(S, S), m = S / 2;
   const frame = '#5b4632', cloth = '#e6dbbf', cloth2 = '#cfc2a0';
   for (let k = 0; k < 4; k++) {
     g.save(); g.translate(m, m); g.rotate(k * Math.PI / 2);
@@ -1260,4 +1272,68 @@ function smithy(put, cx, cy, b) {
   put(tx, ty, hex('#5b3e24')); put(tx + 1, ty, hex('#5b3e24')); put(tx + 2, ty, hex('#5b3e24'));
   put(tx, ty + 1, hex('#5b3e24')); put(tx + 1, ty + 1, hex('#34506a')); put(tx + 2, ty + 1, hex('#5b3e24'));
   put(tx, ty + 2, hex('#4a321e')); put(tx + 1, ty + 2, hex('#4a321e')); put(tx + 2, ty + 2, hex('#4a321e')); put(tx + 1, ty + 3, SHADE, 0.35);
+}
+
+// --- Folk: tiny working figures, one sheet of 6x8 cells ---
+// Columns are poses (two frames each); rows are clothing: five dyes, then the same for winter,
+// then all ten again worn ragged. Figures face right; the tool is on the right.
+export const FOLK_CELL = [6, 8];
+export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep'];
+export const FOLK_COLS = FOLK_POSES.length * 2, FOLK_ROWS = 20;
+const FOLK_PX = {
+  walk: [['......', '..h...', '..s...', '.ccc..', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
+    ['......', '..h...', '..s...', '.ccc..', '.ccc..', '.cdc..', '..l...', '.zzz..']],
+  hoe: [['....m.', '..h.t.', '..s.t.', '.ccct.', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
+    ['......', '......', '..h...', '.ccs..', '.ccct.', '.cdc.t', '.l.l.m', '.zzz..']],
+  reap: [['......', '......', '...h..', '..ccs.', '.ccc.m', '.cdc..', '.l.l..', '.zzz..'],
+    ['......', '......', '...h..', '..cs..', '.ccc..', '.cdcm.', '.l.lm.', '.zzz..']],
+  axe: [['...mm.', '..ht..', '..st..', '.ccc..', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
+    ['......', '..h...', '..s...', '.ccctm', '.ccc.m', '.cdc..', '.l.l..', '.zzz..']],
+  pick: [['..mmm.', '..ht..', '..st..', '.ccc..', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
+    ['......', '......', '..h...', '.ccst.', '.ccc.t', '.cdc.m', '.l.lmm', '.zzz..']],
+  hammer: [['......', '..h.m.', '..s.t.', '.ccct.', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
+    ['......', '..h...', '..s...', '.ccc..', '.ccctm', '.cdc.m', '.l.l..', '.zzz..']],
+  scrape: [['......', '......', '..h...', '.cccs.', '.ccc.x', '.cdcxx', '.l.lxx', '.zzz..'],
+    ['......', '......', '...h..', '.ccs..', '.ccc.x', '.cdcxx', '.l.lxx', '.zzz..']],
+  loom: [['.....o', '..h..o', '..s.yo', '.cccyo', '.ccc.o', '.cdc.o', '.l.l.o', '.zzz..'],
+    ['.....o', '..h..o', '..s..o', '.ccsyo', '.ccc.o', '.cdc.o', '.l.l.o', '.zzz..']],
+  row: [['......', '......', '......', '..h...', '..s...', '.ccct.', '.ccc.t', '......'],
+    ['......', '......', '......', '..h...', '..s...', 'tccc..', 't.cc..', '......']],
+  idle: [['......', '..h...', '..s...', '.ccc..', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
+    ['......', '...h..', '...s..', '.ccc..', '.ccc..', '.cdc..', '.l.l..', '.zzz..']],
+  child: [['......', '......', '......', '..h...', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
+    ['......', '......', '......', '..h...', '.ccc..', '.cdc..', '..l...', '.zzz..']],
+  sheep: [['......', '......', '......', '......', '.www..', 'kwwww.', '.wwww.', '.l..l.'],
+    ['......', '......', '......', '......', '..www.', '.wwww.', 'kwwww.', '.l..l.']],
+};
+const FOLK_DYES = [['#b09464', '#806a44'], ['#9a4c30', '#6c3020'], ['#5e7896', '#44566e'], ['#7c8a80', '#58645a'], ['#d8cba6', '#a89a78']];
+const FOLK_WINTER = [['#7a6446', '#54442e'], ['#6c3a2a', '#4a261c'], ['#46546c', '#323c4e'], ['#58625a', '#3e4640'], ['#a09276', '#766a52']];
+export function drawFolkSheet() {
+  const [cw, ch] = FOLK_CELL, [c, g] = canvas(FOLK_COLS * cw, FOLK_ROWS * ch), put = painter(g);
+  const skin = '#c99a72', hair = '#3a2a1c', leg = '#4e3e2a', legW = '#3a2e22', handle = '#6a4a2a', metal = '#a8a89c';
+  for (let row = 0; row < FOLK_ROWS; row++) {
+    const v = row % 5, winter = (row % 10) >= 5, ragged = row >= 10;
+    const [cl, dk] = (winter ? FOLK_WINTER : FOLK_DYES)[v];
+    FOLK_POSES.forEach((pose, p) => FOLK_PX[pose].forEach((px, f) => {
+      const ox = (p * 2 + f) * cw, oy = row * ch;
+      px.forEach((line, y) => [...line].forEach((k, x) => {
+        let col = null;
+        if (k === 'h') col = winter ? dk : hair;
+        else if (k === 's') col = skin;
+        else if (k === 'c') col = ragged && y >= 5 && (x + v) % 2 === 0 ? null : cl; // a torn hem
+        else if (k === 'd') col = ragged ? null : dk;
+        else if (k === 'l') col = pose === 'sheep' ? '#3a3026' : ragged ? skin : winter ? legW : leg;
+        else if (k === 't') col = handle;
+        else if (k === 'm') col = metal;
+        else if (k === 'x') col = '#c8a878';
+        else if (k === 'o') col = '#5a3e24';
+        else if (k === 'y') col = '#d8ccb0';
+        else if (k === 'w') col = winter ? '#cfc6b2' : '#e2dccb';
+        else if (k === 'k') col = '#3a3026';
+        else if (k === 'z') col = 'rgba(30,25,15,0.35)';
+        if (col) put(ox + x, oy + y, col);
+      }));
+    }));
+  }
+  return c;
 }

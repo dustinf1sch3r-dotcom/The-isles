@@ -89,8 +89,8 @@ export function generateWorld(seed) {
   const a0 = rng.range(0, Math.PI);
   const mainAngles = [a0, a0 + Math.PI + rng.range(-0.35, 0.35), a0 + Math.PI / 2 + rng.range(-0.3, 0.3), a0 - Math.PI / 2 + rng.range(-0.3, 0.3)];
   for (const a of mainAngles) {
-    const [ex, ey] = toEdge(a);
-    roads.push({ kind: 'road', w: 9, pts: wobble(rng, cx, cy, ex, ey, 90, 22) });
+    const [ex, ey, sea] = toEdge(a);
+    roads.push({ kind: 'road', w: 9, pts: wobble(rng, cx, cy, ex, ey, 90, 22), sea });
   }
 
   // Dock: due east from the village to the shore.
@@ -317,8 +317,29 @@ export function generateWorld(seed) {
   }
   const { deposits, depositAt, mix } = placeDeposits(seed, { tiles, roads, objects, plaza, farmable, vtx, vty, roadDist });
   for (const d of deposits) for (const j of d.tiles) { buildable[j] = 0; bare[j] = 0; ploughFarm[j] = 0; ploughBare[j] = 0; }
+  keepRoadsAshore({ roads, coastX });
 
   return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, buildable, bare, ploughFarm, ploughBare, homeCover, houseCount: houseOrder.length, deposits, depositAt, mix, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
+}
+
+// No road runs into the sea. A main road that meets the shore is drawn stopping a couple of tiles short
+// of the water, and any road point that strays onto the water is drawn pulled back onto the land. Only the
+// drawn line (`shown`) changes: `pts`, which placement, tracks and the sim use, stays exactly as it was.
+function keepRoadsAshore({ roads, coastX }) {
+  const shore = y => coastX[Math.max(0, Math.min(N - 1, Math.floor(y / TILE)))] * TILE;
+  const inland = (y, m) => Math.min(shore(y - 12), shore(y), shore(y + 12)) - m;
+  for (const r of roads) {
+    let pts = r.pts.map(p => [p[0], p[1]]);
+    if (r.kind === 'road' && r.sea) {
+      const i = pts.findIndex(p => p[0] > inland(p[1], 40));
+      if (i >= 0) pts = pts.slice(0, Math.max(2, i));
+    }
+    for (let k = 0; k < pts.length - (r.kind === 'path' ? 1 : 0); k++) {
+      const p = pts[k];
+      if (p[1] >= 0 && p[1] < SIZE && p[0] > inland(p[1], 10)) p[0] = inland(p[1], 10);
+    }
+    r.shown = pts;
+  }
 }
 
 // Stone, clay, copper and iron in the ground. A separate rng stream, run after everything else,
