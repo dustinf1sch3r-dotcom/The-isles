@@ -563,7 +563,7 @@ window.__isles = {
   village: () => ({ ...world.village }),
   dock: () => ({ ...world.dock }),
   mill: () => (mill ? { x: mill.x, y: mill.y } : null),
-  folk: () => folk.stats(),
+  folk: p => folk.stats(p),
 };
 
 // --- Loop ---
