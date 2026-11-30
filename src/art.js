@@ -790,14 +790,36 @@ export function drawWorks(world, st, year, c0) {
 
   // Woodcutters' camps and the big buildings.
   for (const w of (st && st.works) || []) if (w.type === 'wood') camp(put, (w.tile % N) * TILE + 8, Math.floor(w.tile / N) * TILE + 8, w.tile);
+  // A building turned to the way it fronts: drawn flat into a scrap, then laid down turned (nearest pixel, no blur).
+  const turned = (a, ox, oy, draw) => {
+    if (!a || Math.abs(a) < 0.03) { draw(put); return; }
+    const buf = new Map();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    draw((x, y, col, al = 1) => {
+      x = Math.round(x); y = Math.round(y);
+      if (al <= 0) return;
+      const k = (y + 4096) * 8192 + (x + 4096), o = buf.get(k);
+      if (!o) { buf.set(k, [col[0], col[1], col[2], al]); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); return; }
+      const oa = al + o[3] * (1 - al);
+      for (let q = 0; q < 3; q++) o[q] = (col[q] * al + o[q] * o[3] * (1 - al)) / (oa || 1);
+      o[3] = oa;
+    });
+    if (!buf.size) return;
+    const ca = Math.cos(a), sa = Math.sin(a), R = Math.ceil(Math.max(Math.hypot(x0 - ox, y0 - oy), Math.hypot(x1 - ox, y1 - oy), Math.hypot(x0 - ox, y1 - oy), Math.hypot(x1 - ox, y0 - oy))) + 1;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const sx = Math.round(ox + ca * dx + sa * dy), sy = Math.round(oy - sa * dx + ca * dy);
+      const o = buf.get((sy + 4096) * 8192 + (sx + 4096));
+      if (o) put(ox + dx, oy + dy, o, o[3]);
+    }
+  };
   for (const b of (st && st.buildings) || []) {
-    const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8;
-    if (b.type === 'granary') granary(put, cx, cy, b);
-    else if (b.type === 'longhouse') longhouse(put, cx, cy, b);
+    const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8, a = b.rot || 0;
+    if (b.type === 'granary') turned(a, cx, cy, p => granary(p, cx, cy, b));
+    else if (b.type === 'longhouse') turned(a, cx, cy, p => longhouse(p, cx, cy, b));
     // a workshop's yard is its tile and the tiles beside and above it
-    else if (b.type === 'tannery') tannery(put, cx, cy - 8, b);
-    else if (b.type === 'weaver') weavingShed(put, cx, cy - 8, b);
-    else if (b.type === 'smithy') { smithy(put, cx, cy - 8, b); if (b.built && b.bloom) bloomery(put, cx - 12, cy - 6, b.bloom); }
+    else if (b.type === 'tannery') turned(a, cx, cy - 8, p => tannery(p, cx, cy - 8, b));
+    else if (b.type === 'weaver') turned(a, cx, cy - 8, p => weavingShed(p, cx, cy - 8, b));
+    else if (b.type === 'smithy') turned(a, cx, cy - 8, p => { smithy(p, cx, cy - 8, b); if (b.built && b.bloom) bloomery(p, cx - 12, cy - 6, b.bloom); });
   }
   g.putImageData(img, 0, 0);
   return c;
@@ -997,6 +1019,7 @@ function camp(put, cx, cy, salt) {
 
 // The granary: stone walls under a straw roof, standing clear of the ground on staddle stones.
 function granary(put, cx, cy, b) {
+  const P = tileRoof(cx * 7 + cy);
   const L = 13, D = 9, x0 = cx - 6, y0 = cy - 6, shade = [30, 25, 15];
   if (!b.built) {
     // stones laid out where it will stand, and the staddles set
@@ -1009,11 +1032,11 @@ function granary(put, cx, cy, b) {
   for (let y = 0; y < D + 5; y++) for (let x = 0; x < L; x++) put(x0 + x + 2, y0 + y + 2, shade, 0.32);
   const mid = 4;
   for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
-    let col = hex(y < mid ? '#cdae66' : '#a8873f');
-    if (y === mid - 1) col = hex('#e0c47e');
-    if (y === mid) col = hex('#7a6230');
-    if (y === 0) col = hex('#bfa05a');
-    if (y === D - 1) col = hex('#6c5628');
+    let col = hex(y < mid ? P[0] : P[3]);
+    if (y === mid - 1) col = hex(P[1]);
+    if (y === mid) col = hex(P[2]);
+    if (y === 0) col = hex(P[0]);
+    if (y === D - 1) col = hex(P[4]);
     if (x === 0 || x === L - 1) col = col.map(q => q - 26);
     else if ((x * 3 + y * 5) % 4 === 0 && y !== mid && y !== mid - 1) col = col.map(q => q + (y < mid ? 10 : -10));
     put(x0 + x, y0 + y, col);
@@ -1027,6 +1050,7 @@ function granary(put, cx, cy, b) {
 
 // The longhouse: a long, low hall under a straw roof with rounded ends.
 function longhouse(put, cx, cy, b) {
+  const P = tileRoof(cx * 7 + cy);
   const L = 38, D = 11, x0 = cx - 19, y0 = cy - 7, shade = [30, 25, 15];
   const inside = (x, y) => { const ex = Math.max(0, Math.abs(x + 0.5 - L / 2) - (L / 2 - 4)); return Math.hypot(ex / 4, (y + 0.5 - D / 2) / (D / 2)) < 1; };
   if (!b.built) {
@@ -1042,10 +1066,10 @@ function longhouse(put, cx, cy, b) {
   for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
     if (!inside(x, y)) continue;
     const edge = !inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1);
-    let col = hex(y < mid ? '#cdae66' : '#a8873f');
-    if (y === mid - 1) col = hex('#e0c47e');
-    if (y === mid) col = hex('#7a6230');
-    if (edge) col = hex(y < mid ? '#9a7d3c' : '#5f4c24');
+    let col = hex(y < mid ? P[0] : P[3]);
+    if (y === mid - 1) col = hex(P[1]);
+    if (y === mid) col = hex(P[2]);
+    if (edge) col = hex(y < mid ? P[3] : P[4]);
     else if ((x * 3 + y * 7) % 5 === 0 && y !== mid && y !== mid - 1) col = col.map(q => q + (y < mid ? 11 : -11));
     put(x0 + x, y0 + y, col);
   }
@@ -1073,6 +1097,12 @@ function shopRoof(put, x0, y0, L, D, pal, course, salt) {
   }
 }
 const SHADE = [30, 25, 15];
+// A roof in the cottages' red tile, one of their three tints, as a shopRoof palette.
+function tileRoof(salt) {
+  const [base, light, dark, line] = ROOFS[Math.floor(hash(salt, 5, 9) * 3) % 3].map(hex);
+  const mix = (a, b, t) => '#' + a.map((v, i) => Math.round(v * (1 - t) + b[i] * t).toString(16).padStart(2, '0')).join('');
+  return [mix(light, base, 0.5), mix(light, light, 0), mix(line, dark, 0.34), mix(dark, dark, 0), mix(line, line, 0)];
+}
 // Where a workshop will stand: posts or laid stones round the plot, and timber or stone set by once paid for.
 function shopFrame(put, x0, y0, L, D, b, stone) {
   for (let x = 0; x < L; x++) for (const y of [0, D + 1]) {
@@ -1098,7 +1128,7 @@ function tannery(put, cx, cy, b) {
     if (f < 1) put(cx + x, cy + y, hex('#8a7f55'), Math.min(0.55, (1 - f) * 1.3));
   }
   for (let y = 0; y < D + 3; y++) for (let x = 0; x < L + 1; x++) put(x0 + x + 2, y0 + y + 1, SHADE, 0.3);
-  shopRoof(put, x0, y0, L, D, ['#7d6548', '#93795a', '#40311f', '#5e4a33', '#3a2c1c'], 12, 72);
+  shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 72);
   for (let x = 1; x < L - 1; x++) { put(x0 + x, y0 + D, hex(x % 3 === 0 ? '#8a6a44' : '#a8865a')); put(x0 + x, y0 + D + 1, hex('#6b5034')); }
   put(x0 + 5, y0 + D, hex('#3a2818')); put(x0 + 5, y0 + D + 1, hex('#2e2014'));
   // soaking pits: sunk vats lined with planks, the liquor brown and still, a sheen where the sky is in it
@@ -1146,7 +1176,7 @@ function weavingShed(put, cx, cy, b) {
     if (f < 1) put(cx + x, cy + y, hex('#8f8a5a'), Math.min(0.45, (1 - f) * 1.2));
   }
   for (let y = 0; y < D + 4; y++) for (let x = 0; x < L + 1; x++) put(x0 + x + 2, y0 + y + 1, SHADE, 0.3);
-  shopRoof(put, x0, y0, L, D, ['#cdae66', '#e0c47e', '#7a6230', '#a8873f', '#6c5628'], 10, 82);
+  shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 82);
   // the open side: shade under the eaves, posts at the corners, and the loom inside
   for (let x = 1; x < L - 1; x++) for (let y = 0; y < 3; y++) put(x0 + x, y0 + D + y, hex(y === 0 ? '#3a2c1c' : '#4e3d27'));
   for (let y = 0; y < 3; y++) { put(x0 + 1, y0 + D + y, hex('#6b4a2b')); put(x0 + L - 2, y0 + D + y, hex('#6b4a2b')); }
@@ -1246,7 +1276,7 @@ function smithy(put, cx, cy, b) {
   put(kx - 1, ky - 1, hex('#2a201a')); put(kx, ky - 1, hex('#c8582a'), 0.6);
   // the hut
   for (let y = 0; y < D + 4; y++) for (let x = 0; x < L + 1; x++) put(x0 + x + 2, y0 + y + 1, SHADE, 0.32);
-  shopRoof(put, x0, y0, L, D, ['#5d5a4e', '#726e60', '#2f2d28', '#45423a', '#2a2824'], 9, 95);
+  shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 95);
   for (let x = 0; x < L; x++) for (let y = 0; y < 3; y++) {
     const course = (x + (y % 2) * 2) % 4 === 3;
     put(x0 + x, y0 + D + y, hex(y === 2 ? '#6e6b62' : course ? '#7c786d' : (hash(x0 + x, y0 + y, 96) < 0.5 ? '#a7a397' : '#9a968a')));

@@ -596,6 +596,36 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await h.page.waitForTimeout(200);
     await h.page.screenshot({ path: path.join(out, 'u4-hamlet-40y.png') });
     await h.ctx.close();
+
+    // (w) the village picks the spot: a rough tap sets a workshop near it, fronting a way, turned to it;
+    // and a growing farm village raises cottages along its ways and branches new lanes
+    const gv = await open(browser, base + '?start=farm', phone, { hasTouch: false });
+    await gv.page.evaluate(() => localStorage.clear());
+    await gv.page.reload();
+    await gv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    const sitedV = await gv.page.evaluate(() => {
+      const I = window.__isles, v = I.village(), T = I.tile, tx = Math.round(v.x / T) + 9, ty = Math.round(v.y / T) + 6;
+      I.setSpeed(0);
+      const ok = I.tapWork('weaver', tx, ty);
+      const b = I.sim().settlements[0].buildings.find(q => q.type === 'weaver');
+      if (b) I.set((b.tile % I.n + 0.5) * T, Math.floor(b.tile / I.n) * T, 3);
+      return { ok, at: b ? [b.tile % I.n, Math.floor(b.tile / I.n)] : null, tap: [tx, ty], rot: b ? b.rot : null };
+    });
+    console.log('weaver sited', JSON.stringify(sitedV));
+    if (!sitedV.ok || !sitedV.at || Math.hypot(sitedV.at[0] - sitedV.tap[0], sitedV.at[1] - sitedV.tap[1]) > 10.5) fail('a rough tap did not set a weaving shed near it');
+    await gv.page.waitForTimeout(200);
+    await gv.page.screenshot({ path: path.join(out, 'w-weaver-sited.png') });
+    const grownV = await gv.page.evaluate(() => {
+      const I = window.__isles, st = I.sim().settlements[0];
+      st.houses = 60; I.step(8);
+      const v = I.village(); I.set(v.x, v.y, 0.95);
+      return { homes: (st.homes || []).length, lanes: (st.tracks || []).filter(t => t.lane).length };
+    });
+    console.log('village grown', JSON.stringify(grownV));
+    if (grownV.homes < 100 || grownV.lanes < 1) fail('a grown village raised too few cottages or no lanes');
+    await gv.page.waitForTimeout(300);
+    await gv.page.screenshot({ path: path.join(out, 'w2-village-grown.png') });
+    await gv.ctx.close();
     // (v) the folk at work, close up on a phone
     const fv = await open(browser, base + '?start=farm', phone, { hasTouch: true, deviceScaleFactor: 2 });
     await fv.page.evaluate(() => localStorage.clear());

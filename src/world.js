@@ -283,11 +283,16 @@ export function generateWorld(seed) {
   // homeCover: for each tile, the rank (nearest the plaza first) of the nearest-ranked house slot standing on it, or -1.
   const houseOrder = objects.filter(o => o.type === 'house').sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy));
   const homeCover = new Int32Array(N * N).fill(-1);
+  const homeSlots = new Map(); // tile -> every house slot rank standing on it
   houseOrder.forEach((o, k) => {
     const r = o.size / 2 + 1;
     for (let ty = Math.floor((o.y - r) / TILE); ty <= Math.floor((o.y + r) / TILE); ty++)
       for (let tx = Math.floor((o.x - r) / TILE); tx <= Math.floor((o.x + r) / TILE); tx++)
-        if (tx >= 0 && ty >= 0 && tx < N && ty < N && homeCover[ty * N + tx] < 0) homeCover[ty * N + tx] = k;
+        if (tx >= 0 && ty >= 0 && tx < N && ty < N) {
+          const j = ty * N + tx;
+          if (homeCover[j] < 0) homeCover[j] = k;
+          (homeSlots.get(j) || homeSlots.set(j, []).get(j)).push(k);
+        }
   });
   const solid = new Uint8Array(N * N);
   const mark2 = (x, y, r) => {
@@ -296,8 +301,8 @@ export function generateWorld(seed) {
         if (tx >= 0 && ty >= 0 && tx < N && ty < N) solid[ty * N + tx] = 1;
   };
   for (const o of objects) {
-    if (o.type === 'house' && !o.extra) mark2(o.x, o.y, o.size / 2 + 1);
-    else if (o.type === 'windmill') mark2(o.x, o.y, 22);
+    // house slots do not block building here: whether a house is shown there is up to the game (see homeSlots)
+    if (o.type === 'windmill') mark2(o.x, o.y, 22);
     else if (o.type === 'dock') mark2(o.x, o.y, o.size / 2 + 4);
   }
   mark2(plaza.x, plaza.y, plaza.r + 4);
@@ -319,7 +324,7 @@ export function generateWorld(seed) {
   for (const d of deposits) for (const j of d.tiles) { buildable[j] = 0; bare[j] = 0; ploughFarm[j] = 0; ploughBare[j] = 0; }
   keepRoadsAshore({ roads, coastX });
 
-  return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, buildable, bare, ploughFarm, ploughBare, homeCover, houseCount: houseOrder.length, deposits, depositAt, mix, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
+  return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, buildable, bare, ploughFarm, ploughBare, homeCover, homeSlots, houseCount: houseOrder.length, deposits, depositAt, mix, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
 }
 
 // No road runs into the sea. A main road that meets the shore is drawn stopping a couple of tiles short
