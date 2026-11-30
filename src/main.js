@@ -313,7 +313,8 @@ function refreshHouses() {
     for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
     const lines = (st.tracks || []).map(t => ({ L: [t], w: t.w }));
     rank = houseRank.filter(o => {
-      if (!o.extra) return true;
+      // a cottage a track runs right over makes way; spare slots keep a margin from tracks
+      if (!o.extra) return !lines.some(t => nearestOn(t.L, o.x, o.y).d < t.w / 2 + o.size / 2 - 3);
       const r = o.size / 2 + 2;
       if (lines.some(t => nearestOn(t.L, o.x, o.y).d < t.w / 2 + r)) return false;
       for (let y = o.y - r; y <= o.y + r; y += r) for (let x = o.x - r; x <= o.x + r; x += r) if (taken.has(Math.floor(y / T) * world.N + Math.floor(x / T))) return false;
