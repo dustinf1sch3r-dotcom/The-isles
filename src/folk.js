@@ -20,16 +20,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   const { N, TILE: T, tiles } = world;
   const order = opts.renderOrder ?? 4.5;
   const tileAt = (x, y) => { const tx = Math.floor(x / T), ty = Math.floor(y / T); return tx < 0 || ty < 0 || tx >= N || ty >= N ? WATER : tiles[ty * N + tx]; };
-  // a coarse mask of where houses stand, so no one is put on a roof
-  const roof = new Uint8Array((SIZE / 4) * (SIZE / 4));
-  for (const o of world.objects) if (o.type === 'house') {
-    const r = o.size / 2 + 1;
-    for (let y = Math.floor((o.y - r) / 4); y <= Math.floor((o.y + r * 0.8) / 4); y++) for (let x = Math.floor((o.x - r) / 4); x <= Math.floor((o.x + r) / 4); x++)
-      if (x >= 0 && y >= 0 && x < SIZE / 4 && y < SIZE / 4) roof[y * (SIZE / 4) + x] = 1;
-  }
-  let roofs = false; // only the farming village shows these houses
-  const onRoof = (x, y) => roofs && roof[Math.floor(y / 4) * (SIZE / 4) + Math.floor(x / 4)] === 1;
-  const dry = (x, y) => !onRoof(x, y) && tileAt(x, y) !== WATER && tileAt(x - 2, y) !== WATER && tileAt(x + 2, y) !== WATER && tileAt(x, y - 3) !== WATER && tileAt(x, y + 1) !== WATER;
+  const dry = (x, y) => !block[cellOf(x, y)] && !solid[cellOf(x, y)] && tileAt(x, y) !== WATER && tileAt(x - 2, y) !== WATER && tileAt(x + 2, y) !== WATER && tileAt(x, y - 3) !== WATER && tileAt(x, y + 1) !== WATER;
   const dockObj = world.objects.find(o => o.type === 'dock');
   const boatObj = world.objects.find(o => o.type === 'boat');
   const mainRoads = world.roads.filter(r => r.kind === 'road');
@@ -61,11 +52,110 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     }
     return out;
   }
+  let homesKey = '';
   let homes = []; // the huts or tents now standing, for a hamlet or a band, where folk go in and come out
-  // the doors of the village's first houses, where folk come out and go in
-  const doors = world.objects.filter(o => o.type === 'house' && !o.extra)
-    .sort((a, b) => Math.hypot(a.x - world.village.x, a.y - world.village.y) - Math.hypot(b.x - world.village.x, b.y - world.village.y))
-    .slice(0, 40).map(o => [o.x, o.y + 4]);
+
+  // --- finding the way: a grid of 4 px cells, blocked by water and by the houses and huts standing now ---
+  const G = SIZE / 4, block = new Uint8Array(G * G), solid = new Uint8Array(G * G), road = new Uint8Array(G * G);
+  const cellOf = (x, y) => Math.max(0, Math.min(G - 1, Math.floor(y / 4))) * G + Math.max(0, Math.min(G - 1, Math.floor(x / 4)));
+  const blocked = (x, y) => x < 0 || y < 0 || x >= SIZE || y >= SIZE || block[cellOf(x, y)] === 1;
+  for (const r of world.roads) {
+    if (r.kind === 'track') continue;
+    for (let i = 1; i < r.pts.length; i++) {
+      const [ax, ay] = r.pts[i - 1], [bx, by] = r.pts[i], n = Math.ceil(Math.hypot(bx - ax, by - ay) / 2), w = r.w / 2;
+      for (let j = 0; j <= n; j++) {
+        const x = ax + (bx - ax) * j / n, y = ay + (by - ay) * j / n;
+        for (let oy = -w; oy <= w; oy += 2) for (let ox = -w; ox <= w; ox += 2) { const X = x + ox, Y = y + oy; if (X >= 0 && Y >= 0 && X < SIZE && Y < SIZE) road[cellOf(X, Y)] = 1; }
+      }
+    }
+  }
+  function markBlocks() {
+    for (let cy = 0; cy < G; cy++) for (let cx = 0; cx < G; cx++) block[cy * G + cx] = wet(cx * 4 + 2, cy * 4 + 2) ? 1 : 0;
+    // no one is set down to stand anywhere on a roof: the whole of each, with a margin
+    solid.fill(0);
+    for (const h of homes) {
+      const r = h.size ? h.size / 2 + 2 : 8;
+      for (let y = h.y - r; y <= h.y + r * 0.8; y += 2) for (let x = h.x - r; x <= h.x + r; x += 2) if (x >= 0 && y >= 0 && x < SIZE && y < SIZE) solid[cellOf(x, y)] = 1;
+    }
+    // a house (its size known) is kept clear round its whole roof; a hut or tent by a smaller box
+    for (const h of homes) {
+      // a round mark, a little inside the roof's ends, so lanes between close-set houses stay open
+      const r = h.size ? h.size * 0.42 + 1 : 6;
+      for (let y = h.y - r; y <= h.y + r * 0.8; y += 2) for (let x = h.x - r; x <= h.x + r; x += 2)
+        if (Math.hypot(x - h.x, y - h.y) <= r && x >= 0 && y >= 0 && x < SIZE && y < SIZE) block[cellOf(x, y)] = 1;
+    }
+  }
+  // a straight walk from a to b that crosses no water and no house
+  const clearLine = (ax, ay, bx, by) => { const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 2.5); for (let j = 1; j <= n; j++) if (blocked(ax + (bx - ax) * j / n, ay + (by - ay) * j / n)) return false; return true; };
+  // the nearest open cell to a spot (a door lies against its house)
+  function openCell(x, y) {
+    const c0 = cellOf(x, y);
+    if (!block[c0]) return c0;
+    const cx = c0 % G, cy = (c0 / G) | 0;
+    for (let r = 1; r < 12; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const X = cx + dx, Y = cy + dy;
+      if (X >= 0 && Y >= 0 && X < G && Y < G && !block[Y * G + X]) return Y * G + X;
+    }
+    return -1;
+  }
+  const gS = new Float32Array(G * G), came = new Int32Array(G * G), seen = new Uint32Array(G * G);
+  let stamp = 0;
+  const heap = [];
+  const push = (f, i) => { heap.push([f, i]); let k = heap.length - 1; while (k) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
+  const STEPS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]];
+  // the way between two spots over open ground, keeping to the roads where they serve; null if there is none
+  let shut = false; // the last search failed for want of a way out (a closed yard), not for want of time
+  function findWay(ax, ay, bx, by) {
+    // a door may open into a yard shut in by the houses about it: then try a step further out
+    for (const [ox, oy] of [[0, 0], [0, 6], [6, 4], [-6, 4]]) {
+      const w = findWay1(ax + ox, ay + oy, bx, by);
+      if (w) { w[0] = [ax, ay]; return w; }
+      if (!shut) break; // the search ran out of room, not of road: another start will fare no better
+    }
+    return null;
+  }
+  function findWay1(ax, ay, bx, by) {
+    const s = openCell(ax, ay), g = openCell(bx, by);
+    if (s < 0 || g < 0) return null;
+    const gx = g % G, gy = (g / G) | 0;
+    stamp++; heap.length = 0;
+    seen[s] = stamp; gS[s] = 0; came[s] = -1; push(0, s);
+    const sx = s % G, sy = (s / G) | 0, budget = Math.min(40000, 4000 + 60 * (Math.abs(sx - gx) + Math.abs(sy - gy)));
+    let found = s === g, n = 0;
+    while (heap.length && !found && n++ < budget) {
+      const [, i] = pop(), x = i % G, y = (i / G) | 0;
+      for (const [dx, dy, d] of STEPS) {
+        const X = x + dx, Y = y + dy;
+        if (X < 0 || Y < 0 || X >= G || Y >= G) continue;
+        const j = Y * G + X;
+        if (block[j] || (dx && dy && (block[y * G + X] || block[Y * G + x]))) continue;
+        const ng = gS[i] + d * (road[j] ? 1 : 1.6);
+        if (seen[j] === stamp && gS[j] <= ng) continue;
+        seen[j] = stamp; gS[j] = ng; came[j] = i;
+        if (j === g) { found = true; break; }
+        const hx = Math.abs(X - gx), hy = Math.abs(Y - gy);
+        push(ng + 1.5 * (Math.max(hx, hy) + 0.414 * Math.min(hx, hy)), j);
+      }
+    }
+    if (!found) { shut = n < budget; return null; }
+    const cells = [];
+    for (let i = g; i !== -1; i = came[i]) cells.push([(i % G) * 4 + 2, ((i / G) | 0) * 4 + 2]);
+    cells.reverse();
+    // pull the line straight wherever nothing stands in the way, but not across open grass far from the road
+    const pts = [[ax, ay]];
+    let k = 0;
+    while (k < cells.length - 1) {
+      let j = cells.length - 1;
+      while (j > k + 1 && !(Math.hypot(cells[j][0] - cells[k][0], cells[j][1] - cells[k][1]) < 70 && clearLine(cells[k][0], cells[k][1], cells[j][0], cells[j][1]))) j--;
+      pts.push(cells[j]); k = j;
+    }
+    pts.push([bx, by]);
+    return pts;
+  }
+  // the doors of the houses standing now, the nearest the village's heart first, where folk come out and go in
+  let doors = [];
 
   // --- the mesh: one instanced quad per figure or sheep, its cell picked per instance ---
   const [cw, ch] = FOLK_CELL, MAX = CAP + SHEEP;
@@ -108,20 +198,12 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     }
     return null;
   }
-  // the way from one spot to another: straight when near, else along the roads, by the bends nearest each end
-  function route(hx, hy, x, y, town) {
-    const path = [[hx, hy]];
-    if (town && Math.hypot(x - hx, y - hy) > 90) {
-      const near = (px, py) => { let best = null, bd = 1e9; for (const r of mainRoads) r.pts.forEach((p, i) => { const d = Math.hypot(p[0] - px, p[1] - py); if (d < bd) { bd = d; best = { r, i, d }; } }); return best; };
-      const a = near(hx, hy), b = near(x, y);
-      if (a && b && a.d + b.d < Math.hypot(x - hx, y - hy)) {
-        const pts = [];
-        if (a.r === b.r) { const st = a.i < b.i ? 1 : -1; for (let i = a.i; i !== b.i + st; i += st) pts.push(a.r.pts[i]); }
-        else { for (let i = a.i; i >= 0; i--) pts.push(a.r.pts[i]); for (let i = 0; i <= b.i; i++) pts.push(b.r.pts[i]); }
-        for (const p of pts) if (tileAt(p[0], p[1]) !== WATER) path.push([p[0], p[1]]);
-      }
-    }
-    path.push([x, y]);
+  // the way from one spot to another, round the houses and the water and by the roads where they serve
+  function route(hx, hy, x, y) {
+    const way = findWay(hx, hy, x, y);
+    const path = way || [[hx, hy]];
+    if (!way) {
+    path.push([x, y]); }
     const lp = landPath(path);
     path.length = 0; path.push(...lp);
     let len = 0;
@@ -140,12 +222,16 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     figs.length = 0; taken.length = 0;
     for (const k in byJob) delete byJob[k];
     const ragged = (st.clad ?? 1) < 0.5;
-    const hx = st.x, hy = st.y;
+    // the settlement's heart, moved ashore if it lies right at the water's edge
+    const hy = st.y, hx = Math.min(st.x, Math.min(shoreAt(hy - 3), shoreAt(hy), shoreAt(hy + 3)) - 6);
     // seasons passing quickly: the folk are simply at work
     lastChange = t;
     const town = sim.start === 'farm' && st.kind === 'village';
     homes = opts.homes ? opts.homes() : [];
-    roofs = town;
+    const hk = homes.map(h => (h.x | 0) + ',' + (h.y | 0)).join(';'), homesMoved = hk !== homesKey;
+    homesKey = hk;
+    markBlocks();
+    doors = homes.map(h => [h.x, h.y + (h.size ? 7 : 6)]).sort((a, b) => Math.hypot(a[0] - hx, a[1] - hy) - Math.hypot(b[0] - hx, b[1] - hy)).slice(0, 40);
     const HOME = town ? world.village.r * 0.6 : st.kind === 'band' ? 30 : 50;
     const jobs = []; // [name, hands, place(i, n) -> fig fields]
     const add = (name, hands, place) => { if (hands > 0.01) jobs.push({ name, hands, place }); };
@@ -232,7 +318,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       const CHORES = winter ? ['axe', 'axe', 'scrape', 'hammer', 'reap'] : ['hoe', 'axe', 'reap', 'scrape', 'hammer', 'hoe'];
       add('home', Math.max(4, about), i => {
         const a = i * 2.39996 + hash(i, 21) * 0.5, r = R * Math.sqrt(0.08 + 0.92 * hash(i, 22));
-        const d = town && doors.length ? doors[Math.floor(hash(i, 24) * Math.min(doors.length, 10 + st.houses))] : null;
+        const d = doors.length ? doors[Math.floor(hash(i, 24) * Math.min(doors.length, 10 + st.houses))] : null;
         const s = d ? spotNear(d[0] + (hash(i, 25) - 0.5) * 10, d[1] + 5, 6, 20, i) : spotNear(hx + Math.cos(a) * r, hy + Math.sin(a) * r, 6, 24, i);
         if (!s || tileAt(s[0], s[1]) === FOREST) return null;
         // children play about; the rest are at chores by the houses: digging the garden, splitting wood, and the like
@@ -271,8 +357,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     });
 
     function door(k) {
-      if (town && doors.length) return doors[Math.floor(hash(k, 8) * doors.length)];
-      if (homes.length) { const h = homes[Math.floor(hash(k, 8) * homes.length)]; return [h.x, h.y + 6]; }
+      if (doors.length) return doors[Math.floor(hash(k, 8) * doors.length)];
       for (let q = 0; q < 8; q++) {
         const a = hash(k, 8, q) * 6.283, r = HOME * Math.sqrt(hash(k, 10, q));
         const x = hx + Math.cos(a) * r, y = hy + Math.sin(a) * r;
@@ -297,7 +382,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
           [sx, sy] = door(f.id);
         }
         if (Math.hypot(sx - f.x, sy - f.y) < 2) continue;
-        const r = route(sx, sy, f.x, f.y, town);
+        const r = route(sx, sy, f.x, f.y);
         const jx = (hash(f.id, 13) - 0.5) * 6, jy = (hash(f.id, 14) - 0.5) * 6;
         for (let q = 1; q < r.path.length - 1; q++) r.path[q] = [r.path[q][0] + jx, r.path[q][1] + jy];
         f.path = r.path; f.len = r.len; f.t0 = t + (o ? hash(f.id, 11) * 0.6 : hash(f.id, 11) * 3);
@@ -307,7 +392,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       for (const o of old) {
         if (o.used || o.inside || figs.length >= MAX) continue; // those indoors simply stay in
         const [dx, dy] = door(figs.length + 7);
-        const r = route(o.x, o.y, dx, dy, town);
+        const r = route(o.x, o.y, dx, dy);
         figs.push({ job: o.job, id: 2000 + figs.length, pose: o.job === 'sheep' ? 'sheep' : 'walk', x: dx, y: dy, path: r.path, len: r.len, t0: t, gone: true, key: 'gone:' + figs.length,
           row: Math.floor(hash(figs.length, 9) * 5) + (winter ? 5 : 0) + (ragged ? 10 : 0), rate: 2, ph: 0, face: 1 });
       }
@@ -315,13 +400,14 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     // wanderers set off from where they arrive, each in its own time
     for (const f of figs) if (f.wander && !f.carried) { f.wander.sx = f.x; f.wander.sy = f.y; f.wander.t0 = f.t0 + f.len / WALK + hash(f.id, 17) * (f.wander.P || 7); }
     // workers go home and back again in turn, by the way the roads run
+    // (when the houses have changed, those carried on keep their time in the round but take the new way)
     for (const f of figs) {
-      if (f.carried || f.boat || f.gone || !COMMUTE.has(f.job)) continue;
+      if ((f.carried && !homesMoved) || f.boat || f.gone || !COMMUTE.has(f.job)) continue;
       const [dx, dy] = door(f.id + 50);
-      const r = route(dx, dy, f.x, f.y, town);
-      if (r.len < 24) continue;
+      const r = route(dx, dy, f.x, f.y);
+      if (r.len < 24) { if (!f.carried) f.loop = null; continue; }
+      if (!(f.carried && f.loop)) f.loopT0 = f.t0 + f.len / WALK - hash(f.id, 18) * AT_WORK * 0.9;
       f.loop = r;
-      f.loopT0 = f.t0 + f.len / WALK - hash(f.id, 18) * AT_WORK * 0.9;
     }
   }
 
@@ -334,7 +420,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       const far = w.far ? (k % 2 ? 0.25 : 1) : 1;
       const a = hash(f.id, k, 31 + q) * 6.28, r = (0.3 + 0.7 * hash(f.id, k, 47 + q)) * w.r * far;
       const x = Math.round(w.cx + Math.cos(a) * r), y = Math.round(w.cy + Math.sin(a) * r);
-      if (dry(x, y) && dryLine(w.cx, w.cy, x, y)) { wp[0] = x; wp[1] = y; return wp; }
+      if (dry(x, y) && clearLine(w.cx, w.cy, x, y)) { wp[0] = x; wp[1] = y; return wp; }
     }
     wp[0] = w.sx ?? w.cx; wp[1] = w.sy ?? w.cy; return wp;
   }
@@ -363,10 +449,10 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     let built = 0;
     for (const b of st.buildings || []) if (b.built) built++;
     const k = K;
-    const changed = sim !== keySim || st !== keySt || k[0] !== sim.year * 4 + sim.season || k[1] !== st.kind || k[2] !== (st.x | 0) || k[3] !== (st.y | 0) || k[4] !== (st.works || []).length || k[5] !== built;
+    const changed = sim !== keySim || st !== keySt || k[0] !== sim.year * 4 + sim.season || k[1] !== st.kind || k[2] !== (st.x | 0) || k[3] !== (st.y | 0) || k[4] !== (st.works || []).length || k[5] !== built || k[6] !== (opts.homes ? opts.homes().length : 0);
     if (changed) {
       if (sim !== keySim) lastChange = -1e9;
-      keySim = sim; keySt = st; k[0] = sim.year * 4 + sim.season; k[1] = st.kind; k[2] = st.x | 0; k[3] = st.y | 0; k[4] = (st.works || []).length; k[5] = built;
+      keySim = sim; keySt = st; k[0] = sim.year * 4 + sim.season; k[1] = st.kind; k[2] = st.x | 0; k[3] = st.y | 0; k[4] = (st.works || []).length; k[5] = built; k[6] = opts.homes ? opts.homes().length : 0;
       rebuild(sim, t);
     }
     shown = scale > SHOW0;
@@ -396,7 +482,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         const b = wanderPoint(f, kk);
         const bx = b[0], by = b[1], sp = f.wander.slow ? AMBLE * 0.6 : f.wander.far ? WALK : AMBLE;
         // never across the water: where the straight way would wet their feet, they go round by the middle
-        const cx = f.wander.cx, cy = f.wander.cy, round = !dryLine(ax, ay, bx, by) && dryLine(ax, ay, cx, cy);
+        const cx = f.wander.cx, cy = f.wander.cy, round = !clearLine(ax, ay, bx, by) && clearLine(ax, ay, cx, cy);
         const L1 = round ? Math.hypot(cx - ax, cy - ay) : 0, L = L1 + Math.hypot(bx - (round ? cx : ax), by - (round ? cy : ay));
         const d = within * Math.max(sp, L / (P * 0.8)); // a long way is walked briskly, so no one is cut short at the turn
         if (round && d < L1) { const u = L1 ? d / L1 : 1; x = ax + (cx - ax) * u; y = ay + (cy - ay) * u; face = cx >= ax ? 1 : -1; }

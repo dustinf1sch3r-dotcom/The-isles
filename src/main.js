@@ -350,7 +350,7 @@ function refreshHouses() {
   const used = {};
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
   let homes = 0;
-  shownHomes = [];
+  shownHomes = farm ? houseRank.filter(o => show.has(o)).map(o => ({ x: o.x, y: o.y, size: o.size })) : [];
   // the homes nearest the centre first (in the order laid out), drawn top to bottom
   const cap = Math.min(n, st.kind === 'band' ? 8 : MAX_HOMES);
   if (props) for (const p of props.out.filter(p => !/^(hut|house|tent)/.test(p.name) || ++homes <= cap).sort((a, b) => a.y - b.y)) {
