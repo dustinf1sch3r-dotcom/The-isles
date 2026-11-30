@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, MILL_H, MILL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture } from './art.js';
-import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, siteAt, leftWords, ironMineAllowed } from './sim.js';
+import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, siteAt, leftWords, ironMineAllowed } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
@@ -334,7 +334,8 @@ function refreshHouses() {
     for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
     const lines = (st.tracks || []).map(t => ({ L: [t], w: t.w }));
     rank = houseRank.filter(o => {
-      if (!o.extra) return true;
+      // a cottage a track runs right over makes way; spare slots keep a margin from tracks
+      if (!o.extra) return !lines.some(t => nearestOn(t.L, o.x, o.y).d < t.w / 2 + o.size / 2 - 3);
       const r = o.size / 2 + 2;
       if (lines.some(t => nearestOn(t.L, o.x, o.y).d < t.w / 2 + r)) return false;
       for (let y = o.y - r; y <= o.y + r; y += r) for (let x = o.x - r; x <= o.x + r; x += r) if (taken.has(Math.floor(y / T) * world.N + Math.floor(x / T))) return false;
@@ -342,6 +343,8 @@ function refreshHouses() {
     });
   }
   const show = new Set(farm ? rank.slice(0, n) : []);
+  // tell placement which house slots stand shown (by their rank from the plaza, as world.homeCover counts them)
+  world.shownHomes = new Set(); houseRank.forEach((o, k) => { if (show.has(o)) world.shownHomes.add(k); });
   houseRank.forEach(o => { o.mesh.setMatrixAt(o.index, show.has(o) ? o.matrix : HIDDEN); touched.add(o.mesh); });
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
   const used = {};
@@ -512,8 +515,14 @@ function toggleFieldAt(tx, ty, say = false) {
 function toggleWorkAt(type, tx, ty, say = false) {
   if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
   const tile = ty * world.N + tx;
-  const standing = siteAt(sim.settlements[0], world, tile);
-  const ok = simToggleWork(sim, world, type, tile);
+  let standing = siteAt(sim.settlements[0], world, tile);
+  // a tap that falls a little short of open ground is moved to the nearest spot that will take it
+  let at = tile;
+  if (!standing && whyNotWork(sim, world, type, tile)) {
+    const j = nearestSpot(sim, world, type, tile, 2);
+    if (j >= 0) at = j;
+  }
+  const ok = simToggleWork(sim, world, type, at);
   if (ok) { refreshWorks(); refreshFields(); saveSim(); refresh(); }
   else if (say) refuse(type, standing && type !== 'bloomery' ? 'It is raised. It stands.' : whyNotWork(sim, world, type, tile) || 'Not here.');
   return ok;

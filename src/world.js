@@ -255,18 +255,78 @@ export function generateWorld(seed) {
     if (roadDist((tx + 0.5) * TILE, (ty + 0.5) * TILE).d < 6 + TILE * 0.71) continue;
     farmable[i] = 1;
   }
+  // Ploughland as the game sees it: in the farming village empty house slots do not count against it (whether a
+  // house is shown there is checked in play); where the old village is not drawn, only trees, the dock and water do.
+  const blockedHomes = new Uint8Array(N * N), blockedBare = new Uint8Array(N * N);
+  const markIn = (arr, x, y, r) => {
+    for (let ty = Math.floor((y - r) / TILE); ty <= Math.floor((y + r) / TILE); ty++)
+      for (let tx = Math.floor((x - r) / TILE); tx <= Math.floor((x + r) / TILE); tx++)
+        if (tx >= 0 && ty >= 0 && tx < N && ty < N) arr[ty * N + tx] = 1;
+  };
+  for (const o of objects) {
+    if (o.type === 'house' && !o.extra) markIn(blockedHomes, o.x, o.y, o.size / 2 + 1);
+    else if (o.type === 'tree') { markIn(blockedHomes, o.x, o.y, 4); markIn(blockedBare, o.x, o.y, 4); }
+    else if (o.type === 'windmill') markIn(blockedHomes, o.x, o.y, 22);
+    else if (o.type === 'dock') { markIn(blockedHomes, o.x, o.y, o.size / 2 + 4); markIn(blockedBare, o.x, o.y, o.size / 2 + 4); }
+  }
+  markIn(blockedHomes, plaza.x, plaza.y, plaza.r + 4);
+  const ploughFarm = new Uint8Array(N * N), ploughBare = new Uint8Array(N * N);
+  for (let ty = 1; ty < N - 1; ty++) for (let tx = 1; tx < N - 1; tx++) {
+    const i = ty * N + tx;
+    if (tiles[i] !== GRASS || isWaterTile(tx + 1, ty) || isWaterTile(tx - 1, ty)) continue;
+    if (!blockedBare[i]) ploughBare[i] = 1;
+    if (!blockedHomes[i] && roadDist((tx + 0.5) * TILE, (ty + 0.5) * TILE).d >= 6 + TILE * 0.71) ploughFarm[i] = 1;
+  }
 
+  // Buildable tiles: like farmable, but empty house slots, lone trees and the water's edge do not count against it,
+  // and a road only blocks the tiles it actually crosses. Which house slots are shown is up to the game.
+  // homeCover: for each tile, the rank (nearest the plaza first) of the nearest-ranked house slot standing on it, or -1.
+  const houseOrder = objects.filter(o => o.type === 'house').sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy));
+  const homeCover = new Int32Array(N * N).fill(-1);
+  houseOrder.forEach((o, k) => {
+    const r = o.size / 2 + 1;
+    for (let ty = Math.floor((o.y - r) / TILE); ty <= Math.floor((o.y + r) / TILE); ty++)
+      for (let tx = Math.floor((o.x - r) / TILE); tx <= Math.floor((o.x + r) / TILE); tx++)
+        if (tx >= 0 && ty >= 0 && tx < N && ty < N && homeCover[ty * N + tx] < 0) homeCover[ty * N + tx] = k;
+  });
+  const solid = new Uint8Array(N * N);
+  const mark2 = (x, y, r) => {
+    for (let ty = Math.floor((y - r) / TILE); ty <= Math.floor((y + r) / TILE); ty++)
+      for (let tx = Math.floor((x - r) / TILE); tx <= Math.floor((x + r) / TILE); tx++)
+        if (tx >= 0 && ty >= 0 && tx < N && ty < N) solid[ty * N + tx] = 1;
+  };
+  for (const o of objects) {
+    if (o.type === 'house' && !o.extra) mark2(o.x, o.y, o.size / 2 + 1);
+    else if (o.type === 'windmill') mark2(o.x, o.y, 22);
+    else if (o.type === 'dock') mark2(o.x, o.y, o.size / 2 + 4);
+  }
+  mark2(plaza.x, plaza.y, plaza.r + 4);
+  // bare: for the starts that do not draw the old village, its houses, roads, plaza and mill are not there
+  const bare = new Uint8Array(N * N);
+  for (const o of objects) if (o.type === 'dock') { const r = o.size / 2 + 4;
+    for (let ty = Math.floor((o.y - r) / TILE); ty <= Math.floor((o.y + r) / TILE); ty++)
+      for (let tx = Math.floor((o.x - r) / TILE); tx <= Math.floor((o.x + r) / TILE); tx++)
+        if (tx >= 0 && ty >= 0 && tx < N && ty < N) bare[ty * N + tx] = 2; }
+  for (let i = 0; i < N * N; i++) bare[i] = tiles[i] === GRASS && bare[i] !== 2 ? 1 : 0;
+  const buildable = new Uint8Array(N * N);
+  for (let ty = 1; ty < N - 1; ty++) for (let tx = 1; tx < N - 1; tx++) {
+    const i = ty * N + tx;
+    if (tiles[i] !== GRASS || solid[i]) continue;
+    if (roadDist((tx + 0.5) * TILE, (ty + 0.5) * TILE).d < TILE * 0.5) continue;
+    buildable[i] = 1;
+  }
   const { deposits, depositAt, mix } = placeDeposits(seed, { tiles, roads, objects, plaza, farmable, vtx, vty, roadDist });
-  keepRoadsAshore({ roads, objects, farmable, coastX, cx, cy, deposits });
+  for (const d of deposits) for (const j of d.tiles) { buildable[j] = 0; bare[j] = 0; ploughFarm[j] = 0; ploughBare[j] = 0; }
+  keepRoadsAshore({ roads, objects, grids: [farmable, buildable, bare, ploughFarm, ploughBare], coastX, cx, cy, deposits });
 
-  return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, deposits, depositAt, mix, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
+  return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, buildable, bare, ploughFarm, ploughBare, homeCover, houseCount: houseOrder.length, deposits, depositAt, mix, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
 }
 
 // No road runs into the sea. A main road that meets the shore turns and follows the coast, a couple of
 // tiles inland, to the map's edge (one each way; a third just stops short of the water). Done after
-// everything else is placed, with no rng, so the land, houses and deposits stay as they were; only
-// the trees, empty house slots and field ground on the new stretch are cleared.
-function keepRoadsAshore({ roads, objects, farmable, coastX, cx, cy, deposits }) {
+// everything else is placed, with no rng, so the land, houses and deposits stay as they were (the road
+// only turns where no house, mill or deposit is in its way); the trees and open ground on it are cleared.
+function keepRoadsAshore({ roads, objects, grids, coastX, cx, cy, deposits }) {
   const shore = y => coastX[Math.max(0, Math.min(N - 1, Math.floor(y / TILE)))] * TILE;
   const inland = (y, m) => Math.min(shore(y - 12), shore(y), shore(y + 12)) - m;
   const used = new Set(), added = [];
@@ -283,7 +343,7 @@ function keepRoadsAshore({ roads, objects, farmable, coastX, cx, cy, deposits })
       const tail = [last];
       for (let y = last[1] + dir * 40; y > -24 && y < SIZE + 24; y += dir * 40) tail.push([Math.min(inland(y, 28), last[0] + Math.abs(y - last[1])), y]);
       const T = { pts: tail }, pad = r.w / 2 + 3;
-      const clear = objects.every(o => (o.type === 'house' ? o.extra : o.type !== 'windmill' && o.type !== 'dock' && o.type !== 'boat') || distToRoad(T, o.x, o.y).d > pad + (o.type === 'dock' ? 34 : o.type === 'windmill' ? 22 : o.size / 2)) &&
+      const clear = objects.every(o => (o.type !== 'house' && o.type !== 'windmill' && o.type !== 'dock' && o.type !== 'boat') || distToRoad(T, o.x, o.y).d > pad + (o.type === 'dock' ? 34 : o.type === 'windmill' ? 22 : o.size / 2)) &&
         deposits.every(d => d.tiles.every(j => distToRoad(T, (j % N + 0.5) * TILE, (Math.floor(j / N) + 0.5) * TILE).d > pad + TILE * 0.71));
       if (clear) {
         used.add(dir);
@@ -303,9 +363,9 @@ function keepRoadsAshore({ roads, objects, farmable, coastX, cx, cy, deposits })
   const near = (x, y, pad) => added.some(r => distToRoad(r, x, y).d < r.w / 2 + pad);
   for (let k = objects.length - 1; k >= 0; k--) {
     const o = objects[k];
-    if ((o.type === 'tree' && near(o.x, o.y, 5)) || (o.type === 'house' && o.extra && near(o.x, o.y, o.size / 2 + 2))) objects.splice(k, 1);
+    if (o.type === 'tree' && near(o.x, o.y, 5)) objects.splice(k, 1);
   }
-  for (let ty = 0; ty < N; ty++) for (let tx = 0; tx < N; tx++) if (farmable[ty * N + tx] && near((tx + 0.5) * TILE, (ty + 0.5) * TILE, 6 + TILE * 0.71)) farmable[ty * N + tx] = 0;
+  for (let ty = 0; ty < N; ty++) for (let tx = 0; tx < N; tx++) if (near((tx + 0.5) * TILE, (ty + 0.5) * TILE, 6 + TILE * 0.71)) for (const g of grids) g[ty * N + tx] = 0;
 }
 
 // Stone, clay, copper and iron in the ground. A separate rng stream, run after everything else,
