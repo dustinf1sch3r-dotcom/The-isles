@@ -15,55 +15,93 @@ export const cladWords = c => c >= 0.85 ? 'Well clad' : c >= 0.6 ? 'Decently cla
 export const toolWords = st => st.ironShare >= 0.3 ? 'Iron tools' : st.copperShare >= 0.3 ? 'Copper tools' : st.tooled >= 0.9 ? 'Good tools' : st.tooled >= 0.45 ? 'Worn tools' : 'Few tools';
 const costWords = t => Object.entries(BUILD_COST[t]).map(([k, n]) => `${n} ${k}`).join(' and ');
 const HINTS = {
-  field: 'Tap open grass near the village to break a field; tap a field to let it go.',
-  wood: "Tap the edge of a wood to set a woodcutters' camp; tap a camp to close it.",
-  quarry: 'Tap grey rock to open a quarry; tap a quarry to close it.',
-  claypit: 'Tap a clay bank by the water to dig a pit; tap a pit to close it.',
-  mine: 'Tap green-stained rock to sink a mine; tap a mine to close it.',
-  granary: `Tap open ground to raise a granary. It costs ${costWords('granary')}.`,
-  longhouse: `Tap open ground to raise a longhouse. It costs ${costWords('longhouse')}.`,
-  tannery: `Tap open ground to raise a tannery. It costs ${costWords('tannery')}. Must stand near water.`,
-  weaver: `Tap open ground to raise a weaving shed. It costs ${costWords('weaver')}.`,
-  smithy: `Tap open ground to raise a smithy. It costs ${costWords('smithy')}.`,
-  bloomery: `Tap the smithy to build a bloomery by it. It costs ${costWords('bloomery')}.`,
-  bogpit: 'Tap rusty bog ground to dig for bog iron; tap a pit to close it.',
-  ironmine: 'Tap red-streaked rock to sink an iron mine; tap a mine to close it.',
+  field: 'Click open grass near the village to break a field; click a field to let it go.',
+  wood: "Click the edge of a wood to set a woodcutters' camp; click a camp to close it.",
+  quarry: 'Click grey rock to open a quarry; click a quarry to close it.',
+  claypit: 'Click a clay bank by the water to dig a pit; click a pit to close it.',
+  mine: 'Click green-stained rock to sink a mine; click a mine to close it.',
+  granary: `Click open ground to raise a granary. It costs ${costWords('granary')}.`,
+  longhouse: `Click open ground to raise a longhouse. It costs ${costWords('longhouse')}.`,
+  tannery: `Click open ground to raise a tannery. It costs ${costWords('tannery')}. Must stand near water.`,
+  weaver: `Click open ground to raise a weaving shed. It costs ${costWords('weaver')}.`,
+  smithy: `Click open ground to raise a smithy. It costs ${costWords('smithy')}.`,
+  bloomery: `Click the smithy to build a bloomery by it. It costs ${costWords('bloomery')}.`,
+  bogpit: 'Click rusty bog ground to dig for bog iron; click a pit to close it.',
+  ironmine: 'Click red-streaked rock to sink an iron mine; click a mine to close it.',
 };
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+export const KIND_WORDS = { village: 'Farming village', hamlet: 'Fishing hamlet', band: 'Wandering band' };
+const SPEED_KEYS = { 0: 'Pause (Space)', 1: 'Speed 1× (1)', 2: 'Speed 2× (2)', 4: 'Speed 4× (3)', 8: 'Speed 8× (4)' };
+const HELP = [
+  ['Left drag', 'Move about the land.'],
+  ['Wheel', 'Draw near or stand back.'],
+  ['Left click', 'Set the chosen work, or ask what lies there.'],
+  ['Right click', 'Stop setting works.'],
+  ['W A S D, arrows', 'Move about the land.'],
+  ['+ and -', 'Draw near or stand back.'],
+  ['Space', 'Halt or go on.'],
+  ['1 2 3 4', 'Pace of the seasons: 1×, 2×, 4×, 8×.'],
+  ['B, L', 'Works or Ledger.'],
+  ['F', 'Break a field.'],
+  ['R', 'Change the rations.'],
+  ['Esc', 'This menu.'],
+];
 
 export function makeUI(view, on) {
   const top = h('div', 'bar top');
   const tFolk = h('span', 'cell'), tStore = h('span', 'cell'), tWhen = h('span', 'cell when');
-  top.append(tFolk, tStore, tWhen);
-
-  const bottom = h('div', 'bar bottom');
   const speeds = h('div', 'group');
-  const speedBtns = [0, 1, 2, 4].map(v => {
+  const speedBtns = [0, 1, 2, 4, 8].map(v => {
     const b = h('button', 'btn speed', v ? v + '×' : '‖');
+    b.title = SPEED_KEYS[v];
     b.setAttribute('aria-label', v ? `speed ${v}` : 'pause');
     b.addEventListener('click', () => on.speed(v));
     speeds.append(b);
     return [v, b];
   });
-  const fieldsBtn = h('button', 'btn works', 'Works');
-  fieldsBtn.addEventListener('click', () => on.works());
-  // the row of things to set, just above the bottom bar
-  const tray = h('div', 'tray');
+  const menuBtn = h('button', 'btn menu', 'Menu');
+  menuBtn.title = 'Menu (Esc)';
+  menuBtn.addEventListener('click', () => on.menu(true));
+  speeds.append(menuBtn);
+  const left = h('div', 'cells');
+  left.append(tFolk, tStore, tWhen);
+  top.append(left, speeds);
+
+  // The side panel: Works and Ledger.
+  const panel = h('div', 'panel');
+  const tabs = h('div', 'tabs');
+  const tabBtns = {};
+  for (const [k, name, key] of [['works', 'Works', 'B'], ['ledger', 'Ledger', 'L']]) {
+    const b = h('button', 'tab', name);
+    b.dataset.tab = k; b.title = `${name} (${key})`;
+    b.addEventListener('click', () => setTab(k));
+    tabs.append(b); tabBtns[k] = b;
+  }
+  const pbody = h('div', 'pbody');
+  const worksPane = h('div', 'workspane');
+  const rationBtn = h('button', 'btn ration', '');
+  rationBtn.title = 'Rations (R)';
+  rationBtn.addEventListener('click', () => on.ration());
+  const settleBtn = h('button', 'btn settle', 'Settle here');
+  settleBtn.addEventListener('click', () => on.settle());
   const row = h('div', 'worksrow');
   const pickBtns = Object.entries(WORK_NAMES).map(([k, name]) => {
     const b = h('button', 'btn pick', name);
     b.dataset.work = k;
+    if (k === 'field') b.title = 'Field (F)';
     b.addEventListener('click', () => on.pick(k));
     row.append(b);
     return [k, b];
   });
-  const rationBtn = h('button', 'btn ration', '');
-  rationBtn.addEventListener('click', () => on.ration());
-  const ledgerBtn = h('button', 'btn', 'Ledger');
-  ledgerBtn.addEventListener('click', () => openLedger(true));
-  const settleBtn = h('button', 'btn settle', 'Settle here');
-  settleBtn.addEventListener('click', () => on.settle());
-  bottom.append(speeds, fieldsBtn, settleBtn, rationBtn, ledgerBtn);
+  const bandNote = h('p', 'note', 'The band builds nothing while it wanders. Find good ground and settle.');
+  const hint = h('p', 'hint', '');
+  worksPane.append(rationBtn, settleBtn, row, bandNote, hint);
+  const ledger = h('div', 'ledger');
+  const sheet = h('div', 'sheet');
+  ledger.append(sheet);
+  pbody.append(worksPane, ledger);
+  panel.append(tabs, pbody);
 
   // The start screen: three ways to begin.
   const start = h('div', 'start');
@@ -82,31 +120,90 @@ export function makeUI(view, on) {
   }
   start.append(card);
 
+  // The menu, over a dim veil.
+  const menu = h('div', 'start menu');
+  const mcard = h('div', 'sheet startcard menucard');
+  menu.append(mcard);
+  menu.addEventListener('click', e => { if (e.target === menu) on.menu(false); });
+  let menuPage = 'main', ask = null;
+  const fmtDate = t => { const d = new Date(t); return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
+  const slotBtn = (title, info, act) => {
+    const b = h('button', 'choice slot');
+    b.append(h('strong', '', title), h('span', '', info ? `${info.label}. ${info.savedAt ? fmtDate(info.savedAt) : ''}` : 'Empty'));
+    if (act) b.addEventListener('click', act); else b.disabled = true;
+    return b;
+  };
+  const back = () => { const b = h('button', 'btn back', 'Back'); b.addEventListener('click', () => { menuPage = 'main'; ask = null; drawMenu(); }); return b; };
+  const askRow = (q, yes) => {
+    const d = h('div', 'ask');
+    d.append(h('p', '', q));
+    const y = h('button', 'btn yes', 'Yes'), n = h('button', 'btn no', 'No');
+    y.addEventListener('click', yes); n.addEventListener('click', () => { ask = null; if (menuPage === 'new') menuPage = 'main'; drawMenu(); });
+    const r = h('div', 'askbtns'); r.append(y, n); d.append(r);
+    return d;
+  };
+  function drawMenu() {
+    mcard.textContent = '';
+    if (menuPage === 'main') {
+      mcard.append(h('h2', '', 'The Isles'), h('p', 'sub', 'The seasons wait.'));
+      for (const [k, name] of [['resume', 'Resume'], ['save', 'Save'], ['load', 'Load'], ['new', 'New game'], ['settings', 'Settings'], ['help', 'Help']]) {
+        const b = h('button', 'choice mitem', name);
+        b.dataset.item = k;
+        b.addEventListener('click', () => { if (k === 'resume') on.menu(false); else { menuPage = k; ask = null; drawMenu(); } });
+        mcard.append(b);
+      }
+      return;
+    }
+    if (menuPage === 'save') {
+      mcard.append(h('h2', '', 'Save'), h('p', 'sub', 'Choose a place to keep this game.'));
+      on.slots().forEach((info, i) => {
+        if (ask === i) mcard.append(askRow('Write over this save?', () => { on.saveSlot(i + 1); ask = null; drawMenu(); }));
+        else mcard.append(slotBtn(`Save ${i + 1}`, info, () => { if (info) { ask = i; drawMenu(); } else { on.saveSlot(i + 1); drawMenu(); } }));
+      });
+    } else if (menuPage === 'load') {
+      mcard.append(h('h2', '', 'Load'), h('p', 'sub', 'Take up a kept game.'));
+      const auto = on.autosave();
+      mcard.append(slotBtn('Autosave', auto, auto && (() => on.load(0))));
+      on.slots().forEach((info, i) => mcard.append(slotBtn(`Save ${i + 1}`, info, info && (() => on.load(i + 1)))));
+    } else if (menuPage === 'new') {
+      mcard.append(h('h2', '', 'New game'));
+      mcard.append(askRow('Begin anew? The running game will be lost unless saved.', () => { menuPage = 'main'; on.reset(); }));
+    } else if (menuPage === 'settings') {
+      mcard.append(h('h2', '', 'Settings'));
+      const lab = h('label', 'toggle'), cb = h('input');
+      cb.type = 'checkbox'; cb.checked = !!on.settings().autoPause;
+      cb.addEventListener('change', () => on.setSetting('autoPause', cb.checked));
+      lab.append(cb, h('span', '', 'Pause on great events'));
+      mcard.append(lab);
+    } else if (menuPage === 'help') {
+      mcard.append(h('h2', '', 'Help'));
+      const t = h('div', 'rows help');
+      for (const [a, b] of HELP) t.append(h('span', 'k', a), h('span', '', b));
+      mcard.append(t);
+    }
+    mcard.append(back());
+  }
+
   const banner = h('div', 'banner');
-  // a tap on the banner puts it away
-  banner.addEventListener('click', () => { clearTimeout(banner.t); banner.style.display = 'none'; });
+  // a click on the banner puts it away
+  banner.addEventListener('click', () => hideBanner());
+  function hideBanner() { clearTimeout(banner.t); banner.sticky = false; banner.style.display = 'none'; }
 
-  // a question with two answers (pulling down cottages); the map stays in view below it
-  const ask = h('div', 'ask');
+  // a question with two answers (pulling down cottages), over the top of the map so the marks stay in view
+  const query = h('div', 'query');
+  view.append(top, banner, query);
+  document.body.append(panel, start, menu);
+  for (const el of [top, panel, start, menu, banner, query]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
 
-  const hint = h('div', 'hint', HINTS.field);
-  tray.append(hint, row);
-
-  const ledger = h('div', 'ledger');
-  const sheet = h('div', 'sheet');
-  ledger.append(sheet);
-  ledger.addEventListener('click', e => { if (e.target === ledger) openLedger(false); });
-  view.append(top, bottom, tray, ledger, start, banner, ask);
-  for (const el of [top, bottom, tray, ledger, start, banner, ask]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
-
-  let state = null, isOpen = false;
-  function openLedger(v) { isOpen = v; ledger.style.display = v ? 'flex' : 'none'; if (v) drawLedger(); }
+  let state = null, tab = 'works', lastUI = {};
+  function setTab(k) { tab = k; if (state) render(); }
+  function openLedger(v) { setTab(v ? 'ledger' : 'works'); }
 
   function drawLedger() {
     const st = state.settlements[0];
     sheet.textContent = '';
     const head = h('div', 'shead');
-    head.append(h('h2', '', st.name), Object.assign(h('button', 'btn close', 'Close'), { onclick: () => openLedger(false) }));
+    head.append(h('h2', '', st.name));
     sheet.append(head);
     sheet.append(h('p', 'sub', `${SEASONS[state.season]}, year ${state.year}. ${folkOf(st)} souls.`));
 
@@ -170,54 +267,64 @@ export function makeUI(view, on) {
     for (const c of state.chronicle.slice(-15).reverse()) ch.append(h('p', '', c.text));
     if (!state.chronicle.length) ch.append(h('p', '', 'Nothing of note yet.'));
     sheet.append(ch);
+  }
 
-    const anew = h('button', 'btn anew', 'Begin anew');
-    anew.addEventListener('click', () => { openLedger(false); on.reset(); });
-    sheet.append(anew);
+  function render() {
+    const s = state, ui = lastUI;
+    const st = s.settlements[0];
+    const band = st.kind === 'band';
+    for (const [k, b] of Object.entries(tabBtns)) b.classList.toggle('on', k === tab);
+    worksPane.style.display = tab === 'works' ? '' : 'none';
+    ledger.style.display = tab === 'ledger' ? '' : 'none';
+    for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = (band || (LATER[k] && !LATER[k](st))) ? 'none' : ''; }
+    row.style.display = band ? 'none' : '';
+    bandNote.style.display = band ? '' : 'none';
+    hint.textContent = ui.works && !band ? HINTS[ui.works] : 'Choose a work, then click the land to set it. Right click to stop.';
+    hint.style.display = band ? 'none' : '';
+    settleBtn.style.display = ui.canSettle ? '' : 'none';
+    rationBtn.textContent = ''; rationBtn.append(h('small', '', 'Rations'), h('span', '', RATIONS[s.ration]));
+    if (tab === 'ledger') { const y = pbody.scrollTop; drawLedger(); pbody.scrollTop = y; }
   }
 
   return {
     update(s, ui) {
-      state = s;
+      state = s; lastUI = ui;
       const st = s.settlements[0];
       const seasons = Math.floor(storeTotal(st) / Math.max(1, needOf(st)));
       tFolk.textContent = `Folk ${folkOf(st)}`;
       tStore.textContent = seasons ? `Stores: ${seasons} season${seasons === 1 ? '' : 's'}` : 'Stores: scant';
       tWhen.textContent = `${SEASONS[s.season]}, year ${s.year}`;
       for (const [v, b] of speedBtns) b.classList.toggle('on', v === ui.speed);
-      const band = st.kind === 'band';
-      fieldsBtn.classList.toggle('on', !!ui.worksOpen);
-      fieldsBtn.style.display = band ? 'none' : '';
-      for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = (band ? k !== 'field' && k !== 'wood' : LATER[k] && !LATER[k](st)) ? 'none' : ''; }
-      const open = !!ui.worksOpen && !band && !ui.choosing;
-      tray.style.display = open ? 'flex' : 'none';
-      if (ui.works) hint.textContent = HINTS[ui.works];
-      settleBtn.style.display = ui.canSettle ? '' : 'none';
       start.style.display = ui.choosing ? 'flex' : 'none';
-      top.style.visibility = bottom.style.visibility = ui.choosing ? 'hidden' : '';
-      hint.style.display = open && ui.works ? 'block' : 'none';
-      rationBtn.textContent = ''; rationBtn.append(h('small', '', 'Rations'), h('span', '', RATIONS[s.ration]));
-      if (isOpen) drawLedger();
+      top.style.visibility = ui.choosing ? 'hidden' : '';
+      const wasOpen = menu.style.display === 'flex';
+      menu.style.display = ui.menu && !ui.choosing ? 'flex' : 'none';
+      if (ui.menu && !wasOpen) { menuPage = 'main'; ask = null; drawMenu(); }
+      if (ui.speed && banner.sticky) hideBanner();
+      render();
     },
     openLedger,
-    hideBanner() { clearTimeout(banner.t); banner.style.display = 'none'; },
-    banner(title, line) {
+    tab: k => setTab(k),
+    hideBanner,
+    banner(title, line, sticky = false) {
       banner.textContent = '';
       banner.append(h('strong', '', title), h('span', '', line));
       banner.style.display = 'flex';
       clearTimeout(banner.t);
-      banner.t = setTimeout(() => { banner.style.display = 'none'; }, 4500);
+      banner.sticky = sticky;
+      if (!sticky) banner.t = setTimeout(() => { banner.style.display = 'none'; }, 4500);
     },
-    isOpen: () => isOpen,
-    asking: () => ask.style.display === 'flex',
+    isOpen: () => tab === 'ledger',
+    menuPage: p => { menuPage = p; ask = null; drawMenu(); },
+    asking: () => query.style.display === 'flex',
     ask(line, yesLabel, noLabel, answer) {
-      clearTimeout(banner.t); banner.style.display = 'none';
-      ask.textContent = '';
+      hideBanner();
+      query.textContent = '';
       const row = h('div', 'row'), yes = h('button', 'btn yes', yesLabel), no = h('button', 'btn no', noLabel);
-      const close = v => { ask.style.display = 'none'; answer(v); };
+      const close = v => { query.style.display = 'none'; answer(v); };
       yes.addEventListener('click', () => close(true)); no.addEventListener('click', () => close(false));
-      row.append(no, yes); ask.append(h('span', '', line), row);
-      ask.style.display = 'flex';
+      row.append(no, yes); query.append(h('span', '', line), row);
+      query.style.display = 'flex';
     },
   };
 }

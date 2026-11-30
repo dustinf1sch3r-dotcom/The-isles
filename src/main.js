@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, TREE_SUBS } from './art.js';
-import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed } from './sim.js';
+import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
@@ -270,8 +270,87 @@ const trackKey = st => (st.tracks || []).map(t => t.id + ':' + t.pts.length).joi
 // Footpaths: a cottage standing off every road, lane and track gets a worn path from its door to the nearest
 // one, and its neighbours' paths join it where that is nearer. Drawn only; nothing in the game stands on them.
 const footHash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
-function footpaths(st, cottages) {
-  const ways = world.roads.map(r => ({ pts: r.shown || r.pts, w: r.w })).concat((st.tracks || []).map(t => ({ pts: t.pts, w: t.w || 3 })));
+// The village's roads as drawn, bent a little round any cottage of the first village that stands on one
+// (the world lays its roads and houses separately). Drawn only: the game still uses the road's own line.
+function bendRoads(cottages) {
+  const out = new Map();
+  if (!cottages.length) return out;
+  for (const r of world.roads) {
+    const src = r.shown || r.pts, need = r.w / 2 + 2.5;
+    // the line every 2 px
+    let pts = [src[0]];
+    for (let i = 1; i < src.length; i++) {
+      const [ax, ay] = src[i - 1], [bx, by] = src[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
+      for (let k = 1; k <= n; k++) pts.push([ax + (bx - ax) * k / n, ay + (by - ay) * k / n]);
+    }
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), pad = 30;
+    const near = cottages.filter(c => c.x > Math.min(...xs) - pad && c.x < Math.max(...xs) + pad && c.y > Math.min(...ys) - pad && c.y < Math.max(...ys) + pad);
+    let moved = false;
+    for (let it = 0; it < 24; it++) {
+      let any = false;
+      for (let i = 1; i < pts.length - 1; i++) {
+        const p = pts[i];
+        for (const c of near) {
+          const dx = p[0] - c.x, dy = p[1] - c.y;
+          if (Math.abs(dx) > 26 || Math.abs(dy) > 26) continue;
+          // into the cottage's own frame: x along its ridge, y across
+          const co = Math.cos(c.rot), si = Math.sin(c.rot), lx = co * dx + si * dy, ly = -si * dx + co * dy;
+          const hx = c.w / 2 + 1, hy = c.h / 2 + 2;
+          const qx = Math.max(-hx, Math.min(hx, lx)), qy = Math.max(-hy, Math.min(hy, ly));
+          let ox = lx - qx, oy = ly - qy, d = Math.hypot(ox, oy);
+          if (d >= need) continue;
+          if (d < 0.01) { oy = ly >= 0 ? 1 : -1; ox = 0; d = 0; } else { ox /= d; oy /= d; }
+          const push = (need - d) * 0.8;
+          p[0] += (co * ox - si * oy) * push; p[1] += (si * ox + co * oy) * push;
+          any = moved = true;
+        }
+      }
+      // smooth, so the road swings round in a curve rather than a kink
+      for (let s = 0; s < 2; s++) for (let i = 1; i < pts.length - 1; i++) {
+        pts[i][0] = (pts[i - 1][0] + pts[i][0] * 2 + pts[i + 1][0]) / 4; pts[i][1] = (pts[i - 1][1] + pts[i][1] * 2 + pts[i + 1][1]) / 4;
+      }
+      if (!any) break;
+    }
+    if (moved) out.set(r, pts);
+  }
+  return out;
+}
+// The first village's cottages a drawn road still runs over.
+function roadsOver(cs, bent) {
+  return cs.filter(c => {
+    const co = Math.cos(c.rot), si = Math.sin(c.rot), hx = c.w / 2, hy = c.h / 2;
+    return world.roads.some(r => (bent.get(r) || r.shown || r.pts).some((p, i, a) => {
+      const steps = i ? Math.ceil(Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) / 2) : 0;
+      for (let k = 0; k <= steps; k++) {
+        const x = i ? a[i - 1][0] + (p[0] - a[i - 1][0]) * k / (steps || 1) : p[0], y = i ? a[i - 1][1] + (p[1] - a[i - 1][1]) * k / (steps || 1) : p[1];
+        const dx = x - c.x, dy = y - c.y, lx = co * dx + si * dy, ly = -si * dx + co * dy;
+        if (Math.hypot(lx - Math.max(-hx, Math.min(hx, lx)), ly - Math.max(-hy, Math.min(hy, ly))) < r.w / 2) return true;
+      }
+      return false;
+    }));
+  });
+}
+// Once per map: the roads bend round the first village's cottages; a cottage squeezed so close on both sides
+// that no road can pass is not raised (the next slot out is used instead).
+let roadFix = null;
+function fixRoads() {
+  if (roadFix) return roadFix;
+  const all = houseRank.slice(0, FARM_CORE).map(o => ({ o, key: 'c' + houseRank.indexOf(o), x: o.x, y: o.y,
+    w: (HOUSE_SIZES[o.variant] || [o.size])[0], h: (HOUSE_SIZES[o.variant] || [0, o.size * 0.75])[1], rot: o.rot || 0 }));
+  const blocked = new Set();
+  let bent = new Map();
+  for (let round = 0; round < 4; round++) {
+    const keep = all.filter(c => !blocked.has(c.o));
+    bent = bendRoads(keep);
+    const over = roadsOver(keep, bent);
+    if (!over.length) break;
+    for (const c of over) blocked.add(c.o);
+  }
+  roadFix = { bent, blocked };
+  return roadFix;
+}
+function footpaths(st, cottages, bent) {
+  const ways = world.roads.map(r => ({ pts: bent.get(r) || r.shown || r.pts, w: r.w })).concat((st.tracks || []).map(t => ({ pts: t.pts, w: t.w || 3 })));
   const P = world.plaza, out = [], paths = [];
   // the nearest way, by the gap from its edge
   const toWay = (x, y) => {
@@ -321,8 +400,9 @@ function refreshLook() {
     groundKey = gk;
     // the ground: the town's roads and plaza only for the farming start; tracks to the works for all but the band
     const paths = farm ? [] : settlementPaths(world, st);
+    const bent = farm ? fixRoads().bent : new Map();
     const old = ground.material.map;
-    ground.material.map = toTexture(drawGround(world, { town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? footpaths(st, cottages) : [] }));
+    ground.material.map = toTexture(drawGround(world, { town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? footpaths(st, cottages, bent) : [], bent }));
     ground.material.needsUpdate = true;
     if (old) old.dispose();
   }
@@ -372,7 +452,9 @@ function coreShown(st, n) {
   const T = world.TILE, taken = new Set(st.fields);
   for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
   const lines = (st.tracks || []).map(t => ({ L: [t], w: t.w }));
+  const { blocked } = fixRoads();
   const rank = houseRank.slice(0, FARM_CORE).filter(o => {
+    if (blocked.has(o)) return false; // a road runs where it would stand
     // a cottage a track touches makes way; spare slots keep a margin from tracks
     // a cottage also makes way for a field, work or building set on its empty slot
     const r = o.extra ? o.size / 2 + 2 : o.size / 2;
@@ -387,7 +469,7 @@ function cottagesOf(s) {
   const st = s.settlements[0];
   if (s.start !== 'farm' || st.kind !== 'village') return [];
   const n = Math.round(st.houses * 3);
-  const out = coreShown(st, n).map(o => ({ key: 'c' + houseRank.indexOf(o), x: o.x, y: o.y, w: o.size, h: o.size * 0.75, rot: o.rot || 0 }));
+  const out = coreShown(st, n).map(o => ({ key: 'c' + houseRank.indexOf(o), x: o.x, y: o.y, w: (HOUSE_SIZES[o.variant] || [o.size])[0], h: (HOUSE_SIZES[o.variant] || [0, o.size * 0.75])[1], rot: o.rot || 0 }));
   for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) out.push({ key: 'g' + h.x + ',' + h.y, x: h.x, y: h.y, w: HOUSE_SIZES[h.v][0], h: HOUSE_SIZES[h.v][1], rot: h.rot || 0 });
   return out;
 }
@@ -548,6 +630,7 @@ el.addEventListener('pointerdown', e => {
   pointers.set(e.pointerId, local(e));
   startGesture();
   tap = pointers.size === 1 ? { x: local(e)[0], y: local(e)[1], moved: 0 } : null;
+  if (e.button === 2) { tap = null; pointers.delete(e.pointerId); startGesture(); return; }
   e.preventDefault();
 });
 el.addEventListener('pointermove', e => {
@@ -559,6 +642,7 @@ el.addEventListener('pointermove', e => {
     cam.cx -= (p[0][0] - gesture.x) / cam.scale;
     cam.cy -= (p[0][1] - gesture.y) / cam.scale;
     gesture.x = p[0][0]; gesture.y = p[0][1];
+    if (tap && tap.moved >= 6) el.style.cursor = 'grabbing';
     applyCamera();
   } else if (gesture?.mode === 'pinch' && p.length >= 2) {
     const [a, b] = p;
@@ -581,6 +665,7 @@ const up = e => {
     else tellAbout(tx, ty);
   }
   tap = null;
+  setCursor();
 };
 el.addEventListener('pointerup', up);
 el.addEventListener('pointercancel', up);
@@ -590,9 +675,75 @@ el.addEventListener('wheel', e => {
   zoomAt(x, y, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)));
 }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());
+// a right click puts away the work being set
+el.addEventListener('contextmenu', e => { e.preventDefault(); if (ui.works) { ui.works = null; ui.worksOpen = false; refresh(); } });
+function setCursor() { el.style.cursor = ui.works && !choosing ? 'crosshair' : 'default'; }
+
+// --- Keys ---
+const held = new Set();
+const PAN_KEYS = { arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0], arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1] };
+window.addEventListener('keydown', e => {
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || choosing) return;
+  const k = e.key.toLowerCase();
+  if (k === 'escape') { e.preventDefault(); setMenu(!ui.menu); return; }
+  if (ui.menu) return;
+  if (k === 'arrowleft' || k === 'arrowright' || k === 'arrowup' || k === 'arrowdown' || k === 'w' || k === 'a' || k === 'd' || k === 's') { held.add(k); e.preventDefault(); return; }
+  if (e.repeat) return;
+  if (k === ' ') { e.preventDefault(); setSpeed(ui.speed ? 0 : lastSpeed); }
+  else if (k in SPEED_FOR) setSpeed(SPEED_FOR[k]);
+  else if (k === 'b') bars.tab('works');
+  else if (k === 'l') bars.tab('ledger');
+  else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; refresh(); } }
+  else if (k === 'r') { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); }
+  else if (k === '+' || k === '=') zoomAt(W / 2, H / 2, 1.25);
+  else if (k === '-' || k === '_') zoomAt(W / 2, H / 2, 1 / 1.25);
+});
+window.addEventListener('keyup', e => held.delete(e.key.toLowerCase()));
+window.addEventListener('blur', () => held.clear());
+const SPEED_FOR = { 1: 1, 2: 2, 3: 4, 4: 8 };
 
 // --- Seasons pass on a clock ---
-const ui = { speed: 1, worksOpen: false, works: null };
+const ui = { speed: 1, worksOpen: false, works: null, menu: false };
+let lastSpeed = 1, menuPrev = 1;
+function setSpeed(v) { ui.speed = v; if (v) lastSpeed = v; acc = 0; refresh(); }
+function setMenu(open) {
+  if (open === ui.menu || choosing) return;
+  if (open) { menuPrev = ui.speed; ui.menu = true; ui.speed = 0; held.clear(); }
+  else { ui.menu = false; ui.speed = menuPrev; }
+  refresh();
+}
+// settings, kept apart from the game
+const SETTINGS = 'isles2.settings';
+let settings = { autoPause: true };
+try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS) || '{}')); } catch (e) { /* none */ }
+function setSetting(k, v) { settings[k] = v; try { localStorage.setItem(SETTINGS, JSON.stringify(settings)); } catch (e) { /* storage off */ } }
+// three kept games, beside the running one
+const KIND_WORDS = { village: 'Farming village', hamlet: 'Fishing hamlet', band: 'Wandering band' };
+const labelOf = s => { const st = s.settlements[0]; return `${KIND_WORDS[st.kind] || 'Village'}, year ${s.year}, ${folkOf(st)} folk`; };
+const SLOT = n => 'isles2.slot' + n;
+function readSlot(n) {
+  try {
+    if (n === 0) { const d = JSON.parse(localStorage.getItem(SAVE) || 'null'); return d && d.settlements ? { label: labelOf(d), savedAt: null, sim: d } : null; }
+    const d = JSON.parse(localStorage.getItem(SLOT(n)) || 'null'); return d && d.sim ? d : null;
+  } catch (e) { return null; }
+}
+function saveSlot(n) {
+  if (choosing) return false;
+  try { localStorage.setItem(SLOT(n), JSON.stringify({ savedAt: Date.now(), label: labelOf(sim), sim })); return true; } catch (e) { return false; }
+}
+function loadSlot(n) {
+  const d = readSlot(n);
+  if (!d) return false;
+  try { localStorage.setItem(SAVE, JSON.stringify(d.sim)); } catch (e) { return false; }
+  location.search = '?seed=' + d.sim.seed;
+  return true;
+}
+// great events stop the clock, if the player wishes it
+const GREAT = [[/ is raised\./, 'Raised'], [/first copper|first iron|Copper blades|Iron blades|ready to build a bloomery|break the hard red stone/, 'The smith'],
+  [/Fever came/, 'Fever'], [/A hard winter|Lean days/, 'Hunger'], [/go in rags/, 'Cold'], [/not wood enough/, 'Firewood'], [/is worked out/, 'Worked out'],
+  [/is no more|stands empty/, 'The end']];
 const PERIOD = 6;
 let acc = 0;
 // A refused tap says why, in the banner.
@@ -703,21 +854,35 @@ function tellAbout(tx, ty) {
   else bars.hideBanner(); // a tap on open ground puts away what was said
   return line;
 }
-function runSeasons(n) {
-  for (let k = 0; k < n; k++) step(sim, world);
-  saveSim(); refresh();
+function runSeasons(n, onClock = false) {
+  const said = [];
+  for (let k = 0; k < n; k++) said.push(...(step(sim, world) || []));
+  saveSim();
+  if (onClock && settings.autoPause) {
+    for (const line of said) {
+      const g = GREAT.find(([re]) => re.test(line));
+      if (g) { ui.speed = 0; acc = 0; refresh(); bars.banner(g[1], line, true); return; }
+    }
+  }
+  refresh();
 }
-function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); }
+function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); setCursor(); }
 function begin(start) {
-  sim = newSim(seed, world, start); choosing = false; ui.speed = 1; ui.worksOpen = false; ui.works = null; acc = 0;
+  sim = newSim(seed, world, start); choosing = false; ui.speed = 1; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
 }
 const bars = makeUI(view, {
-  speed: v => { ui.speed = v; acc = 0; refresh(); },
-  works: () => { ui.worksOpen = !ui.worksOpen; ui.works = ui.worksOpen ? 'field' : null; refresh(); },
-  pick: k => { ui.works = k; refresh(); },
+  speed: v => setSpeed(v),
+  pick: k => { if (ui.works === k) { ui.works = null; ui.worksOpen = false; } else { ui.works = k; ui.worksOpen = true; } refresh(); },
+  menu: v => setMenu(v),
+  slots: () => [1, 2, 3].map(readSlot),
+  autosave: () => readSlot(0),
+  saveSlot: n => saveSlot(n),
+  load: n => loadSlot(n),
+  settings: () => settings,
+  setSetting,
   ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
-  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; refresh(); },
+  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
   begin,
   settle: () => {
     if (!canSettle(sim.settlements[0])) return;
@@ -734,7 +899,13 @@ window.__isles = {
   choosing: () => choosing,
   settle: (force) => { if (force || canSettle(sim.settlements[0])) { settle(sim, world); saveSim(); refresh(); bars.banner('A village is founded', 'The wandering is over. Here the folk will stay.'); return true; } return false; },
   step: n => runSeasons(n),
-  setSpeed: v => { ui.speed = v; acc = 0; refresh(); },
+  setSpeed: v => setSpeed(v),
+  speed: () => ui.speed,
+  menu: open => setMenu(!!open),
+  menuOpen: () => ui.menu,
+  saveSlot: n => saveSlot(n),
+  slots: () => [1, 2, 3].map(n => (readSlot(n) || {}).label || null),
+  tab: k => bars.tab(k),
   setFieldsMode: v => { ui.worksOpen = !!v; ui.works = v ? 'field' : null; refresh(); },
   setWorksMode: type => { ui.worksOpen = !!type; ui.works = type || null; refresh(); },
   toggleField: (tx, ty) => toggleFieldAt(tx, ty),
@@ -746,9 +917,10 @@ window.__isles = {
   // as a player's tap does, asking first if cottages would be pulled down; answer(true|false) to the question
   tapAsk: (type, tx, ty) => (type === 'field' ? toggleFieldAt(tx, ty, true) : toggleWorkAt(type, tx, ty, true)),
   asking: () => bars.asking(),
+  roadsOverCottages: () => { const cs = cottagesOf(sim).filter(c => c.key[0] === 'c'); return [roadsOver(cs, new Map()).length, roadsOver(cs, fixRoads().bent).length, fixRoads().blocked.size]; },
   marks: () => marks.length,
   cottages: () => cottagesOf(sim).map(c => c.key),
-  footpaths: () => footpaths(sim.settlements[0], cottagesOf(sim)).map(f => f.pts.map(p => p.map(Math.round))),
+  footpaths: () => footpaths(sim.settlements[0], cottagesOf(sim), fixRoads().bent).map(f => f.pts.map(p => p.map(Math.round))),
   canWork: (type, tx, ty) => simCanWork(sim, world, type, ty * world.N + tx),
   deposits: () => world.deposits.map(d => ({ kind: d.kind, tiles: [...d.tiles], x: d.x, y: d.y, size: d.size, amount: d.amount })),
   tellAbout: (tx, ty) => tellAbout(tx, ty),
@@ -784,7 +956,12 @@ function frame() {
   const dt = Math.min(0.5, t - lastT); lastT = t;
   if (ui.speed && !choosing) {
     acc += dt * ui.speed;
-    if (acc >= PERIOD) { acc -= PERIOD; runSeasons(1); }
+    if (acc >= PERIOD) { acc -= PERIOD; runSeasons(1, true); }
+  }
+  if (held.size && !ui.menu && !choosing) {
+    let vx = 0, vy = 0;
+    for (const k of held) { const d = PAN_KEYS[k]; if (d) { vx += d[0]; vy += d[1]; } }
+    if (vx || vy) { cam.cx += vx * 600 * dt / cam.scale; cam.cy += vy * 600 * dt / cam.scale; applyCamera(); }
   }
   if (sails) sails.set(-t * 0.5);
   for (const m of marks) m.material.opacity = 0.6 + 0.4 * Math.sin(t * 5); // the marked cottages pulse
