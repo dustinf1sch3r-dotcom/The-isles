@@ -36,7 +36,7 @@ function painter(g) { return (x, y, c, s = 1) => { g.fillStyle = typeof c === 's
 const GRASS = ['#8e985a', '#959e5e', '#9ca363', '#a3a866'].map(hex);
 const FOREST_G = ['#3e5a34', '#425f37', '#46633a', '#4a673c'].map(hex);
 const WATER_C = hex('#3d6c9c'), WATER_LIGHT = hex('#5584b2'), WATER_DARK = hex('#34608d'), SHORE = hex('#7d8650');
-const ROAD = hex('#c9b98a'), TRACK = hex('#a8915f'), TRACK_EDGE = hex('#7a6a42'), PLAZA = hex('#d3c49a');
+const ROAD = hex('#c9b98a'), ROAD_D = hex('#b8a678'), ROAD_L = hex('#d6c89c'), PEBBLE = hex('#e0d6bb'), PLAZA_D = hex('#c8b98e'), TRACK = hex('#a8915f'), TRACK_EDGE = hex('#7a6a42'), PLAZA = hex('#d3c49a');
 
 // --- Terrain, painted pixel by pixel ---
 // The tile grid stays in the data, but the picture does not show it: tile values are blended between tile
@@ -170,12 +170,20 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     for (let i = 0; i < md.length; i += 4) {
       const a = md[i + 3];
       if (a < 40) continue;
-      const res = colorFn(md[i], md[i + 1], md[i + 2], a);
+      const q = i >> 2, res = colorFn(md[i], md[i + 1], md[i + 2], a, q % W, (q / W) | 0);
       if (!res) continue;
       const [col, al] = res;
       d[i] = d[i] + (col[0] - d[i]) * al; d[i + 1] = d[i + 1] + (col[1] - d[i + 1]) * al; d[i + 2] = d[i + 2] + (col[2] - d[i + 2]) * al;
     }
     g.putImageData(img, 0, 0);
+  };
+  // a road's surface, per fine pixel: grain, darker worn patches and a few pale pebbles
+  const dirt = (fx, fy) => {
+    const n = hash(fx, fy, 1);
+    if (n < 0.012) return PEBBLE;
+    if (n < 0.06) return ROAD_D;
+    if (lowNoise(fx, fy, 9, 7) < 0.3) return n < 0.5 ? ROAD_D : ROAD;
+    return n > 0.93 ? ROAD_L : ROAD;
   };
   const stroke = (mg, pts, w, style) => {
     mg.strokeStyle = style; mg.lineWidth = w; mg.beginPath();
@@ -187,14 +195,14 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     layer(mg => {
       for (const r of opts.tracks) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
       for (const r of opts.tracks) stroke(mg, r.pts, Math.max(1, r.w - 1.5), 'rgb(0,255,0)');
-    }, (r, gg, b, a) => gg > 128 ? [ROAD, 0.5] : [ROAD, 0.2]);
+    }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.5] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.26 : 0.16]);
   };
   // Pale roads and paths, with the plaza.
   if (!opts.town) {
     if (opts.paths && opts.paths.length) layer(mg => {
       for (const r of opts.paths) stroke(mg, r.shown || r.pts, r.w + 2, 'rgb(255,0,0)');
       for (const r of opts.paths) stroke(mg, r.shown || r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
-    }, (r, gg) => gg > 128 ? [ROAD, 0.55] : [ROAD, 0.25]);
+    }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.55] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.3 : 0.2]);
     trodden();
     return c;
   }
@@ -203,17 +211,25 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     mg.fillStyle = 'rgb(255,0,0)'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r + 3, 0, 7); mg.fill();
     for (const r of world.roads) if (r.kind !== 'track') stroke(mg, r.shown || r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
     mg.fillStyle = 'rgb(0,255,0)'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r, 0, 7); mg.fill();
-  }, (r, gg, b, a) => gg > 128 ? [ROAD, 0.72] : [ROAD, 0.36]);
-  // The plaza: paler, with a well in the middle.
-  layer(mg => { mg.fillStyle = '#fff'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r - 3, 0, 7); mg.fill(); }, () => [PLAZA, 0.6]);
-  const wx = Math.round(world.plaza.x), wy = Math.round(world.plaza.y);
-  g.fillStyle = 'rgba(40,30,20,0.35)'; g.fillRect(wx - 2, wy - 1, 6, 5);
-  g.fillStyle = '#8b8577'; g.fillRect(wx - 3, wy - 3, 6, 6); g.fillStyle = '#2f4a66'; g.fillRect(wx - 2, wy - 2, 4, 4);
+  }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.72] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.42 : 0.3]);
+  // The plaza: paler, trodden hard, with a stone well in the middle.
+  layer(mg => { mg.fillStyle = '#fff'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r - 3, 0, 7); mg.fill(); }, (r, gg, b, a, fx, fy) => [hash(fx, fy, 9) < 0.06 ? ROAD_D : hash(fx >> 2, fy >> 2, 4) < 0.15 ? PLAZA_D : PLAZA, 0.6]);
+  const wx = Math.round(world.plaza.x), wy = Math.round(world.plaza.y), h = 1 / RES;
+  // a round stone well-head, lit upper left, with a soft shadow down-right and dark water inside
+  for (let fy = -8; fy < 10; fy++) for (let fx = -8; fx < 10; fx++) {
+    const x = (fx + 0.5) * h, y = (fy + 0.5) * h, r = Math.hypot(x, y), rs = Math.hypot(x - 1, y - 1.2);
+    let col = null;
+    if (r < 1.7) col = r < 1.2 ? '#22394f' : '#2f4a66';
+    else if (r < 3.3) { const l = -(x + y) / r; col = l > 0.5 ? '#aea796' : l < -0.5 ? '#6c6557' : '#8b8577'; if (hash(fx, fy, 11) < 0.18) col = '#7a7466'; if (r > 3.0 && l < 0.5) col = '#5f594c'; }
+    else if (rs < 3.4) col = rs < 2.9 ? 'rgba(40,30,20,0.32)' : 'rgba(40,30,20,0.16)';
+    if (col) { g.fillStyle = col; g.fillRect(wx + fx * h, wy + fy * h, h, h); }
+  }
+  g.fillStyle = '#7fa2bf'; g.fillRect(wx - 0.5, wy - 1, h, h);
   // The darker track with a visible edge.
   layer(mg => {
     for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.shown || r.pts, r.w + 2, 'rgb(255,0,0)');
     for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.shown || r.pts, r.w - 1, 'rgb(0,255,0)');
-  }, (r, gg) => gg > 128 ? [TRACK, 0.85] : [TRACK_EDGE, 0.7]);
+  }, (r, gg, b, a, fx, fy) => gg > 128 ? [hash(fx, fy, 6) < 0.07 ? TRACK_EDGE : TRACK, 0.85] : [TRACK_EDGE, hash(fx, fy, 2) < 0.4 ? 0.55 : 0.7]);
   trodden();
   return c;
 }
