@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="The Isles">
+<meta name="theme-color" content="#e9ddc1">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>The Isles</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #e9ddc1; overscroll-behavior: none; }
+  body { position: fixed; inset: 0; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #view {
+    position: absolute;
+    top: calc(env(safe-area-inset-top) + 5px); bottom: calc(env(safe-area-inset-bottom) + 5px);
+    left: calc(env(safe-area-inset-left) + 5px); right: calc(env(safe-area-inset-right) + 5px);
+    border-radius: 3px; overflow: hidden; touch-action: none;
+    box-shadow: 0 0 0 1px #b9a77c, inset 0 0 0 1px rgba(90, 70, 40, .25);
+  }
+  #view canvas { display: block; width: 100%; height: 100%; touch-action: none; image-rendering: pixelated; }
+</style>
+<script type="importmap">{ "imports": { "three": "./lib/three.module.js" } }</script>
+</head>
+<body>
+<div id="view"></div>
+<script type="module" src="src/main.js"></script>
+<script>
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>

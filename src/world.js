@@ -1,0 +1,225 @@
+// Builds the map data from a seed: terrain tiles, roads, and placed objects.
+// Units: art pixels, origin top-left, y downwards. One tile is TILE px.
+import { makeRng, valueNoise } from './rand.js';
+
+export const TILE = 16;
+export const N = 96;
+export const SIZE = N * TILE;
+export const GRASS = 0, WATER = 1, FOREST = 2;
+
+export const HOUSE_SIZES = [[10, 8], [12, 8], [12, 10], [14, 9], [16, 10], [20, 10], [26, 11]];
+
+function distToSeg(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;
+  let t = ((px - ax) * dx + (py - ay) * dy) / l2;
+  t = Math.max(0, Math.min(1, t));
+  const x = ax + t * dx - px, y = ay + t * dy - py;
+  return { d: Math.hypot(x, y), t };
+}
+
+export function distToRoad(road, x, y) {
+  let best = { d: Infinity, ang: 0 };
+  const p = road.pts;
+  for (let i = 0; i < p.length - 1; i++) {
+    const r = distToSeg(x, y, p[i][0], p[i][1], p[i + 1][0], p[i + 1][1]);
+    if (r.d < best.d) best = { d: r.d, ang: Math.atan2(p[i + 1][1] - p[i][1], p[i + 1][0] - p[i][0]) };
+  }
+  return best;
+}
+
+// A wobbly polyline from a to b, points every `step` px.
+function wobble(rng, ax, ay, bx, by, step, amp) {
+  const len = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.round(len / step));
+  const nx = -(by - ay) / (len || 1), ny = (bx - ax) / (len || 1);
+  const pts = [];
+  let off = 0;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    if (i > 0 && i < n) off = off * 0.5 + rng.range(-amp, amp); else off = 0;
+    pts.push([ax + (bx - ax) * t + nx * off, ay + (by - ay) * t + ny * off]);
+  }
+  return pts;
+}
+
+export function generateWorld(seed) {
+  const rng = makeRng(seed);
+  const tiles = new Uint8Array(N * N);
+  const shade = new Uint8Array(N * N);
+
+  // Coast on the east: each row has a water line that wanders in blocky steps.
+  const ph1 = rng.range(0, 6.28), ph2 = rng.range(0, 6.28), base = rng.range(0.7, 0.78) * N;
+  const coastX = [];
+  let jag = 0;
+  for (let y = 0; y < N; y++) {
+    if (rng.chance(0.35)) jag = rng.int(-1, 1);
+    coastX.push(Math.round(base + 4 * Math.sin(y / 11 + ph1) + 2.5 * Math.sin(y / 5 + ph2) + jag));
+  }
+  const isWaterTile = (tx, ty) => tx >= coastX[Math.max(0, Math.min(N - 1, ty))];
+
+  const grassNoise = valueNoise(rng, 3.2), grassNoise2 = valueNoise(rng, 9);
+  const forestNoise = valueNoise(rng, 9), forestNoise2 = valueNoise(rng, 3.5);
+
+  // Village centre: west of the coast, away from map edges.
+  const vty = rng.range(0.4, 0.6) * N, vtx = coastX[Math.round(vty)] - rng.range(13, 17);
+  const cx = vtx * TILE, cy = vty * TILE;
+  const villageR = 10 * TILE;
+
+  for (let ty = 0; ty < N; ty++) for (let tx = 0; tx < N; tx++) {
+    const i = ty * N + tx;
+    const g = grassNoise(tx, ty) * 0.7 + grassNoise2(tx, ty) * 0.3 + rng.range(-0.08, 0.08);
+    shade[i] = Math.max(0, Math.min(3, Math.floor(g * 4)));
+    if (isWaterTile(tx, ty)) { tiles[i] = WATER; continue; }
+    const dv = Math.hypot(tx - vtx, ty - vty);
+    const f = forestNoise(tx, ty) * 0.75 + forestNoise2(tx, ty) * 0.25 + (dv < 14 ? -0.5 : 0) - (dv < 22 ? 0.12 : 0);
+    tiles[i] = f > 0.6 ? FOREST : GRASS;
+  }
+
+  const roads = [];
+  const toEdge = (ang) => {
+    // walk from the centre to the map edge or the coast
+    let x = cx, y = cy;
+    const dx = Math.cos(ang), dy = Math.sin(ang);
+    for (;;) {
+      const nx = x + dx * 8, ny = y + dy * 8;
+      if (nx < -24 || ny < -24 || nx > SIZE + 24 || ny > SIZE + 24) return [nx, ny, false];
+      if (nx >= 0 && ny >= 0 && nx < SIZE && ny < SIZE && isWaterTile(Math.floor(nx / TILE), Math.floor(ny / TILE))) return [x, y, true];
+      x = nx; y = ny;
+    }
+  };
+  const a0 = rng.range(0, Math.PI);
+  const mainAngles = [a0, a0 + Math.PI + rng.range(-0.35, 0.35), a0 + Math.PI / 2 + rng.range(-0.3, 0.3), a0 - Math.PI / 2 + rng.range(-0.3, 0.3)];
+  for (const a of mainAngles) {
+    const [ex, ey] = toEdge(a);
+    roads.push({ kind: 'road', w: 9, pts: wobble(rng, cx, cy, ex, ey, 90, 22) });
+  }
+
+  // Dock: due east from the village to the shore.
+  const dockTy = Math.max(4, Math.min(N - 5, Math.round(vty + rng.range(-8, 8))));
+  const shoreX = coastX[dockTy] * TILE;
+  const dockY = dockTy * TILE + TILE / 2;
+  roads.push({ kind: 'path', w: 4, pts: wobble(rng, cx, cy, shoreX - 2, dockY, 60, 10) });
+  const objects = [];
+  const dockLen = 56;
+  objects.push({ type: 'dock', x: shoreX - 6 + dockLen / 2, y: dockY, rot: 0, size: dockLen, variant: 0 });
+  objects.push({ type: 'boat', x: shoreX + dockLen - 18, y: dockY + 13, rot: rng.range(-0.15, 0.15), size: 1, variant: 0 });
+
+  const onLand = (x, y) => x > 8 && y > 8 && x < SIZE - 8 && y < SIZE - 8 && !isWaterTile(Math.floor(x / TILE), Math.floor(y / TILE));
+  const roadDist = (x, y) => {
+    let best = { d: Infinity, ang: 0, road: null };
+    for (const r of roads) { const q = distToRoad(r, x, y); const d = q.d - r.w / 2; if (d < best.d) best = { d, ang: q.ang, road: r }; }
+    return best;
+  };
+
+  // Farmsteads with footpaths to the nearest road.
+  const farms = [];
+  for (let k = 0, tries = 0; k < 6 && tries < 200; tries++) {
+    const a = rng.range(0, 6.28), r = rng.range(22, 38) * TILE;
+    const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+    if (!onLand(x, y) || x > (coastX[Math.floor(y / TILE)] - 3) * TILE) continue;
+    if (farms.some(f => Math.hypot(f[0] - x, f[1] - y) < 12 * TILE)) continue;
+    const rd = roadDist(x, y);
+    if (rd.d < 30) continue;
+    // nearest point on that road
+    let bx = 0, by = 0, bd = Infinity;
+    for (const p of rd.road.pts) { const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; bx = p[0]; by = p[1]; } }
+    roads.push({ kind: 'path', w: 3, pts: wobble(rng, bx, by, x, y, 50, 12) });
+    farms.push([x, y]);
+    k++;
+  }
+
+  // Winding darker track that leaves the map (to the west or north).
+  {
+    const start = roads[0].pts[Math.min(3, roads[0].pts.length - 1)];
+    let x = start[0], y = start[1];
+    let ang = Math.atan2(-cy, -cx) + rng.range(-0.6, 0.6);
+    const tgt = ang;
+    const pts = [[x, y]];
+    while (x > -20 && y > -20 && x < SIZE + 20 && y < SIZE + 20 && pts.length < 400) {
+      ang += rng.range(-0.5, 0.5) + (tgt - ang) * 0.15;
+      x += Math.cos(ang) * 28; y += Math.sin(ang) * 28;
+      pts.push([x, y]);
+    }
+    roads.push({ kind: 'track', w: 6, pts });
+  }
+
+  const plazaR = rng.range(26, 34);
+  const plaza = { x: cx, y: cy, r: plazaR };
+
+  // Houses along the roads near the crossroads.
+  const houses = [];
+  const fits = (x, y, rad) => {
+    if (!onLand(x, y)) return false;
+    if (Math.hypot(x - cx, y - cy) < plazaR + rad) return false;
+    if (houses.some(h => Math.hypot(h.x - x, h.y - y) < h.rad + rad + 1.5)) return false;
+    if (objects.some(o => (o.type === 'windmill') && Math.hypot(o.x - x, o.y - y) < 20 + rad)) return false;
+    return true;
+  };
+  const addHouse = (x, y, rot, vi) => {
+    const [L, D] = HOUSE_SIZES[vi];
+    const rad = Math.hypot(L, D) / 2 * 0.82;
+    if (!fits(x, y, rad)) return false;
+    // keep clear of all roads
+    if (roadDist(x, y).d < D / 2 + 1) return false;
+    houses.push({ x, y, rad });
+    objects.push({ type: 'house', x, y, rot, size: L, variant: vi, tint: rng.int(0, 2) });
+    return true;
+  };
+
+  // Windmill at the village edge, off the roads.
+  for (let tries = 0; tries < 100; tries++) {
+    const a = rng.range(0, 6.28), r = villageR * rng.range(0.85, 1.1);
+    const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+    if (!onLand(x, y) || roadDist(x, y).d < 24) continue;
+    const t = tiles[Math.floor(y / TILE) * N + Math.floor(x / TILE)];
+    if (t !== GRASS) continue;
+    objects.push({ type: 'windmill', x, y, rot: 0, size: 1, variant: 0 });
+    break;
+  }
+
+  const want = rng.int(60, 85);
+  for (let tries = 0; tries < 6000 && houses.length < want; tries++) {
+    const r = roads[rng.int(0, roads.length - 1)];
+    if (r.kind === 'track') continue;
+    const i = rng.int(0, r.pts.length - 2);
+    const t = rng();
+    const ax = r.pts[i][0], ay = r.pts[i][1], bx = r.pts[i + 1][0], by = r.pts[i + 1][1];
+    const x0 = ax + (bx - ax) * t, y0 = ay + (by - ay) * t;
+    const dc = Math.hypot(x0 - cx, y0 - cy);
+    if (dc > villageR * 1.2 || rng() > (1.2 - dc / villageR) ** 2) continue;
+    const ang = Math.atan2(by - ay, bx - ax);
+    const side = rng.chance(0.5) ? 1 : -1;
+    const big = dc < villageR * 0.5 && rng.chance(0.25);
+    const vi = big ? rng.int(4, 6) : rng.int(0, 4);
+    const D = HOUSE_SIZES[vi][1];
+    const row = dc < villageR * 0.7 ? rng.int(0, 2) : (rng.chance(0.3) ? 1 : 0);
+    const off = r.w / 2 + 2 + D / 2 + row * (D + 3);
+    const nx = -Math.sin(ang) * off * side, ny = Math.cos(ang) * off * side;
+    addHouse(x0 + nx, y0 + ny, ang + rng.range(-0.06, 0.06) + (rng.chance(0.1) ? Math.PI / 2 : 0), vi);
+  }
+  // Farmsteads: a hall and a barn or two at each path end.
+  for (const [fx, fy] of farms) {
+    const ang = rng.range(0, Math.PI);
+    addHouse(fx, fy, ang, rng.int(4, 6));
+    for (let k = 0; k < 3; k++) {
+      const a2 = ang + rng.int(0, 3) * Math.PI / 2;
+      addHouse(fx + Math.cos(a2) * 18, fy + Math.sin(a2) * 18, ang + Math.PI / 2 * rng.int(0, 1), rng.int(0, 3));
+    }
+  }
+
+  // Trees: thick in forest tiles, scattered singly elsewhere; never on roads, houses or water.
+  const treeOK = (x, y, rad) => onLand(x, y) && roadDist(x, y).d > rad &&
+    Math.hypot(x - cx, y - cy) > plazaR + 8 &&
+    !houses.some(h => Math.hypot(h.x - x, h.y - y) < h.rad + rad) &&
+    !objects.some(o => o.type === 'windmill' && Math.hypot(o.x - x, o.y - y) < 26);
+  for (let ty = 0; ty < N; ty++) for (let tx = 0; tx < N; tx++) {
+    const t = tiles[ty * N + tx];
+    const count = t === FOREST ? 3 : (t === GRASS && rng.chance(0.035) ? 1 : 0);
+    for (let k = 0; k < count; k++) {
+      const x = (tx + rng()) * TILE, y = (ty + rng()) * TILE;
+      const v = rng.int(0, 3);
+      if (treeOK(x, y, 5)) objects.push({ type: 'tree', x, y, rot: 0, size: 1, variant: v });
+    }
+  }
+
+  return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
+}
