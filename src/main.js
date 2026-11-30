@@ -267,46 +267,53 @@ function layout(st) {
 }
 
 const trackKey = st => (st.tracks || []).map(t => t.id + ':' + t.pts.length).join(',');
-// Footpaths: a cottage standing off every road, lane and track gets a worn path from its door to the nearest
-// one, and its neighbours' paths join it where that is nearer. Drawn only; nothing in the game stands on them.
-const footHash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
-// The village's roads as drawn, bent a little round any cottage of the first village that stands on one
-// (the world lays its roads and houses separately). Drawn only: the game still uses the road's own line.
+// A cottage's whole footprint on the ground: roof, the wall below its eave and its shadow, as a box turned
+// with it. How far a point lies outside that box (0 inside).
+function offCottage(c, x, y, roofOnly = false) {
+  const dx = x - c.x, dy = y - c.y;
+  if (Math.abs(dx) > 30 || Math.abs(dy) > 30) return 30;
+  const co = Math.cos(c.rot), si = Math.sin(c.rot), lx = co * dx + si * dy, ly = -si * dx + co * dy;
+  const hx = c.w / 2 + (roofOnly ? 0 : 1.5), hy = c.h / 2 + (roofOnly ? 1 : 3);
+  return Math.hypot(lx - Math.max(-hx, Math.min(hx, lx)), ly - Math.max(-hy, Math.min(hy, ly)));
+}
+// The way out of a cottage's box from a point, in world terms.
+function outOfCottage(c, x, y) {
+  const dx = x - c.x, dy = y - c.y, co = Math.cos(c.rot), si = Math.sin(c.rot), lx = co * dx + si * dy, ly = -si * dx + co * dy;
+  const hx = c.w / 2 + 1.5, hy = c.h / 2 + 3;
+  let ox = lx - Math.max(-hx, Math.min(hx, lx)), oy = ly - Math.max(-hy, Math.min(hy, ly));
+  if (Math.hypot(ox, oy) < 0.01) { if (hx - Math.abs(lx) < hy - Math.abs(ly)) { ox = Math.sign(lx) || 1; oy = 0; } else { oy = Math.sign(ly) || 1; ox = 0; } }
+  const d = Math.hypot(ox, oy); ox /= d; oy /= d;
+  return [co * ox - si * oy, si * ox + co * oy];
+}
+// a line every 2 px
+function resample(src, step = 2) {
+  const pts = [[src[0][0], src[0][1]]];
+  for (let i = 1; i < src.length; i++) {
+    const [ax, ay] = src[i - 1], [bx, by] = src[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
+    for (let k = 1; k <= n; k++) pts.push([ax + (bx - ax) * k / n, ay + (by - ay) * k / n]);
+  }
+  return pts;
+}
+// The village's roads as drawn, bent round any cottage of the first village standing on them (the world lays
+// its roads and houses apart). Drawn only: the game still uses the road's own line.
 function bendRoads(cottages) {
   const out = new Map();
   if (!cottages.length) return out;
   for (const r of world.roads) {
-    const src = r.shown || r.pts, need = r.w / 2 + 2.5;
-    // the line every 2 px
-    let pts = [src[0]];
-    for (let i = 1; i < src.length; i++) {
-      const [ax, ay] = src[i - 1], [bx, by] = src[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
-      for (let k = 1; k <= n; k++) pts.push([ax + (bx - ax) * k / n, ay + (by - ay) * k / n]);
-    }
-    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), pad = 30;
+    const pts = resample(r.shown || r.pts), need = (r.w - 1) / 2 + 1.5;
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), pad = 40;
     const near = cottages.filter(c => c.x > Math.min(...xs) - pad && c.x < Math.max(...xs) + pad && c.y > Math.min(...ys) - pad && c.y < Math.max(...ys) + pad);
     let moved = false;
-    for (let it = 0; it < 24; it++) {
+    for (let it = 0; it < 30; it++) {
       let any = false;
-      for (let i = 1; i < pts.length - 1; i++) {
-        const p = pts[i];
-        for (const c of near) {
-          const dx = p[0] - c.x, dy = p[1] - c.y;
-          if (Math.abs(dx) > 26 || Math.abs(dy) > 26) continue;
-          // into the cottage's own frame: x along its ridge, y across
-          const co = Math.cos(c.rot), si = Math.sin(c.rot), lx = co * dx + si * dy, ly = -si * dx + co * dy;
-          const hx = c.w / 2 + 1, hy = c.h / 2 + 2;
-          const qx = Math.max(-hx, Math.min(hx, lx)), qy = Math.max(-hy, Math.min(hy, ly));
-          let ox = lx - qx, oy = ly - qy, d = Math.hypot(ox, oy);
-          if (d >= need) continue;
-          if (d < 0.01) { oy = ly >= 0 ? 1 : -1; ox = 0; d = 0; } else { ox /= d; oy /= d; }
-          const push = (need - d) * 0.8;
-          p[0] += (co * ox - si * oy) * push; p[1] += (si * ox + co * oy) * push;
-          any = moved = true;
-        }
+      for (let i = 1; i < pts.length - 1; i++) for (const c of near) {
+        const p = pts[i], d = offCottage(c, p[0], p[1], true);
+        if (d >= need) continue;
+        const [ux, uy] = outOfCottage(c, p[0], p[1]), push = (need - d) * 0.8;
+        p[0] += ux * push; p[1] += uy * push; any = moved = true;
       }
       // smooth, so the road swings round in a curve rather than a kink
-      for (let s = 0; s < 2; s++) for (let i = 1; i < pts.length - 1; i++) {
+      for (let i = 1; i < pts.length - 1; i++) {
         pts[i][0] = (pts[i - 1][0] + pts[i][0] * 2 + pts[i + 1][0]) / 4; pts[i][1] = (pts[i - 1][1] + pts[i][1] * 2 + pts[i + 1][1]) / 4;
       }
       if (!any) break;
@@ -315,31 +322,22 @@ function bendRoads(cottages) {
   }
   return out;
 }
-// The first village's cottages a drawn road still runs over.
+// The cottages a drawn road still runs under (the road's full dirt reaching the roof or wall).
 function roadsOver(cs, bent) {
-  return cs.filter(c => {
-    const co = Math.cos(c.rot), si = Math.sin(c.rot), hx = c.w / 2, hy = c.h / 2;
-    return world.roads.some(r => (bent.get(r) || r.shown || r.pts).some((p, i, a) => {
-      const steps = i ? Math.ceil(Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) / 2) : 0;
-      for (let k = 0; k <= steps; k++) {
-        const x = i ? a[i - 1][0] + (p[0] - a[i - 1][0]) * k / (steps || 1) : p[0], y = i ? a[i - 1][1] + (p[1] - a[i - 1][1]) * k / (steps || 1) : p[1];
-        const dx = x - c.x, dy = y - c.y, lx = co * dx + si * dy, ly = -si * dx + co * dy;
-        if (Math.hypot(lx - Math.max(-hx, Math.min(hx, lx)), ly - Math.max(-hy, Math.min(hy, ly))) < r.w / 2) return true;
-      }
-      return false;
-    }));
-  });
+  const lines = world.roads.map(r => ({ pts: resample(bent.get(r) || r.shown || r.pts), reach: (r.w - 1) / 2 }));
+  return cs.filter(c => lines.some(L => L.pts.some(p => offCottage(c, p[0], p[1], true) < L.reach)));
 }
 // Once per map: the roads bend round the first village's cottages; a cottage squeezed so close on both sides
 // that no road can pass is not raised (the next slot out is used instead).
 let roadFix = null;
+const asCottage = o => ({ o, key: 'c' + houseRank.indexOf(o), x: o.x, y: o.y,
+  w: (HOUSE_SIZES[o.variant] || [o.size])[0], h: (HOUSE_SIZES[o.variant] || [0, o.size * 0.75])[1], rot: o.rot || 0 });
 function fixRoads() {
   if (roadFix) return roadFix;
-  const all = houseRank.slice(0, FARM_CORE).map(o => ({ o, key: 'c' + houseRank.indexOf(o), x: o.x, y: o.y,
-    w: (HOUSE_SIZES[o.variant] || [o.size])[0], h: (HOUSE_SIZES[o.variant] || [0, o.size * 0.75])[1], rot: o.rot || 0 }));
+  const all = houseRank.slice(0, FARM_CORE * 2).map(asCottage);
   const blocked = new Set();
   let bent = new Map();
-  for (let round = 0; round < 4; round++) {
+  for (let round = 0; round < 8; round++) {
     const keep = all.filter(c => !blocked.has(c.o));
     bent = bendRoads(keep);
     const over = roadsOver(keep, bent);
@@ -349,42 +347,53 @@ function fixRoads() {
   roadFix = { bent, blocked };
   return roadFix;
 }
+// Footpaths: a cottage standing off every road, lane and track gets a worn path from its door to the nearest
+// way it can reach without crossing another cottage, joining a neighbour's path where that is nearer.
+// Drawn only; nothing in the game stands on them.
+const footHash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 function footpaths(st, cottages, bent) {
-  const ways = world.roads.map(r => ({ pts: bent.get(r) || r.shown || r.pts, w: r.w })).concat((st.tracks || []).map(t => ({ pts: t.pts, w: t.w || 3 })));
-  const P = world.plaza, out = [], paths = [];
-  // the nearest way, by the gap from its edge
-  const toWay = (x, y) => {
-    let best = null;
-    for (const L of ways) { const q = nearestOn([L], x, y); q.gap = q.d - L.w / 2; if (!best || q.gap < best.gap) best = q; }
-    const dp = Math.hypot(x - P.x, y - P.y) - P.r;
-    return dp < best.gap ? { d: dp, gap: dp, x: P.x + (x - P.x) * P.r / (dp + P.r), y: P.y + (y - P.y) * P.r / (dp + P.r) } : best;
+  const ways = world.roads.map(r => ({ pts: resample(bent.get(r) || r.shown || r.pts, 3), w: r.w }))
+    .concat((st.tracks || []).map(t => ({ pts: resample(t.pts, 3), w: t.w || 3 })));
+  const P = world.plaza, out = [];
+  // plaza rim, as a way too
+  const rim = []; for (let k = 0; k <= 64; k++) rim.push([P.x + Math.cos(k / 64 * Math.PI * 2) * (P.r - 2), P.y + Math.sin(k / 64 * Math.PI * 2) * (P.r - 2)]);
+  ways.push({ pts: rim, w: 4 });
+  const edgeGap = c => { let g = Infinity; for (const L of ways) for (const p of L.pts) g = Math.min(g, Math.hypot(p[0] - c.x, p[1] - c.y) - L.w / 2); return g; };
+  const curve = (c, q, bend) => {
+    const dx = q[0] - c.x, dy = q[1] - c.y, L = Math.hypot(dx, dy) || 1;
+    const mx = (c.x + q[0]) / 2 - dy / L * bend, my = (c.y + q[1]) / 2 + dx / L * bend, pts = [[c.x, c.y]];
+    for (let i = 1; i <= 16; i++) { const t = i / 16, u = 1 - t; pts.push([u * u * c.x + 2 * u * t * mx + t * t * q[0], u * u * c.y + 2 * u * t * my + t * t * q[1]]); }
+    return pts;
   };
-  // does the straight way from a to b cross a road, lane or track?
-  const cross = (ax, ay, bx, by) => ways.some(L => L.pts.some((p, i) => {
-    if (!i) return false;
-    const [cx, cy] = L.pts[i - 1], [dx, dy] = p;
-    const d1 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), d2 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
-    const d3 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx), d4 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
-    return d1 * d2 < 0 && d3 * d4 < 0;
-  }));
-  const list = cottages.map(c => ({ c, d: toWay(c.x, c.y).gap })).sort((a, b) => a.d - b.d);
-  for (const { c } of list) {
-    let q = toWay(c.x, c.y);
-    if (q.gap <= c.h / 2 + 2) continue; // its front stands on the way
-    // a neighbour's path, if it is a good deal nearer and on this side of the road
-    if (paths.length) {
-      const f = nearestOn(paths, c.x, c.y);
-      if (f.d < q.d * 0.7 && !cross(c.x, c.y, f.x, f.y)) q = f;
+  const list = cottages.map(c => ({ c, g: edgeGap(c) })).sort((a, b) => a.g - b.g);
+  let unlinked = 0;
+  for (const { c, g } of list) {
+    if (g <= c.h / 2 + 2) continue; // its front stands on the way
+    // every point of every way within reach, nearest first, that stands clear of the other cottages
+    const cand = [];
+    for (const L of ways) for (const p of L.pts) { const d = Math.hypot(p[0] - c.x, p[1] - c.y); if (d < 160) cand.push([d, p]); }
+    cand.sort((a, b) => a[0] - b[0]);
+    const k = footHash(Math.round(c.x), Math.round(c.y));
+    let best = null;
+    // first clear of the other cottages' walls and shadows; failing that, clear of their roofs at least
+    for (const roof of [false, true]) {
+      const clear = (x, y) => cottages.every(o => o === c || offCottage(o, x, y, roof) > (roof ? 0.5 : 1.5));
+      for (const [d, q] of cand.slice(0, 400)) {
+        if (!clear(q[0], q[1])) continue;
+        for (const bend of [(k - 0.5) * Math.min(10, d * 0.25), 0, (0.5 - k) * Math.min(10, d * 0.25) + Math.sign(0.5 - k) * 6]) {
+          const pts = curve(c, q, bend);
+          if (resample(pts).every(p => offCottage(c, p[0], p[1]) < 0.5 || clear(p[0], p[1]))) { best = pts; break; }
+        }
+        if (best) break;
+      }
+      if (best) break;
     }
-    // a gentle bend, the same for a cottage every time it is drawn
-    const k = footHash(Math.round(c.x), Math.round(c.y)), dx = q.x - c.x, dy = q.y - c.y, L = Math.hypot(dx, dy);
-    const bend = (k - 0.5) * Math.min(10, L * 0.25);
-    const mx = (c.x + q.x) / 2 - dy / L * bend, my = (c.y + q.y) / 2 + dx / L * bend;
-    const pts = [[c.x, c.y]];
-    for (let i = 1; i <= 6; i++) { const t = i / 6, u = 1 - t; pts.push([u * u * c.x + 2 * u * t * mx + t * t * q.x, u * u * c.y + 2 * u * t * my + t * t * q.y]); }
-    out.push({ pts, w: 3.5 });
-    paths.push({ pts: pts.slice(2) }); // later cottages may join it, away from its own doorstep
+    if (!best) { unlinked++; continue; }
+    out.push({ pts: best, w: 3.5 });
+    // later cottages may join it, away from its own doorstep
+    ways.push({ pts: resample(best, 3).filter(p => offCottage(c, p[0], p[1]) > 3), w: 3.5 });
   }
+  footpaths.unlinked = unlinked;
   return out;
 }
 let groundKey = '';
@@ -453,7 +462,10 @@ function coreShown(st, n) {
   for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
   const lines = (st.tracks || []).map(t => ({ L: [t], w: t.w }));
   const { blocked } = fixRoads();
-  const rank = houseRank.slice(0, FARM_CORE).filter(o => {
+  // as many slots as the first village has, a road-blocked slot giving way to the next one out
+  let take = FARM_CORE;
+  for (let k = 0; k < take && k < houseRank.length; k++) if (blocked.has(houseRank[k])) take++;
+  const rank = houseRank.slice(0, take).filter(o => {
     if (blocked.has(o)) return false; // a road runs where it would stand
     // a cottage a track touches makes way; spare slots keep a margin from tracks
     // a cottage also makes way for a field, work or building set on its empty slot
@@ -917,7 +929,14 @@ window.__isles = {
   // as a player's tap does, asking first if cottages would be pulled down; answer(true|false) to the question
   tapAsk: (type, tx, ty) => (type === 'field' ? toggleFieldAt(tx, ty, true) : toggleWorkAt(type, tx, ty, true)),
   asking: () => bars.asking(),
-  roadsOverCottages: () => { const cs = cottagesOf(sim).filter(c => c.key[0] === 'c'); return [roadsOver(cs, new Map()).length, roadsOver(cs, fixRoads().bent).length, fixRoads().blocked.size]; },
+  roadsOverCottages: () => { const cs = cottagesOf(sim); return [roadsOver(cs, new Map()).length, roadsOver(cs, fixRoads().bent).length, fixRoads().blocked.size]; },
+  // footpaths that run over a cottage other than their own, and cottages left with no way at all
+  footOver: () => {
+    const cs = cottagesOf(sim), t0 = performance.now(), f = footpaths(sim.settlements[0], cs, fixRoads().bent), ms = Math.round(performance.now() - t0);
+    const over = f.filter(p => { const own = cs.find(c => Math.hypot(c.x - p.pts[0][0], c.y - p.pts[0][1]) < 0.5);
+      return resample(p.pts).some(q => offCottage(own, q[0], q[1]) > 0.5 && cs.some(o => o !== own && offCottage(o, q[0], q[1], true) < 0.5)); }).length;
+    return { paths: f.length, over, ms, cottages: cs.length, unlinked: footpaths.unlinked };
+  },
   marks: () => marks.length,
   cottages: () => cottagesOf(sim).map(c => c.key),
   footpaths: () => footpaths(sim.settlements[0], cottagesOf(sim), fixRoads().bent).map(f => f.pts.map(p => p.map(Math.round))),
