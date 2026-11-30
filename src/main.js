@@ -1,8 +1,8 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
-import { generateWorld, SIZE, HOUSE_SIZES } from './world.js';
-import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawDock, drawBoat, drawFields, toTexture } from './art.js';
-import { newSim, step, folkOf, canFarm, toggleField as simToggle } from './sim.js';
+import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
+import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, toTexture } from './art.js';
+import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle } from './sim.js';
 import { makeUI } from './ui.js';
 
 const params = new URLSearchParams(location.search);
@@ -36,12 +36,17 @@ const SAVE = 'isles2.sim';
 function loadSim() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE) || 'null');
-    if (d && d.v === 1 && d.seed === seed && d.settlements) return d;
+    if (d && d.v === 1 && d.seed === seed && d.settlements) return upgrade(d);
   } catch (e) { /* no save */ }
-  return newSim(seed, world);
+  return null;
 }
+const STARTS = ['farm', 'fish', 'band'];
+const urlStart = STARTS.includes(params.get('start')) ? params.get('start') : null;
 function saveSim() { try { localStorage.setItem(SAVE, JSON.stringify(sim)); } catch (e) { /* storage off */ } }
 let sim = loadSim();
+// No save: start as asked in the address, or show the start screen over a farming village for now.
+let choosing = false;
+if (!sim) { sim = newSim(seed, world, urlStart || 'farm'); choosing = !urlStart; }
 
 // Fields overlay, redrawn only when the season or the fields change.
 const fieldCanvas = drawFields(world, sim.settlements[0].fields, sim.season);
@@ -52,10 +57,11 @@ fieldMesh.renderOrder = 0.5;
 scene.add(fieldMesh);
 let fieldKey = '';
 function refreshFields() {
-  const st = sim.settlements[0], key = sim.season + ':' + st.fields.join(',');
+  const st = sim.settlements[0], key = sim.season + ':' + st.kind + ':' + st.fields.join(',');
   if (key === fieldKey) return;
   fieldKey = key;
-  drawFields(world, st.fields, sim.season, fieldCanvas);
+  const terr = st.kind === 'band' ? { x: world.village.x, y: world.village.y, r: (TERRITORY_R + 1.5) * world.TILE } : null;
+  drawFields(world, st.fields, sim.season, fieldCanvas, terr);
   fieldTex.needsUpdate = true;
 }
 
@@ -87,9 +93,12 @@ dock.x = Math.round(dock.x); dock.y = Math.round(dock.y);
 addLayer(drawDock(dock.size), [dock], 1, [1, -0.5]);
 
 const boatData = byType('boat')[0];
-const boat = new THREE.Mesh(new THREE.PlaneGeometry(26, 12).translate(1, -1, 0), material(toTexture(drawBoat())));
-boat.renderOrder = 2;
-scene.add(boat);
+const boatTex = toTexture(drawBoat());
+const boats = [[boatData.x, boatData.y, boatData.rot], [boatData.x + 30, boatData.y - 34, 0.35], [boatData.x + 8, boatData.y + 30, -0.25]].map(([x, y, rot], k) => {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(26, 12).translate(1, -1, 0), material(boatTex));
+  m.renderOrder = 2; scene.add(m);
+  return { m, x, y, rot, k };
+});
 
 HOUSE_SIZES.forEach(([L, D], vi) => {
   for (let tint = 0; tint < 3; tint++) addLayer(drawHouse(L, D, tint), objs.filter(o => o.type === 'house' && o.variant === vi && o.tint === tint), 3);
@@ -97,25 +106,110 @@ HOUSE_SIZES.forEach(([L, D], vi) => {
 // Houses stand in proportion to the folk, the nearest to the plaza first.
 const houseRank = byType('house').sort((a, b) => Math.hypot(a.x - world.village.x, a.y - world.village.y) - Math.hypot(b.x - world.village.x, b.y - world.village.y));
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
-let shownHouses = -1;
+let shownHouses = -1, lookKey = '';
+const isFarm = () => sim.start === 'farm';
+
+// Huts for a hamlet or a band that has settled: small houses on open ground around the spot.
+const HUT_CAP = 40;
+const hutMeshes = [0, 1, 2].map(v => {
+  const [L, D] = HOUSE_SIZES[v];
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(L + 2, D + 2).translate(1, -1, 0), material(toTexture(drawHouse(L, D, v))), HUT_CAP);
+  for (let i = 0; i < HUT_CAP; i++) mesh.setMatrixAt(i, HIDDEN);
+  mesh.renderOrder = 3; mesh.frustumCulled = false; scene.add(mesh);
+  return mesh;
+});
+const isWater = (x, y) => { const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE); return tx < 0 || ty < 0 || tx >= world.N || ty >= world.N || world.tiles[ty * world.N + tx] === WATER; };
+const roadClear = (x, y, m) => world.roads.every(r => distToRoad(r, x, y).d - r.w / 2 > m);
+function hutSpots(cx, cy) {
+  const out = [];
+  for (let k = 0; k < 900 && out.length < HUT_CAP * 3; k++) {
+    const r = 14 + 4.2 * Math.sqrt(k), a = k * 2.39996;
+    if (r > (YARD - 0.8) * world.TILE) break;
+    const x = Math.round(cx + Math.cos(a) * r), y = Math.round(cy + Math.sin(a) * r);
+    if ([[-9, -9], [9, -9], [-9, 9], [9, 9]].some(([dx, dy]) => isWater(x + dx, y + dy))) continue;
+    if (!roadClear(x, y, 7)) continue;
+    if (Math.abs(y - dock.y) < 14 && x > dock.x - dock.size / 2 - 12) continue;
+    if (out.some(o => Math.hypot(o.x - x, o.y - y) < 17)) continue;
+    out.push({ x, y, rot: ((k * 7) % 5 - 2) * 0.08 + (k % 4 === 0 ? Math.PI / 2 : 0), v: k % 3 });
+  }
+  return out.slice(0, HUT_CAP);
+}
+let huts = [];
+
+// The band's camp: tents round a hearth.
+const tentMeshes = [0, 1].map(v => {
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(16, 16).translate(1, -1, 0), material(toTexture(drawTent(v))), 10);
+  for (let i = 0; i < 10; i++) mesh.setMatrixAt(i, HIDDEN);
+  mesh.renderOrder = 3; mesh.frustumCulled = false; scene.add(mesh);
+  return mesh;
+});
+const hearth = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), material(toTexture(drawHearth())));
+hearth.renderOrder = 3; scene.add(hearth);
+const flame = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), material(toTexture(drawFlame())));
+flame.renderOrder = 4; scene.add(flame);
+
 function refreshHouses() {
-  const n = Math.min(houseRank.length, Math.max(1, Math.round(folkOf(sim.settlements[0]) / 4.5)));
-  if (n === shownHouses) return;
-  shownHouses = n;
-  const touched = new Set();
-  houseRank.forEach((o, k) => { o.mesh.setMatrixAt(o.index, k < n ? o.matrix : HIDDEN); touched.add(o.mesh); });
+  const st = sim.settlements[0], folk = folkOf(st);
+  const look = `${sim.start}:${st.kind}:${Math.round(st.x)}:${Math.round(st.y)}`;
+  const n = Math.max(1, Math.round(folk / 4.5));
+  if (look !== lookKey) {
+    lookKey = look; shownHouses = -1;
+    const farm = isFarm();
+    if (millMeshes) for (const m of millMeshes) m.visible = farm;
+    huts = !farm && st.kind !== 'band' ? hutSpots(st.x, st.y) : [];
+    // trees standing where huts go are felled
+    const touched = new Set();
+    for (const o of trees) {
+      const felled = huts.some(h => Math.hypot(h.x - o.x, h.y - o.y) < 11);
+      o.mesh.setMatrixAt(o.index, felled ? HIDDEN : o.matrix); touched.add(o.mesh);
+    }
+    for (const m of touched) m.instanceMatrix.needsUpdate = true;
+    // the camp
+    const band = st.kind === 'band';
+    hearth.visible = flame.visible = band;
+    hearth.position.set(st.x, wy(st.y), 0); flame.position.set(st.x, wy(st.y) + 1, 0);
+  }
+  const key = n;
+  if (key === shownHouses) return;
+  shownHouses = key;
+  const farm = isFarm(), touched = new Set();
+  houseRank.forEach((o, k) => { o.mesh.setMatrixAt(o.index, farm && k < n ? o.matrix : HIDDEN); touched.add(o.mesh); });
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
+  const used = [0, 0, 0];
+  huts.forEach((h, k) => {
+    if (k >= n) return;
+    Q.setFromAxisAngle(Z, -h.rot); M.compose(new THREE.Vector3(h.x, wy(h.y), 0), Q, S1);
+    hutMeshes[h.v].setMatrixAt(used[h.v]++, M);
+  });
+  hutMeshes.forEach((m, v) => { for (let i = used[v]; i < HUT_CAP; i++) m.setMatrixAt(i, HIDDEN); m.instanceMatrix.needsUpdate = true; });
+  // tents: one for each five or six souls
+  const st2 = sim.settlements[0], tents = st2.kind === 'band' ? Math.min(10, Math.max(2, Math.ceil(folkOf(st2) / 6))) : 0;
+  const tu = [0, 0];
+  const placed = [];
+  for (let k = 0, j = 0; k < tents && j < 200; j++) {
+    const a = j * 2.39996 + 0.6, r = 14 + 4 * Math.sqrt(j);
+    const x = st2.x + Math.cos(a) * r, y = st2.y + Math.sin(a) * r;
+    if (isWater(x, y) || isWater(x + 8, y + 8) || isWater(x - 8, y - 8) || placed.some(p => Math.hypot(p[0] - x, p[1] - y) < 18)) continue;
+    placed.push([x, y]);
+    const v = k++ % 2;
+    Q.setFromAxisAngle(Z, v ? -a : 0); M.compose(new THREE.Vector3(Math.round(x), wy(Math.round(y)), 0), Q, S1);
+    tentMeshes[v].setMatrixAt(tu[v]++, M);
+  }
+  tentMeshes.forEach((m, v) => { for (let i = tu[v]; i < 10; i++) m.setMatrixAt(i, HIDDEN); m.instanceMatrix.needsUpdate = true; });
 }
 for (let v = 0; v < 4; v++) addLayer(drawTree(v), objs.filter(o => o.type === 'tree' && o.variant === v), 4);
+const trees = byType('tree');
 
 const mill = byType('windmill')[0];
-let sails = null;
+let sails = null, millMeshes = null;
 if (mill) {
-  addLayer(drawWindmillBody(), [mill], 5);
+  millMeshes = [addLayer(drawWindmillBody(), [mill], 5)];
   sails = new THREE.Mesh(new THREE.PlaneGeometry(44, 44), material(toTexture(drawSails())));
   sails.position.set(mill.x, wy(mill.y), 0);
   sails.renderOrder = 6;
   scene.add(sails);
+  millMeshes.push(sails);
 }
 
 // --- Camera: centre (cx, cy) in data coords, scale = screen (CSS) px per art px ---
@@ -147,10 +241,12 @@ function resize() {
   applyCamera();
 }
 
-// Start: the village, wide enough to show the shore too.
+// Start: the village, wide enough to show the shore too; the hamlet or the camp close up.
 function startView() {
   const r = view.getBoundingClientRect();
   W = Math.max(1, r.width); H = Math.max(1, r.height);
+  const st = sim.settlements[0];
+  if (!isFarm()) { cam.scale = st.kind === 'band' ? 1.6 : 2; cam.cx = st.x; cam.cy = st.y; return; }
   const span = world.dock.x + 64 - (world.village.x - world.village.r);
   cam.scale = Math.min(2.5, Math.max(1, W / span));
   cam.cx = world.village.x + Math.min(world.dock.x + 64 - world.village.x - W / 2 / cam.scale, (world.dock.x - world.village.x) * 0.5);
@@ -244,18 +340,31 @@ function runSeasons(n) {
   for (let k = 0; k < n; k++) step(sim);
   saveSim(); refresh();
 }
-function refresh() { refreshFields(); refreshHouses(); bars.update(sim, ui); }
+function refresh() { refreshFields(); refreshHouses(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); }
+function begin(start) {
+  sim = newSim(seed, world, start); choosing = false; ui.speed = 1; ui.fields = false; acc = 0;
+  saveSim(); startView(); applyCamera(); refresh();
+}
 const bars = makeUI(view, {
   speed: v => { ui.speed = v; acc = 0; refresh(); },
   fields: () => { ui.fields = !ui.fields; refresh(); },
   ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
-  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } sim = newSim(seed, world); acc = 0; refresh(); },
+  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } choosing = true; ui.fields = false; acc = 0; refresh(); },
+  begin,
+  settle: () => {
+    if (!canSettle(sim.settlements[0])) return;
+    settle(sim, world); saveSim(); refresh();
+    bars.banner('A village is founded', 'The wandering is over. Here the folk will stay.');
+  },
 });
 refresh();
 
 // For the test script: read and set the camera, and drive the settlement.
 window.__isles = {
   sim: () => sim,
+  begin: start => begin(start),
+  choosing: () => choosing,
+  settle: (force) => { if (force || canSettle(sim.settlements[0])) { settle(sim, world); saveSim(); refresh(); bars.banner('A village is founded', 'The wandering is over. Here the folk will stay.'); return true; } return false; },
   step: n => runSeasons(n),
   setSpeed: v => { ui.speed = v; acc = 0; refresh(); },
   setFieldsMode: v => { ui.fields = !!v; refresh(); },
@@ -278,13 +387,18 @@ let lastT = 0;
 function frame() {
   const t = clock.getElapsedTime();
   const dt = Math.min(0.5, t - lastT); lastT = t;
-  if (ui.speed) {
+  if (ui.speed && !choosing) {
     acc += dt * ui.speed;
     if (acc >= PERIOD) { acc -= PERIOD; runSeasons(1); }
   }
   if (sails) sails.rotation.z = -t * 0.5;
-  boat.position.set(boatData.x, wy(boatData.y) + Math.sin(t * 1.3) * 0.6, 0);
-  boat.rotation.z = -boatData.rot + Math.sin(t * 0.9) * 0.04;
+  const hamlet = sim.settlements[0].kind === 'hamlet';
+  for (const b of boats) {
+    b.m.visible = b.k === 0 || hamlet;
+    b.m.position.set(b.x, wy(b.y) + Math.sin(t * 1.3 + b.k * 2) * 0.6, 0);
+    b.m.rotation.z = -b.rot + Math.sin(t * 0.9 + b.k) * 0.04;
+  }
+  if (flame.visible) flame.scale.set(1 + Math.sin(t * 9) * 0.12, 1 + Math.sin(t * 13 + 1) * 0.18, 1);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

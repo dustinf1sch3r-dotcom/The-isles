@@ -235,10 +235,11 @@ const FIELD_COLS = [
   { base: '#c7a04a', row: '#a8843a', fleck: '#ddb95f', edge: '#86692e' }, // autumn: ripe gold
   { base: '#9b8663', row: '#857150', fleck: '#b39d78', edge: '#6e5d42' }, // winter: stubble
 ];
-export function drawFields(world, fields, season, c0) {
+export function drawFields(world, fields, season, c0, territory) {
   const c = c0 || canvas(SIZE, SIZE)[0];
   const g = c.getContext('2d');
   g.clearRect(0, 0, SIZE, SIZE);
+  if (territory) drawTerritory(g, world, territory.x, territory.y, territory.r);
   const set = new Set(fields), col = FIELD_COLS[season];
   for (const i of fields) {
     const tx = i % N, ty = Math.floor(i / N), X = tx * TILE, Y = ty * TILE;
@@ -257,4 +258,67 @@ export function drawFields(world, fields, season, c0) {
     if (tx === N - 1 || !set.has(i + 1)) g.fillRect(X + TILE - 1, Y, 1, TILE);
   }
   return c;
+}
+
+// Hide tents seen from above. v 0: a round tent of poles and hides; v 1: a ridge tent.
+export function drawTent(v) {
+  const S = 16, [c, g] = canvas(S, S), put = painter(g);
+  const hide = hex('#b49465'), lit = hex('#cdb07e'), dark = hex('#8a6c45'), line = hex('#4e3a24');
+  if (v === 0) {
+    const cx = 7, cy = 7, r = 6.2;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (Math.hypot(x + 0.5 - cx - 2, y + 0.5 - cy - 2) < r) put(x, y, 'rgba(30,25,15,0.45)');
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy);
+      if (d >= r) continue;
+      const a = Math.atan2(dy, dx);
+      let col = d > r - 1 ? line : (dx + dy < 0 ? lit : (dx + dy > 3 ? dark : hide));
+      if (d < r - 1 && Math.abs(Math.sin(a * 3)) < 0.12) col = dark; // seams between hides
+      if (d < 1.6) col = hex('#2e2116'); // smoke hole and pole tips
+      put(x, y, col);
+    }
+    put(7, 4, '#6b4a2b'); put(4, 7, '#6b4a2b');
+  } else {
+    const L = 14, D = 10;
+    g.fillStyle = 'rgba(30,25,15,0.45)'; g.fillRect(2, 3, L, D);
+    for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
+      const inset = Math.abs(y - (D / 2 - 0.5)) > D / 2 - 1.5 && (x < 1 || x > L - 2);
+      if (inset) continue;
+      let col = y < D / 2 ? lit : hide;
+      if (y === D / 2 - 1 || y === D / 2) col = line;
+      else if (x === 0 || x === L - 1 || y === 0 || y === D - 1) col = dark;
+      else if (x % 4 === 0) col = col.map(q => q - 14);
+      put(x, y + 1, col);
+    }
+    put(0, D / 2, '#3b2a18'); put(L - 1, D / 2, '#3b2a18');
+  }
+  return c;
+}
+
+// A ring of hearth stones and the flame in it.
+export function drawHearth() {
+  const S = 10, [c, g] = canvas(S, S), put = painter(g);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const d = Math.hypot(x + 0.5 - 5, y + 0.5 - 5);
+    if (d < 4.6 && d > 3.2) put(x, y, (x + y) % 3 ? '#8b8577' : '#6e695e');
+    else if (d <= 3.2) put(x, y, '#3a2c20');
+  }
+  return c;
+}
+export function drawFlame() {
+  const S = 6, [c, g] = canvas(S, S), put = painter(g);
+  const px = ['..o...', '.oyo..', '.oyyo.', 'ooyyoo', '.oyyo.', '..oo..'];
+  px.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === 'o') put(x, y, '#c8582a'); if (ch === 'y') put(x, y, '#f0c060'); }));
+  return c;
+}
+
+// The band's hunting grounds: a faint dashed ring, drawn only over land.
+export function drawTerritory(g, world, cx, cy, r) {
+  const steps = Math.round(2 * Math.PI * r / 3);
+  for (let k = 0; k < steps; k++) {
+    if (k % 4 > 1) continue;
+    const a = k / steps * 2 * Math.PI, x = Math.round(cx + Math.cos(a) * r), y = Math.round(cy + Math.sin(a) * r);
+    const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+    if (tx < 0 || ty < 0 || tx >= N || ty >= N || world.tiles[ty * N + tx] === WATER) continue;
+    g.fillStyle = 'rgba(70,45,25,0.55)'; g.fillRect(x - 1, y - 1, 2, 2);
+  }
 }

@@ -41,7 +41,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
   try {
     const phone = { width: 390, height: 844 };
     // (a) start view, (b) close on the village, (c) whole map
-    const { ctx, page } = await open(browser, base, phone, { hasTouch: true });
+    const { ctx, page } = await open(browser, base + '?start=farm', phone, { hasTouch: true });
     const info = await page.evaluate(() => window.__isles.world);
     console.log('world', JSON.stringify(info));
     await page.screenshot({ path: path.join(out, 'a-start.png') });
@@ -93,16 +93,16 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await ctx.close();
 
     // (d) desktop
-    const d = await open(browser, base, { width: 1280, height: 800 });
+    const d = await open(browser, base + '?start=farm', { width: 1280, height: 800 });
     await d.page.screenshot({ path: path.join(out, 'd-desktop.png') });
     await d.ctx.close();
     // (e) seed 2
-    const e = await open(browser, base + '?seed=2', phone, { hasTouch: true });
+    const e = await open(browser, base + '?seed=2&start=farm', phone, { hasTouch: true });
     await e.page.screenshot({ path: path.join(out, 'e-seed2.png') });
     await e.ctx.close();
 
     // (f-i) the settlement at 390 px; each context starts with empty storage.
-    const f = await open(browser, base, phone, { hasTouch: false });
+    const f = await open(browser, base + '?start=farm', phone, { hasTouch: false });
     await f.page.evaluate(() => { localStorage.clear(); });
     await f.page.reload();
     await f.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -156,7 +156,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await f.ctx.close();
 
     // A grown village: fields added as stores run low, for eighty years.
-    const g = await open(browser, base, phone);
+    const g = await open(browser, base + '?start=farm', phone);
     await g.page.evaluate(() => localStorage.clear());
     await g.page.reload();
     await g.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -185,6 +185,73 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await g.page.waitForTimeout(200);
     await g.page.screenshot({ path: path.join(out, 'i-grown.png') });
     await g.ctx.close();
+
+    // (j) the start screen on a new game with no start in the address
+    const j = await open(browser, base, phone);
+    const choosing = await j.page.evaluate(() => window.__isles.choosing());
+    if (!choosing) fail('start screen not shown on a new game');
+    const startFits = await j.page.evaluate(() => { const r = document.querySelector('.start .startcard').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; });
+    if (!startFits) fail('start screen does not fit');
+    await j.page.screenshot({ path: path.join(out, 'j-start-screen.png') });
+
+    // (k) the fishing hamlet, chosen by tapping
+    await j.page.click('.choice[data-start="fish"]');
+    await j.page.waitForTimeout(200);
+    const ks = await j.page.evaluate(() => { const I = window.__isles; I.setSpeed(0); I.step(8); const st = I.sim().settlements[0]; return { start: I.sim().start, kind: st.kind, fields: st.fields.length, choosing: I.choosing() }; });
+    console.log('hamlet', JSON.stringify(ks));
+    if (ks.kind !== 'hamlet' || ks.fields !== 0 || ks.choosing) fail('hamlet start wrong');
+    await j.page.waitForTimeout(200);
+    await j.page.screenshot({ path: path.join(out, 'k-hamlet.png') });
+    // Begin anew brings the start screen back
+    await j.page.evaluate(() => window.__isles.openLedger(true));
+    await j.page.click('.ledger .anew');
+    if (!(await j.page.evaluate(() => window.__isles.choosing()))) fail('Begin anew did not show the start screen');
+    await j.ctx.close();
+
+    // (l) the wandering band and its grounds
+    const l = await open(browser, base + '?start=band', phone);
+    await l.page.evaluate(() => localStorage.clear());
+    await l.page.reload();
+    await l.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    const ls = await l.page.evaluate(() => {
+      const I = window.__isles; I.setSpeed(0); I.step(6);
+      const st = I.sim().settlements[0], v = I.village();
+      I.set(v.x, v.y, 0.62);
+      return { kind: st.kind, sites: st.visited.length, fieldsBtn: getComputedStyle([...document.querySelectorAll('.btn')].find(b => b.textContent === 'Fields')).display };
+    });
+    console.log('band', JSON.stringify(ls));
+    if (ls.kind !== 'band' || ls.fieldsBtn !== 'none') fail('band start wrong');
+    await l.page.waitForTimeout(200);
+    await l.page.screenshot({ path: path.join(out, 'l-band-camp.png') });
+    await l.page.evaluate(() => { const st = window.__isles.sim().settlements[0]; window.__isles.set(st.x, st.y, 3); });
+    await l.page.waitForTimeout(100);
+    await l.page.screenshot({ path: path.join(out, 'l2-band-camp-close.png') });
+
+    // (m) settle, add fields, let years pass
+    const ms = await l.page.evaluate(() => {
+      const I = window.__isles;
+      // linger until the Settle button shows, or force it after ten years
+      for (let k = 0; k < 40 && !document.querySelector('.btn.settle').offsetParent; k++) I.step(1);
+      const shown = !!document.querySelector('.btn.settle').offsetParent;
+      if (shown) document.querySelector('.btn.settle').click(); else I.settle(true);
+      const st = I.sim().settlements[0], T = I.tile, cand = [];
+      for (let ty = 0; ty < I.n; ty++) for (let tx = 0; tx < I.n; tx++) if (I.canFarm(tx, ty)) cand.push([Math.hypot(tx + 0.5 - st.x / T, ty + 0.5 - st.y / T), tx, ty]);
+      cand.sort((a, b) => a[0] - b[0]);
+      let k = 0;
+      for (let q = 0; q < 120; q++) {
+        const s = I.sim().settlements[0];
+        if (s.store.grain < 200 && q % 2 === 0) { while (k < cand.length && s.fields.includes(cand[k][2] * I.n + cand[k][1])) k++; if (k < cand.length) I.toggleField(cand[k][1], cand[k][2]); }
+        I.step(1);
+      }
+      I.set(st.x, st.y, 2.2);
+      const s = I.sim().settlements[0];
+      return { shown, kind: s.kind, start: I.sim().start, folk: s.bands.reduce((a, b) => a + b, 0), fields: s.fields.length, houses: I.shownHouses() };
+    });
+    console.log('settled', JSON.stringify(ms));
+    if (ms.kind !== 'village' || ms.start !== 'band' || !ms.fields) fail('settling went wrong');
+    await l.page.waitForTimeout(5000); // let the banner pass
+    await l.page.screenshot({ path: path.join(out, 'm-band-settled.png') });
+    await l.ctx.close();
   } catch (err) {
     fail('script: ' + err.message);
   }

@@ -31,6 +31,7 @@ const FISH = [1.0, 1.5, 1.0, 0.35];
 const FORAGE = [0.35, 1.0, 1.2, 0.15];
 const KEEP = { grain: 0.97, fish: 0.25, meat: 0.35, milk: 0.1, wild: 0.3 };
 const FIELD_RADIUS = 26; // tiles from the village centre
+export const YARD = 6; // tiles round a hamlet's centre kept for huts
 const BIRTH_SEASON = 0.08; // per woman 15-39 per season, when well fed
 
 // --- seeded chance kept in state ---
@@ -85,7 +86,10 @@ export function startFields(world, count = 6) {
 export function canFarm(state, world, tile) {
   const st = state.settlements[0], N = world.N;
   if (st.kind === 'band' || !world.farmable[tile]) return false;
-  return Math.hypot(tile % N + 0.5 - st.x / world.TILE, Math.floor(tile / N) + 0.5 - st.y / world.TILE) <= FIELD_RADIUS;
+  const d = Math.hypot(tile % N + 0.5 - st.x / world.TILE, Math.floor(tile / N) + 0.5 - st.y / world.TILE);
+  // a hamlet or a new village keeps its yard clear for huts
+  if (state.start !== 'farm' && d < YARD) return false;
+  return d <= FIELD_RADIUS;
 }
 
 function around(world, x, y, r) {

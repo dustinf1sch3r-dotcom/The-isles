@@ -24,7 +24,28 @@ export function makeUI(view, on) {
   rationBtn.addEventListener('click', () => on.ration());
   const ledgerBtn = h('button', 'btn', 'Ledger');
   ledgerBtn.addEventListener('click', () => openLedger(true));
-  bottom.append(speeds, fieldsBtn, rationBtn, ledgerBtn);
+  const settleBtn = h('button', 'btn settle', 'Settle here');
+  settleBtn.addEventListener('click', () => on.settle());
+  bottom.append(speeds, fieldsBtn, settleBtn, rationBtn, ledgerBtn);
+
+  // The start screen: three ways to begin.
+  const start = h('div', 'start');
+  const card = h('div', 'sheet startcard');
+  card.append(h('h2', '', 'The Isles'), h('p', 'sub', 'How do your folk begin?'));
+  for (const [key, title, line] of [
+    ['farm', 'Farming village', 'Seventy souls, fields of grain, a mill and a herd.'],
+    ['fish', 'Fishing hamlet', 'Fifty souls in huts by the shore, living by their boats.'],
+    ['band', 'Wandering band', 'Thirty-five souls who follow the game, and no roof but hides.'],
+  ]) {
+    const b = h('button', 'choice');
+    b.dataset.start = key;
+    b.append(h('strong', '', title), h('span', '', line));
+    b.addEventListener('click', () => on.begin(key));
+    card.append(b);
+  }
+  start.append(card);
+
+  const banner = h('div', 'banner');
 
   const hint = h('div', 'hint', 'Tap open grass near the village to break a field; tap a field to let it go.');
 
@@ -32,8 +53,8 @@ export function makeUI(view, on) {
   const sheet = h('div', 'sheet');
   ledger.append(sheet);
   ledger.addEventListener('click', e => { if (e.target === ledger) openLedger(false); });
-  view.append(top, bottom, hint, ledger);
-  for (const el of [top, bottom, hint, ledger]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
+  view.append(top, bottom, hint, ledger, start, banner);
+  for (const el of [top, bottom, hint, ledger, start, banner]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
 
   let state = null, isOpen = false;
   function openLedger(v) { isOpen = v; ledger.style.display = v ? 'flex' : 'none'; if (v) drawLedger(); }
@@ -54,12 +75,16 @@ export function makeUI(view, on) {
     };
     const ages = [' (under 5)', ' (5 to 14)', ' (15 to 39)', ' (40 to 59)', ' (60 and over)'];
     table('Folk', st.bands.map((n, i) => [BAND_NAMES[i] + ages[i], n]));
-    table('Stores', GOODS.map(g => [GOOD_NAMES[g], Math.round(st.store[g])]).concat([['Beasts in the herd', Math.round(st.herd)], ['Fields', st.fields.length]]));
+    const band = st.kind === 'band';
+    const goods = band ? ['meat', 'wild', 'fish'] : GOODS;
+    table('Stores', goods.map(g => [GOOD_NAMES[g], Math.round(st.store[g])]).concat(band
+      ? [['Camp grounds known', st.sites.length], ['Game here', ['Scarce', 'Thin', 'Fair', 'Good', 'Plenty'][Math.min(4, Math.floor(st.sites[st.site].rich * st.sites[st.site].val * 6))]]]
+      : [['Beasts in the herd', Math.round(st.herd)], ['Fields', st.fields.length]]));
     const y = st.lastYear;
     if (y) {
       const d = y.deaths;
       table(`Last year (year ${state.year - 1})`, [
-        ['Grain reaped', y.harvest], ['Born', y.births],
+        ...(band ? [] : [['Grain reaped', y.harvest]]), ['Born', y.births],
         ['Died of age', d.age], ['Died in childbed', d.childbirth], ['Died of sickness', d.sickness], ['Died of hunger', d.hunger],
       ]);
     } else sheet.append(h('p', 'sub', 'No full year yet.'));
@@ -99,11 +124,22 @@ export function makeUI(view, on) {
       tWhen.textContent = `${SEASONS[s.season]}, year ${s.year}`;
       for (const [v, b] of speedBtns) b.classList.toggle('on', v === ui.speed);
       fieldsBtn.classList.toggle('on', ui.fields);
+      fieldsBtn.style.display = st.kind === 'band' ? 'none' : '';
+      settleBtn.style.display = ui.canSettle ? '' : 'none';
+      start.style.display = ui.choosing ? 'flex' : 'none';
+      top.style.visibility = bottom.style.visibility = ui.choosing ? 'hidden' : '';
       hint.style.display = ui.fields ? 'block' : 'none';
       rationBtn.textContent = ''; rationBtn.append(h('small', '', 'Rations'), h('span', '', RATIONS[s.ration]));
       if (isOpen) drawLedger();
     },
     openLedger,
+    banner(title, line) {
+      banner.textContent = '';
+      banner.append(h('strong', '', title), h('span', '', line));
+      banner.style.display = 'flex';
+      clearTimeout(banner.t);
+      banner.t = setTimeout(() => { banner.style.display = 'none'; }, 4500);
+    },
     isOpen: () => isOpen,
   };
 }
