@@ -31,7 +31,8 @@ const FOREST_G = ['#3e5a34', '#425f37', '#46633a', '#4a673c'].map(hex);
 const WATER_C = hex('#3d6c9c'), WATER_LIGHT = hex('#5584b2'), WATER_DARK = hex('#34608d'), SHORE = hex('#7d8650');
 const ROAD = hex('#c9b98a'), TRACK = hex('#a8915f'), TRACK_EDGE = hex('#7a6a42'), PLAZA = hex('#d3c49a');
 
-export function drawGround(world) {
+// opts.town: the farming village's roads, plaza and well. opts.paths: footpaths [{pts, w}] drawn instead.
+export function drawGround(world, opts = { town: true, paths: [] }) {
   const [c, g] = canvas(SIZE, SIZE);
   const rng = makeRng(world.seed * 7 + 3);
   const { tiles, shade } = world;
@@ -86,6 +87,13 @@ export function drawGround(world) {
     pts.forEach((p, i) => i ? mg.lineTo(p[0], p[1]) : mg.moveTo(p[0], p[1])); mg.stroke();
   };
   // Pale roads and paths, with the plaza.
+  if (!opts.town) {
+    if (opts.paths && opts.paths.length) layer(mg => {
+      for (const r of opts.paths) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
+      for (const r of opts.paths) stroke(mg, r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
+    }, (r, gg) => gg > 128 ? [ROAD, 0.55] : [ROAD, 0.25]);
+    return c;
+  }
   layer(mg => {
     for (const r of world.roads) if (r.kind !== 'track') stroke(mg, r.pts, r.w + 3, 'rgb(255,0,0)');
     mg.fillStyle = 'rgb(255,0,0)'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r + 3, 0, 7); mg.fill();
@@ -109,21 +117,29 @@ export function drawGround(world) {
 
 const ROOFS = [['#b5502e', '#cf7048', '#8e3c22', '#5e2a18'], ['#a8492c', '#c4673f', '#833720', '#56261a'], ['#bd5a34', '#d77d52', '#97432a', '#62301c']];
 
-// A gable roof seen from above: ridge along the length, lit side up, shaded side down, drop shadow down-right.
+// A pitched roof seen from above and a little from the front: sunlit upper slope, shaded lower slope,
+// a crisp ridge, an eave line, a sliver of pale wall below, and a soft shadow down-right.
 export function drawHouse(L, D, tint) {
-  const [c, g] = canvas(L + 2, D + 2);
+  const [c, g] = canvas(L + 3, D + 5);
   const put = painter(g);
   const [base, light, dark, line] = ROOFS[tint].map(hex);
-  g.fillStyle = 'rgba(30,25,15,0.45)'; g.fillRect(2, 2, L, D);
+  const WALL = hex('#ddcba1'), WALL_D = hex('#b49f74');
+  g.fillStyle = 'rgba(30,25,15,0.18)'; g.fillRect(3, 3, L, D + 2);
+  g.fillStyle = 'rgba(30,25,15,0.2)'; g.fillRect(2, 2, L, D + 2);
   const mid = Math.floor(D / 2);
   for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
-    let col = y < mid ? base : dark;
-    if (y === mid - 1) col = light;
-    if (y === mid) col = line.map((v, i) => (v + dark[i]) >> 1);
-    if (x === 0 || x === L - 1 || y === 0 || y === D - 1) col = line;
-    else if ((x % 3 === 0) && y !== mid - 1 && y !== mid) col = col.map(v => v - 10);
+    let col = y < mid ? light.map((v, i) => (v + base[i]) >> 1) : dark;
+    if (y === mid - 1) col = light;                        // ridge catches the sun
+    if (y === mid) col = line.map((v, i) => (v * 2 + dark[i]) / 3 | 0); // ridge shadow
+    if (y === 0) col = base;
+    if (y === D - 1) col = line;                           // eave
+    if (x === 0 || x === L - 1) col = col.map(v => v - 28); // gable ends
+    else if (x % 2 === 0 && y > 0 && y < D - 1 && y !== mid - 1 && y !== mid) col = col.map(v => v - 9); // courses of tile or thatch
     put(x, y, col);
   }
+  for (let x = 0; x < L; x++) { put(x, D, x === 0 || x === L - 1 ? WALL_D : WALL); put(x, D + 1, WALL_D); }
+  if (L >= 14) { put(Math.floor(L / 2), D, '#5a3f26'); put(Math.floor(L / 2), D + 1, '#4a321e'); }
+  if (L >= 12) { put(2, D, '#7d6a4c'); put(L - 3, D, '#7d6a4c'); }
   return c;
 }
 
@@ -228,12 +244,13 @@ export function drawBoat() {
   return c;
 }
 
-// Fields as a see-through overlay the size of the map: furrowed strips, coloured by the season.
+// Fields as a see-through overlay the size of the map. Touching field tiles make one plot:
+// furrows run one way across the whole plot, a hedge runs only round its outside.
 const FIELD_COLS = [
-  { base: '#6e5438', row: '#5a4430', fleck: '#7f8c4c', edge: '#4d3a26' }, // spring: tilled earth, first green
-  { base: '#71893f', row: '#5e7535', fleck: '#8ba44f', edge: '#4f6330' }, // summer: green corn
-  { base: '#c7a04a', row: '#a8843a', fleck: '#ddb95f', edge: '#86692e' }, // autumn: ripe gold
-  { base: '#9b8663', row: '#857150', fleck: '#b39d78', edge: '#6e5d42' }, // winter: stubble
+  { a: '#6a5036', b: '#5c452e', row: '#4c3925', fleck: '#7d8a4a', edge: '#4f5a30' }, // spring: dark earth, first green
+  { a: '#6f8a3c', b: '#678236', row: '#526b2c', fleck: '#88a34e', edge: '#46592a' }, // summer: green corn
+  { a: '#c8a34c', b: '#bf9944', row: '#a17e36', fleck: '#8d6a2a', edge: '#5f6a34' }, // autumn: ripe gold, stooks
+  { a: '#a08a66', b: '#97815e', row: '#85704f', fleck: '#b9a37c', edge: '#6a6a46' }, // winter: stubble
 ];
 export function drawFields(world, fields, season, c0, territory) {
   const c = c0 || canvas(SIZE, SIZE)[0];
@@ -241,15 +258,40 @@ export function drawFields(world, fields, season, c0, territory) {
   g.clearRect(0, 0, SIZE, SIZE);
   if (territory) drawTerritory(g, world, territory.x, territory.y, territory.r);
   const set = new Set(fields), col = FIELD_COLS[season];
+  // plots: connected groups of field tiles; each gets a furrow direction
+  const plot = new Map();
   for (const i of fields) {
-    const tx = i % N, ty = Math.floor(i / N), X = tx * TILE, Y = ty * TILE;
-    g.fillStyle = col.base; g.fillRect(X, Y, TILE, TILE);
-    // furrows run east-west; every other field tile is offset so patches read as strips
-    for (let y = 1; y < TILE; y += 3) { g.fillStyle = col.row; g.fillRect(X, Y + y, TILE, 1); }
-    for (let k = 0; k < 10; k++) {
-      const h = ((i * 73 + k * 151) % 997);
-      const fx = X + h % TILE, fy = Y + ((h >> 4) % 5) * 3 + (season === 3 ? 1 : 0);
-      g.fillStyle = col.fleck; g.fillRect(fx, fy, season === 1 ? 2 : 1, 1);
+    if (plot.has(i)) continue;
+    const q = [i], members = [];
+    plot.set(i, -1);
+    while (q.length) { const j = q.pop(); members.push(j); for (const k of [j - 1, j + 1, j - N, j + N]) if (set.has(k) && !plot.has(k) && (Math.abs(k - j) === N || Math.floor(k / N) === Math.floor(j / N))) { plot.set(k, -1); q.push(k); } }
+    const xs = members.map(m => m % N), ys = members.map(m => Math.floor(m / N));
+    const across = (Math.max(...xs) - Math.min(...xs)) >= (Math.max(...ys) - Math.min(...ys)) ? 1 : 0;
+    const key = Math.min(...members);
+    for (const m of members) plot.set(m, { across, key });
+  }
+  for (const i of fields) {
+    const tx = i % N, ty = Math.floor(i / N), X = tx * TILE, Y = ty * TILE, p = plot.get(i);
+    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+      const u = p.across ? Y + y : X + x;  // across the furrows
+      const v = p.across ? X + x : Y + y;  // along them
+      const strip = Math.floor(u / 4);
+      let fill = (strip + p.key) % 3 === 0 ? col.b : col.a;
+      if (u % 4 === 3) fill = col.row;
+      const h = ((v * 31 + u * 17 + p.key) * 2654435761) >>> 24;
+      if (u % 4 === 1 && h < (season === 1 ? 70 : season === 0 ? 26 : 14)) fill = season === 2 ? col.row : col.fleck;
+      g.fillStyle = fill; g.fillRect(X + x, Y + y, 1, 1);
+    }
+    if (season === 2) {
+      // stooks of sheaves standing in rows
+      for (let k = 0; k < 3; k++) {
+        const h = ((i * 97 + k * 59) * 2654435761) >>> 0;
+        if (h % 3 === 0) continue;
+        const sx = X + 2 + (h >>> 8) % 11, sy = Y + 2 + (h >>> 16) % 11;
+        g.fillStyle = 'rgba(60,40,15,0.35)'; g.fillRect(sx + 1, sy + 1, 2, 2);
+        g.fillStyle = col.fleck; g.fillRect(sx, sy, 2, 2);
+        g.fillStyle = '#e2c46c'; g.fillRect(sx, sy, 1, 1);
+      }
     }
     g.fillStyle = col.edge;
     if (!set.has(i - N)) g.fillRect(X, Y, TILE, 1);
@@ -260,48 +302,51 @@ export function drawFields(world, fields, season, c0, territory) {
   return c;
 }
 
-// Hide tents seen from above. v 0: a round tent of poles and hides; v 1: a ridge tent.
+// A hide tent seen from above: a cone of hide panels in two tones, lit from the upper left,
+// pole tips standing out of the smoke hole at the top.
 export function drawTent(v) {
-  const S = 16, [c, g] = canvas(S, S), put = painter(g);
-  const hide = hex('#b49465'), lit = hex('#cdb07e'), dark = hex('#8a6c45'), line = hex('#4e3a24');
-  if (v === 0) {
-    const cx = 7, cy = 7, r = 6.2;
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (Math.hypot(x + 0.5 - cx - 2, y + 0.5 - cy - 2) < r) put(x, y, 'rgba(30,25,15,0.45)');
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-      const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy);
-      if (d >= r) continue;
-      const a = Math.atan2(dy, dx);
-      let col = d > r - 1 ? line : (dx + dy < 0 ? lit : (dx + dy > 3 ? dark : hide));
-      if (d < r - 1 && Math.abs(Math.sin(a * 3)) < 0.12) col = dark; // seams between hides
-      if (d < 1.6) col = hex('#2e2116'); // smoke hole and pole tips
-      put(x, y, col);
-    }
-    put(7, 4, '#6b4a2b'); put(4, 7, '#6b4a2b');
-  } else {
-    const L = 14, D = 10;
-    g.fillStyle = 'rgba(30,25,15,0.45)'; g.fillRect(2, 3, L, D);
-    for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
-      const inset = Math.abs(y - (D / 2 - 0.5)) > D / 2 - 1.5 && (x < 1 || x > L - 2);
-      if (inset) continue;
-      let col = y < D / 2 ? lit : hide;
-      if (y === D / 2 - 1 || y === D / 2) col = line;
-      else if (x === 0 || x === L - 1 || y === 0 || y === D - 1) col = dark;
-      else if (x % 4 === 0) col = col.map(q => q - 14);
-      put(x, y + 1, col);
-    }
-    put(0, D / 2, '#3b2a18'); put(L - 1, D / 2, '#3b2a18');
+  const S = 20, [c, g] = canvas(S, S), put = painter(g);
+  const cx = 9, cy = 10, r = 7.5;
+  const hides = v ? [hex('#c4a470'), hex('#9a7a4c')] : [hex('#d0b482'), hex('#a8895a')];
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const d = Math.hypot(x + 0.5 - cx - 1.5, y + 0.5 - cy - 1.5);
+    if (d < r + 0.3) put(x, y, 'rgba(30,25,15,0.35)');
   }
+  // the peak sits a little up and left of the hem's centre, as a cone seen from above-front
+  const px = cx - 1, py = cy - 2;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy);
+    if (d >= r) continue;
+    const ax = x + 0.5 - px, ay = y + 0.5 - py, a = Math.atan2(ay, ax) + Math.PI;
+    const panel = Math.floor(a / (Math.PI / 3));
+    let col = hides[panel % 2];
+    const lit = -(ax * 0.7 + ay * 0.7) / r;         // sun from the upper left
+    col = col.map(q => Math.max(0, Math.min(255, q + lit * 40)));
+    if (Math.abs(((a / (Math.PI / 3)) % 1) - 0.5) > 0.42 && Math.hypot(ax, ay) > 2) col = col.map(q => q - 38); // seams from the peak
+    if (d > r - 1) col = hex('#5a4128');
+    else if (d > r - 2) col = col.map(q => q - 22);  // the hem, pegged down
+    put(x, y, col);
+  }
+  // pole tips crossing out of the smoke hole
+  const pole = '#3f2a17', tip = '#7a5a36';
+  for (const [dx, dy] of [[-1, -1], [1, -1], [0, -1], [-1, 0], [1, 0]]) {
+    for (let k = 1; k <= 3; k++) put(px - 1 + dx * k + (dx ? 0 : 0), py - 1 + dy * k, pole);
+    put(px - 1 + dx * 4, py - 1 + dy * 4, tip);
+  }
+  g.fillStyle = '#2a1d12'; g.fillRect(px - 1, py - 1, 2, 2);
+  put(px, py - 1, '#4a3420');
   return c;
 }
 
-// A ring of hearth stones and the flame in it.
+// A fire in a ring of stones.
 export function drawHearth() {
-  const S = 10, [c, g] = canvas(S, S), put = painter(g);
+  const S = 14, [c, g] = canvas(S, S), put = painter(g);
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const d = Math.hypot(x + 0.5 - 5, y + 0.5 - 5);
-    if (d < 4.6 && d > 3.2) put(x, y, (x + y) % 3 ? '#8b8577' : '#6e695e');
-    else if (d <= 3.2) put(x, y, '#3a2c20');
+    const d = Math.hypot(x + 0.5 - 7, y + 0.5 - 7);
+    if (d < 6.4 && d > 4.2) put(x, y, ((x * 3 + y * 5) % 7) < 3 ? '#6e695e' : ((x + y) % 2 ? '#9a9486' : '#857f72'));
+    else if (d <= 4.2) put(x, y, d < 2.5 ? '#2c2018' : '#3d3024');
   }
+  put(5, 8, '#6a4a2a'); put(6, 8, '#6a4a2a'); put(7, 6, '#6a4a2a'); put(8, 7, '#6a4a2a');
   return c;
 }
 export function drawFlame() {
@@ -310,15 +355,78 @@ export function drawFlame() {
   px.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === 'o') put(x, y, '#c8582a'); if (ch === 'y') put(x, y, '#f0c060'); }));
   return c;
 }
+export function drawSmoke() {
+  const S = 10, [c, g] = canvas(S, S), put = painter(g);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const d = Math.min(Math.hypot(x - 3.5, y - 5.5) / 3.5, Math.hypot(x - 6, y - 3.5) / 3);
+    if (d < 1) put(x, y, `rgba(${d < 0.5 ? '226,220,206' : '200,194,182'},${(0.7 - d * 0.5).toFixed(2)})`);
+  }
+  return c;
+}
 
-// The band's hunting grounds: a faint dashed ring, drawn only over land.
+// A drying rack: two posts, a pole, and fish (or strips of meat) hung along it.
+export function drawRack(meat) {
+  const [c, g] = canvas(16, 9), put = painter(g);
+  g.fillStyle = 'rgba(30,25,15,0.3)'; g.fillRect(2, 5, 14, 3);
+  g.fillStyle = '#4a321c'; g.fillRect(0, 2, 2, 5); g.fillRect(13, 2, 2, 5);
+  g.fillStyle = '#6b4a2b'; g.fillRect(0, 2, 15, 1);
+  for (let x = 2; x < 13; x += 2) {
+    if (meat) { put(x, 3, '#8a3c28'); put(x, 4, '#9e4a30'); put(x, 5, '#7a3422'); }
+    else { put(x, 3, '#a9b3b6'); put(x, 4, '#c9d1d0'); put(x, 5, '#8c979b'); put(x, 6, '#6f7a7c'); }
+  }
+  return c;
+}
+// A net spread on the grass to dry.
+export function drawNet() {
+  const [c, g] = canvas(12, 10), put = painter(g);
+  for (let y = 0; y < 10; y++) for (let x = 0; x < 12; x++) {
+    const inside = Math.abs(x - 5.5) / 6 + Math.abs(y - 4.5) / 5.5 < 1.05;
+    if (inside && ((x + y) % 3 === 0 || (x - y + 30) % 3 === 0)) put(x, y, 'rgba(70,52,32,0.85)');
+  }
+  put(0, 4, '#c9c0a8'); put(11, 5, '#c9c0a8'); put(5, 0, '#c9c0a8');
+  return c;
+}
+// A hide pegged out to dry.
+export function drawHide() {
+  const [c, g] = canvas(10, 9), put = painter(g);
+  const rows = ['..xxxxx...', '.xxxxxxx..', 'xxxxxxxxx.', '.xxxxxxxx.', '.xxxxxxxx.', 'xxxxxxxxx.', '.xxxxxxx..', '..xxx.xx..', '..........'];
+  rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch === 'x') put(x, y, (x + y) % 4 ? '#c8a878' : '#b89566'); }));
+  for (const [x, y] of [[1, 2], [8, 2], [0, 5], [8, 5], [2, 7], [7, 7]]) put(x, y, '#3b2a18');
+  return c;
+}
+// A fisher's hut: low and round-cornered, with a thatch or turf roof.
+export function drawHut(v) {
+  const L = v === 2 ? 13 : 11, D = v === 2 ? 9 : 8;
+  const [c, g] = canvas(L + 3, D + 5), put = painter(g);
+  const pal = v === 1 ? ['#7d6f45', '#8f8152', '#5f5434', '#4a4128'] : ['#b39557', '#c9ab68', '#937642', '#6b5430'];
+  const [base, light, dark, line] = pal.map(hex);
+  g.fillStyle = 'rgba(30,25,15,0.22)'; g.fillRect(1, 3, L + 2, D + 2);
+  g.fillStyle = 'rgba(30,25,15,0.36)'; g.fillRect(2, 3, L, D + 1);
+  const mid = Math.floor(D / 2);
+  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
+    if ((x === 0 || x === L - 1) && (y === 0 || y === D - 1)) continue; // rounded corners
+    let col = y < mid ? base : dark;
+    if (y === mid - 1) col = light;
+    if (y === mid) col = line;
+    if (y === D - 1 || x === 0 || x === L - 1) col = line;
+    else if ((x * 3 + y * 7) % 5 === 0) col = col.map(q => q + (y < mid ? 14 : -10)); // straw ends
+    put(x, y, col);
+  }
+  for (let x = 1; x < L - 1; x++) { put(x, D, '#cdb98e'); put(x, D + 1, '#a8936a'); }
+  put(Math.floor(L / 2), D, '#4a321e');
+  return c;
+}
+
+// The band's hunting grounds: a muted dashed bound, drawn over open land only, as on an old map.
 export function drawTerritory(g, world, cx, cy, r) {
-  const steps = Math.round(2 * Math.PI * r / 3);
+  const steps = Math.round(2 * Math.PI * r / 2);
   for (let k = 0; k < steps; k++) {
-    if (k % 4 > 1) continue;
-    const a = k / steps * 2 * Math.PI, x = Math.round(cx + Math.cos(a) * r), y = Math.round(cy + Math.sin(a) * r);
+    if (k % 6 > 3) continue;
+    const a = k / steps * 2 * Math.PI;
+    const wob = Math.sin(a * 7) * 6 + Math.sin(a * 3 + 1) * 9;
+    const x = Math.round(cx + Math.cos(a) * (r + wob)), y = Math.round(cy + Math.sin(a) * (r + wob));
     const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
-    if (tx < 0 || ty < 0 || tx >= N || ty >= N || world.tiles[ty * N + tx] === WATER) continue;
-    g.fillStyle = 'rgba(70,45,25,0.55)'; g.fillRect(x - 1, y - 1, 2, 2);
+    if (tx < 0 || ty < 0 || tx >= N || ty >= N || world.tiles[ty * N + tx] !== 0) continue;
+    g.fillStyle = 'rgba(92,62,34,0.5)'; g.fillRect(x, y, 2, 2);
   }
 }

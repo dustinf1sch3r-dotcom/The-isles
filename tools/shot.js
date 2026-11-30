@@ -153,6 +153,16 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     });
     await f.page.waitForTimeout(200);
     await f.page.screenshot({ path: path.join(out, 'h-fields-autumn.png') });
+    // A field plot close up in each season.
+    for (const name of ['winter', 'spring', 'summer', 'autumn']) {
+      await f.page.evaluate(() => {
+        const I = window.__isles; I.step(1);
+        const st = I.sim().settlements[0], T = I.tile, N = I.n, i = st.fields[0];
+        I.set((i % N + 1.5) * T, (Math.floor(i / N) + 1) * T, 4);
+      });
+      await f.page.waitForTimeout(150);
+      await f.page.screenshot({ path: path.join(out, `n-field-${name}.png`), clip: { x: 0, y: 250, width: 390, height: 340 } });
+    }
     await f.ctx.close();
 
     // A grown village: fields added as stores run low, for eighty years.

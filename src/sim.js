@@ -67,19 +67,18 @@ export function startFields(world, count = 6) {
     if (d >= minD) cand.push([d, i]);
   }
   cand.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const taken = new Set(), out = [];
-  for (const [, seedTile] of cand) {
-    if (out.length >= count) break;
-    if (taken.has(seedTile)) continue;
-    const sx = seedTile % N, sy = Math.floor(seedTile / N);
-    // a 2x2 or so patch around the seed tile
-    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 0], [0, -1]]) {
-      if (out.length >= count) break;
-      const j = (sy + dy) * N + sx + dx;
-      if (farmable[j] && !taken.has(j)) { taken.add(j); out.push(j); }
-      if (out.length % 4 === 0) break;
-    }
+  // the nearest spot where a whole 3x2 (or 2x3) block can be broken; then fill any shortfall nearby
+  const out = [];
+  const block = (i, w, h) => {
+    const sx = i % N, sy = Math.floor(i / N), t = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const j = (sy + y) * N + sx + x; if (!farmable[j]) return null; t.push(j); }
+    return t;
+  };
+  for (const [, i] of cand) {
+    const t = block(i, 3, 2) || block(i, 2, 3);
+    if (t) { out.push(...t.slice(0, count)); break; }
   }
+  for (const [, i] of cand) { if (out.length >= count) break; if (!out.includes(i)) out.push(i); }
   return out.sort((a, b) => a - b);
 }
 
