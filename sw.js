@@ -1,5 +1,5 @@
 // Keeps The Isles playable offline: the game is a page and its scripts, cached on first visit and refreshed when online.
-const CACHE = 'the-isles-v14';
+const CACHE = 'the-isles-v15';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png',
   'lib/three.module.js', 'lib/three.core.js', 'src/rand.js', 'src/world.js', 'src/art.js', 'src/main.js',
   'src/sim.js', 'src/ui.js', 'src/tracks.js'];

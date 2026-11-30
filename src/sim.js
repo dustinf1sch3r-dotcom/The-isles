@@ -248,10 +248,13 @@ export function groundFree(state, world, j, homesOnly = false) {
   if (j < 0 || j >= world.N * world.N) return false;
   const b = (state.start === 'farm' ? world.buildable : world.bare) || world.farmable;
   if (!homesOnly && !b[j]) return false;
-  const k = world.homeCover ? world.homeCover[j] : -1;
-  if (k < 0 || state.start !== 'farm' || state.settlements[0].kind !== 'village') return true;
-  if (world.shownHomes) return !world.shownHomes.has(k);
-  return k >= Math.min(world.houseCount || 0, Math.round(state.settlements[0].houses * 3));
+  if (state.start !== 'farm' || state.settlements[0].kind !== 'village') return true;
+  // every house slot on this tile must stand empty
+  const ks = world.homeSlots ? world.homeSlots.get(j) : world.homeCover && world.homeCover[j] >= 0 ? [world.homeCover[j]] : null;
+  if (!ks) return true;
+  if (world.shownHomes) return !ks.some(k => world.shownHomes.has(k));
+  const n = Math.min(world.houseCount || 0, Math.round(state.settlements[0].houses * 3));
+  return !ks.some(k => k < n);
 }
 
 export function whyNotWork(state, world, type, tile) {
