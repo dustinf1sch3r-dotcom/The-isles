@@ -6,13 +6,20 @@ import { makeRng } from './rand.js';
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 
-function canvas(w, h) {
+// Art is drawn at RES canvas pixels per world pixel (a 16 px tile is 32 px of art). Drawing code works in
+// world pixels: the context is scaled, so put(x, y) fills a RES x RES block and put(x + 0.5, y, c, 0.5)
+// one fine pixel. c.w and c.h give the size in world pixels, which is what meshes are sized by.
+export const RES = 2;
+function canvas(w, h, res = RES) {
   const c = document.createElement('canvas');
-  c.width = w; c.height = h;
+  c.width = Math.round(w * res); c.height = Math.round(h * res); c.w = w; c.h = h;
   const g = c.getContext('2d');
   g.imageSmoothingEnabled = false;
+  g.setTransform(res, 0, 0, res, 0, 0);
   return [c, g];
 }
+// size in world pixels of a canvas from canvas() (or a plain canvas, taken at 1:1)
+export const sizeOf = c => [c.w ?? c.width, c.h ?? c.height];
 
 export function toTexture(c) {
   const t = new THREE.CanvasTexture(c);
@@ -24,7 +31,7 @@ export function toTexture(c) {
 }
 
 // Pixel painter: put(x, y, color) with integer coords.
-function painter(g) { return (x, y, c) => { g.fillStyle = typeof c === 'string' ? c : css(c); g.fillRect(x, y, 1, 1); }; }
+function painter(g) { return (x, y, c, s = 1) => { g.fillStyle = typeof c === 'string' ? c : css(c); g.fillRect(x, y, s, s); }; }
 
 const GRASS = ['#8e985a', '#959e5e', '#9ca363', '#a3a866'].map(hex);
 const FOREST_G = ['#3e5a34', '#425f37', '#46633a', '#4a673c'].map(hex);
@@ -90,10 +97,11 @@ function paintTerrain(g, world, rng) {
   const isF = (x, y) => tAt(x, y) === FOREST ? 1 : 0;
   const shd = (x, y) => shade[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)];
   const dep = (x, y) => Math.min(6, depth[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)]);
-  const img = g.createImageData(SIZE, SIZE), d = img.data;
+  const W = SIZE * RES, img = g.createImageData(W, W), d = img.data;
   const set = (i, col) => { d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = 255; };
-  for (let py = 0; py < SIZE; py++) for (let px = 0; px < SIZE; px++) {
-    const i = (py * SIZE + px) * 4, th = BAYER[(py & 3) * 4 + (px & 3)];
+  for (let fy = 0; fy < W; fy++) for (let fx = 0; fx < W; fx++) {
+    const px = (fx + 0.5) / RES - 0.5, py = (fy + 0.5) / RES - 0.5;
+    const i = (fy * W + fx) * 4, th = BAYER[(fy & 3) * 4 + (fx & 3)];
     const w = wAt(px, py);
     if (w > 0.5) {
       // water: shallow and lighter near the shore, deeper and darker out to sea, banded with a dither
@@ -120,23 +128,26 @@ function paintTerrain(g, world, rng) {
     set(i, col);
   }
   g.putImageData(img, 0, 0);
-  // tufts: a dark blade with a sunlit tip, a few low flowers, and calm ripples on the sea
-  const lit = hex('#b4b778'), dk = hex('#7a844a'), fl = ['#d8cfa6', '#c9b46a', '#a99ab0'].map(hex);
-  const P = painter(g);
-  for (let k = 0; k < 16000; k++) {
-    const x = rng.int(1, SIZE - 2), y = rng.int(1, SIZE - 2);
-    const t = tiles[Math.floor(y / T) * N + Math.floor(x / T)];
-    if (t === WATER) continue;
-    if (t === FOREST) { if (rng.chance(0.4)) P(x, y, '#2e4629'); continue; }
-    if (rng.chance(0.05)) { P(x, y, rng.pick(fl)); continue; }
-    P(x, y + 1, dk); P(x, y, rng.chance(0.5) ? lit : dk);
-    if (rng.chance(0.4)) P(x + 1, y + 1, dk);
+  // tufts, in fine pixels: a dark blade or two with a sunlit tip, a few low flowers, leaf litter in the woods,
+  // and calm ripples on the sea
+  const lit = hex('#b4b778'), dk = hex('#7a844a'), dk2 = hex('#6e7a44'), fl = ['#d8cfa6', '#c9b46a', '#a99ab0', '#e0d6b8'].map(hex);
+  const P = painter(g), h = 1 / RES;
+  for (let k = 0; k < 42000; k++) {
+    const x = rng.int(RES, SIZE * RES - 2 * RES) * h, y = rng.int(RES, SIZE * RES - 2 * RES) * h;
+    const ti = Math.floor(y / T) * N + Math.floor(x / T), t = tiles[ti];
+    if (t === WATER || wAt(x, y) > 0.4) continue;
+    if (t === FOREST) { if (rng.chance(0.35)) { P(x, y, rng.chance(0.7) ? '#2b4227' : '#56673a', h); if (rng.chance(0.3)) P(x + h, y, '#2b4227', h); } continue; }
+    if (rng.chance(0.04)) { const f = rng.pick(fl); P(x, y, f, h); if (rng.chance(0.5)) P(x + h, y + h, f, h); continue; }
+    // a blade leaning a little left or right: two or three fine pixels, the top one lit
+    const lean = rng.chance(0.5) ? h : -h, tall = rng.chance(0.4) ? 3 : 2;
+    for (let j = 0; j < tall; j++) P(x + (j === tall - 1 ? lean : 0), y - j * h, j === tall - 1 && rng.chance(0.6) ? lit : (j ? dk : dk2), h);
   }
-  for (let k = 0; k < 1400; k++) {
-    const x = rng.int(0, SIZE - 8), y = rng.int(0, SIZE - 1);
+  for (let k = 0; k < 2200; k++) {
+    const x = rng.int(0, SIZE - 8), y = rng.int(0, SIZE - 1) + rng.int(0, RES - 1) * h;
     if (tiles[Math.floor(y / T) * N + Math.floor(x / T)] !== WATER || depth[Math.floor(y / T) * N + Math.floor(x / T)] < 2) continue;
-    const L = rng.int(3, 6);
-    g.fillStyle = rng.chance(0.5) ? 'rgba(120,160,195,0.55)' : 'rgba(40,75,110,0.5)'; g.fillRect(x, y, L, 1);
+    const L = rng.int(3, 7);
+    g.fillStyle = rng.chance(0.5) ? 'rgba(120,160,195,0.5)' : 'rgba(40,75,110,0.45)'; g.fillRect(x, y, L, h);
+    if (rng.chance(0.5)) { g.fillStyle = 'rgba(150,185,215,0.35)'; g.fillRect(x + 1, y - h, L - 2, h); }
   }
 }
 
@@ -154,8 +165,8 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     const [m, mg] = canvas(SIZE, SIZE);
     mg.lineCap = 'round'; mg.lineJoin = 'round';
     draw(mg);
-    const md = mg.getImageData(0, 0, SIZE, SIZE).data;
-    const img = g.getImageData(0, 0, SIZE, SIZE), d = img.data;
+    const W = SIZE * RES, md = mg.getImageData(0, 0, W, W).data;
+    const img = g.getImageData(0, 0, W, W), d = img.data;
     for (let i = 0; i < md.length; i += 4) {
       const a = md[i + 3];
       if (a < 40) continue;
@@ -406,9 +417,9 @@ export function drawFields(world, plots, season, c0, territory) {
   g.clearRect(0, 0, SIZE, SIZE);
   if (territory) drawTerritory(g, world, territory.x, territory.y, territory.r);
   if (!plots.length) return c;
-  const img = g.getImageData(0, 0, SIZE, SIZE), d = img.data;
+  const W = SIZE * RES, img = g.getImageData(0, 0, W, W), d = img.data;
   const pal = FIELD_PAL[season], tones = pal.t.map(hex), row = hex(pal.row), fleck = hex(pal.fleck);
-  const set = (x, y, col, a = 255) => { const i = (y * SIZE + x) * 4; d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a; };
+  const set = (x, y, col, a = 255) => { for (let j = 0; j < RES; j++) for (let k = 0; k < RES; k++) { const i = ((y * RES + j) * W + x * RES + k) * 4; d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a; } };
   const bushes = [];
   for (const p of plots) {
     const own = new Set(p.tiles), ca = Math.cos(p.ang), sa = Math.sin(p.ang);
@@ -610,15 +621,21 @@ export function drawWorks(world, st, year, c0) {
   const c = c0 || canvas(SIZE, SIZE)[0];
   const g = c.getContext('2d');
   g.clearRect(0, 0, SIZE, SIZE);
-  const img = g.getImageData(0, 0, SIZE, SIZE), d = img.data;
-  // paint over what is already there, with alpha
-  const put = (x, y, col, a = 1) => {
-    x = Math.round(x); y = Math.round(y);
-    if (x < 0 || y < 0 || x >= SIZE || y >= SIZE || a <= 0) return;
-    const i = (y * SIZE + x) * 4, da = d[i + 3] / 255, oa = a + da * (1 - a);
+  const W = SIZE * RES, img = g.getImageData(0, 0, W, W), d = img.data;
+  // paint over what is already there, with alpha. put(x, y) fills a world pixel (RES x RES fine pixels);
+  // put.fine(fx, fy) one fine pixel, in fine coordinates (world x RES).
+  const fine = (fx, fy, col, a = 1) => {
+    fx = Math.round(fx); fy = Math.round(fy);
+    if (fx < 0 || fy < 0 || fx >= W || fy >= W || a <= 0) return;
+    const i = (fy * W + fx) * 4, da = d[i + 3] / 255, oa = a + da * (1 - a);
     for (let k = 0; k < 3; k++) d[i + k] = Math.round((col[k] * a + d[i + k] * da * (1 - a)) / (oa || 1));
     d[i + 3] = Math.round(oa * 255);
   };
+  const put = (x, y, col, a = 1) => {
+    x = Math.round(x) * RES; y = Math.round(y) * RES;
+    for (let j = 0; j < RES; j++) for (let k = 0; k < RES; k++) fine(x + k, y + j, col, a);
+  };
+  put.fine = fine;
   const isWater = (x, y) => { const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE); return tx < 0 || ty < 0 || tx >= N || ty >= N || world.tiles[ty * N + tx] === WATER; };
   // how much of the ground about a pixel belongs to a set of tiles (0..1, smooth across tile edges)
   const coverage = (own, px, py) => {

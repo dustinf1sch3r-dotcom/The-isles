@@ -1,7 +1,7 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
-import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, TREE_SUBS } from './art.js';
+import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
 import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
@@ -114,7 +114,7 @@ function refreshWorks() {
 function addLayer(canvas, items, order, off = [1, -1]) {
   if (!items.length) return null;
   items = [...items];
-  const geo = new THREE.PlaneGeometry(canvas.width, canvas.height);
+  const geo = new THREE.PlaneGeometry(...sizeOf(canvas));
   geo.translate(off[0], off[1], 0);
   const mesh = new THREE.InstancedMesh(geo, material(toTexture(canvas)), items.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(1, 1, 1), z = new THREE.Vector3(0, 0, 1);
@@ -157,7 +157,7 @@ const isFarm = () => sim.start === 'farm';
 // --- Everything a hamlet, a camp or a new village puts on the ground, from pools of sprites ---
 const pools = {};
 function pool(name, cv, cap, order = 3) {
-  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(cv.width, cv.height).translate(1, -1, 0), material(toTexture(cv)), cap);
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(...sizeOf(cv)).translate(1, -1, 0), material(toTexture(cv)), cap);
   for (let i = 0; i < cap; i++) mesh.setMatrixAt(i, HIDDEN);
   mesh.renderOrder = order; mesh.frustumCulled = false; scene.add(mesh);
   pools[name] = { mesh, cap };
