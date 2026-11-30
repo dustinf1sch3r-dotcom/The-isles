@@ -4,6 +4,7 @@ import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js'
 import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture } from './art.js';
 import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, toggleWork as simToggleWork, siteAt, leftWords } from './sim.js';
 import { makeUI } from './ui.js';
+import { makeFolk } from './folk.js';
 
 const params = new URLSearchParams(location.search);
 const seed = Math.max(0, parseInt(params.get('seed') || '1', 10) || 1);
@@ -286,6 +287,8 @@ if (mill) {
   millMeshes.push(sails);
 }
 
+const folk = makeFolk(THREE, scene, world);
+
 // --- Camera: centre (cx, cy) in data coords, scale = screen (CSS) px per art px ---
 const cam = { cx: world.village.x, cy: world.village.y, scale: 1 };
 let W = 1, H = 1;
@@ -488,6 +491,7 @@ window.__isles = {
   village: () => ({ ...world.village }),
   dock: () => ({ ...world.dock }),
   mill: () => (mill ? { x: mill.x, y: mill.y } : null),
+  folk: () => folk.stats(),
 };
 
 // --- Loop ---
@@ -516,6 +520,7 @@ function frame() {
       m.scale.setScalar(0.6 + f * 1.1); m.material.opacity = 1 - f;
     });
   }
+  folk.update(sim, t, dt, choosing ? 0 : cam.scale);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
