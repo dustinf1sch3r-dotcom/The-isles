@@ -73,7 +73,7 @@ const SEED_PER_FIELD = 0.25;
 const FIELD_YIELD = 2;
 const SOW_HANDS = 0.17, TEND_HANDS = 0.04, REAP_HANDS = 0.17;
 export const PLOT_TILES = 12;
-const BAND_BIRTHS = 0.87; // wanderers space their children further apart
+const BAND_BIRTHS = 0.6; // wanderers space their children further apart
 const BAND_FOOD = [0.7, 1.0, 1.15, 0.5];
 const BAND_K = 80;
 const FISH = [1.0, 1.5, 1.0, 0.35];
@@ -81,7 +81,18 @@ const FORAGE = [0.35, 1.0, 1.2, 0.15];
 const KEEP = { grain: 0.97, fish: 0.25, meat: 0.35, milk: 0.1, wild: 0.3 };
 const FIELD_RADIUS = 24; // tiles from the village centre
 export const YARD = 6; // tiles round a hamlet's centre kept for huts
-const BIRTH_SEASON = 0.087; // per woman 15-39 per season, when well fed
+// How fast a well-kept folk grows. Tuned so a village well fed and housed doubles in ~20 years
+// (about 3.5% a year); with starting plots alone it creeps up and levels off when the grain runs short.
+// One-line retunes: birth 0.24 / plenty 1.4 doubles in ~10-11 years (then food, wood and clothing hold it back);
+// birth 0.08 / plenty 1.0 doubles in ~35.
+export const GROWTH = {
+  birth: 0.105,   // births per woman 15-39 per season, when well fed (was 0.087)
+  plenty: 1.35,   // births times this when stores hold a year's food, the houses have room, and folk are warm and clad
+  fedPow: 3,      // births fall as fed^fedPow: a hungry folk barely grows
+  chill: 0.8,     // births fall by up to this share after a year short of firewood
+  rags: 0.25,     // births fall by up to this share when folk go in rags
+  startPlots: 9,  // starting plots for a farm village (~105 tiles, enough to feed ~100)
+};
 
 // --- seeded chance kept in state ---
 function rand(s) {
@@ -167,7 +178,7 @@ export function layPlot(world, tile, ok, size = PLOT_TILES) {
 }
 
 // Starting plots: a ring of ploughland on the village outskirts, clear of the houses.
-export function startFields(world, count = 6) {
+export function startFields(world, count = GROWTH.startPlots) {
   const { N, TILE, farmable } = world;
   const vx = world.village.x / TILE, vy = world.village.y / TILE, minD = world.village.r / TILE * 0.9;
   const cand = [];
@@ -858,10 +869,14 @@ function stepSettlement(state, st, world) {
   // Births.
   const lean = 1 - (2 - s.ration) * 0.08;
   const women = Math.round(b[2] / 2);
-  const plenty = fed >= 1 && folk < 50 && storeTotal(st) > need * 4 ? 1.3 : 1; // a small, well-stocked folk marries young
   const room = roomOf(st);
+  // a well-stocked, well-housed, warm and clad folk marries young
+  const plenty = fed >= 1 && storeTotal(st) > need * 4 && room > folk && cold === 0 && st.store.wood >= folk * FUEL[3] && clad >= 0.7 ? GROWTH.plenty : 1;
   const crowded = st.kind === 'band' ? 1 : Math.max(0.3, Math.min(1, room * 1.1 / Math.max(1, folk)));
-  const births = binom(s, women, BIRTH_SEASON * Math.pow(fed, 3) * lean * plenty * crowded * (st.kind === 'band' ? BAND_BIRTHS : 1));
+  // cold hearths and rags through the past year weigh on mothers and babes alike
+  st.chill = (st.chill || 0) * 0.75 + cold * 0.25;
+  const hardship = (1 - GROWTH.chill * st.chill) * (1 - GROWTH.rags * (1 - clad));
+  const births = binom(s, women, GROWTH.birth * Math.pow(fed, GROWTH.fedPow) * lean * plenty * crowded * hardship * (st.kind === 'band' ? BAND_BIRTHS : 1));
   const childbirth = binom(s, births, 0.012);
   b[0] += births;
 
@@ -893,10 +908,11 @@ function stepSettlement(state, st, world) {
   }
   if (deaths.hunger >= 2) say(s, `${when}. ${season === 3 ? 'A hard winter' : 'Lean days'}. ${deaths.hunger} died of hunger.`);
 
-  // New houses in spring and summer when crowded, keeping a winter's firewood back.
+  // New houses in spring and summer when crowded, keeping the coming autumn's and winter's firewood back,
+  // so a growing folk builds only from wood to spare and the woods, not the cold, set the limit.
   if (st.kind !== 'band' && season <= 1) {
     const cost = st.kind === 'hamlet' ? HUT_WOOD : HOUSE_WOOD;
-    for (let k = 0; k < 2 && folkOf(st) > roomOf(st) * 0.85 && st.store.wood - folkOf(st) * FUEL[3] >= cost; k++) { st.store.wood -= cost; st.houses++; st.year.builtWood = (st.year.builtWood || 0) + cost; }
+    for (let k = 0; k < 2 && folkOf(st) > roomOf(st) * 0.85 && st.store.wood - folkOf(st) * (FUEL[2] + FUEL[3]) * 1.5 >= cost; k++) { st.store.wood -= cost; st.houses++; st.year.builtWood = (st.year.builtWood || 0) + cost; }
   }
 
   // Ageing.
