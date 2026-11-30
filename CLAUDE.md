@@ -37,6 +37,10 @@ Next on the roadmap: trade. In flight: PR #46 (villagers at work on the map when
   Placement rules live here too (`whyNotFarm`, `whyNotWork`, `groundFree`, `nearestSpot`).
 - `src/tracks.js` dirt tracks from each work or building to the nearest road (route + smoothing, no DOM).
 - `src/art.js` all pixel art, drawn in code (fields by season, tents, works, buildings, workshops).
+  Art is drawn at `RES = 2` canvas pixels per world pixel (32 px of art per 16 px tile). `canvas(w, h)` scales its
+  context, so drawing code works in world pixels: `put(x, y, c)` fills a world pixel, `put(x, y, c, 0.5)` one fine pixel;
+  in drawWorks `put.fine(fx, fy)` takes fine coordinates. Size meshes with `sizeOf(canvas)`, never `canvas.width`, and
+  copy a scaled canvas with `drawImage(c, 0, 0, w, h)`.
 - `src/ui.js` start screen, top bar (speeds, Menu), the side panel (Works and Ledger tabs), the Esc menu, banners, player wording.
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
 - `tools/` the two check scripts above. `old/` the previous game: never touch it.

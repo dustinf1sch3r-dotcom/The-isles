@@ -99,34 +99,50 @@ function paintTerrain(g, world, rng) {
   const dep = (x, y) => Math.min(6, depth[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)]);
   const W = SIZE * RES, img = g.createImageData(W, W), d = img.data;
   const set = (i, col) => { d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = 255; };
-  for (let fy = 0; fy < W; fy++) for (let fx = 0; fx < W; fx++) {
-    const px = (fx + 0.5) / RES - 0.5, py = (fy + 0.5) / RES - 0.5;
+  // The smooth fields (water, depth, woods, sward, shade) are worked out once per world pixel corner and
+  // blended across the fine pixels between; only the dither and the tone steps are done per fine pixel.
+  const G = SIZE + 1, Wg = new Float32Array(G * G), Dg = new Float32Array(G * G), Fg = new Float32Array(G * G), Ng = new Float32Array(G * G), Sg = new Float32Array(G * G);
+  for (let gy = 0; gy < G; gy++) for (let gx = 0; gx < G; gx++) {
+    const j = gy * G + gx;
+    Wg[j] = wAt(gx, gy);
+    Dg[j] = bil(dep, gx, gy) + (nz(gx, gy + 900, 22) - 0.5) * 1.2;
+    Fg[j] = bil(isF, gx, gy) + (nz(gx + 200, gy + 300, 7) - 0.5) * 0.55 + (nz(gx, gy, 3) - 0.5) * 0.18;
+    Ng[j] = nz(gx, gy, 30) * 0.9 + nz(gx + 77, gy + 11, 5) * 0.35;
+    Sg[j] = bil(shd, gx, gy) / 3;
+  }
+  let j00, j10, j01, j11, a00, a10, a01, a11;
+  const at = A => A[j00] * a00 + A[j10] * a10 + A[j01] * a01 + A[j11] * a11;
+  for (let fy = 0; fy < W; fy++) {
+    const py = Math.max(0, (fy + 0.5) / RES - 0.5), y0 = Math.min(G - 2, py | 0), vv = py - y0;
+    for (let fx = 0; fx < W; fx++) {
+    const px = Math.max(0, (fx + 0.5) / RES - 0.5), x0 = Math.min(G - 2, px | 0), u = px - x0;
+    j00 = y0 * G + x0; j10 = j00 + 1; j01 = j00 + G; j11 = j01 + 1;
+    a00 = (1 - u) * (1 - vv); a10 = u * (1 - vv); a01 = (1 - u) * vv; a11 = u * vv;
     const i = (fy * W + fx) * 4, th = BAYER[(fy & 3) * 4 + (fx & 3)];
-    const w = wAt(px, py);
+    const w = at(Wg);
     if (w > 0.5) {
       // water: shallow and lighter near the shore, deeper and darker out to sea, banded with a dither
-      const dd = bil(dep, px, py) + (nz(px, py + 900, 22) - 0.5) * 1.2;
+      const dd = at(Dg);
       const k = cl(dd * 1.15 + th * 1.0 - 0.5, 0, WATER_T.length - 1) | 0;
       let col = WATER_T[k];
       if (w < 0.56) col = th < 0.6 ? FOAM : FOAM_D;            // a broken line of foam where it laps
       else if (w < 0.64 && th < 0.35) col = FOAM_D;
       set(i, col); continue;
     }
-    const f = bil(isF, px, py) + (nz(px + 200, py + 300, 7) - 0.5) * 0.55 + (nz(px, py, 3) - 0.5) * 0.18;
-    const n2 = nz(px, py, 30) * 0.9 + nz(px + 77, py + 11, 5) * 0.35;
+    const f = at(Fg), n2 = at(Ng);
     if (f > 0.5) {
       const k = cl((f - 0.5) * 3 + n2 * 2.4 + th * 1.2 - 0.6, 0, FOREST_T.length - 1) | 0;
       set(i, FOREST_T[FOREST_T.length - 1 - k]); continue;
     }
     // grass: the old tile shades, blended smooth, with drifts of lighter and darker sward
-    const s = bil(shd, px, py) / 3;
+    const s = at(Sg);
     let v = s * 3.2 + (n2 - 0.6) * 3 + th * 1.1 + 1.6;
     if (f > 0.3) v -= (f - 0.3) * 9;                            // the woods' shade spills onto the grass
     let col = GRASS_T[cl(v, 0, GRASS_T.length - 1) | 0];
     if (w > 0.44) col = th < 0.7 ? SAND : SAND_D;               // a lip of sand and shingle
     else if (w > 0.38) col = th < 0.5 ? WET : col;              // damp ground behind it
     set(i, col);
-  }
+  }}
   g.putImageData(img, 0, 0);
   // tufts, in fine pixels: a dark blade or two with a sunlit tip, a few low flowers, leaf litter in the woods,
   // and calm ripples on the sea
@@ -158,7 +174,7 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
 
   // the terrain is painted once per map and kept; later redraws (new tracks) only copy it
   if (!world._terrain) { const [tc, tg] = canvas(SIZE, SIZE); paintTerrain(tg, world, makeRng(world.seed * 7 + 3)); world._terrain = tc; }
-  g.drawImage(world._terrain, 0, 0);
+  g.drawImage(world._terrain, 0, 0, SIZE, SIZE);
   const put = painter(g);
   // Roads: stroke a mask, then lay the colour pixel by pixel with stepped alpha for a soft pixel edge.
   const layer = (draw, colorFn) => {
