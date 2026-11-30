@@ -53,24 +53,27 @@ export function makeSeasons(THREE) {
           {
             vec3 c = diffuseColor.rgb;
             float lum = dot(c, vec3(0.3, 0.55, 0.15));
-            vec2 px = floor(vWp);
-            float grain = h21(px), patchy = vnoise(vWp / 14.0) * 0.6 + vnoise(vWp / 5.0) * 0.4;
+            vec2 px = floor(vWp) + 0.5;
+            float grain = h21(px), patchy = vnoise(px / 16.0) * 0.55 + vnoise(px / 6.0) * 0.3 + grain * 0.15;
+            // snow takes its tone from what it lies on: that colour drained and lifted toward the map's warm
+            // parchment white, lighter where the art is lighter, so it reads as part of the ground, not a sheet over it
+            float grey = dot(c, vec3(0.33, 0.45, 0.22));
+            vec3 snowy = mix(vec3(grey), vec3(0.8, 0.78, 0.7), 0.62) * (0.92 + 0.35 * clamp(lum * 2.0, 0.0, 1.0));
             ${kind === 'ground' ? `
             bool water = c.b > c.r + 0.06 && c.b > c.g;
             if (!water) {
               c *= uGround;
-              // a dusting: the ground pales a little, and light flecks lie thicker in the hollows, never hiding what is there
-              vec3 snow = vec3(0.7, 0.72, 0.76);
-              c = mix(c, snow, uSnow * 0.16);
-              float cover = patchy * 0.55 + grain * 0.45;
-              if (cover < uSnow * 0.5 - 0.02) c = mix(c, snow, 0.5);
+              // a dusting: the colours wash out a little, and drifts gather in soft patches that still let the ground show
+              c = mix(c, mix(vec3(grey), snowy, 0.4), uSnow * 0.3);
+              if (patchy < uSnow * 0.55 - 0.02) c = mix(c, snowy, 0.55);
             } else c *= mix(vec3(1.0), vec3(0.86, 0.9, 0.96), uSnow);` : ''}
             ${kind === 'tree' ? `
             float leaf = clamp((c.g - max(c.r, c.b)) * 8.0, 0.0, 1.0);
             c = mix(c, c * uLeaf, leaf);
-            if (diffuseColor.a > 0.7 && lum > 0.05 && grain * 0.5 + patchy * 0.5 < uSnow * 0.45 - 0.03) c = mix(c, vec3(0.68, 0.7, 0.75), 0.45);` : ''}
+            c = mix(c, vec3(grey), uSnow * 0.25);
+            if (diffuseColor.a > 0.7 && lum > 0.05 && patchy < uSnow * 0.5 - 0.03) c = mix(c, snowy, 0.45);` : ''}
             ${kind === 'thing' ? `
-            if (diffuseColor.a > 0.7 && lum > 0.07 && grain * 0.6 + patchy * 0.4 < uSnow * 0.5 - 0.03) c = mix(c, vec3(0.72, 0.74, 0.78), 0.5);` : ''}
+            if (diffuseColor.a > 0.7 && lum > 0.07 && patchy < uSnow * 0.55 - 0.03) c = mix(c, snowy, 0.5);` : ''}
             diffuseColor.rgb = c;
           }`);
     };
