@@ -303,7 +303,7 @@ function footpaths(st, cottages) {
     const mx = (c.x + q.x) / 2 - dy / L * bend, my = (c.y + q.y) / 2 + dx / L * bend;
     const pts = [[c.x, c.y]];
     for (let i = 1; i <= 6; i++) { const t = i / 6, u = 1 - t; pts.push([u * u * c.x + 2 * u * t * mx + t * t * q.x, u * u * c.y + 2 * u * t * my + t * t * q.y]); }
-    out.push({ pts, w: 3 });
+    out.push({ pts, w: 3.5 });
     paths.push({ pts: pts.slice(2) }); // later cottages may join it, away from its own doorstep
   }
   return out;
