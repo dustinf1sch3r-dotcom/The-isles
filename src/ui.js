@@ -77,6 +77,8 @@ export function makeUI(view, on) {
   start.append(card);
 
   const banner = h('div', 'banner');
+  // a tap on the banner puts it away
+  banner.addEventListener('click', () => { clearTimeout(banner.t); banner.style.display = 'none'; });
 
   const hint = h('div', 'hint', HINTS.field);
   tray.append(hint, row);
@@ -186,6 +188,7 @@ export function makeUI(view, on) {
       if (isOpen) drawLedger();
     },
     openLedger,
+    hideBanner() { clearTimeout(banner.t); banner.style.display = 'none'; },
     banner(title, line) {
       banner.textContent = '';
       banner.append(h('strong', '', title), h('span', '', line));

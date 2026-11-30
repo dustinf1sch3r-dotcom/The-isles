@@ -510,6 +510,7 @@ function tellAbout(tx, ty) {
   } else if (st.kind !== 'band' && st.felled && tile in st.felled) { title = 'Cut over'; line = 'Cut over. It will grow back in time.'; }
   else if (world.tiles[tile] === 2) { title = 'Woodland'; line = 'Standing timber.'; }
   if (title) bars.banner(title, line);
+  else bars.hideBanner(); // a tap on open ground puts away what was said
   return line;
 }
 function runSeasons(n) {
