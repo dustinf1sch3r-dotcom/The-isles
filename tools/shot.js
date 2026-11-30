@@ -620,6 +620,43 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await gv.page.waitForTimeout(300);
     await gv.page.screenshot({ path: path.join(out, 'w2-village-grown.png') });
     await gv.ctx.close();
+    // (x) a field that would pull cottages down asks first; "Leave them" keeps every cottage
+    for (const answer of ['no', 'yes']) {
+      const xv = await open(browser, base + '?start=farm', desk);
+      await xv.page.evaluate(() => localStorage.clear());
+      await xv.page.reload();
+      await xv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+      const asked = await xv.page.evaluate(() => {
+        const I = window.__isles, st = I.sim().settlements[0];
+        I.setSpeed(0); st.houses = 60; I.step(8); I.set(65 * 16, 57 * 16, 3);
+        const before = I.cottages(), fields = st.fields.length;
+        I.tapAsk('field', 65, 57);
+        return { before, fields, asking: I.asking(), marks: I.marks(), fieldsNow: st.fields.length };
+      });
+      if (!asked.asking || !asked.marks) fail('a field over cottages did not ask first');
+      const over = await xv.page.evaluate(() => window.__isles.roadsOverCottages());
+      console.log('roads over cottages (unbent, bent, slots left empty)', JSON.stringify(over));
+      if (over[1]) fail('a drawn road still runs over ' + over[1] + ' cottages');
+      const foot = await xv.page.evaluate(() => window.__isles.footOver());
+      console.log('footpaths', JSON.stringify(foot));
+      if (foot.over) fail(foot.over + ' footpaths run under another cottage');
+      if (foot.unlinked) fail(foot.unlinked + ' cottages have no way to a road');
+      if (asked.fieldsNow !== asked.fields) fail('a field was ploughed before the player answered');
+      await xv.page.waitForTimeout(200);
+      if (answer === 'no') await xv.page.screenshot({ path: path.join(out, 'x-ask-cottages.png') });
+      await xv.page.click('.query .' + answer);
+      await xv.page.waitForTimeout(200);
+      const res = await xv.page.evaluate(b => {
+        const I = window.__isles, now = new Set(I.cottages());
+        return { lost: b.filter(k => !now.has(k)).length, fields: I.sim().settlements[0].fields.length, asking: I.asking(), marks: I.marks() };
+      }, asked.before);
+      console.log('cottages ' + answer, JSON.stringify(res));
+      if (res.asking || res.marks) fail('the question or its marks stayed up');
+      if (answer === 'no' && res.lost) fail('"Leave them" still pulled down ' + res.lost + ' cottages');
+      if (answer === 'yes' && (!res.lost || res.fields <= asked.fields)) fail('"Pull down" did not plough the field');
+      if (answer === 'no') await xv.page.screenshot({ path: path.join(out, 'x2-cottages-kept.png') });
+      await xv.ctx.close();
+    }
     // (v) the folk at work, close up on a phone
     const fv = await open(browser, base + '?start=farm', desk, { deviceScaleFactor: 2 });
     await fv.page.evaluate(() => localStorage.clear());

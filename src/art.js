@@ -207,10 +207,10 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
   };
   // Tracks to the works: the same pale dirt, a little fainter, with a few worn spots.
   const trodden = () => {
-    if (!opts.tracks || !opts.tracks.length) return;
-    layer(mg => {
-      for (const r of opts.tracks) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
-      for (const r of opts.tracks) stroke(mg, r.pts, Math.max(1, r.w - 1.5), 'rgb(0,255,0)');
+    const tracks = (opts.tracks || []).filter(r => !r.lane || !opts.town);
+    if (tracks.length) layer(mg => {
+      for (const r of tracks) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
+      for (const r of tracks) stroke(mg, r.pts, Math.max(1, r.w - 1.5), 'rgb(0,255,0)');
     }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.5] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.26 : 0.16]);
   };
   // Pale roads and paths, with the plaza.
@@ -222,10 +222,16 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     trodden();
     return c;
   }
+  // the village's back lanes and the footpaths to its cottages are laid in with the roads, one dirt, so they
+  // run into each other cleanly where they meet
+  const minor = (opts.tracks || []).filter(r => r.lane).concat(opts.foot || []);
+  const line = r => (opts.bent && opts.bent.get(r)) || r.shown || r.pts; // a road as drawn, bent round any cottage on it
   layer(mg => {
-    for (const r of world.roads) if (r.kind !== 'track') stroke(mg, r.shown || r.pts, r.w + 3, 'rgb(255,0,0)');
+    for (const r of world.roads) if (r.kind !== 'track') stroke(mg, line(r), r.w + 3, 'rgb(255,0,0)');
+    for (const r of minor) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
     mg.fillStyle = 'rgb(255,0,0)'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r + 3, 0, 7); mg.fill();
-    for (const r of world.roads) if (r.kind !== 'track') stroke(mg, r.shown || r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
+    for (const r of world.roads) if (r.kind !== 'track') stroke(mg, line(r), Math.max(1, r.w - 1), 'rgb(0,255,0)');
+    for (const r of minor) stroke(mg, r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
     mg.fillStyle = 'rgb(0,255,0)'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r, 0, 7); mg.fill();
   }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.72] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.42 : 0.3]);
   // The plaza: paler, trodden hard, with a stone well in the middle.
@@ -243,8 +249,8 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
   g.fillStyle = '#7fa2bf'; g.fillRect(wx - 0.5, wy - 1, h, h);
   // The darker track with a visible edge.
   layer(mg => {
-    for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.shown || r.pts, r.w + 2, 'rgb(255,0,0)');
-    for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.shown || r.pts, r.w - 1, 'rgb(0,255,0)');
+    for (const r of world.roads) if (r.kind === 'track') stroke(mg, line(r), r.w + 2, 'rgb(255,0,0)');
+    for (const r of world.roads) if (r.kind === 'track') stroke(mg, line(r), r.w - 1, 'rgb(0,255,0)');
   }, (r, gg, b, a, fx, fy) => gg > 128 ? [hash(fx, fy, 6) < 0.07 ? TRACK_EDGE : TRACK, 0.85] : [TRACK_EDGE, hash(fx, fy, 2) < 0.4 ? 0.55 : 0.7]);
   trodden();
   return c;

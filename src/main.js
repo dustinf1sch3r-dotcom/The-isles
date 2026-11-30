@@ -266,12 +266,142 @@ function layout(st) {
   return { out, huts };
 }
 
-const trackKey = st => (st.tracks || []).map(t => t.id).join(',');
+const trackKey = st => (st.tracks || []).map(t => t.id + ':' + t.pts.length).join(',');
+// A cottage's whole footprint on the ground: roof, the wall below its eave and its shadow, as a box turned
+// with it. How far a point lies outside that box (0 inside).
+function offCottage(c, x, y, roofOnly = false) {
+  const dx = x - c.x, dy = y - c.y;
+  if (Math.abs(dx) > 30 || Math.abs(dy) > 30) return 30;
+  const co = Math.cos(c.rot), si = Math.sin(c.rot), lx = co * dx + si * dy, ly = -si * dx + co * dy;
+  const hx = c.w / 2 + (roofOnly ? 0 : 1.5), hy = c.h / 2 + (roofOnly ? 1 : 3);
+  return Math.hypot(lx - Math.max(-hx, Math.min(hx, lx)), ly - Math.max(-hy, Math.min(hy, ly)));
+}
+// The way out of a cottage's box from a point, in world terms.
+function outOfCottage(c, x, y) {
+  const dx = x - c.x, dy = y - c.y, co = Math.cos(c.rot), si = Math.sin(c.rot), lx = co * dx + si * dy, ly = -si * dx + co * dy;
+  const hx = c.w / 2 + 1.5, hy = c.h / 2 + 3;
+  let ox = lx - Math.max(-hx, Math.min(hx, lx)), oy = ly - Math.max(-hy, Math.min(hy, ly));
+  if (Math.hypot(ox, oy) < 0.01) { if (hx - Math.abs(lx) < hy - Math.abs(ly)) { ox = Math.sign(lx) || 1; oy = 0; } else { oy = Math.sign(ly) || 1; ox = 0; } }
+  const d = Math.hypot(ox, oy); ox /= d; oy /= d;
+  return [co * ox - si * oy, si * ox + co * oy];
+}
+// a line every 2 px
+function resample(src, step = 2) {
+  const pts = [[src[0][0], src[0][1]]];
+  for (let i = 1; i < src.length; i++) {
+    const [ax, ay] = src[i - 1], [bx, by] = src[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
+    for (let k = 1; k <= n; k++) pts.push([ax + (bx - ax) * k / n, ay + (by - ay) * k / n]);
+  }
+  return pts;
+}
+// The village's roads as drawn, bent round any cottage of the first village standing on them (the world lays
+// its roads and houses apart). Drawn only: the game still uses the road's own line.
+function bendRoads(cottages) {
+  const out = new Map();
+  if (!cottages.length) return out;
+  for (const r of world.roads) {
+    const pts = resample(r.shown || r.pts), need = (r.w - 1) / 2 + 1.5;
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), pad = 40;
+    const near = cottages.filter(c => c.x > Math.min(...xs) - pad && c.x < Math.max(...xs) + pad && c.y > Math.min(...ys) - pad && c.y < Math.max(...ys) + pad);
+    let moved = false;
+    for (let it = 0; it < 30; it++) {
+      let any = false;
+      for (let i = 1; i < pts.length - 1; i++) for (const c of near) {
+        const p = pts[i], d = offCottage(c, p[0], p[1], true);
+        if (d >= need) continue;
+        const [ux, uy] = outOfCottage(c, p[0], p[1]), push = (need - d) * 0.8;
+        p[0] += ux * push; p[1] += uy * push; any = moved = true;
+      }
+      // smooth, so the road swings round in a curve rather than a kink
+      for (let i = 1; i < pts.length - 1; i++) {
+        pts[i][0] = (pts[i - 1][0] + pts[i][0] * 2 + pts[i + 1][0]) / 4; pts[i][1] = (pts[i - 1][1] + pts[i][1] * 2 + pts[i + 1][1]) / 4;
+      }
+      if (!any) break;
+    }
+    if (moved) out.set(r, pts);
+  }
+  return out;
+}
+// The cottages a drawn road still runs under (the road's full dirt reaching the roof or wall).
+function roadsOver(cs, bent) {
+  const lines = world.roads.map(r => ({ pts: resample(bent.get(r) || r.shown || r.pts), reach: (r.w - 1) / 2 }));
+  return cs.filter(c => lines.some(L => L.pts.some(p => offCottage(c, p[0], p[1], true) < L.reach)));
+}
+// Once per map: the roads bend round the first village's cottages; a cottage squeezed so close on both sides
+// that no road can pass is not raised (the next slot out is used instead).
+let roadFix = null;
+const asCottage = o => ({ o, key: 'c' + houseRank.indexOf(o), x: o.x, y: o.y,
+  w: (HOUSE_SIZES[o.variant] || [o.size])[0], h: (HOUSE_SIZES[o.variant] || [0, o.size * 0.75])[1], rot: o.rot || 0 });
+function fixRoads() {
+  if (roadFix) return roadFix;
+  const all = houseRank.slice(0, FARM_CORE * 2).map(asCottage);
+  const blocked = new Set();
+  let bent = new Map();
+  for (let round = 0; round < 8; round++) {
+    const keep = all.filter(c => !blocked.has(c.o));
+    bent = bendRoads(keep);
+    const over = roadsOver(keep, bent);
+    if (!over.length) break;
+    for (const c of over) blocked.add(c.o);
+  }
+  roadFix = { bent, blocked };
+  return roadFix;
+}
+// Footpaths: a cottage standing off every road, lane and track gets a worn path from its door to the nearest
+// way it can reach without crossing another cottage, joining a neighbour's path where that is nearer.
+// Drawn only; nothing in the game stands on them.
+const footHash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+function footpaths(st, cottages, bent) {
+  const ways = world.roads.map(r => ({ pts: resample(bent.get(r) || r.shown || r.pts, 3), w: r.w }))
+    .concat((st.tracks || []).map(t => ({ pts: resample(t.pts, 3), w: t.w || 3 })));
+  const P = world.plaza, out = [];
+  // plaza rim, as a way too
+  const rim = []; for (let k = 0; k <= 64; k++) rim.push([P.x + Math.cos(k / 64 * Math.PI * 2) * (P.r - 2), P.y + Math.sin(k / 64 * Math.PI * 2) * (P.r - 2)]);
+  ways.push({ pts: rim, w: 4 });
+  const edgeGap = c => { let g = Infinity; for (const L of ways) for (const p of L.pts) g = Math.min(g, Math.hypot(p[0] - c.x, p[1] - c.y) - L.w / 2); return g; };
+  const curve = (c, q, bend) => {
+    const dx = q[0] - c.x, dy = q[1] - c.y, L = Math.hypot(dx, dy) || 1;
+    const mx = (c.x + q[0]) / 2 - dy / L * bend, my = (c.y + q[1]) / 2 + dx / L * bend, pts = [[c.x, c.y]];
+    for (let i = 1; i <= 16; i++) { const t = i / 16, u = 1 - t; pts.push([u * u * c.x + 2 * u * t * mx + t * t * q[0], u * u * c.y + 2 * u * t * my + t * t * q[1]]); }
+    return pts;
+  };
+  const list = cottages.map(c => ({ c, g: edgeGap(c) })).sort((a, b) => a.g - b.g);
+  let unlinked = 0;
+  for (const { c, g } of list) {
+    if (g <= c.h / 2 + 2) continue; // its front stands on the way
+    // every point of every way within reach, nearest first, that stands clear of the other cottages
+    const cand = [];
+    for (const L of ways) for (const p of L.pts) { const d = Math.hypot(p[0] - c.x, p[1] - c.y); if (d < 160) cand.push([d, p]); }
+    cand.sort((a, b) => a[0] - b[0]);
+    const k = footHash(Math.round(c.x), Math.round(c.y));
+    let best = null;
+    // first clear of the other cottages' walls and shadows; failing that, clear of their roofs at least
+    for (const roof of [false, true]) {
+      const clear = (x, y) => cottages.every(o => o === c || offCottage(o, x, y, roof) > (roof ? 0.5 : 1.5));
+      for (const [d, q] of cand.slice(0, 400)) {
+        if (!clear(q[0], q[1])) continue;
+        for (const bend of [(k - 0.5) * Math.min(10, d * 0.25), 0, (0.5 - k) * Math.min(10, d * 0.25) + Math.sign(0.5 - k) * 6]) {
+          const pts = curve(c, q, bend);
+          if (resample(pts).every(p => offCottage(c, p[0], p[1]) < 0.5 || clear(p[0], p[1]))) { best = pts; break; }
+        }
+        if (best) break;
+      }
+      if (best) break;
+    }
+    if (!best) { unlinked++; continue; }
+    out.push({ pts: best, w: 3.5 });
+    // later cottages may join it, away from its own doorstep
+    ways.push({ pts: resample(best, 3).filter(p => offCottage(c, p[0], p[1]) > 3), w: 3.5 });
+  }
+  footpaths.unlinked = unlinked;
+  return out;
+}
 let groundKey = '';
 function refreshLook() {
   const st = sim.settlements[0], farm = isFarm(), band = st.kind === 'band';
   const where = `${sim.start}:${st.kind}:${Math.round(st.x)}:${Math.round(st.y)}`;
-  const gk = where + '|' + (band ? '' : trackKey(st));
+  const cottages = farm ? cottagesOf(sim) : [];
+  const gk = where + '|' + (band ? '' : trackKey(st)) + '|' + cottages.map(c => c.key).join(',');
   const look = gk + '|' + (farm || band ? '' : st.fields.length + ':' + [...(st.works || []), ...(st.buildings || [])].map(w => w.tile).join(','));
   if (look === lookKey) return false;
   lookKey = look; shownHouses = -1; houseKey = '';
@@ -279,8 +409,9 @@ function refreshLook() {
     groundKey = gk;
     // the ground: the town's roads and plaza only for the farming start; tracks to the works for all but the band
     const paths = farm ? [] : settlementPaths(world, st);
+    const bent = farm ? fixRoads().bent : new Map();
     const old = ground.material.map;
-    ground.material.map = toTexture(drawGround(world, { town: farm, paths, tracks: band ? [] : st.tracks || [] }));
+    ground.material.map = toTexture(drawGround(world, { town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? footpaths(st, cottages, bent) : [], bent }));
     ground.material.needsUpdate = true;
     if (old) old.dispose();
   }
@@ -324,6 +455,37 @@ function refreshTrees() {
 }
 
 const ambientHouses = []; // shown houses, for chimney smoke
+// The first village's houses that stand shown: the slots nearest the plaza that no track, field, work or
+// building has taken, as many as the village has houses for.
+function coreShown(st, n) {
+  const T = world.TILE, taken = new Set(st.fields);
+  for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
+  const lines = (st.tracks || []).map(t => ({ L: [t], w: t.w }));
+  const { blocked } = fixRoads();
+  // as many slots as the first village has, a road-blocked slot giving way to the next one out
+  let take = FARM_CORE;
+  for (let k = 0; k < take && k < houseRank.length; k++) if (blocked.has(houseRank[k])) take++;
+  const rank = houseRank.slice(0, take).filter(o => {
+    if (blocked.has(o)) return false; // a road runs where it would stand
+    // a cottage a track touches makes way; spare slots keep a margin from tracks
+    // a cottage also makes way for a field, work or building set on its empty slot
+    const r = o.extra ? o.size / 2 + 2 : o.size / 2;
+    if (lines.some(t => nearestOn(t.L, o.x, o.y).d < t.w / 2 + (o.extra ? r : o.size / 2))) return false;
+    for (let y = o.y - r; y <= o.y + r; y += r) for (let x = o.x - r; x <= o.x + r; x += r) if (taken.has(Math.floor(y / T) * world.N + Math.floor(x / T))) return false;
+    return true;
+  });
+  return rank.slice(0, Math.min(n, FARM_CORE));
+}
+// Every cottage a farm village shows, keyed so two states can be compared.
+function cottagesOf(s) {
+  const st = s.settlements[0];
+  if (s.start !== 'farm' || st.kind !== 'village') return [];
+  const n = Math.round(st.houses * 3);
+  const out = coreShown(st, n).map(o => ({ key: 'c' + houseRank.indexOf(o), x: o.x, y: o.y, w: (HOUSE_SIZES[o.variant] || [o.size])[0], h: (HOUSE_SIZES[o.variant] || [0, o.size * 0.75])[1], rot: o.rot || 0 }));
+  for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) out.push({ key: 'g' + h.x + ',' + h.y, x: h.x, y: h.y, w: HOUSE_SIZES[h.v][0], h: HOUSE_SIZES[h.v][1], rot: h.rot || 0 });
+  return out;
+}
+
 function refreshHouses() {
   refreshLook();
   const st = sim.settlements[0], farm = isFarm();
@@ -334,22 +496,7 @@ function refreshHouses() {
   houseKey = hk; shownHouses = n;
   const touched = new Set();
   // a farm's new homes go in the empty slots nearest the plaza that no track, field, work or building has taken
-  let rank = houseRank;
-  if (farm) {
-    rank = houseRank.slice(0, FARM_CORE);
-    const T = world.TILE, taken = new Set(st.fields);
-    for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
-    const lines = (st.tracks || []).map(t => ({ L: [t], w: t.w }));
-    rank = rank.filter(o => {
-      // a cottage a track touches makes way; spare slots keep a margin from tracks
-      // a cottage also makes way for a field, work or building set on its empty slot
-      const r = o.extra ? o.size / 2 + 2 : o.size / 2;
-      if (lines.some(t => nearestOn(t.L, o.x, o.y).d < t.w / 2 + (o.extra ? r : o.size / 2))) return false;
-      for (let y = o.y - r; y <= o.y + r; y += r) for (let x = o.x - r; x <= o.x + r; x += r) if (taken.has(Math.floor(y / T) * world.N + Math.floor(x / T))) return false;
-      return true;
-    });
-  }
-  const show = new Set(farm ? rank.slice(0, Math.min(n, FARM_CORE)) : []);
+  const show = new Set(farm ? coreShown(st, n) : []);
   // tell placement which house slots stand shown (by their rank from the plaza, as world.homeCover counts them)
   world.shownHomes = new Set(); houseRank.forEach((o, k) => { if (show.has(o)) world.shownHomes.add(k); });
   houseRank.forEach(o => { o.mesh.setMatrixAt(o.index, show.has(o) ? o.matrix : HIDDEN); touched.add(o.mesh); });
@@ -522,7 +669,7 @@ el.addEventListener('pointermove', e => {
 const up = e => {
   const wasTap = tap && pointers.size === 1 && pointers.has(e.pointerId) && tap.moved < 6 && e.type === 'pointerup';
   pointers.delete(e.pointerId); startGesture();
-  if (wasTap && !choosing) {
+  if (wasTap && !choosing && !bars.asking()) {
     const x = cam.cx + (tap.x - W / 2) / cam.scale, y = cam.cy + (tap.y - H / 2) / cam.scale;
     const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
     if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty, true);
@@ -615,15 +762,62 @@ let acc = 0;
 const WORK_NAME = { field: 'No field', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary',
   longhouse: 'No longhouse', tannery: 'No tannery', weaver: 'No weaving shed', smithy: 'No smithy', bloomery: 'No bloomery', bogpit: 'No bog pit', ironmine: 'No iron mine' };
 function refuse(type, why) { bars.banner(WORK_NAME[type] || 'Not here', why); }
+// Setting something that would pull cottages down: first try it on a copy and see which cottages go.
+// If any would, they are marked on the map and the player is asked. "Leave them" tries again with the
+// cottages kept: the track goes round them and the thing is set where no cottage stands, or not at all.
+// apply(s) sets the thing on the state s and returns true if it took.
+function withCottages(apply, what, done, refuseWhy) {
+  const trial = spare => {
+    const copy = JSON.parse(JSON.stringify(sim));
+    if (spare) copy.spare = true;
+    const ok = apply(copy);
+    const after = new Set(cottagesOf(copy).map(c => c.key));
+    return { ok, gone: before.filter(c => !after.has(c.key)) };
+  };
+  const before = cottagesOf(sim);
+  const go = spare => { if (spare) sim.spare = true; const ok = apply(sim); delete sim.spare; if (ok) done(); return ok; };
+  if (!before.length) return go(false);
+  const first = trial(false);
+  if (!first.ok) return go(false);
+  if (!first.gone.length) return go(false);
+  const n = first.gone.length;
+  const was = ui.speed; ui.speed = 0; refresh();
+  markCottages(first.gone);
+  bars.ask(`Pull down ${n === 1 ? 'a cottage' : n + ' cottages'} for ${what}?`, 'Pull down', 'Leave them', yes => {
+    markCottages([]); ui.speed = was; acc = 0;
+    if (yes) { go(false); refresh(); return; }
+    const kept = trial(true);
+    if (kept.ok && !kept.gone.length) { go(true); bars.banner('The cottages stand', 'The folk found another way.'); }
+    else refuse(refuseWhy, 'No way round the cottages there.');
+    refresh();
+  });
+  return true;
+}
+const SAY_WHAT = { field: 'this field', wood: 'the woodcutters', quarry: 'the quarry', claypit: 'the clay pit', mine: 'the copper mine', granary: 'the granary',
+  longhouse: 'the longhouse', tannery: 'the tannery', weaver: 'the weaving shed', smithy: 'the smithy', bloomery: 'the bloomery', bogpit: 'the bog pit', ironmine: 'the iron mine' };
+// Red marks over the cottages that would go.
+const markTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d');
+  g.fillStyle = 'rgba(120,20,15,0.45)'; g.fillRect(0, 0, 16, 16); g.fillStyle = 'rgb(230,50,30)';
+  g.fillRect(0, 0, 16, 2); g.fillRect(0, 14, 16, 2); g.fillRect(0, 0, 2, 16); g.fillRect(14, 0, 2, 16);
+  g.fillStyle = 'rgb(250,235,200)'; g.fillRect(2, 2, 12, 1); g.fillRect(2, 13, 12, 1); g.fillRect(2, 2, 1, 12); g.fillRect(13, 2, 1, 12);
+  const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; return t; })();
+let marks = [];
+function markCottages(list) {
+  for (const m of marks) { scene.remove(m); m.geometry.dispose(); }
+  marks = list.map(c => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(c.w + 6, c.h + 6), new THREE.MeshBasicMaterial({ map: markTex, transparent: true, depthTest: false, depthWrite: false }));
+    m.position.set(c.x, wy(c.y), 0); m.rotation.z = -c.rot; m.renderOrder = 30; scene.add(m); return m;
+  });
+}
+
 function toggleFieldAt(tx, ty, say = false) {
   if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
-  let tile = ty * world.N + tx;
+  const tile0 = ty * world.N + tx;
   // the folk lay the field near the tap, beside fields already ploughed where they can
-  const j = pickField(sim, world, tile);
-  if (j >= 0) tile = j;
-  const ok = simToggle(sim, world, tile);
-  if (ok) { refreshFields(); saveSim(); refresh(); }
-  else if (say) refuse('field', whyNotFarm(sim, world, tile) || 'No room for a field there.');
+  const apply = s => { const j = pickField(s, world, tile0); return simToggle(s, world, j >= 0 ? j : tile0); };
+  const done = () => { refreshFields(); saveSim(); refresh(); };
+  const ok = say ? withCottages(apply, SAY_WHAT.field, done, 'field') : (apply(sim) && (done(), true));
+  if (!ok && say) refuse('field', whyNotFarm(sim, world, tile0) || 'No room for a field there.');
   return ok;
 }
 const BUILDS = ['granary', 'longhouse', 'tannery', 'weaver', 'smithy'];
@@ -634,15 +828,19 @@ function toggleWorkAt(type, tx, ty, say = false, exact = false) {
   let standing = siteAt(sim.settlements[0], world, tile);
   if (standing && standing.type !== type && type !== 'bloomery') standing = null;
   // a tap that falls a little short of open ground is moved to the nearest spot that will take it
-  let at = tile;
   // the village picks where a building goes, near the tap; other works take the tap or the tile beside it
-  if (!standing && !exact && (BUILDS.includes(type) || type === 'wood' || whyNotWork(sim, world, type, tile))) {
-    const j = pickSite(sim, world, type, tile);
-    if (j >= 0 || siteAt(sim.settlements[0], world, tile)) at = j;
-  }
-  const ok = simToggleWork(sim, world, type, at);
-  if (ok) { refreshWorks(); refreshFields(); saveSim(); refresh(); }
-  else if (say) refuse(type, standing && type !== 'bloomery' ? 'It is raised. It stands.' : at < 0 && BUILDS.includes(type) && !/one already|first/.test(whyNotWork(sim, world, type, tile) || '') ? 'No room near there.' : whyNotWork(sim, world, type, tile) || 'Not here.');
+  const siteFor = s => {
+    if (!standing && !exact && (BUILDS.includes(type) || type === 'wood' || whyNotWork(s, world, type, tile))) {
+      const j = pickSite(s, world, type, tile);
+      if (j >= 0 || siteAt(s.settlements[0], world, tile)) return j;
+    }
+    return tile;
+  };
+  const at = siteFor(sim);
+  const apply = s => simToggleWork(s, world, type, siteFor(s));
+  const done = () => { refreshWorks(); refreshFields(); saveSim(); refresh(); };
+  const ok = say && !standing ? withCottages(apply, SAY_WHAT[type] || 'this', done, type) : (apply(sim) && (done(), true));
+  if (!ok && say) refuse(type, standing && type !== 'bloomery' ? 'It is raised. It stands.' : at < 0 && BUILDS.includes(type) && !/one already|first/.test(whyNotWork(sim, world, type, tile) || '') ? 'No room near there.' : whyNotWork(sim, world, type, tile) || 'Not here.');
   return ok;
 }
 // A tap on the land, not setting anything: say what is there.
@@ -728,6 +926,20 @@ window.__isles = {
   // set a work exactly on a tile (tests), or as a tap does, the village picking the spot near it
   toggleWork: (type, tx, ty) => toggleWorkAt(type, tx, ty, false, true),
   tapWork: (type, tx, ty) => toggleWorkAt(type, tx, ty),
+  // as a player's tap does, asking first if cottages would be pulled down; answer(true|false) to the question
+  tapAsk: (type, tx, ty) => (type === 'field' ? toggleFieldAt(tx, ty, true) : toggleWorkAt(type, tx, ty, true)),
+  asking: () => bars.asking(),
+  roadsOverCottages: () => { const cs = cottagesOf(sim); return [roadsOver(cs, new Map()).length, roadsOver(cs, fixRoads().bent).length, fixRoads().blocked.size]; },
+  // footpaths that run over a cottage other than their own, and cottages left with no way at all
+  footOver: () => {
+    const cs = cottagesOf(sim), t0 = performance.now(), f = footpaths(sim.settlements[0], cs, fixRoads().bent), ms = Math.round(performance.now() - t0);
+    const over = f.filter(p => { const own = cs.find(c => Math.hypot(c.x - p.pts[0][0], c.y - p.pts[0][1]) < 0.5);
+      return resample(p.pts).some(q => offCottage(own, q[0], q[1]) > 0.5 && cs.some(o => o !== own && offCottage(o, q[0], q[1], true) < 0.5)); }).length;
+    return { paths: f.length, over, ms, cottages: cs.length, unlinked: footpaths.unlinked };
+  },
+  marks: () => marks.length,
+  cottages: () => cottagesOf(sim).map(c => c.key),
+  footpaths: () => footpaths(sim.settlements[0], cottagesOf(sim), fixRoads().bent).map(f => f.pts.map(p => p.map(Math.round))),
   canWork: (type, tx, ty) => simCanWork(sim, world, type, ty * world.N + tx),
   deposits: () => world.deposits.map(d => ({ kind: d.kind, tiles: [...d.tiles], x: d.x, y: d.y, size: d.size, amount: d.amount })),
   tellAbout: (tx, ty) => tellAbout(tx, ty),
@@ -771,6 +983,7 @@ function frame() {
     if (vx || vy) { cam.cx += vx * 600 * dt / cam.scale; cam.cy += vy * 600 * dt / cam.scale; applyCamera(); }
   }
   if (sails) sails.set(-t * 0.5);
+  for (const m of marks) m.material.opacity = 0.6 + 0.4 * Math.sin(t * 5); // the marked cottages pulse
   // the year drifts on through the season, not all at once at its turn
   seasons.set(yearPeek ?? sim.season + (choosing ? 0 : Math.min(1, acc / PERIOD)));
   const fade = (performance.now() / 1000 - fieldFadeAt) / FIELD_FADE;

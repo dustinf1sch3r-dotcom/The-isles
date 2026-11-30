@@ -80,6 +80,26 @@ function fixedBlocks(world) {
   return b;
 }
 
+// Tiles a cottage stands on: the first village's houses that are shown (all of its slots where the game
+// has not said which are shown), and the homes the village has raised since, with a little room round them.
+function cottageTiles(world, state, fixed) {
+  const { N, TILE } = world, out = new Uint8Array(N * N), st = state.settlements[0];
+  if (!fixed) return out;
+  const shown = world.shownHomes;
+  for (let i = 0; i < N * N; i++) {
+    if (fixed[i] !== 1) continue;
+    const ks = world.homeSlots && world.homeSlots.get(i);
+    if (!shown || !ks || ks.some(k => shown.has(k))) out[i] = 1;
+  }
+  for (const h of st.homes || []) {
+    const r = 7 + (state.spare ? 3 : 0);
+    for (let ty = Math.floor((h.y - r) / TILE); ty <= Math.floor((h.y + r) / TILE); ty++)
+      for (let tx = Math.floor((h.x - r) / TILE); tx <= Math.floor((h.x + r) / TILE); tx++)
+        if (tx >= 0 && ty >= 0 && tx < N && ty < N) out[ty * N + tx] = 1;
+  }
+  return out;
+}
+
 // The tiles a work or a building stands on.
 export function footprint(world, thing) {
   const N = world.N, t = thing.tile;
@@ -110,13 +130,14 @@ export function layTrack(world, state, thing) {
   for (const w of st.works || []) if (w !== thing) for (const j of footprint(world, w)) others.add(j);
   for (const b of st.buildings || []) if (b !== thing) for (const j of footprint(world, b)) others.add(j);
   const cx = st.x / TILE, cy = st.y / TILE;
+  const cottage = cottageTiles(world, state, fixed);
   for (let i = 0; i < N * N; i++) {
     const tx = i % N, ty = Math.floor(i / N);
     let c;
     if (own.has(i)) c = 1;
     else if (world.tiles[i] === WATER || tx === 0 || ty === 0 || tx === N - 1 || ty === N - 1) c = 0;
     else if (fixed && fixed[i] === 2) c = 0; // the mill
-    else if (fixed && fixed[i]) c = 7; // a cottage: the way goes round if it can, else a cottage makes way
+    else if (cottage[i]) c = state.spare ? 0 : 60; // a cottage: the way goes round, through one only if there is no other way
     else if (others.has(i)) c = (world.depositAt[i] >= 0 && !st.buildings.some(b => b.tile === i)) ? 4 : 0;
     else {
       c = world.tiles[i] === FOREST ? 2.5 : 1;
