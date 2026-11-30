@@ -86,6 +86,9 @@ export function makeUI(view, on) {
   // a tap on the banner puts it away
   banner.addEventListener('click', () => { clearTimeout(banner.t); banner.style.display = 'none'; });
 
+  // a question with two answers (pulling down cottages); the map stays in view below it
+  const ask = h('div', 'ask');
+
   const hint = h('div', 'hint', HINTS.field);
   tray.append(hint, row);
 
@@ -93,8 +96,8 @@ export function makeUI(view, on) {
   const sheet = h('div', 'sheet');
   ledger.append(sheet);
   ledger.addEventListener('click', e => { if (e.target === ledger) openLedger(false); });
-  view.append(top, bottom, tray, ledger, start, banner);
-  for (const el of [top, bottom, tray, ledger, start, banner]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
+  view.append(top, bottom, tray, ledger, start, banner, ask);
+  for (const el of [top, bottom, tray, ledger, start, banner, ask]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
 
   let state = null, isOpen = false;
   function openLedger(v) { isOpen = v; ledger.style.display = v ? 'flex' : 'none'; if (v) drawLedger(); }
@@ -206,5 +209,15 @@ export function makeUI(view, on) {
       banner.t = setTimeout(() => { banner.style.display = 'none'; }, 4500);
     },
     isOpen: () => isOpen,
+    asking: () => ask.style.display === 'flex',
+    ask(line, yesLabel, noLabel, answer) {
+      clearTimeout(banner.t); banner.style.display = 'none';
+      ask.textContent = '';
+      const row = h('div', 'row'), yes = h('button', 'btn yes', yesLabel), no = h('button', 'btn no', noLabel);
+      const close = v => { ask.style.display = 'none'; answer(v); };
+      yes.addEventListener('click', () => close(true)); no.addEventListener('click', () => close(false));
+      row.append(no, yes); ask.append(h('span', '', line), row);
+      ask.style.display = 'flex';
+    },
   };
 }

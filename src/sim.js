@@ -262,6 +262,14 @@ export function groundFree(state, world, j, homesOnly = false, cottagesGive = fa
   if (!homesOnly && !b[j]) return false;
   if (state.start !== 'farm' || state.settlements[0].kind !== 'village') return true;
   if (!homesOnly && !cottagesGive && homeNear(world, state, j)) return false; // a new cottage gives way to a field or a camp
+  if (state.spare && homeOn(world, state, j)) return false; // unless the player said to leave the cottages be
+  if (state.spare && world.shownHomes && world.homeSlots) { // nor up against a shown cottage of the first village
+    const N = world.N, x = j % N, y = Math.floor(j / N);
+    for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) {
+      const ks = world.homeSlots.get((y + v) * N + x + u);
+      if (ks && ks.some(k => world.shownHomes.has(k))) return false;
+    }
+  }
   // every house slot on this tile must stand empty
   const ks = world.homeSlots ? world.homeSlots.get(j) : world.homeCover && world.homeCover[j] >= 0 ? [world.homeCover[j]] : null;
   if (!ks) return true;
@@ -385,13 +393,16 @@ export function pickField(state, world, tile) {
   if (st.fields.includes(tile)) return tile;
   const have = new Set(st.fields);
   let best = -1, bs = Infinity;
-  for (let y = ty - 3; y <= ty + 3; y++) for (let x = tx - 3; x <= tx + 3; x++) {
+  const R = state.spare ? 6 : 3; // keeping clear of the cottages, the folk look a little further afield
+  for (let y = ty - R; y <= ty + R; y++) for (let x = tx - R; x <= tx + R; x++) {
     if (x < 0 || y < 0 || x >= N || y >= N) continue;
     const dt = Math.hypot(x - tx, y - ty), j = y * N + x;
-    if (dt > 3.5 || have.has(j) || !canFarm(state, world, j)) continue;
+    if (dt > R + 0.5 || have.has(j) || !canFarm(state, world, j)) continue;
     const beside = [j - 1, j + 1, j - N, j + N].filter(k => have.has(k)).length;
     const score = dt * 0.7 - Math.min(2, beside) * 0.6 + siteHash(j, 11) * 0.2;
-    if (score < bs) { bs = score; best = j; }
+    if (score >= bs) continue;
+    if (state.spare && !layPlot(world, j, k => !have.has(k) && canFarm(state, world, k))) continue; // room for a whole field
+    bs = score; best = j;
   }
   return best;
 }
@@ -600,8 +611,7 @@ function branchLane(world, state, st, taken, homes, reachR) {
   st.tracks.push({ id: 'lane' + n, from: -1 - n, to: null, w: 4, pts: best, lane: true });
   return true;
 }
-// A field ploughed across a lane: the lane now ends at the field's edge (or goes, if little is left),
-// and cottages left standing off any way go with it.
+// A field ploughed across a lane: the lane now ends at the field's edge (or goes, if little is left).
 function trimLanes(world, state, tiles) {
   const st = state.settlements[0], T = world.TILE, N = world.N, gone = new Set(tiles);
   if (!st.tracks || !st.tracks.some(t => t.lane)) return;
@@ -627,10 +637,7 @@ function trimLanes(world, state, tiles) {
     t.pts = out;
     return true;
   });
-  if (changed && st.homes) {
-    const lines = wayLines(world, state);
-    st.homes = st.homes.filter(h => lines.some(L => distLine(L, h.x, h.y) < L.w / 2 + HOUSE_SIZES[h.v][1] / 2 + 6));
-  }
+  // the cottages on a lane cut short stay where they stand
 }
 // Raise the homes the folk have built beyond the first village, and lanes to hold them.
 export function growHomes(state, world) {
@@ -659,6 +666,13 @@ export function growHomes(state, world) {
 function clearHomesOff(st, t) {
   if (!t || !st.homes) return;
   st.homes = st.homes.filter(h => distLine(t, h.x, h.y) >= (t.w || 3) / 2 + HOUSE_SIZES[h.v][0] / 2);
+}
+// A grown home standing on any part of a tile (for keeping clear of the cottages the player would keep).
+function homeOn(world, state, tile) {
+  const st = state.settlements[0];
+  if (!st.homes || !st.homes.length) return false;
+  const T = world.TILE, x = (tile % world.N + 0.5) * T, y = (Math.floor(tile / world.N) + 0.5) * T, r = T / 2 + 7;
+  return st.homes.some(h => Math.abs(h.x - x) < r && Math.abs(h.y - y) < r);
 }
 export function homeNear(world, state, tile) {
   const st = state.settlements[0];
