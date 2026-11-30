@@ -50,14 +50,14 @@ const fixedCache = new WeakMap();
 function fixedBlocks(world) {
   if (fixedCache.has(world)) return fixedCache.get(world);
   const { N, TILE } = world, b = new Uint8Array(N * N);
-  const mark = (x, y, r) => {
+  const mark = (x, y, r, v) => {
     for (let ty = Math.floor((y - r) / TILE); ty <= Math.floor((y + r) / TILE); ty++)
       for (let tx = Math.floor((x - r) / TILE); tx <= Math.floor((x + r) / TILE); tx++)
-        if (tx >= 0 && ty >= 0 && tx < N && ty < N) b[ty * N + tx] = 1;
+        if (tx >= 0 && ty >= 0 && tx < N && ty < N) b[ty * N + tx] = Math.max(b[ty * N + tx], v);
   };
   for (const o of world.objects) {
-    if (o.type === 'house' && !o.extra) mark(o.x, o.y, o.size / 2 - 1);
-    else if (o.type === 'windmill') mark(o.x, o.y, 14);
+    if (o.type === 'house' && !o.extra) mark(o.x, o.y, o.size / 2 - 1, 1);
+    else if (o.type === 'windmill') mark(o.x, o.y, 14, 2);
   }
   fixedCache.set(world, b);
   return b;
@@ -98,7 +98,8 @@ export function layTrack(world, state, thing) {
     let c;
     if (own.has(i)) c = 1;
     else if (world.tiles[i] === WATER || tx === 0 || ty === 0 || tx === N - 1 || ty === N - 1) c = 0;
-    else if (fixed && fixed[i]) c = 0;
+    else if (fixed && fixed[i] === 2) c = 0; // the mill
+    else if (fixed && fixed[i]) c = 7; // a cottage: the way goes round if it can, else a cottage makes way
     else if (others.has(i)) c = (world.depositAt[i] >= 0 && !st.buildings.some(b => b.tile === i)) ? 4 : 0;
     else {
       c = world.tiles[i] === FOREST ? 2.5 : 1;

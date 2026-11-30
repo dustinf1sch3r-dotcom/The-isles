@@ -202,7 +202,8 @@ export function whyNotFarm(state, world, tile) {
   if (d > FIELD_RADIUS) return 'Too far from home.';
   // no ploughing over a trodden track
   if (trackTiles(world, st).has(tile)) return 'A track runs there.';
-  if (!world.farmable[tile]) return world.tiles[tile] === 2 ? 'Woods stand there.' : world.depositAt[tile] >= 0 ? 'Rock and clay, no soil.' : 'No room to plough there.';
+  const plough = (state.start === 'farm' ? world.ploughFarm : world.ploughBare) || world.farmable;
+  if (!plough[tile] || !groundFree(state, world, tile, true)) return world.tiles[tile] === 2 ? 'Woods stand there.' : world.depositAt[tile] >= 0 ? 'Rock and clay, no soil.' : 'No room to plough there.';
   return null;
 }
 
@@ -238,6 +239,18 @@ export const isStanding = standing;
 
 export function canWork(state, world, type, tile) { return !whyNotWork(state, world, type, tile); }
 // Why a work or building may not be set on a tile, in a few words; null if it may.
+// Open ground for a building or camp: what the map shows as empty grass. A farm village's empty house slots
+// are free until a house is shown there; the game may say which are shown in world.shownHomes.
+export function groundFree(state, world, j, homesOnly = false) {
+  if (j < 0 || j >= world.N * world.N) return false;
+  const b = (state.start === 'farm' ? world.buildable : world.bare) || world.farmable;
+  if (!homesOnly && !b[j]) return false;
+  const k = world.homeCover ? world.homeCover[j] : -1;
+  if (k < 0 || state.start !== 'farm' || state.settlements[0].kind !== 'village') return true;
+  if (world.shownHomes) return !world.shownHomes.has(k);
+  return k >= Math.min(world.houseCount || 0, Math.round(state.settlements[0].houses * 3));
+}
+
 export function whyNotWork(state, world, type, tile) {
   const st = state.settlements[0], N = world.N;
   if (!st || st.kind === 'band') return 'The band builds nothing.';
@@ -251,20 +264,20 @@ export function whyNotWork(state, world, type, tile) {
     if (siteAt(st, world, tile)) return 'Something stands there.';
     if (state.start !== 'farm' && d < YARD) return 'Too near the huts.';
     if (type !== 'longhouse' && st.buildings.some(b => b.type === type)) return 'There is one already.';
-    if (!world.farmable[tile]) return world.tiles[tile] === 2 ? 'Woods stand there.' : 'No open ground there.';
+    if (!groundFree(state, world, tile)) return world.tiles[tile] === 2 ? 'Woods stand there.' : world.depositAt[tile] >= 0 ? 'Bare rock there.' : 'Houses or a road stand there.';
     if (WORKSHOPS.includes(type)) { // a yard of three tiles by two, all open ground
       for (const j of [tile - 1, tile + 1, tile - N - 1, tile - N, tile - N + 1, tile]) {
         if (j < 0) return 'No room there.';
         if (fieldAt(j)) return 'Fields lie there.';
         if (j !== tile && siteAt(st, world, j)) return 'Something stands there.';
-        if (!world.farmable[j] || (world.depositAt && world.depositAt[j] >= 0)) return 'Not room enough there.';
+        if (!groundFree(state, world, j) || (world.depositAt && world.depositAt[j] >= 0)) return 'Not room enough there.';
       }
       if (type === 'tannery' && !nearWater(world, tile, TANNERY_WATER)) return 'A tannery needs water close by.';
     }
     if (type === 'longhouse') { // a long building needs the tiles either side clear too
       for (const j of [tile - 1, tile + 1]) {
         if (fieldAt(j)) return 'Fields lie there.';
-        if (!world.farmable[j] || siteAt(st, world, j)) return 'Not room enough there.';
+        if (!groundFree(state, world, j) || siteAt(st, world, j)) return 'Not room enough there.';
       }
     }
     return null;
@@ -275,7 +288,7 @@ export function whyNotWork(state, world, type, tile) {
     if (fieldAt(tile)) return 'Fields lie there.';
     if (siteAt(st, world, tile)) return 'A camp stands near.';
     if (world.depositAt[tile] >= 0) return 'Bare rock, no woods.';
-    if (!(world.tiles[tile] === 2 || world.farmable[tile])) return 'A road runs there.';
+    if (!(world.tiles[tile] === 2 || groundFree(state, world, tile))) return 'Houses or a road stand there.';
     if (st.works.filter(w => w.type === 'wood').length >= MAX_CAMPS) return 'Camps enough already.';
     if (st.works.some(w => w.type === 'wood' && Math.hypot(w.tile % N - tile % N, Math.floor(w.tile / N) - Math.floor(tile / N)) < 4)) return 'A camp stands near.';
     return campReach(world, tile).filter(j => standing(st, j)).length >= 8 ? null : 'No woods near enough.';
@@ -295,6 +308,20 @@ export function whyNotWork(state, world, type, tile) {
   if (type === 'bogpit' && !hasBloomery(st)) return 'The smith needs a bloomery first.';
   if (type === 'ironmine' && !ironMineAllowed(st)) return 'The smith cannot yet work the hard ore.';
   return d <= WORK_MAX ? null : 'Too far from home.';
+}
+
+// A tap that misses by a little: the nearest spot within a couple of tiles where the work will go.
+export function nearestSpot(state, world, type, tile, reach = 2) {
+  if (!whyNotWork(state, world, type, tile)) return tile;
+  const N = world.N, tx = tile % N, ty = Math.floor(tile / N), cand = [];
+  for (let y = ty - reach; y <= ty + reach; y++) for (let x = tx - reach; x <= tx + reach; x++) {
+    if (x < 0 || y < 0 || x >= N || y >= N || (x === tx && y === ty)) continue;
+    const d = Math.hypot(x - tx, y - ty);
+    if (d <= reach + 0.5) cand.push([d, y * N + x]);
+  }
+  cand.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (const [, j] of cand) if (!whyNotWork(state, world, type, j)) return j;
+  return -1;
 }
 
 const DEPOSIT_WORDS = { bogiron: 'bog iron', ironrock: 'iron rock' };
