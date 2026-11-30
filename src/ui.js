@@ -189,9 +189,11 @@ export function makeUI(view, on) {
   banner.addEventListener('click', () => hideBanner());
   function hideBanner() { clearTimeout(banner.t); banner.sticky = false; banner.style.display = 'none'; }
 
-  view.append(top, banner);
+  // a question with two answers (pulling down cottages), over the top of the map so the marks stay in view
+  const query = h('div', 'query');
+  view.append(top, banner, query);
   document.body.append(panel, start, menu);
-  for (const el of [top, panel, start, menu, banner]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
+  for (const el of [top, panel, start, menu, banner, query]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
 
   let state = null, tab = 'works', lastUI = {};
   function setTab(k) { tab = k; if (state) render(); }
@@ -314,5 +316,15 @@ export function makeUI(view, on) {
     },
     isOpen: () => tab === 'ledger',
     menuPage: p => { menuPage = p; ask = null; drawMenu(); },
+    asking: () => query.style.display === 'flex',
+    ask(line, yesLabel, noLabel, answer) {
+      hideBanner();
+      query.textContent = '';
+      const row = h('div', 'row'), yes = h('button', 'btn yes', yesLabel), no = h('button', 'btn no', noLabel);
+      const close = v => { query.style.display = 'none'; answer(v); };
+      yes.addEventListener('click', () => close(true)); no.addEventListener('click', () => close(false));
+      row.append(no, yes); query.append(h('span', '', line), row);
+      query.style.display = 'flex';
+    },
   };
 }
