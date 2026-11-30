@@ -89,6 +89,34 @@ function refreshWorks() {
   refreshTrees();
 }
 
+// Where the chosen building or camp will go: a soft tint on each tile a tap may set it on.
+const FIT_PX = 4, FIT_TYPES = ['granary', 'longhouse', 'tannery', 'weaver', 'smithy', 'wood'];
+const fitCanvas = document.createElement('canvas');
+fitCanvas.width = fitCanvas.height = world.N * FIT_PX;
+const fitTex = toTexture(fitCanvas);
+const fitMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fitTex));
+fitMesh.position.set(SIZE / 2, SIZE / 2, 0);
+fitMesh.renderOrder = 0.7;
+fitMesh.visible = false;
+scene.add(fitMesh);
+let fitKey = '';
+function refreshFit() {
+  const type = ui.worksOpen && FIT_TYPES.includes(ui.works) ? ui.works : null;
+  const st = sim.settlements[0];
+  const key = type ? [type, worksKey, houseKey, st.fields.length, st.buildings.length].join('|') : '';
+  if (key === fitKey) return;
+  fitKey = key;
+  fitMesh.visible = !!type;
+  if (!type) return;
+  const g = fitCanvas.getContext('2d'), N = world.N, T = world.TILE;
+  g.clearRect(0, 0, fitCanvas.width, fitCanvas.height);
+  g.fillStyle = 'rgba(250, 236, 190, 0.42)';
+  const cx = Math.floor(st.x / T), cy = Math.floor(st.y / T), R = 42;
+  for (let ty = Math.max(0, cy - R); ty < Math.min(N, cy + R); ty++) for (let tx = Math.max(0, cx - R); tx < Math.min(N, cx + R); tx++)
+    if (!whyNotWork(sim, world, type, ty * N + tx)) g.fillRect(tx * FIT_PX + 1, ty * FIT_PX + 1, FIT_PX - 1, FIT_PX - 1);
+  fitTex.needsUpdate = true;
+}
+
 // One instanced mesh per sprite picture; instances sorted top to bottom so lower ones draw over.
 function addLayer(canvas, items, order, off = [1, -1]) {
   if (!items.length) return null;
@@ -313,10 +341,10 @@ function refreshHouses() {
     for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
     const lines = (st.tracks || []).map(t => ({ L: [t], w: t.w }));
     rank = houseRank.filter(o => {
-      // a cottage a track runs right over makes way; spare slots keep a margin from tracks
+      // a cottage a track touches makes way; spare slots keep a margin from tracks
       // a cottage also makes way for a field, work or building set on its empty slot
       const r = o.extra ? o.size / 2 + 2 : o.size / 2;
-      if (lines.some(t => nearestOn(t.L, o.x, o.y).d < t.w / 2 + (o.extra ? r : o.size / 2 - 3))) return false;
+      if (lines.some(t => nearestOn(t.L, o.x, o.y).d < t.w / 2 + (o.extra ? r : o.size / 2))) return false;
       for (let y = o.y - r; y <= o.y + r; y += r) for (let x = o.x - r; x <= o.x + r; x += r) if (taken.has(Math.floor(y / T) * world.N + Math.floor(x / T))) return false;
       return true;
     });
@@ -493,7 +521,7 @@ function toggleWorkAt(type, tx, ty, say = false) {
   // a tap that falls a little short of open ground is moved to the nearest spot that will take it
   let at = tile;
   if (!standing && whyNotWork(sim, world, type, tile)) {
-    const j = nearestSpot(sim, world, type, tile, 2);
+    const j = nearestSpot(sim, world, type, tile, 1);
     if (j >= 0) at = j;
   }
   const ok = simToggleWork(sim, world, type, at);
@@ -527,7 +555,7 @@ function runSeasons(n) {
   for (let k = 0; k < n; k++) step(sim, world);
   saveSim(); refresh();
 }
-function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); }
+function refresh() { refreshFields(); refreshHouses(); refreshWorks(); refreshFit(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); }
 function begin(start) {
   sim = newSim(seed, world, start); choosing = false; ui.speed = 1; ui.worksOpen = false; ui.works = null; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
