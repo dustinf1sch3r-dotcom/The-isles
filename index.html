@@ -41,6 +41,10 @@
   .hint { display: none; position: absolute; left: 12px; right: 12px; bottom: 58px; z-index: 2; pointer-events: none;
     font: italic 14px/1.3 Georgia, serif; color: #3b2a18; background: rgba(233, 221, 193, .9); border: 1px solid #b9a77c;
     border-radius: 3px; padding: 6px 9px; text-align: center; }
+  .tray { display: none; flex-direction: column; gap: 5px; position: absolute; left: 6px; right: 6px; bottom: 56px; z-index: 2; pointer-events: none; }
+  .tray .hint { position: static; }
+  .worksrow { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+  .worksrow .btn.pick { min-height: 34px; padding: 7px 8px; font-size: 14px; }
   .ledger { display: none; position: absolute; inset: 0; z-index: 3; background: rgba(40, 28, 15, .45); align-items: stretch; justify-content: center; }
   .ledger .sheet { margin: 8px; max-width: 420px; width: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
     background: #efe5cc; border: 1px solid #a8956a; border-radius: 3px; padding: 10px 14px 16px; box-sizing: border-box;

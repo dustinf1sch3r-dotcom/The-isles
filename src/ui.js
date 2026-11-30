@@ -1,7 +1,20 @@
 // The bars and the ledger, drawn over the map.
-import { SEASONS, RATIONS, GOODS, BAND_NAMES, folkOf, needOf, storeTotal } from './sim.js';
+import { SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, folkOf, needOf, storeTotal, leftWords } from './sim.js';
 
 const GOOD_NAMES = { grain: 'Grain', fish: 'Fish', meat: 'Meat', milk: 'Milk', wild: 'Wild food' };
+const MAT_NAMES = [['wood', 'Wood'], ['stone', 'Stone'], ['clay', 'Clay'], ['copper', 'Copper ore'], ['hides', 'Hides'], ['wool', 'Wool']];
+export const WORK_NAMES = { field: 'Field', wood: 'Woodcutters', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse' };
+const WORK_LONG = { wood: "Woodcutters' camp", quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse' };
+const costWords = t => Object.entries(BUILD_COST[t]).map(([k, n]) => `${n} ${k}`).join(' and ');
+const HINTS = {
+  field: 'Tap open grass near the village to break a field; tap a field to let it go.',
+  wood: "Tap the edge of a wood to set a woodcutters' camp; tap a camp to close it.",
+  quarry: 'Tap grey rock to open a quarry; tap a quarry to close it.',
+  claypit: 'Tap a clay bank by the water to dig a pit; tap a pit to close it.',
+  mine: 'Tap green-stained rock to sink a mine; tap a mine to close it.',
+  granary: `Tap open ground to raise a granary. It costs ${costWords('granary')}.`,
+  longhouse: `Tap open ground to raise a longhouse. It costs ${costWords('longhouse')}.`,
+};
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 export function makeUI(view, on) {
@@ -18,8 +31,18 @@ export function makeUI(view, on) {
     speeds.append(b);
     return [v, b];
   });
-  const fieldsBtn = h('button', 'btn', 'Fields');
-  fieldsBtn.addEventListener('click', () => on.fields());
+  const fieldsBtn = h('button', 'btn works', 'Works');
+  fieldsBtn.addEventListener('click', () => on.works());
+  // the row of things to set, just above the bottom bar
+  const tray = h('div', 'tray');
+  const row = h('div', 'worksrow');
+  const pickBtns = Object.entries(WORK_NAMES).map(([k, name]) => {
+    const b = h('button', 'btn pick', name);
+    b.dataset.work = k;
+    b.addEventListener('click', () => on.pick(k));
+    row.append(b);
+    return [k, b];
+  });
   const rationBtn = h('button', 'btn ration', '');
   rationBtn.addEventListener('click', () => on.ration());
   const ledgerBtn = h('button', 'btn', 'Ledger');
@@ -47,14 +70,15 @@ export function makeUI(view, on) {
 
   const banner = h('div', 'banner');
 
-  const hint = h('div', 'hint', 'Tap open grass near the village to break a field; tap a field to let it go.');
+  const hint = h('div', 'hint', HINTS.field);
+  tray.append(hint, row);
 
   const ledger = h('div', 'ledger');
   const sheet = h('div', 'sheet');
   ledger.append(sheet);
   ledger.addEventListener('click', e => { if (e.target === ledger) openLedger(false); });
-  view.append(top, bottom, hint, ledger, start, banner);
-  for (const el of [top, bottom, hint, ledger, start, banner]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
+  view.append(top, bottom, tray, ledger, start, banner);
+  for (const el of [top, bottom, tray, ledger, start, banner]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
 
   let state = null, isOpen = false;
   function openLedger(v) { isOpen = v; ledger.style.display = v ? 'flex' : 'none'; if (v) drawLedger(); }
@@ -80,12 +104,21 @@ export function makeUI(view, on) {
     table('Stores', goods.map(g => [GOOD_NAMES[g], Math.round(st.store[g])]).concat(band
       ? [['Camp grounds known', st.sites.length], ['Game here', ['Scarce', 'Thin', 'Fair', 'Good', 'Plenty'][Math.min(4, Math.floor(st.sites[st.site].rich * st.sites[st.site].val * 6))]]]
       : [['Beasts in the herd', Math.round(st.herd)], ['Fields', st.fields.length]]));
+    table('Goods', MAT_NAMES.filter(([k]) => !band || ['wood', 'hides'].includes(k)).map(([k, name]) => [name, Math.floor(st.store[k] || 0)])
+      .concat(band ? [] : [['Pots and jars', Math.floor(st.pots || 0)], ['Houses', st.houses]]));
+    if (!band) {
+      const rows = (st.works || []).map(w => [WORK_LONG[w.type], (w.hands >= 0.5 ? `${Math.round(w.hands)} hand${Math.round(w.hands) === 1 ? "" : "s"}` : "idle") + (w.type === 'wood' ? '' : `, ${leftWords(w).toLowerCase()}`)]);
+      for (const b of st.buildings || []) rows.push([WORK_LONG[b.type], b.built ? 'raised' : b.paid ? 'being raised' : 'wants ' + costWords(b.type)]);
+      if (!rows.length) rows.push(['None set', '']);
+      table('Works', rows);
+    }
     const y = st.lastYear;
     if (y) {
       const d = y.deaths;
       table(`Last year (year ${state.year - 1})`, [
         ...(band ? [] : [['Grain reaped', y.harvest]]), ['Born', y.births],
         ['Died of age', d.age], ['Died in childbed', d.childbirth], ['Died of sickness', d.sickness], ['Died of hunger', d.hunger],
+        ['Died of cold', d.cold || 0], ['Wood burned', Math.round(y.burned || 0)],
       ]);
     } else sheet.append(h('p', 'sub', 'No full year yet.'));
 
@@ -123,12 +156,17 @@ export function makeUI(view, on) {
       tStore.textContent = seasons ? `Stores: ${seasons} season${seasons === 1 ? '' : 's'}` : 'Stores: scant';
       tWhen.textContent = `${SEASONS[s.season]}, year ${s.year}`;
       for (const [v, b] of speedBtns) b.classList.toggle('on', v === ui.speed);
-      fieldsBtn.classList.toggle('on', ui.fields);
-      fieldsBtn.style.display = st.kind === 'band' ? 'none' : '';
+      const band = st.kind === 'band';
+      fieldsBtn.classList.toggle('on', !!ui.worksOpen);
+      fieldsBtn.style.display = band ? 'none' : '';
+      for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = band && k !== 'field' && k !== 'wood' ? 'none' : ''; }
+      const open = !!ui.worksOpen && !band && !ui.choosing;
+      tray.style.display = open ? 'flex' : 'none';
+      if (ui.works) hint.textContent = HINTS[ui.works];
       settleBtn.style.display = ui.canSettle ? '' : 'none';
       start.style.display = ui.choosing ? 'flex' : 'none';
       top.style.visibility = bottom.style.visibility = ui.choosing ? 'hidden' : '';
-      hint.style.display = ui.fields ? 'block' : 'none';
+      hint.style.display = open && ui.works ? 'block' : 'none';
       rationBtn.textContent = ''; rationBtn.append(h('small', '', 'Rations'), h('span', '', RATIONS[s.ration]));
       if (isOpen) drawLedger();
     },

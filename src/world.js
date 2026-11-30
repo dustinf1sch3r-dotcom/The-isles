@@ -256,5 +256,92 @@ export function generateWorld(seed) {
     farmable[i] = 1;
   }
 
-  return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
+  const { deposits, depositAt, mix } = placeDeposits(seed, { tiles, roads, objects, plaza, farmable, vtx, vty, roadDist });
+
+  return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, deposits, depositAt, mix, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
+}
+
+// Stone, clay and copper in the ground. A separate rng stream, run after everything else,
+// so the map above stays exactly as it was for every seed.
+export const DEPOSIT_KINDS = ['stone', 'clay', 'copper'];
+function placeDeposits(seed, m) {
+  const r = makeRng((seed ^ 0x5eed) + 0x51ed);
+  const { tiles, objects, plaza, farmable, vtx, vty, roadDist } = m;
+  const mix = {};
+  for (const k of ['wood', 'stone', 'clay', 'copper']) mix[k] = Math.round(r.range(0.4, 1.5) * 100) / 100;
+  // Ground that nothing else stands on: no water, roads, houses, plaza, dock or windmill.
+  const bad = new Uint8Array(N * N);
+  const mark = (x, y, rad) => {
+    for (let ty = Math.floor((y - rad) / TILE); ty <= Math.floor((y + rad) / TILE); ty++)
+      for (let tx = Math.floor((x - rad) / TILE); tx <= Math.floor((x + rad) / TILE); tx++)
+        if (tx >= 0 && ty >= 0 && tx < N && ty < N) bad[ty * N + tx] = 1;
+  };
+  for (const o of objects) {
+    if (o.type === 'house') mark(o.x, o.y, o.size / 2 + 2);
+    else if (o.type === 'windmill') mark(o.x, o.y, 26);
+    else if (o.type === 'dock') mark(o.x, o.y, o.size / 2 + 10);
+  }
+  mark(plaza.x, plaza.y, plaza.r + 8);
+  const water = (tx, ty) => tx < 0 || ty < 0 || tx >= N || ty >= N || tiles[ty * N + tx] === WATER;
+  const dist = i => Math.hypot(i % N + 0.5 - vtx, Math.floor(i / N) + 0.5 - vty);
+  const shore = i => { const tx = i % N, ty = Math.floor(i / N); return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => water(tx + a, ty + b)); };
+  const open = new Uint8Array(N * N);
+  for (let ty = 2; ty < N - 2; ty++) for (let tx = 2; tx < N - 2; tx++) {
+    const i = ty * N + tx;
+    if (tiles[i] === WATER || bad[i] || dist(i) < 11) continue;
+    if (roadDist((tx + 0.5) * TILE, (ty + 0.5) * TILE).d < 5 + TILE * 0.71) continue;
+    open[i] = 1;
+  }
+  const taken = new Uint8Array(N * N);
+  const fits = (i, kind) => open[i] && !taken[i] && (kind === 'clay' ? tiles[i] === GRASS && shore(i) : kind === 'stone' ? tiles[i] === GRASS : true);
+  // keep a gap of one tile from other deposits
+  const clear = i => { const tx = i % N, ty = Math.floor(i / N); for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const x = tx + a, y = ty + b; if (x >= 0 && y >= 0 && x < N && y < N && taken[y * N + x]) return false; } return true; };
+  const deposits = [];
+  const grow = (kind, size, dmin, dmax) => {
+    const cand = [];
+    for (let i = 0; i < N * N; i++) { const d = dist(i); if (d >= dmin && d <= dmax && fits(i, kind) && clear(i)) cand.push(i); }
+    if (!cand.length) return null;
+    const start = cand[Math.floor(r() * cand.length)];
+    const got = [start], own = new Set(got);
+    for (let k = 0; k < 60 && got.length < size; k++) {
+      const from = got[Math.floor(r() * got.length)];
+      const nb = [from - 1, from + 1, from - N, from + N].filter(j => j >= 0 && j < N * N && Math.abs(j % N - from % N) <= 1 && !own.has(j) && fits(j, kind) && clear(j));
+      if (!nb.length) continue;
+      const j = nb[Math.floor(r() * nb.length)];
+      got.push(j); own.add(j);
+    }
+    if (got.length < 2) return null;
+    got.sort((a, b) => a - b);
+    for (const j of got) taken[j] = 1;
+    const x = got.reduce((a, j) => a + j % N + 0.5, 0) / got.length * TILE, y = got.reduce((a, j) => a + Math.floor(j / N) + 0.5, 0) / got.length * TILE;
+    const dep = { kind, tiles: got, x: Math.round(x), y: Math.round(y), size: got.length, amount: 0 };
+    deposits.push(dep);
+    return dep;
+  };
+  const t = k => (mix[k] - 0.4) / 1.1; // 0..1
+  const sized = (k, lo, hi) => Math.max(lo, Math.min(hi, Math.round(lo + t(k) * (hi - lo) + r.range(-1.2, 1.2))));
+  // Stone: one outcrop always within reach of the village, the rest further out.
+  const nStone = Math.max(2, Math.min(7, Math.round(2 + t('stone') * 5 + r.range(-0.6, 0.6))));
+  for (let k = 0; k < nStone; k++) {
+    const d = grow('stone', sized('stone', 4, 10), k === 0 ? 11 : 11, k === 0 ? 22 : 50);
+    if (d) d.amount = Math.round(4000 * mix.stone);
+  }
+  // Clay: banks along the shore, one near home if the shore is in reach.
+  const nClay = Math.max(1, Math.min(5, Math.round(1 + t('clay') * 4 + r.range(-0.6, 0.6))));
+  for (let k = 0; k < nClay; k++) {
+    const d = grow('clay', sized('clay', 3, 8), 11, k === 0 ? 23 : 60) || (k === 0 ? grow('clay', sized('clay', 3, 8), 11, 60) : null);
+    if (d) d.amount = Math.round(r.range(250, 500) * mix.clay);
+  }
+  // Copper: rare, and mostly a long walk away.
+  const nCopper = mix.copper < 0.5 ? 0 : mix.copper < 1.05 ? 1 : 2;
+  const near = r() < 0.75;
+  for (let k = 0; k < nCopper; k++) {
+    const d = grow('copper', Math.max(2, Math.min(4, Math.round(2 + t('copper') * 2 + r.range(-0.5, 0.5)))), k === 0 && near ? 15 : 25, k === 0 && near ? 23 : 40);
+    if (d) d.amount = Math.round(r.range(150, 300) * mix.copper);
+  }
+  const depositAt = new Int16Array(N * N).fill(-1);
+  deposits.forEach((d, n) => { for (const j of d.tiles) { depositAt[j] = n; farmable[j] = 0; } });
+  // trees standing on a deposit are left out (stone and clay are open ground)
+  for (const o of objects) if (o.type === 'tree') { const j = Math.floor(o.y / TILE) * N + Math.floor(o.x / TILE); if (j >= 0 && j < N * N && depositAt[j] >= 0) o.onDeposit = true; }
+  return { deposits, depositAt, mix };
 }

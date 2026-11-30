@@ -1,8 +1,8 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
-import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, toTexture } from './art.js';
-import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle } from './sim.js';
+import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture } from './art.js';
+import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, toggleWork as simToggleWork, siteAt, leftWords } from './sim.js';
 import { makeUI } from './ui.js';
 
 const params = new URLSearchParams(location.search);
@@ -36,7 +36,7 @@ const SAVE = 'isles2.sim';
 function loadSim() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE) || 'null');
-    if (d && d.v === 1 && d.seed === seed && d.settlements) return upgrade(d);
+    if (d && d.v === 1 && d.seed === seed && d.settlements) return upgrade(d, world);
   } catch (e) { /* no save */ }
   return null;
 }
@@ -63,6 +63,28 @@ function refreshFields() {
   const terr = st.kind === 'band' ? { x: world.village.x, y: world.village.y, r: (TERRITORY_R + 1.5) * world.TILE } : null;
   drawFields(world, st.plots, sim.season, fieldCanvas, terr);
   fieldTex.needsUpdate = true;
+}
+
+// Works overlay: deposits, pits, camps, felled woods, big buildings. Redrawn only when they change.
+const worksCanvas = drawWorks(world, null, 1);
+const worksTex = toTexture(worksCanvas);
+const worksMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(worksTex));
+worksMesh.position.set(SIZE / 2, SIZE / 2, 0);
+worksMesh.renderOrder = 0.6;
+scene.add(worksMesh);
+let worksKey = '';
+function refreshWorks() {
+  const st = sim.settlements[0];
+  const stage = a => (a < 6 ? 0 : a < 11 ? 1 : a < 15 ? 2 : 3 + Math.floor((a - 15) / 5));
+  const felled = Object.entries(st.felled || {}).map(([k, y]) => k + ':' + stage(sim.year - y)).join(',');
+  const key = [st.kind, felled,
+    (st.works || []).map(w => w.type + w.tile + ':' + (w.type === 'wood' ? '' : Math.round(Math.sqrt(w.taken) * 2))).join(','),
+    (st.buildings || []).map(b => b.type + b.tile + (b.built ? 'B' : b.paid ? 'P' : '') + (b.progress > 0 ? 'r' : '')).join(',')].join('|');
+  if (key === worksKey) return;
+  worksKey = key;
+  drawWorks(world, st.kind === 'band' ? null : st, sim.year, worksCanvas);
+  worksTex.needsUpdate = true;
+  refreshTrees();
 }
 
 // One instanced mesh per sprite picture; instances sorted top to bottom so lower ones draw over.
@@ -202,21 +224,33 @@ function refreshLook() {
   for (const m of smokes) m.visible = band;
   flame.position.set(st.x, wy(st.y) + 1, 0);
   props = farm ? null : layout(st);
-  // trees standing where anything is put are felled
-  const things = props ? props.out : [];
+  refreshTrees();
+  return true;
+}
+
+// Trees are hidden where anything is put, on felled ground and on open rock and clay.
+function refreshTrees() {
+  const st = sim.settlements[0], T = world.TILE, N = world.N;
+  const things = props ? props.out.map(h => ({ x: h.x, y: h.y, w: 13, h: 13 })) : [];
+  if (st.kind !== 'band') {
+    for (const w of st.works || []) things.push({ x: (w.tile % N + 0.5) * T, y: (Math.floor(w.tile / N) + 0.5) * T, w: w.type === 'wood' ? 18 : 14, h: 14 });
+    for (const b of st.buildings || []) things.push({ x: (b.tile % N + 0.5) * T, y: (Math.floor(b.tile / N) + 0.5) * T, w: b.type === 'longhouse' ? 26 : 13, h: 13 });
+  }
+  const felled = st.kind === 'band' ? {} : (st.felled || {});
   const touched = new Set();
   for (const o of trees) {
-    const f = things.some(h => Math.abs(h.x - o.x) < 13 && Math.abs(h.y - o.y) < 13);
+    const tile = Math.floor(o.y / T) * N + Math.floor(o.x / T);
+    const f = o.onDeposit || tile in felled || things.some(h => Math.abs(h.x - o.x) < h.w && Math.abs(h.y - o.y) < h.h);
     o.mesh.setMatrixAt(o.index, f ? HIDDEN : o.matrix); touched.add(o.mesh);
   }
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
-  return true;
 }
 
 function refreshHouses() {
   refreshLook();
-  const st = sim.settlements[0], folk = folkOf(st), farm = isFarm();
-  const n = farm ? Math.min(houseRank.length, Math.round(20 + folk * 0.55)) : Math.max(st.kind === 'band' ? 3 : 2, Math.round(folk / (st.kind === 'band' ? 5 : 4)));
+  const st = sim.settlements[0], farm = isFarm();
+  // the map shows the houses the folk have built (a farmstead's barns and byres count in with them)
+  const n = farm ? Math.min(houseRank.length, Math.round(st.houses * 3)) : st.kind === 'band' ? Math.max(3, Math.round(st.bands.reduce((a, b) => a + b, 0) / 5)) : Math.max(2, st.houses);
   if (n === shownHouses) return;
   shownHouses = n;
   const touched = new Set();
@@ -348,9 +382,12 @@ el.addEventListener('pointermove', e => {
 const up = e => {
   const wasTap = tap && pointers.size === 1 && pointers.has(e.pointerId) && tap.moved < 6 && e.type === 'pointerup';
   pointers.delete(e.pointerId); startGesture();
-  if (wasTap && ui.fields) {
+  if (wasTap && !choosing) {
     const x = cam.cx + (tap.x - W / 2) / cam.scale, y = cam.cy + (tap.y - H / 2) / cam.scale;
-    toggleFieldAt(Math.floor(x / world.TILE), Math.floor(y / world.TILE));
+    const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
+    if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty);
+    else if (ui.worksOpen && ui.works) toggleWorkAt(ui.works, tx, ty);
+    else tellAbout(tx, ty);
   }
   tap = null;
 };
@@ -364,7 +401,7 @@ el.addEventListener('wheel', e => {
 document.addEventListener('gesturestart', e => e.preventDefault());
 
 // --- Seasons pass on a clock ---
-const ui = { speed: 1, fields: false };
+const ui = { speed: 1, worksOpen: false, works: null };
 const PERIOD = 6;
 let acc = 0;
 function toggleFieldAt(tx, ty) {
@@ -373,20 +410,43 @@ function toggleFieldAt(tx, ty) {
   if (ok) { refreshFields(); saveSim(); }
   return ok;
 }
+function toggleWorkAt(type, tx, ty) {
+  if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
+  const ok = simToggleWork(sim, world, type, ty * world.N + tx);
+  if (ok) { refreshWorks(); refreshFields(); saveSim(); refresh(); }
+  return ok;
+}
+// A tap on the land, not setting anything: say what is there.
+function tellAbout(tx, ty) {
+  if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return null;
+  const st = sim.settlements[0], tile = ty * world.N + tx, dep = world.depositAt[tile];
+  let title = null, line = null;
+  const w = st.kind === 'band' ? null : siteAt(st, world, tile);
+  if (dep >= 0) {
+    const kind = world.deposits[dep].kind;
+    title = { stone: 'Stone', clay: 'Clay', copper: 'Copper' }[kind];
+    line = { stone: 'Good stone here.', clay: 'Clay in the bank.', copper: 'Green-stained rock. Copper, maybe.' }[kind];
+    if (w && w.dep === dep) line += ' ' + leftWords(w) + '.';
+  } else if (st.kind !== 'band' && st.felled && tile in st.felled) { title = 'Cut over'; line = 'Cut over. It will grow back in time.'; }
+  else if (world.tiles[tile] === 2) { title = 'Woodland'; line = 'Standing timber.'; }
+  if (title) bars.banner(title, line);
+  return line;
+}
 function runSeasons(n) {
-  for (let k = 0; k < n; k++) step(sim);
+  for (let k = 0; k < n; k++) step(sim, world);
   saveSim(); refresh();
 }
-function refresh() { refreshFields(); refreshHouses(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); }
+function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); }
 function begin(start) {
-  sim = newSim(seed, world, start); choosing = false; ui.speed = 1; ui.fields = false; acc = 0;
+  sim = newSim(seed, world, start); choosing = false; ui.speed = 1; ui.worksOpen = false; ui.works = null; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
 }
 const bars = makeUI(view, {
   speed: v => { ui.speed = v; acc = 0; refresh(); },
-  fields: () => { ui.fields = !ui.fields; refresh(); },
+  works: () => { ui.worksOpen = !ui.worksOpen; ui.works = ui.worksOpen ? 'field' : null; refresh(); },
+  pick: k => { ui.works = k; refresh(); },
   ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
-  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } choosing = true; ui.fields = false; acc = 0; refresh(); },
+  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; refresh(); },
   begin,
   settle: () => {
     if (!canSettle(sim.settlements[0])) return;
@@ -404,9 +464,15 @@ window.__isles = {
   settle: (force) => { if (force || canSettle(sim.settlements[0])) { settle(sim, world); saveSim(); refresh(); bars.banner('A village is founded', 'The wandering is over. Here the folk will stay.'); return true; } return false; },
   step: n => runSeasons(n),
   setSpeed: v => { ui.speed = v; acc = 0; refresh(); },
-  setFieldsMode: v => { ui.fields = !!v; refresh(); },
+  setFieldsMode: v => { ui.worksOpen = !!v; ui.works = v ? 'field' : null; refresh(); },
+  setWorksMode: type => { ui.worksOpen = !!type; ui.works = type || null; refresh(); },
   toggleField: (tx, ty) => toggleFieldAt(tx, ty),
   canFarm: (tx, ty) => canFarm(sim, world, ty * world.N + tx),
+  toggleWork: (type, tx, ty) => toggleWorkAt(type, tx, ty),
+  canWork: (type, tx, ty) => simCanWork(sim, world, type, ty * world.N + tx),
+  deposits: () => world.deposits.map(d => ({ kind: d.kind, tiles: [...d.tiles], x: d.x, y: d.y, size: d.size, amount: d.amount })),
+  tellAbout: (tx, ty) => tellAbout(tx, ty),
+  trees: () => trees.map(o => ({ x: o.x, y: o.y })),
   tile: world.TILE, n: world.N,
   shownHouses: () => shownHouses,
   openLedger: v => bars.openLedger(v),
