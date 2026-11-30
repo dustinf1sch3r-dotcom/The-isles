@@ -401,14 +401,17 @@ export function drawBoat() {
 // Fields as a see-through overlay the size of the map. Each plot is drawn as one piece of
 // ploughland: long strips of slightly different tones running along the nearest road, a ragged
 // hedgerow round the outside, a strip of grass between neighbours, now and then a bush in the hedge.
+// Drawn per fine pixel (RES per world pixel): furrows and crop rows are lit on the side facing the
+// upper left and shadowed on the other; the hedge is leafy clumps that cast a little shade down-right.
 const FIELD_PAL = [
-  { t: ['#8a714a', '#826a44', '#907851'], row: '#6f5a3b', fleck: '#8c9a58' },             // spring: dark earth, first green
-  { t: ['#7c8949', '#748247', '#838e4f'], row: '#69763f', fleck: '#8e9a58' },             // summer: green corn
-  { t: ['#b39a58', '#a98f50', '#b9a161'], row: '#97814a', fleck: '#8a7140', hi: '#c8b06c' }, // autumn: ripe, with stooks
-  { t: ['#9c8d6d', '#948566', '#a49576'], row: '#887a5a', fleck: '#b2a484' },             // winter: stubble
+  { t: ['#6f5a39', '#675335', '#76603e'], row: '#4e3e28', fleck: '#7f8f4a', hi: '#9aa95c' },    // spring: dark earth, first green
+  { t: ['#7c8949', '#748247', '#838e4f'], row: '#5d6a39', fleck: '#8e9a58', hi: '#99a462' },    // summer: green corn
+  { t: ['#b39a58', '#a98f50', '#b9a161'], row: '#8d7744', fleck: '#8a7140', hi: '#d2bb74' },    // autumn: ripe, with stooks
+  { t: ['#a39474', '#9b8c6c', '#a99a7b'], row: '#887a5a', fleck: '#c3b693', hi: '#857458' },    // winter: stubble, bare earth
 ];
-const HEDGE = ['#5c6a3a', '#54623a', '#66733f'].map(hex);
-const BUSH = ['#3f4f2c', '#4b5c32', '#6c7c46'].map(hex);
+const STUBBLE = hex('#c8b885'), STUBBLE_D = hex('#a89769'); // reaped strips in autumn
+const HEDGE = ['#5c6a3a', '#54623a', '#66733f', '#75823f', '#46542f'].map(hex); // mid, mid, mid, lit, underside
+const BUSH = ['#3f4f2c', '#4b5c32', '#6c7c46', '#7c8a4c'].map(hex);            // rim, body, lit, top light
 const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
 export function drawFields(world, plots, season, c0, territory) {
@@ -417,61 +420,116 @@ export function drawFields(world, plots, season, c0, territory) {
   g.clearRect(0, 0, SIZE, SIZE);
   if (territory) drawTerritory(g, world, territory.x, territory.y, territory.r);
   if (!plots.length) return c;
-  const W = SIZE * RES, img = g.getImageData(0, 0, W, W), d = img.data;
-  const pal = FIELD_PAL[season], tones = pal.t.map(hex), row = hex(pal.row), fleck = hex(pal.fleck);
-  const set = (x, y, col, a = 255) => { for (let j = 0; j < RES; j++) for (let k = 0; k < RES; k++) { const i = ((y * RES + j) * W + x * RES + k) * 4; d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a; } };
-  const bushes = [];
+  const R = RES, W = SIZE * R, F = TILE * R, img = g.getImageData(0, 0, W, W), d = img.data;
+  const pal = FIELD_PAL[season], tones = pal.t.map(hex), row = hex(pal.row), fleck = hex(pal.fleck), hi = hex(pal.hi);
+  const put = (i, r, gg, b, a = 255) => { d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = a; };
+  const shade = (i, f) => { d[i] *= f; d[i + 1] *= f; d[i + 2] *= f; };
+  const bushes = [], stooks = new Map();
+  const wobT = new Float32Array(W + 240 * R + 2);
   for (const p of plots) {
     const own = new Set(p.tiles), ca = Math.cos(p.ang), sa = Math.sin(p.ang);
     const shift = Math.round((hash(p.id, 7) - 0.5) * 14);       // each plot a shade apart
     const ph = hash(p.id, 3) * 6.28;
-    const wob = t => 2.1 + 0.8 * Math.sin(t * 0.21 + ph) + 0.45 * Math.sin(t * 0.53 + ph * 2); // a gentle wander
+    // a gentle wander, tabled per fine pixel: wobT[k] is the margin at world coordinate (k + 0.5) / R
+    for (let k = 0; k < wobT.length; k++) { const t = (k + 0.5) / R; wobT[k] = 2.1 + 0.8 * Math.sin(t * 0.21 + ph) + 0.45 * Math.sin(t * 0.53 + ph * 2); }
+    const lowLit = ca - sa > 0;   // which side of a ridge faces the upper left
+    const reapedP = hash(p.id, 9) * 0.3 + 0.3;
     for (const tile of p.tiles) {
       const tx = tile % N, ty = Math.floor(tile / N), X = tx * TILE, Y = ty * TILE;
-      const open = { l: !own.has(tile - 1) || tx === 0, r: !own.has(tile + 1) || tx === N - 1, u: !own.has(tile - N), dn: !own.has(tile + N) };
-      for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
-        const px = X + x, py = Y + y;
-        // how far inside the plot's outer edge this pixel lies, against a wobbling margin
-        let inX = Infinity, inY = Infinity;
-        if (open.l) inX = Math.min(inX, x + 0.5 - wob(py));
-        if (open.r) inX = Math.min(inX, TILE - x - 0.5 - wob(py + 40));
-        if (open.u) inY = Math.min(inY, y + 0.5 - wob(px + 80));
-        if (open.dn) inY = Math.min(inY, TILE - y - 0.5 - wob(px + 120));
-        let inside = Math.min(inX, inY);
-        if (inX < 4 && inY < 4) inside = 4 - Math.hypot(4 - Math.max(inX, -4), 4 - Math.max(inY, -4)); // round the corners
-        if (inside < 0) continue;
-        if (inside < 1.4) { // hedgerow
-          const hcol = inside < 0.5 ? HEDGE[1] : (hash(Math.floor(px / 3), Math.floor(py / 3)) < 0.3 ? HEDGE[2] : HEDGE[0]);
-          set(px, py, hcol, 235);
-          if (hash(Math.floor(px / 4), Math.floor(py / 4), p.id) < 0.05 && hash(px, py) < 0.08) bushes.push([px, py]);
-          continue;
-        }
-        const v = -px * sa + py * ca, u = px * ca + py * sa;   // across and along the strips
-        const strip = Math.floor(v / 6), within = v - strip * 6;
-        let col = tones[Math.floor(hash(strip, p.id) * 3)];
-        col = col.map(q => q + shift);
-        if (within < 1) col = row.map(q => q + shift);
-        else if (season === 1 && Math.floor(within) % 2 === 0) col = col.map(q => q - 6);
-        const n = hash(px, py, 5);
-        if (season === 0 && Math.floor(within) === 3 && n < 0.55) col = fleck;
-        if (season === 3 && n < 0.07) col = fleck;
-        if (season === 1 && n < 0.05) col = fleck;
-        if (n < 0.03 && season !== 3) col = col.map(q => q + (n < 0.015 ? 4 : -4));
-        set(px, py, col);
-        // stooks standing in the middle of a strip, spaced along it
-        if (season === 2 && Math.floor(within) === 3 && Math.floor(u) % 11 === 0 && hash(strip, Math.floor(u / 11), p.id) < 0.45) {
-          set(px, py, hex(pal.hi));
-          if (px + 1 < SIZE) set(px + 1, py, fleck);
-          if (py + 1 < SIZE) set(px, py + 1, fleck);
+      const oL = !own.has(tile - 1) || tx === 0, oR = !own.has(tile + 1) || tx === N - 1, oU = !own.has(tile - N), oD = !own.has(tile + N);
+      for (let fy = 0; fy < F; fy++) {
+        const FY = Y * R + fy, wy = (FY + 0.5) / R, y = wy - Y;
+        for (let fx = 0; fx < F; fx++) {
+          const FX = X * R + fx, wx = (FX + 0.5) / R, x = wx - X;
+          // how far inside the plot's outer edge this pixel lies, against a wobbling margin
+          let inX = Infinity, inY = Infinity, sx = 0, sy = 0;
+          if (oL) { inX = x - wobT[FY]; sx = 1; }
+          if (oR) { const q = TILE - x - wobT[FY + 40 * R]; if (q < inX) { inX = q; sx = -1; } }
+          if (oU) { inY = y - wobT[FX + 80 * R]; sy = 1; }
+          if (oD) { const q = TILE - y - wobT[FX + 120 * R]; if (q < inY) { inY = q; sy = -1; } }
+          let inside = Math.min(inX, inY);
+          if (inX < 4 && inY < 4) inside = 4 - Math.hypot(4 - Math.max(inX, -4), 4 - Math.max(inY, -4)); // round the corners
+          if (inside < 0) continue;
+          const i = (FY * W + FX) * 4;
+          if (inside < 1.4) { // hedgerow: offset clumps of leaves, lit top-left, dark beneath
+            if (inside < 0.45 && hash(FX, FY, 31) < 0.35) continue; // ragged outer edge
+            const cy = Math.floor(FY / 3), ox = Math.floor(hash(cy, 11, p.id) * 3), cx = Math.floor((FX + ox) / 3);
+            const lx = FX + ox - cx * 3, ly = FY - cy * 3, s = lx + ly + (hash(cx, cy, 13) < 0.35 ? 1 : 0);
+            const col = inside < 0.45 || s >= 4 ? HEDGE[4] : s <= 1 ? (hash(cx, cy, 17) < 0.5 ? HEDGE[3] : HEDGE[2]) : s === 2 ? HEDGE[hash(cx, cy, 19) < 0.5 ? 0 : 2] : HEDGE[1];
+            put(i, col[0], col[1], col[2], 235);
+            if (hash(Math.floor(wx / 4), Math.floor(wy / 4), p.id) < 0.05 && hash(FX, FY) < 0.02) bushes.push([FX, FY]);
+            continue;
+          }
+          const v = -wx * sa + wy * ca, u = wx * ca + wy * sa;   // across and along the strips
+          const strip = Math.floor(v / 6), wf = Math.floor((v - strip * 6) * R); // fine pixel across the strip, 0..11
+          const vf = Math.floor(v * R), uf = Math.floor(u * R);
+          const base = tones[Math.floor(hash(strip, p.id) * 3)];
+          let r = base[0] + shift, gg = base[1] + shift, b = base[2] + shift, k;
+          const n = hash(FX, FY, 5);
+          if (season === 0) {        // furrows: lit ridge, flank, shadowed flank, trough; shoots along the ridges
+            k = ((vf % 4) + 4) % 4; if (!lowLit) k = 3 - k;
+            if (wf < 2) { r = row[0] + shift; gg = row[1] + shift; b = row[2] + shift; }
+            else if (k === 0) { r += 15; gg += 13; b += 9; }
+            else if (k === 2) { r -= 10; gg -= 9; b -= 7; }
+            else if (k === 3) { r = row[0] + shift + 6; gg = row[1] + shift + 5; b = row[2] + shift + 4; }
+            if (wf >= 2 && k === 1 && (uf % 3 === 0) && hash(uf, vf >> 2, p.id) < 0.7) { const c2 = hash(uf, vf, 2) < 0.35 ? hi : fleck; r = c2[0]; gg = c2[1]; b = c2[2]; }
+            else if (n < 0.02) { r += 6; gg += 5; b += 4; }
+          } else if (season === 1) { // corn in rows: lit tops, body, dark gap; a little grain along each row
+            k = ((vf % 3) + 3) % 3; if (!lowLit) k = 2 - k;
+            const t = (hash(uf >> 1, vf, p.id) - 0.5) * 8;
+            if (wf < 1) { r = row[0] + shift; gg = row[1] + shift; b = row[2] + shift; }
+            else if (k === 0) { r += 10 + t; gg += 10 + t; b += 5 + t; if (n < 0.06) { r = hi[0]; gg = hi[1]; b = hi[2]; } }
+            else if (k === 1) { r += t * 0.5; gg += t * 0.5; b += t * 0.5; }
+            else { r -= 13; gg -= 12; b -= 8; }
+          } else if (season === 2) {
+            const reaped = hash(strip, p.id, 9) < reapedP;
+            k = ((vf % 3) + 3) % 3; if (!lowLit) k = 2 - k;
+            if (reaped) {            // pale stubble in short lines, stooks standing down the middle
+              r = STUBBLE[0] + shift; gg = STUBBLE[1] + shift; b = STUBBLE[2] + shift;
+              if (k === 2 || (k === 0 && hash(uf >> 1, vf, 4) < 0.3)) { r = STUBBLE_D[0] + shift; gg = STUBBLE_D[1] + shift; b = STUBBLE_D[2] + shift; }
+              if (wf === 6 && ((uf % (11 * R)) + 11 * R) % (11 * R) === 5 && inside > 2.6 && hash(strip, Math.floor(u / 11), p.id) < 0.7) stooks.set(p.id + ',' + strip + ',' + Math.floor(u / 11), [FX, FY]);
+            } else if (wf < 1) { r = row[0] + shift; gg = row[1] + shift; b = row[2] + shift; }
+            else if (k === 0) { if (hash(uf, vf, p.id) < 0.4) { r = hi[0]; gg = hi[1]; b = hi[2]; } else { r += 8; gg += 7; b += 3; } } // heads catching the light
+            else if (k === 2) { r -= 16; gg -= 15; b -= 9; }
+          } else {                   // winter: stubble ends in short lines, bare earth showing through
+            if (lowNoise(wx, wy, 3.5, p.id + 21) + (hash(FX >> 1, FY >> 1, 23) - 0.5) * 0.12 < 0.3) { r = hi[0] + shift; gg = hi[1] + shift; b = hi[2] + shift; if (n < 0.15) { r -= 6; gg -= 6; b -= 5; } }
+            else {
+              k = ((vf % 3) + 3) % 3; if (!lowLit) k = 2 - k;
+              if (wf < 1) { r = row[0] + shift; gg = row[1] + shift; b = row[2] + shift; }
+              else if (k === 0 && hash(uf >> 1, vf, p.id) < 0.55) { r = fleck[0]; gg = fleck[1]; b = fleck[2]; }
+              else if (k === 1 && hash((uf >> 1), vf - 1, p.id) < 0.55) { r -= 9; gg -= 9; b -= 8; }
+              else if (k === 2) { r -= 4; gg -= 4; b -= 3; }
+            }
+          }
+          put(i, r, gg, b);
+          // the hedge on the upper or left side throws a little shade onto the crop
+          if (inside < 2.3 && ((inX <= inY && sx > 0) || (inY < inX && sy > 0) || (inX < 2 && sx > 0) || (inY < 2 && sy > 0))) shade(i, inside < 1.8 ? 0.76 : 0.87);
         }
       }
     }
   }
-  // a few bushes and small trees along the hedges
-  for (const [bx, by] of bushes) for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) {
-    const r = Math.hypot(x, y);
-    if (r > 2.3 || bx + x < 0 || by + y < 0 || bx + x >= SIZE || by + y >= SIZE) continue;
-    set(bx + x, by + y, r > 1.6 ? BUSH[0] : (x + y < 0 ? BUSH[2] : BUSH[1]));
+  // stooks: small sheaves, a lit side, a darker side and a tiny shadow down-right
+  if (season === 2) {
+    const L = hex('#e2cd88'), M = hex('#c4aa62'), D = hex('#8f7743'), Dk = hex('#6f5b33');
+    const SK = [[0, -2, L], [1, -2, M], [-1, -1, L], [0, -1, L], [1, -1, M], [2, -1, D], [-1, 0, L], [0, 0, M], [1, 0, D], [2, 0, D], [0, 1, D], [1, 1, Dk]];
+    const SH = [[3, -1], [3, 0], [3, 1], [2, 1], [2, 2], [1, 2], [3, 2]];
+    for (const [sx, sy] of stooks.values()) {
+      for (const [ox, oy] of SH) { const x = sx + ox, y = sy + oy; if (x >= 0 && y >= 0 && x < W && y < W) shade((y * W + x) * 4, 0.68); }
+      for (const [ox, oy, col] of SK) { const x = sx + ox, y = sy + oy; if (x >= 0 && y >= 0 && x < W && y < W) put((y * W + x) * 4, col[0], col[1], col[2]); }
+    }
+  }
+  // a few bushes and small trees along the hedges, with a shadow down-right
+  for (const [bx, by] of bushes) {
+    const rad = 4 + Math.floor(hash(bx, by, 3) * 3);
+    for (let y = -rad; y <= rad + 2; y++) for (let x = -rad; x <= rad + 2; x++) {
+      const X = bx + x, Y = by + y;
+      if (X < 0 || Y < 0 || X >= W || Y >= W) continue;
+      const i = (Y * W + X) * 4, rr = Math.hypot(x, y) + (hash(X, Y, 8) - 0.5) * 1.2;
+      if (rr > rad + 0.3) { if (Math.hypot(x - 2, y - 2) <= rad + 0.3 && d[i + 3]) shade(i, 0.72); continue; }
+      const t = (x + y) / rad + (hash(X >> 1, Y >> 1, 9) - 0.5) * 0.7; // lit top-left, dark beneath, leafy breakup
+      const col = rr > rad - 1 ? BUSH[0] : t < -0.9 ? BUSH[3] : t < -0.2 ? BUSH[2] : t < 0.6 ? BUSH[1] : BUSH[0];
+      put(i, col[0], col[1], col[2]);
+    }
   }
   g.putImageData(img, 0, 0);
   return c;
