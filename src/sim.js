@@ -8,8 +8,9 @@
 //   milk  - from the herd in spring and summer; spoils fast
 //   wild  - foraged in the woods; spoils fast
 // Materials sit in the same store but are not eaten: wood, stone, clay, copper (ore), hides, wool,
-// and the goods made from them: leather, cloth, clothing, tools, copper tools, charcoal, copperbar (smelted copper).
-// Work sites (`works`) take a crew of hands each season: woodcutters' camps, quarries, clay pits, mines.
+// and the goods made from them: leather, cloth, clothing, tools, copper tools, charcoal, copperbar (smelted copper);
+// iron ore from bog pits and iron mines, ironbar (iron drawn from the bloom) and iron tools.
+// Work sites (`works`) take a crew of hands each season: woodcutters' camps, quarries, clay pits, mines, bog pits, iron mines.
 // Workshops (tannery, weaving shed, smithy) are buildings that take a crew once raised.
 // Folk wear out clothing and tools each season: `clad` and `tooled` say how well they are kept.
 // Trade (to come) will move `store` entries between settlements; nothing here assumes there is only one.
@@ -22,13 +23,17 @@ export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
 export const RATIONS = ['Lean', 'Careful', 'Full'];
 export const RATION_SHARE = [0.75, 0.9, 1.0];
 export const GOODS = ['grain', 'fish', 'meat', 'milk', 'wild'];
-export const MATERIALS = ['wood', 'stone', 'clay', 'copper', 'hides', 'wool', 'leather', 'cloth', 'clothing', 'tools', 'coppertools', 'charcoal', 'copperbar'];
-export const WORK_TYPES = ['wood', 'quarry', 'claypit', 'mine'];
+export const MATERIALS = ['wood', 'stone', 'clay', 'copper', 'hides', 'wool', 'leather', 'cloth', 'clothing', 'tools', 'coppertools', 'charcoal', 'copperbar', 'ironore', 'ironbar', 'irontools'];
+export const WORK_TYPES = ['wood', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
 export const WORKSHOPS = ['tannery', 'weaver', 'smithy'];
 export const BUILD_TYPES = ['granary', 'longhouse', ...WORKSHOPS];
-export const WORK_DEPOSIT = { quarry: 'stone', claypit: 'clay', mine: 'copper' };
+export const WORK_DEPOSIT = { quarry: 'stone', claypit: 'clay', mine: 'copper', bogpit: 'bogiron', ironmine: 'ironrock' };
+// what each work puts in the store
+export const WORK_STORE = { wood: 'wood', quarry: 'stone', claypit: 'clay', mine: 'copper', bogpit: 'ironore', ironmine: 'ironore' };
+// The smith's steps: a bloomery once twenty copper tools are made; the iron mine once twenty iron tools are.
+export const BLOOMERY_AFTER = 20, IRONMINE_AFTER = 20;
 export const BUILD_COST = { granary: { stone: 30, wood: 10 }, longhouse: { wood: 40, stone: 10 },
-  tannery: { wood: 15, stone: 5 }, weaver: { wood: 20 }, smithy: { stone: 15, wood: 10, clay: 5 } };
+  tannery: { wood: 15, stone: 5 }, weaver: { wood: 20 }, smithy: { stone: 15, wood: 10, clay: 5 }, bloomery: { stone: 20, clay: 15 } };
 // Workshops: crew, and the season's pace (winter is spinning time).
 const SHOP_CREW = { tannery: 4, weaver: 6, smithy: 4 };
 const SHOP_SEASON = { tannery: [1, 1, 1, 0.5], weaver: [0.8, 0.8, 1, 1.2], smithy: [1, 1, 1, 1] };
@@ -41,8 +46,9 @@ const HOME_WOOL = 4, HOME_HIDES = 2, HOME_RATE = 0.03, HOME_TOOLS = 0.55;
 export const CREW = 6;
 export const MAX_CAMPS = 4;
 export const CAMP_REACH = 5; // tiles of forest a woodcutters' camp works
-const WORK_RATE = { wood: 1.3, quarry: 0.9, claypit: 1.0, mine: 0.7 };
-const WORK_SEASON = { wood: [1.0, 0.6, 1.0, 1.5], quarry: [1, 1, 1, 0.3], claypit: [1, 1, 1, 0.3], mine: [1, 1, 1, 0.3] };
+const WORK_RATE = { wood: 1.3, quarry: 0.9, claypit: 1.0, mine: 0.7, bogpit: 0.5, ironmine: 0.6 };
+const WORK_SEASON = { wood: [1.0, 0.6, 1.0, 1.5], quarry: [1, 1, 1, 0.3], claypit: [1, 1, 1, 0.3], mine: [1, 1, 1, 0.3], bogpit: [1, 1, 1, 0.2], ironmine: [1, 1, 1, 0.3] };
+const WORK_WORDS = { quarry: 'quarry', claypit: 'clay pit', mine: 'mine', bogpit: 'bog pit', ironmine: 'iron mine' };
 const WOOD_PER_TILE = 80;
 // Wood burned per head each season: cooking fires all year, and warmth in the cold months.
 const COOK = 0.03;
@@ -274,12 +280,28 @@ export function whyNotWork(state, world, type, tile) {
     if (st.works.some(w => w.type === 'wood' && Math.hypot(w.tile % N - tile % N, Math.floor(w.tile / N) - Math.floor(tile / N)) < 4)) return 'A camp stands near.';
     return campReach(world, tile).filter(j => standing(st, j)).length >= 8 ? null : 'No woods near enough.';
   }
+  if (type === 'bloomery') {
+    if (!bloomeryAllowed(st)) return 'The smith must first master copper.';
+    const sm = siteAt(st, world, tile);
+    if (!sm || sm.type !== 'smithy') return 'Tap the smithy to build a bloomery by it.';
+    if (!sm.built) return 'The smithy is not yet raised.';
+    if (sm.bloom) return 'There is one already.';
+    return null;
+  }
   const kind = WORK_DEPOSIT[type], dep = world.depositAt[tile];
   if (!kind) return 'Not here.';
-  if (dep < 0 || world.deposits[dep].kind !== kind) return `No ${kind} here.`;
+  if (dep < 0 || world.deposits[dep].kind !== kind) return `No ${DEPOSIT_WORDS[kind] || kind} here.`;
   if (st.works.some(w => w.dep === dep)) return 'There is one already.';
+  if (type === 'bogpit' && !hasBloomery(st)) return 'The smith needs a bloomery first.';
+  if (type === 'ironmine' && !ironMineAllowed(st)) return 'The smith cannot yet work the hard ore.';
   return d <= WORK_MAX ? null : 'Too far from home.';
 }
+
+const DEPOSIT_WORDS = { bogiron: 'bog iron', ironrock: 'iron rock' };
+const made = st => st.made || { cu: 0, fe: 0 };
+export const bloomeryAllowed = st => made(st).cu >= BLOOMERY_AFTER;
+export const hasBloomery = st => (st.buildings || []).some(b => b.type === 'smithy' && b.bloom && b.bloom.built);
+export const ironMineAllowed = st => made(st).fe >= IRONMINE_AFTER;
 
 export function nearWater(world, tile, r) {
   const N = world.N, tx = tile % N, ty = Math.floor(tile / N);
@@ -306,6 +328,13 @@ export function toggleWork(state, world, type, tile) {
   const st = state.settlements[0];
   if (!st || st.kind === 'band') return false;
   const here = siteAt(st, world, tile);
+  if (type === 'bloomery') {
+    // ordered by tapping the smithy; tapped again before it is raised, the order is let go
+    if (here && here.type === 'smithy' && here.bloom && !here.bloom.built) { delete here.bloom; return true; }
+    if (!canWork(state, world, type, tile)) return false;
+    here.bloom = { type: 'bloomery', built: false, progress: 0, paid: false };
+    return true;
+  }
   if (here) {
     if (st.works.includes(here)) st.works.splice(st.works.indexOf(here), 1);
     else if (!here.built) st.buildings.splice(st.buildings.indexOf(here), 1); // a raised building stays
@@ -402,10 +431,10 @@ export function newSim(seed, world, start = 'farm') {
     x: 0, y: 0, woods: 0, pasture: 0, fields: [], plots: [], sown: 0, weather: 1,
     last: { births: 0, deaths: { age: 0, childbirth: 0, sickness: 0, hunger: 0, cold: 0 }, harvest: 0, fed: 1 },
     year: blankYear(), lastYear: null, history: [],
-    works: [], buildings: [], tracks: [], felled: {}, pots: 0, told: {}, clad: 1, worn: [1, 1, 1, 1], tooled: 1, copperShare: 0,
+    works: [], buildings: [], tracks: [], felled: {}, pots: 0, told: {}, clad: 1, worn: [1, 1, 1, 1], tooled: 1, copperShare: 0, ironShare: 0, made: { cu: 0, fe: 0 },
   };
   const mats = (wood, hides, wool, clothing, tools) => ({ wood, stone: 0, clay: 0, copper: 0, hides, wool,
-    leather: 0, cloth: 0, clothing, tools, coppertools: 0, charcoal: 0, copperbar: 0 });
+    leather: 0, cloth: 0, clothing, tools, coppertools: 0, charcoal: 0, copperbar: 0, ironore: 0, ironbar: 0, irontools: 0 });
   let st;
   if (start === 'fish') {
     st = { ...base, kind: 'hamlet', name: 'The hamlet', bands: [6, 10, 18, 10, 6],
@@ -443,6 +472,9 @@ export function upgrade(state, world) {
       : k === 'clothing' ? folkOf(st) : k === 'tools' ? Math.round((st.bands[2] + st.bands[3]) * 0.5) : 0;
     // saves from before clothing and tools
     if (st.clad == null) { st.clad = 1; st.worn = [1, 1, 1, 1]; st.tooled = 1; st.copperShare = 0; }
+    // saves from before iron
+    if (st.ironShare == null) st.ironShare = 0;
+    if (!st.made) st.made = { cu: 0, fe: 0 };
     if (fresh) st.houses = Math.ceil(folkOf(st) * 1.2 / HOUSE_ROOM);
     st.works = st.works || []; st.buildings = st.buildings || []; st.felled = st.felled || {}; st.told = st.told || {};
     if (st.pots == null) st.pots = 6;
@@ -481,6 +513,11 @@ export function settle(state, world) {
   placeStartCamp(state, world);
   say(state, `${SEASONS[state.season]}, year ${state.year}. The band put up walls of wattle and swore to stay. Seed of the wild grass was gathered for sowing.`);
   return true;
+}
+
+// What the buildings already ordered but not yet paid for still want of a material.
+function keptFor(st, k) {
+  return st.buildings.reduce((a, q) => a + (!q.built && !q.paid ? BUILD_COST[q.type][k] || 0 : 0) + (q.bloom && !q.bloom.paid ? BUILD_COST.bloomery[k] || 0 : 0), 0);
 }
 
 function blankYear() { return { births: 0, deaths: { age: 0, childbirth: 0, sickness: 0, hunger: 0, cold: 0 }, harvest: 0, fed: 0 }; }
@@ -534,14 +571,16 @@ function stepSettlement(state, st, world) {
     st.store.hides -= sew; st.store.clothing += sew;
   } else {
 
-  // Tools wear with use: copper first, then plain. Worn or missing tools make every field and work slower.
+  // Tools wear with use: iron first, then copper, then plain. Worn or missing tools make every field and work slower.
   const toolNeed = (b[2] + b[3]) * TOOL_WEAR;
-  // a copper tool lasts twice as long as one of wood and stone
-  const cuUse = Math.min(st.store.coppertools * 2, toolNeed), plainUse = Math.min(st.store.tools, toolNeed - cuUse);
-  st.store.coppertools -= cuUse / 2; st.store.tools -= plainUse;
+  // an iron tool lasts three times as long as one of wood and stone, a copper one twice
+  const feUse = Math.min(st.store.irontools * 3, toolNeed);
+  const cuUse = Math.min(st.store.coppertools * 2, toolNeed - feUse), plainUse = Math.min(st.store.tools, toolNeed - feUse - cuUse);
+  st.store.irontools -= feUse / 3; st.store.coppertools -= cuUse / 2; st.store.tools -= plainUse;
+  st.ironShare = toolNeed > 0 ? feUse / toolNeed : 0;
   st.copperShare = toolNeed > 0 ? cuUse / toolNeed : 0;
-  st.tooled = toolNeed > 0 ? (cuUse + plainUse) / toolNeed : 1;
-  const toolX = 0.85 + 0.15 * st.tooled + 0.25 * st.copperShare;
+  st.tooled = toolNeed > 0 ? (feUse + cuUse + plainUse) / toolNeed : 1;
+  const toolX = 0.85 + 0.15 * st.tooled + 0.25 * st.copperShare + 0.40 * st.ironShare;
 
   // Fields.
   let reapCover = 0;
@@ -586,7 +625,9 @@ function stepSettlement(state, st, world) {
   else st.told.hungry = 0;
   // Big works: paid for when the store holds enough, raised in spring or summer by eight hands,
   // who are found before any hands go to the works and workshops.
-  for (const bd of st.buildings) {
+  for (const bd0 of st.buildings) {
+    // a smithy's bloomery is raised like a building of its own
+    const bd = bd0.built && bd0.bloom ? bd0.bloom : bd0;
     bd.raised = 0;
     if (bd.built) continue;
     const cost = BUILD_COST[bd.type];
@@ -598,11 +639,11 @@ function stepSettlement(state, st, world) {
   }
 
   // A work rests when the store already holds plenty of what it brings in, so hands go to the workshops.
-  const plenty = { wood: folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]) * 3 + 120, quarry: 150, claypit: 60, mine: 60 };
+  const plenty = { wood: folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]) * 3 + 120, quarry: 150, claypit: 60, mine: 60, bogpit: 60, ironmine: 60 };
   for (const w of st.works) {
     w.hands = 0; w.resting = 0;
     if (hungry) continue;
-    if (st.store[WORK_DEPOSIT[w.type] || 'wood'] >= plenty[w.type]) { w.resting = 1; continue; }
+    if (st.store[WORK_STORE[w.type]] >= plenty[w.type]) { w.resting = 1; continue; }
     if (w.type === 'wood') {
       const up = w.reach.filter(j => standing(st, j));
       if (!up.length) { if (!w.cleared) { w.cleared = 1; say(s, `${when}. The woods by the camp are cleared.`); } continue; }
@@ -616,15 +657,17 @@ function stepSettlement(state, st, world) {
       continue;
     }
     const left = w.amount - w.taken;
-    if (left <= 0.01) { if (!w.spent) { w.spent = 1; say(s, `${when}. The ${w.type === 'quarry' ? 'quarry' : w.type === 'mine' ? 'mine' : 'clay pit'} is worked out.`); } continue; }
+    if (left <= 0.01) { if (!w.spent) { w.spent = 1; say(s, `${when}. The ${WORK_WORDS[w.type]} is worked out.`); } continue; }
     const h = take(w.crew);
     w.hands = h;
     const wear = w.type === 'quarry' ? 1 : Math.sqrt(left / w.amount);
-    const got = Math.min(left, h * WORK_RATE[w.type] * WORK_SEASON[w.type][season] * wear * (w.far ? 0.7 : 1) * (w.type === 'mine' ? 1 : toolX));
+    const ore = w.type === 'mine' || w.type === 'bogpit' || w.type === 'ironmine';
+    const got = Math.min(left, h * WORK_RATE[w.type] * WORK_SEASON[w.type][season] * wear * (w.far ? 0.7 : 1) * (ore ? 1 : toolX));
     w.taken += got;
-    const kind = WORK_DEPOSIT[w.type];
+    const kind = WORK_STORE[w.type];
     st.store[kind] += got;
     if (kind === 'copper' && got > 0 && !st.told.copper) { st.told.copper = 1; say(s, `${when}. Green stone was broken from the hill: copper.`); }
+    if (kind === 'ironore' && got > 0 && !st.told.ironore) { st.told.ironore = 1; say(s, `${when}. Rusty lumps were dug from the bog: iron ore.`); }
   }
 
   // Workshops: crews from the hands left over, grown hands for the tannery and the smithy;
@@ -640,9 +683,13 @@ function stepSettlement(state, st, world) {
     if (bd.type !== 'smithy' && clothFull) { bd.resting = 1; continue; }
     const sf = SHOP_SEASON[bd.type][season], spare = () => Math.max(0, st.store.wood - fuelKeep);
     // only as many hands as there is work for; the rest go foraging
+    // the smithy: charcoal wanted for the ore in hand (iron first, when there is a bloomery), then plain tools when short
+    const bloom = bd.type === 'smithy' && bd.bloom && bd.bloom.built;
+    const feCoal = bloom ? Math.floor(st.store.ironore / 2) * 4 : 0, cuCoal = Math.floor(st.store.copper / 2) * 2;
+    const toolsHeld = () => st.store.tools + st.store.coppertools + st.store.irontools;
     const work = bd.type === 'tannery' ? st.store.hides / 2 : bd.type === 'weaver' ? st.store.wool / 3
-      : (Math.min(Math.max(0, Math.floor(st.store.copper / 2) * 2 - st.store.charcoal), spare() / 3)
-        + Math.max(0, Math.min(toolNeed * 6 - st.store.tools - st.store.coppertools, spare(), st.store.stone))) / 4;
+      : (Math.min(Math.max(0, feCoal + cuCoal - st.store.charcoal), spare() / 3)
+        + Math.max(0, Math.min(toolNeed * 6 - toolsHeld(), spare(), st.store.stone))) / 4;
     const crew = Math.min(SHOP_CREW[bd.type], Math.ceil(work / sf * 2) / 2);
     let h;
     if (bd.type === 'weaver') { const hy = Math.min(crew, yoLeft); yoLeft -= hy; h = hy + Math.min(crew - hy, Math.max(0, hands - hy - yoLeft)); }
@@ -655,22 +702,41 @@ function stepSettlement(state, st, world) {
       const n = Math.min(st.store.wool / 2, h * 1.5 * sf);
       st.store.wool -= n * 2; st.store.cloth += n;
     } else {
-      // charcoal enough for the ore in hand, then copper, then copper tools; plain tools when short
-      const coal = Math.max(0, Math.min(h * 4 * sf, spare() / 3, Math.floor(st.store.copper / 2) * 2 - st.store.charcoal));
+      // plain tools first, as many as are short, so that no wood goes to the charcoal while the folk lack tools
+      // (stone wanted for a building already ordered is kept back)
+      const plain = Math.max(0, Math.min(toolNeed * 6 - toolsHeld(), h * 4 * sf, spare(), st.store.stone - keptFor(st, 'stone')));
+      st.store.wood -= plain; st.store.stone -= plain; st.store.tools += plain;
+      // charcoal enough for the ore in hand, a year's firewood kept back; iron is smelted first, copper with what is left
+      const coal = Math.max(0, Math.min(h * 4 * sf - plain, spare() / 3, feCoal + cuCoal - st.store.charcoal));
       st.store.wood -= coal * 3; st.store.charcoal += coal;
+      st.made = st.made || { cu: 0, fe: 0 };
+      if (bloom) {
+        // two of ore and four of charcoal give one of iron
+        const fe = Math.floor(Math.min(st.store.ironore / 2, st.store.charcoal / 4));
+        if (fe > 0) {
+          st.store.ironore -= fe * 2; st.store.charcoal -= fe * 4; st.store.ironbar += fe;
+          if (!st.told.bloom) { st.told.bloom = 1; say(s, `${when}. The smith drew the first iron from the bloomery.`); }
+        }
+      }
       const bars = Math.floor(Math.min(st.store.copper, st.store.charcoal) / 2);
       if (bars > 0) {
         st.store.copper -= bars * 2; st.store.charcoal -= bars * 2; st.store.copperbar += bars;
         if (!st.told.smelt) { st.told.smelt = 1; say(s, `${when}. The smith poured the first copper.`); }
       }
-      const cu = Math.floor(st.store.copperbar);
-      if (cu > 0) {
-        st.store.copperbar -= cu; st.store.coppertools += cu;
-        if (!st.told.cutools) { st.told.cutools = 1; say(s, `${when}. Copper blades for the fields and woods.`); }
+      // iron into tools while the store wants them; once iron tools cover the need, copper is kept in bars
+      const fe = Math.floor(Math.min(st.store.ironbar, Math.max(0, toolNeed * 12 - st.store.irontools * 3)));
+      if (fe > 0) {
+        st.store.ironbar -= fe; st.store.irontools += fe; st.made.fe += fe;
+        if (!st.told.fetools) { st.told.fetools = 1; say(s, `${when}. Iron blades for the fields and woods.`); }
+        if (st.made.fe >= IRONMINE_AFTER && !st.told.ironmine) { st.told.ironmine = 1; say(s, `${when}. The smith has learned to break the hard red stone.`); }
       }
-      const short = toolNeed * 6 - st.store.tools - st.store.coppertools;
-      const plain = Math.max(0, Math.min(short, h * 4 * sf, spare(), st.store.stone));
-      st.store.wood -= plain; st.store.stone -= plain; st.store.tools += plain;
+      const ironCover = st.store.irontools * 3 >= toolNeed * 6;
+      const cu = ironCover ? 0 : Math.floor(st.store.copperbar);
+      if (cu > 0) {
+        st.store.copperbar -= cu; st.store.coppertools += cu; st.made.cu += cu;
+        if (!st.told.cutools) { st.told.cutools = 1; say(s, `${when}. Copper blades for the fields and woods.`); }
+        if (st.made.cu >= BLOOMERY_AFTER && !st.told.bloomery) { st.told.bloomery = 1; say(s, `${when}. The smith is ready to build a bloomery.`); }
+      }
     }
   }
   // Clothing, as much as is wanted for a year's wear: cloth first, then leather.
@@ -684,7 +750,7 @@ function stepSettlement(state, st, world) {
     }
     // and whittle their own tools from spare wood when there is no smithy
     {
-      const m = Math.max(0, Math.min(toolNeed * 2 - st.store.tools - st.store.coppertools, toolNeed * HOME_TOOLS, (st.store.wood - folk * FUEL[3]) * 2));
+      const m = Math.max(0, Math.min(toolNeed * 2 - st.store.tools - st.store.coppertools - st.store.irontools, toolNeed * HOME_TOOLS, (st.store.wood - folk * FUEL[3]) * 2));
       st.store.wood -= m / 2; st.store.tools += m; // a handle and a haft: half a measure of wood a tool
     }
   }
@@ -721,7 +787,8 @@ function stepSettlement(state, st, world) {
   st.last.fed = fed;
 
   // Pots: a little clay fired each season; some break. Food kept in pots keeps longer.
-  const fire = Math.min(3, st.store.clay);
+  // (clay wanted for a building already ordered is kept back from the potters)
+  const fire = Math.max(0, Math.min(3, st.store.clay - keptFor(st, 'clay')));
   st.store.clay -= fire; st.pots = st.pots * 0.96 + fire;
   const potShare = Math.min(1, st.pots / Math.max(1, need));
   const granary = st.buildings.some(q => q.type === 'granary' && q.built);

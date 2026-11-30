@@ -477,6 +477,94 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await u.page.waitForTimeout(200);
     await u.page.screenshot({ path: path.join(out, 'u2-tracks-30y.png') });
     await u.ctx.close();
+    // (v) iron: bog iron and iron rock close up, the later choices in the Works row, the bloomery, a bog pit and an iron mine at work
+    const fe = await open(browser, base + '?start=farm', phone, { hasTouch: false });
+    await fe.page.evaluate(() => localStorage.clear());
+    await fe.page.reload();
+    await fe.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    const ironDeps = await fe.page.evaluate(() => {
+      const I = window.__isles, v = I.village(), d = I.deposits(), st = I.sim().settlements[0], T = I.tile;
+      I.setSpeed(0);
+      const near = k => d.filter(q => q.kind === k).sort((a, b) => Math.hypot(a.x - v.x, a.y - v.y) - Math.hypot(b.x - v.x, b.y - v.y))[0] || null;
+      const bog = near('bogiron'), rock = near('ironrock');
+      const say = q => q && I.tellAbout(q.tiles[0] % I.n, Math.floor(q.tiles[0] / I.n));
+      const says = [say(bog), say(rock)];
+      document.querySelector('.banner').style.display = 'none';
+      const t = q => q ? [q.tiles[0] % I.n, Math.floor(q.tiles[0] / I.n)] : [0, 0];
+      const why = { mine: I.whyNotWork('ironmine', ...t(rock)), pit: I.whyNotWork('bogpit', ...t(bog)) };
+      // a smithy, raised at once
+      st.store.stone += 60; st.store.wood += 200; st.store.clay += 40;
+      let smithy = null;
+      for (let r = 6; r < 25 && smithy == null; r++) for (let a = 0; a < 40 && smithy == null; a++) {
+        const tx = Math.round(st.x / T + r * Math.cos(a / 6.3)), ty = Math.round(st.y / T + r * Math.sin(a / 6.3));
+        if (I.canWork('smithy', tx, ty) && I.toggleWork('smithy', tx, ty)) smithy = ty * I.n + tx;
+      }
+      const b = st.buildings.find(q => q.type === 'smithy');
+      if (b) Object.assign(b, { paid: true, built: true, progress: 1 });
+      why.bloom = smithy == null ? null : I.whyNotWork('bloomery', smithy % I.n, Math.floor(smithy / I.n));
+      I.step(1);
+      return { bog, rock, says, why, smithy };
+    });
+    console.log('iron says', JSON.stringify(ironDeps.says), 'refused', JSON.stringify(ironDeps.why));
+    if (!ironDeps.bog || !ironDeps.rock) fail('no bog iron or iron rock on seed 1');
+    if (ironDeps.says[0] !== 'Bog iron in the wet ground.' || !/^Red-streaked stone\. Iron, the smith says\./.test(ironDeps.says[1] || '')) fail('iron deposits say the wrong words');
+    if (ironDeps.why.mine !== 'The smith cannot yet work the hard ore.' || ironDeps.why.bloom !== 'The smith must first master copper.') fail('iron refusals wrong: ' + JSON.stringify(ironDeps.why));
+    for (const [k, name] of [['bog', 'v-bogiron-close'], ['rock', 'v2-ironrock-close']]) {
+      if (!ironDeps[k]) continue;
+      await fe.page.evaluate(q => window.__isles.set(q.x, q.y, 4), ironDeps[k]);
+      await fe.page.waitForTimeout(120);
+      await fe.page.screenshot({ path: path.join(out, name + '.png') });
+    }
+    // the hidden choices show once unlocked; the row still fits
+    await fe.page.evaluate(() => { window.__isles.unlockIron(); window.__isles.setWorksMode('bloomery'); });
+    await fe.page.waitForTimeout(150);
+    const ironRow = await fe.page.evaluate(() => {
+      const row = document.querySelector('.worksrow'), bar = document.querySelector('.bar.bottom').getBoundingClientRect();
+      const bs = [...row.querySelectorAll('.btn')].filter(b => b.offsetParent).map(b => b.getBoundingClientRect());
+      return { n: bs.length, fits: bs.every(r => r.left >= 0 && r.right <= innerWidth && r.bottom <= bar.top), names: [...row.querySelectorAll('.btn')].filter(b => b.offsetParent).map(b => b.textContent).slice(-3), hint: document.querySelector('.tray .hint').textContent };
+    });
+    console.log('iron works row', JSON.stringify(ironRow));
+    if (ironRow.n !== 13 || !ironRow.fits || ironRow.names.join() !== 'Bloomery,Bog pit,Iron mine') fail('iron choices missing or the row does not fit at 390 px');
+    await fe.page.screenshot({ path: path.join(out, 'v3-works-row-iron.png') });
+    // the bloomery, ordered by tapping the smithy, then a bog pit and an iron mine; ten years
+    const ironSet = await fe.page.evaluate(s => {
+      const I = window.__isles, T = I.tile, st = I.sim().settlements[0], got = {};
+      got.bloom = I.toggleWork('bloomery', s % I.n, Math.floor(s / I.n));
+      I.unlockIron(true);
+      for (const [type, kind] of [['bogpit', 'bogiron'], ['ironmine', 'ironrock']]) {
+        const c = I.deposits().filter(q => q.kind === kind).map(q => q.tiles.find(t => I.canWork(type, t % I.n, Math.floor(t / I.n)))).filter(t => t != null)
+          .sort((a, b) => Math.hypot(a % I.n - st.x / T, Math.floor(a / I.n) - st.y / T) - Math.hypot(b % I.n - st.x / T, Math.floor(b / I.n) - st.y / T));
+        if (c.length && I.toggleWork(type, c[0] % I.n, Math.floor(c[0] / I.n))) got[type] = c[0];
+      }
+      I.setWorksMode(null);
+      for (let k = 0; k < 40; k++) { const z = I.sim().settlements[0]; z.store.wood = Math.max(z.store.wood, 400); I.step(1); }
+      const z = I.sim().settlements[0];
+      got.store = { ironore: Math.round(z.store.ironore), ironbar: Math.round(z.store.ironbar), irontools: Math.round(z.store.irontools), made: z.made };
+      got.tracks = ['bogpit', 'ironmine'].every(k => got[k] == null || z.tracks.some(t => t.from === got[k]));
+      return got;
+    }, ironDeps.smithy);
+    console.log('iron set', JSON.stringify(ironSet));
+    if (!ironSet.bloom || ironSet.bogpit == null || ironSet.ironmine == null) fail('could not set a bloomery, a bog pit and an iron mine');
+    if (!ironSet.tracks) fail('no track to the bog pit or the iron mine');
+    if (!(ironSet.store.made.fe > 20)) fail('no iron tools made in ten years with a bloomery');
+    const atT = t => ({ x: (t % 96 + 0.5) * 16, y: (Math.floor(t / 96) + 0.5) * 16 });
+    for (const [t, name, dx] of [[ironDeps.smithy, 'v4-bloomery', -6], [ironSet.bogpit, 'v5-bogpit-10y', 0], [ironSet.ironmine, 'v6-ironmine-10y', 0]]) {
+      if (t == null) continue;
+      await fe.page.evaluate(([p, dx]) => window.__isles.set(p.x + dx, p.y - 6, 4), [atT(t), dx]);
+      await fe.page.waitForTimeout(120);
+      await fe.page.screenshot({ path: path.join(out, name + '.png') });
+    }
+    await fe.page.evaluate(() => { window.__isles.openLedger(true); const h = [...document.querySelectorAll('.ledger h3')].find(e => e.textContent === 'Goods'); h.scrollIntoView(); });
+    await fe.page.waitForTimeout(150);
+    const lg3 = await fe.page.evaluate(() => { const t = document.querySelector('.ledger').textContent; return { ore: /Iron ore/.test(t), tools: /Iron tools/.test(t), bloom: /Bloomery/.test(t), pit: /Bog pit/.test(t), mine: /Iron mine/.test(t), fits: document.querySelector('.ledger .sheet').scrollWidth <= document.querySelector('.ledger .sheet').clientWidth + 1 }; });
+    console.log('ledger iron', JSON.stringify(lg3));
+    if (Object.values(lg3).some(v => !v)) fail('ledger lacks the iron goods or works: ' + JSON.stringify(lg3));
+    await fe.page.screenshot({ path: path.join(out, 'v7-ledger-iron.png') });
+    await fe.page.evaluate(() => { const h = [...document.querySelectorAll('.ledger h3')].find(e => e.textContent === 'Works'); h.scrollIntoView(); });
+    await fe.page.waitForTimeout(100);
+    await fe.page.screenshot({ path: path.join(out, 'v8-ledger-iron-works.png') });
+    await fe.ctx.close();
+
     const h = await open(browser, base + '?start=fish', phone);
     await h.page.evaluate(() => localStorage.clear());
     await h.page.reload();

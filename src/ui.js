@@ -1,15 +1,18 @@
 // The bars and the ledger, drawn over the map.
-import { SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords } from './sim.js';
+import { SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed } from './sim.js';
 
 const GOOD_NAMES = { grain: 'Grain', fish: 'Fish', meat: 'Meat', milk: 'Milk', wild: 'Wild food' };
 const MAT_NAMES = [['wood', 'Wood'], ['stone', 'Stone'], ['clay', 'Clay'], ['copper', 'Copper ore'], ['hides', 'Hides'], ['wool', 'Wool'],
-  ['leather', 'Leather'], ['cloth', 'Cloth'], ['clothing', 'Clothing'], ['tools', 'Tools'], ['coppertools', 'Copper tools'], ['charcoal', 'Charcoal'], ['copperbar', 'Copper']];
+  ['leather', 'Leather'], ['cloth', 'Cloth'], ['clothing', 'Clothing'], ['tools', 'Tools'], ['coppertools', 'Copper tools'], ['charcoal', 'Charcoal'], ['copperbar', 'Copper'],
+  ['ironore', 'Iron ore'], ['ironbar', 'Iron'], ['irontools', 'Iron tools']];
 export const WORK_NAMES = { field: 'Field', wood: 'Woodcutters', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse',
-  tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy' };
+  tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine' };
 const WORK_LONG = { wood: "Woodcutters' camp", quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse',
-  tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy' };
+  tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine' };
+// choices that show only once the smith has come so far
+const LATER = { bloomery: st => bloomeryAllowed(st), bogpit: st => bloomeryAllowed(st) || hasBloomery(st), ironmine: st => ironMineAllowed(st) };
 export const cladWords = c => c >= 0.85 ? 'Well clad' : c >= 0.6 ? 'Decently clad' : c >= 0.35 ? 'Thin' : 'Ragged';
-export const toolWords = st => st.copperShare >= 0.3 ? 'Copper tools' : st.tooled >= 0.9 ? 'Good tools' : st.tooled >= 0.45 ? 'Worn tools' : 'Few tools';
+export const toolWords = st => st.ironShare >= 0.3 ? 'Iron tools' : st.copperShare >= 0.3 ? 'Copper tools' : st.tooled >= 0.9 ? 'Good tools' : st.tooled >= 0.45 ? 'Worn tools' : 'Few tools';
 const costWords = t => Object.entries(BUILD_COST[t]).map(([k, n]) => `${n} ${k}`).join(' and ');
 const HINTS = {
   field: 'Tap open grass near the village to break a field; tap a field to let it go.',
@@ -22,6 +25,9 @@ const HINTS = {
   tannery: `Tap open ground to raise a tannery. It costs ${costWords('tannery')}. Must stand near water.`,
   weaver: `Tap open ground to raise a weaving shed. It costs ${costWords('weaver')}.`,
   smithy: `Tap open ground to raise a smithy. It costs ${costWords('smithy')}.`,
+  bloomery: `Tap the smithy to build a bloomery by it. It costs ${costWords('bloomery')}.`,
+  bogpit: 'Tap rusty bog ground to dig for bog iron; tap a pit to close it.',
+  ironmine: 'Tap red-streaked rock to sink an iron mine; tap a mine to close it.',
 };
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
@@ -124,8 +130,11 @@ export function makeUI(view, on) {
         if (b.raised > 0) return 'being raised';
         return (state.season + 3) % 4 > 1 ? 'waits for spring' : 'waiting for hands';
       };
-      for (const b of st.buildings || []) rows.push([WORK_LONG[b.type], !b.built ? unbuilt(b)
-        : WORKSHOPS.includes(b.type) ? (b.hands >= 0.5 ? `${Math.round(b.hands)} hand${Math.round(b.hands) === 1 ? '' : 's'}` : b.resting ? 'enough in store' : 'idle') : 'raised']);
+      for (const b of st.buildings || []) {
+        rows.push([WORK_LONG[b.type], !b.built ? unbuilt(b)
+          : WORKSHOPS.includes(b.type) ? (b.hands >= 0.5 ? `${Math.round(b.hands)} hand${Math.round(b.hands) === 1 ? '' : 's'}` : b.resting ? 'enough in store' : 'idle') : 'raised']);
+        if (b.bloom) rows.push([WORK_LONG.bloomery, b.bloom.built ? 'raised' : unbuilt(b.bloom)]);
+      }
       if (!rows.length) rows.push(['None set', '']);
       table('Works', rows);
     }
@@ -176,7 +185,7 @@ export function makeUI(view, on) {
       const band = st.kind === 'band';
       fieldsBtn.classList.toggle('on', !!ui.worksOpen);
       fieldsBtn.style.display = band ? 'none' : '';
-      for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = band && k !== 'field' && k !== 'wood' ? 'none' : ''; }
+      for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = (band ? k !== 'field' && k !== 'wood' : LATER[k] && !LATER[k](st)) ? 'none' : ''; }
       const open = !!ui.worksOpen && !band && !ui.choosing;
       tray.style.display = open ? 'flex' : 'none';
       if (ui.works) hint.textContent = HINTS[ui.works];

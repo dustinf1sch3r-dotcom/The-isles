@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture } from './art.js';
-import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, siteAt, leftWords } from './sim.js';
+import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, siteAt, leftWords, ironMineAllowed } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
 import { settlementPaths, footprint, nearestOn } from './tracks.js';
@@ -81,7 +81,8 @@ function refreshWorks() {
   const felled = Object.entries(st.felled || {}).map(([k, y]) => k + ':' + stage(sim.year - y)).join(',');
   const key = [st.kind, felled,
     (st.works || []).map(w => w.type + w.tile + ':' + (w.type === 'wood' ? '' : Math.round(Math.sqrt(w.taken) * 2))).join(','),
-    (st.buildings || []).map(b => b.type + b.tile + (b.built ? 'B' : b.paid ? 'P' : '') + (b.progress > 0 ? 'r' : '')).join(',')].join('|');
+    (st.buildings || []).map(b => b.type + b.tile + (b.built ? 'B' : b.paid ? 'P' : '') + (b.progress > 0 ? 'r' : '')
+      + (b.bloom ? 'f' + (b.bloom.built ? 'B' : b.bloom.paid ? 'P' : '') + (b.bloom.progress > 0 ? 'r' : '') : '')).join(',')].join('|');
   if (key === worksKey) return;
   worksKey = key;
   drawWorks(world, st.kind === 'band' ? null : st, sim.year, worksCanvas);
@@ -278,6 +279,7 @@ function refreshTrees() {
     for (const b of st.buildings || []) {
       const shop = b.type !== 'longhouse' && b.type !== 'granary';
       things.push({ x: (b.tile % N + 0.5) * T, y: (Math.floor(b.tile / N) + (shop ? 0 : 0.5)) * T, w: b.type === 'longhouse' ? 26 : shop ? 20 : 13, h: shop ? 16 : 13 });
+      if (b.bloom) things.push({ x: (b.tile % N + 0.5) * T - 12, y: Math.floor(b.tile / N) * T + 2, w: 10, h: 12 });
     }
   }
   const felled = st.kind === 'band' ? {} : (st.felled || {});
@@ -474,7 +476,7 @@ const PERIOD = 6;
 let acc = 0;
 // A refused tap says why, in the banner.
 const WORK_NAME = { field: 'No field', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary',
-  longhouse: 'No longhouse', tannery: 'No tannery', weaver: 'No weaving shed', smithy: 'No smithy' };
+  longhouse: 'No longhouse', tannery: 'No tannery', weaver: 'No weaving shed', smithy: 'No smithy', bloomery: 'No bloomery', bogpit: 'No bog pit', ironmine: 'No iron mine' };
 function refuse(type, why) { bars.banner(WORK_NAME[type] || 'Not here', why); }
 function toggleFieldAt(tx, ty, say = false) {
   if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
@@ -490,7 +492,7 @@ function toggleWorkAt(type, tx, ty, say = false) {
   const standing = siteAt(sim.settlements[0], world, tile);
   const ok = simToggleWork(sim, world, type, tile);
   if (ok) { refreshWorks(); refreshFields(); saveSim(); refresh(); }
-  else if (say) refuse(type, standing ? 'It is raised. It stands.' : whyNotWork(sim, world, type, tile) || 'Not here.');
+  else if (say) refuse(type, standing && type !== 'bloomery' ? 'It is raised. It stands.' : whyNotWork(sim, world, type, tile) || 'Not here.');
   return ok;
 }
 // A tap on the land, not setting anything: say what is there.
@@ -501,12 +503,15 @@ function tellAbout(tx, ty) {
   const w = st.kind === 'band' ? null : siteAt(st, world, tile);
   const SHOP_SAY = { tannery: ['Tannery', 'The tannery. Hides become leather here.'], weaver: ['Weaving shed', 'The weaving shed. Wool becomes cloth here.'],
     smithy: ['Smithy', 'The smithy. Ore and charcoal become copper here.'] };
-  if (w && w.built && SHOP_SAY[w.type]) [title, line] = SHOP_SAY[w.type];
+  if (w && w.built && w.type === 'smithy' && w.bloom) [title, line] = w.bloom.built ? ['Smithy and bloomery', 'The smithy and its bloomery. Ore and charcoal become copper and iron here.']
+    : ['Smithy', 'The smithy. A bloomery is to be built by it.'];
+  else if (w && w.built && SHOP_SAY[w.type]) [title, line] = SHOP_SAY[w.type];
   else if (dep >= 0) {
     const kind = world.deposits[dep].kind;
-    title = { stone: 'Stone', clay: 'Clay', copper: 'Copper' }[kind];
-    line = { stone: 'Good stone here.', clay: 'Clay in the bank.', copper: 'Green-stained rock. Copper, maybe.' }[kind];
+    title = { stone: 'Stone', clay: 'Clay', copper: 'Copper', bogiron: 'Bog iron', ironrock: 'Iron' }[kind];
+    line = { stone: 'Good stone here.', clay: 'Clay in the bank.', copper: 'Green-stained rock. Copper, maybe.', bogiron: 'Bog iron in the wet ground.', ironrock: 'Red-streaked stone. Iron, the smith says.' }[kind];
     if (w && w.dep === dep) line += ' ' + leftWords(w) + '.';
+    else if (kind === 'ironrock' && st.kind !== 'band' && !ironMineAllowed(st)) line += ' The smith cannot yet work the hard ore.';
   } else if (st.kind !== 'band' && st.felled && tile in st.felled) { title = 'Cut over'; line = 'Cut over. It will grow back in time.'; }
   else if (world.tiles[tile] === 2) { title = 'Woodland'; line = 'Standing timber.'; }
   if (title) bars.banner(title, line);
@@ -565,6 +570,13 @@ window.__isles = {
   dock: () => ({ ...world.dock }),
   mill: () => (mill ? { x: mill.x, y: mill.y } : null),
   folk: p => folk.stats(p),
+  // the smith's steps, forced on: copper and iron tools counted as made, and the bloomery raised if ordered
+  unlockIron: (raise) => {
+    const st = sim.settlements[0];
+    st.made = { cu: Math.max(20, (st.made || {}).cu || 0), fe: Math.max(20, (st.made || {}).fe || 0) };
+    if (raise) for (const b of st.buildings) if (b.type === 'smithy' && b.bloom) Object.assign(b.bloom, { paid: true, built: true, progress: 1 });
+    saveSim(); refresh();
+  },
 };
 
 // --- Loop ---
