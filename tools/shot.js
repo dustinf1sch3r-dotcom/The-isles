@@ -184,9 +184,16 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       return { n: bs.length, fits: bs.every(r => r.left >= 0 && r.right <= innerWidth && r.bottom <= bar.top), hint: document.querySelector('.tray .hint').textContent, on: document.querySelector('.worksrow .btn.on')?.dataset.work };
     });
     console.log('works row', JSON.stringify(rowFit));
-    if (rowFit.n !== 7 || !rowFit.fits) fail('works row does not fit at 390 px');
+    if (rowFit.n !== 10 || !rowFit.fits) fail('works row does not fit at 390 px');
     if (rowFit.on !== 'wood' || !/woodcutters/.test(rowFit.hint)) fail('works choice not shown');
     await w.page.screenshot({ path: path.join(out, 'o-works-row.png') });
+    await w.page.click('.worksrow .btn[data-work="tannery"]');
+    await w.page.waitForTimeout(120);
+    const tanHint = await w.page.evaluate(() => document.querySelector('.tray .hint').textContent);
+    console.log('tannery hint', tanHint);
+    if (!/near water/.test(tanHint) || !/15 wood/.test(tanHint)) fail('tannery hint wrong');
+    await w.page.screenshot({ path: path.join(out, 'o2-works-row-tannery.png') });
+    await w.page.click('.worksrow .btn[data-work="wood"]');
     // tap a camp spot in works mode: it is set; tap again: it is gone
     const campSpot = await w.page.evaluate(() => {
       const I = window.__isles, v = I.village(), T = I.tile, c = [];
@@ -236,22 +243,41 @@ const cam = page => page.evaluate(() => window.__isles.cam());
           .sort((a, b) => Math.hypot(a % I.n - st.x / T, Math.floor(a / I.n) - st.y / T) - Math.hypot(b % I.n - st.x / T, Math.floor(b / I.n) - st.y / T));
         if (c.length && I.toggleWork(type, c[0] % I.n, Math.floor(c[0] / I.n))) got[type] = c[0];
       }
-      st.store.stone += 60; st.store.wood += 60;
-      for (const type of ['granary', 'longhouse']) {
+      st.store.stone += 90; st.store.wood += 160;
+      st.store.clay += 10;
+      for (const type of ['granary', 'longhouse', 'tannery', 'weaver', 'smithy']) {
         let done = false;
-        for (let r = 6; r < 20 && !done; r++) for (let a = 0; a < 40 && !done; a++) {
+        for (let r = 6; r < 25 && !done; r++) for (let a = 0; a < 40 && !done; a++) {
           const tx = Math.round(st.x / T + r * Math.cos(a / 6.3)), ty = Math.round(st.y / T + r * Math.sin(a / 6.3));
           if (I.canWork(type, tx, ty) && I.toggleWork(type, tx, ty)) { got[type] = ty * I.n + tx; done = true; }
         }
       }
-      I.step(80);
+      // the pits and the mine stand idle two years while the buildings are raised, as hands are short
+      const pits = I.sim().settlements[0].works.filter(w => w.type !== 'wood');
+      for (const w of pits) w.crew = 0;
+      I.step(8);
+      for (const w of pits) w.crew = 6;
+      I.step(72);
       got.camp = I.sim().settlements[0].works.find(w => w.type === 'wood').tile;
       return got;
     });
     console.log('works set', JSON.stringify(set));
     if (set.quarry == null || set.claypit == null) fail('could not set a quarry and a clay pit');
-    const at = t => ({ x: (t % 96 + 0.5) * 16, y: (Math.floor(t / 96) + 0.5) * 16 });
-    for (const [k, name] of [['quarry', 'r-quarry-20y'], ['claypit', 'r2-claypit-20y'], ['camp', 'r3-camp-20y'], ['mine', 'r4-mine-20y'], ['granary', 'r5-granary-20y'], ['longhouse', 'r6-longhouse-20y']]) {
+    if (set.smithy == null || set.weaver == null) fail('could not set a smithy and a weaving shed');
+    // a tap on a raised workshop says what it is
+    if (set.smithy != null) {
+      const said = await w.page.evaluate(t => { const I = window.__isles, r = I.tellAbout(t % I.n, Math.floor(t / I.n)); document.querySelector('.banner').style.display = 'none'; return r; }, set.smithy);
+      console.log('smithy says', said);
+      if (!/smithy/.test(said || '')) fail('tap on the smithy said nothing');
+    }
+    const at = t => ({ x: (t % 96 + 0.5) * 16, y: (Math.floor(t / 96) + 0.5) * 16 - (set.tannery === t || set.weaver === t || set.smithy === t ? 8 : 0) });
+    const shops = await w.page.evaluate(() => {
+      const st = window.__isles.sim().settlements[0];
+      return st.buildings.map(b => ({ type: b.type, built: b.built, paid: b.paid, hands: Math.round(b.hands || 0) }));
+    });
+    console.log('workshops', JSON.stringify(shops));
+    if (shops.filter(b => b.built && ['tannery', 'weaver', 'smithy'].includes(b.type)).length < 3) fail('workshops not all raised after twenty years');
+    for (const [k, name] of [['tannery', 'r7-tannery-20y'], ['weaver', 'r8-weaving-shed-20y'], ['smithy', 'r9-smithy-20y'], ['quarry', 'r-quarry-20y'], ['claypit', 'r2-claypit-20y'], ['camp', 'r3-camp-20y'], ['mine', 'r4-mine-20y'], ['granary', 'r5-granary-20y'], ['longhouse', 'r6-longhouse-20y']]) {
       if (set[k] == null) continue;
       await w.page.evaluate(p => window.__isles.set(p.x, p.y, 4), at(set[k]));
       await w.page.waitForTimeout(120);
@@ -276,6 +302,15 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     const lg = await w.page.evaluate(() => ({ goods: !!document.querySelector('.ledger').textContent.match(/Copper ore/), works: !!document.querySelector('.ledger').textContent.match(/Woodcutters' camp/), cold: !!document.querySelector('.ledger').textContent.match(/Died of cold/), fits: document.querySelector('.ledger .sheet').scrollWidth <= document.querySelector('.ledger .sheet').clientWidth + 1 }));
     if (!lg.goods || !lg.works || !lg.cold || !lg.fits) fail('ledger goods or works missing: ' + JSON.stringify(lg));
     await w.page.screenshot({ path: path.join(out, 't-ledger-goods.png') });
+    const lg2 = await w.page.evaluate(() => { const t = document.querySelector('.ledger').textContent; return { clothing: /Clothing/.test(t), cu: /Copper tools/.test(t), clad: /Clad(Well clad|Decently clad|Thin|Ragged)/.test(t), tools: /Tools(Copper tools|Good tools|Worn tools|Few tools)/.test(t), smithy: /Smithy/.test(t) }; });
+    console.log('ledger new', JSON.stringify(lg2));
+    if (Object.values(lg2).some(v => !v)) fail('ledger lacks the new goods or the clad and tools lines: ' + JSON.stringify(lg2));
+    await w.page.evaluate(() => document.querySelector('.ledger .sheet').scrollTo(0, 0));
+    await w.page.waitForTimeout(100);
+    await w.page.screenshot({ path: path.join(out, 't2-ledger-folk.png') });
+    await w.page.evaluate(() => { const h = [...document.querySelectorAll('.ledger h3')].find(e => e.textContent === 'Works'); h.scrollIntoView(); });
+    await w.page.waitForTimeout(100);
+    await w.page.screenshot({ path: path.join(out, 't3-ledger-works.png') });
     await w.ctx.close();
 
     // A grown village: plots added as stores run low, for a hundred years.

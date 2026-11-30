@@ -1,10 +1,15 @@
 // The bars and the ledger, drawn over the map.
-import { SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, folkOf, needOf, storeTotal, leftWords } from './sim.js';
+import { SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords } from './sim.js';
 
 const GOOD_NAMES = { grain: 'Grain', fish: 'Fish', meat: 'Meat', milk: 'Milk', wild: 'Wild food' };
-const MAT_NAMES = [['wood', 'Wood'], ['stone', 'Stone'], ['clay', 'Clay'], ['copper', 'Copper ore'], ['hides', 'Hides'], ['wool', 'Wool']];
-export const WORK_NAMES = { field: 'Field', wood: 'Woodcutters', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse' };
-const WORK_LONG = { wood: "Woodcutters' camp", quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse' };
+const MAT_NAMES = [['wood', 'Wood'], ['stone', 'Stone'], ['clay', 'Clay'], ['copper', 'Copper ore'], ['hides', 'Hides'], ['wool', 'Wool'],
+  ['leather', 'Leather'], ['cloth', 'Cloth'], ['clothing', 'Clothing'], ['tools', 'Tools'], ['coppertools', 'Copper tools'], ['charcoal', 'Charcoal'], ['copperbar', 'Copper']];
+export const WORK_NAMES = { field: 'Field', wood: 'Woodcutters', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse',
+  tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy' };
+const WORK_LONG = { wood: "Woodcutters' camp", quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse',
+  tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy' };
+export const cladWords = c => c >= 0.85 ? 'Well clad' : c >= 0.6 ? 'Decently clad' : c >= 0.35 ? 'Thin' : 'Ragged';
+export const toolWords = st => st.copperShare >= 0.3 ? 'Copper tools' : st.tooled >= 0.9 ? 'Good tools' : st.tooled >= 0.45 ? 'Worn tools' : 'Few tools';
 const costWords = t => Object.entries(BUILD_COST[t]).map(([k, n]) => `${n} ${k}`).join(' and ');
 const HINTS = {
   field: 'Tap open grass near the village to break a field; tap a field to let it go.',
@@ -14,6 +19,9 @@ const HINTS = {
   mine: 'Tap green-stained rock to sink a mine; tap a mine to close it.',
   granary: `Tap open ground to raise a granary. It costs ${costWords('granary')}.`,
   longhouse: `Tap open ground to raise a longhouse. It costs ${costWords('longhouse')}.`,
+  tannery: `Tap open ground to raise a tannery. It costs ${costWords('tannery')}. Must stand near water.`,
+  weaver: `Tap open ground to raise a weaving shed. It costs ${costWords('weaver')}.`,
+  smithy: `Tap open ground to raise a smithy. It costs ${costWords('smithy')}.`,
 };
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
@@ -98,17 +106,19 @@ export function makeUI(view, on) {
       sheet.append(t);
     };
     const ages = [' (under 5)', ' (5 to 14)', ' (15 to 39)', ' (40 to 59)', ' (60 and over)'];
-    table('Folk', st.bands.map((n, i) => [BAND_NAMES[i] + ages[i], n]));
     const band = st.kind === 'band';
+    table('Folk', st.bands.map((n, i) => [BAND_NAMES[i] + ages[i], n])
+      .concat([['Clad', cladWords(st.clad == null ? 1 : st.clad)]], band ? [] : [['Tools', toolWords(st)]]));
     const goods = band ? ['meat', 'wild', 'fish'] : GOODS;
     table('Stores', goods.map(g => [GOOD_NAMES[g], Math.round(st.store[g])]).concat(band
       ? [['Camp grounds known', st.sites.length], ['Game here', ['Scarce', 'Thin', 'Fair', 'Good', 'Plenty'][Math.min(4, Math.floor(st.sites[st.site].rich * st.sites[st.site].val * 6))]]]
       : [['Beasts in the herd', Math.round(st.herd)], ['Fields', st.fields.length]]));
-    table('Goods', MAT_NAMES.filter(([k]) => !band || ['wood', 'hides'].includes(k)).map(([k, name]) => [name, Math.floor(st.store[k] || 0)])
+    table('Goods', MAT_NAMES.filter(([k]) => !band || ['wood', 'hides', 'clothing'].includes(k)).map(([k, name]) => [name, Math.floor(st.store[k] || 0)])
       .concat(band ? [] : [['Pots and jars', Math.floor(st.pots || 0)], ['Houses', st.houses]]));
     if (!band) {
-      const rows = (st.works || []).map(w => [WORK_LONG[w.type], (w.hands >= 0.5 ? `${Math.round(w.hands)} hand${Math.round(w.hands) === 1 ? "" : "s"}` : "idle") + (w.type === 'wood' ? '' : `, ${leftWords(w).toLowerCase()}`)]);
-      for (const b of st.buildings || []) rows.push([WORK_LONG[b.type], b.built ? 'raised' : b.paid ? 'being raised' : 'wants ' + costWords(b.type)]);
+      const rows = (st.works || []).map(w => [WORK_LONG[w.type], (w.hands >= 0.5 ? `${Math.round(w.hands)} hand${Math.round(w.hands) === 1 ? "" : "s"}` : w.resting ? "enough in store" : "idle") + (w.type === 'wood' ? '' : `, ${leftWords(w).toLowerCase()}`)]);
+      for (const b of st.buildings || []) rows.push([WORK_LONG[b.type], !b.built ? (b.paid ? 'being raised' : 'wants ' + costWords(b.type))
+        : WORKSHOPS.includes(b.type) ? (b.hands >= 0.5 ? `${Math.round(b.hands)} hand${Math.round(b.hands) === 1 ? '' : 's'}` : 'idle') : 'raised']);
       if (!rows.length) rows.push(['None set', '']);
       table('Works', rows);
     }

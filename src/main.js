@@ -234,7 +234,10 @@ function refreshTrees() {
   const things = props ? props.out.map(h => ({ x: h.x, y: h.y, w: 13, h: 13 })) : [];
   if (st.kind !== 'band') {
     for (const w of st.works || []) things.push({ x: (w.tile % N + 0.5) * T, y: (Math.floor(w.tile / N) + 0.5) * T, w: w.type === 'wood' ? 18 : 14, h: 14 });
-    for (const b of st.buildings || []) things.push({ x: (b.tile % N + 0.5) * T, y: (Math.floor(b.tile / N) + 0.5) * T, w: b.type === 'longhouse' ? 26 : 13, h: 13 });
+    for (const b of st.buildings || []) {
+      const shop = b.type !== 'longhouse' && b.type !== 'granary';
+      things.push({ x: (b.tile % N + 0.5) * T, y: (Math.floor(b.tile / N) + (shop ? 0 : 0.5)) * T, w: b.type === 'longhouse' ? 26 : shop ? 20 : 13, h: shop ? 16 : 13 });
+    }
   }
   const felled = st.kind === 'band' ? {} : (st.felled || {});
   const touched = new Set();
@@ -422,7 +425,10 @@ function tellAbout(tx, ty) {
   const st = sim.settlements[0], tile = ty * world.N + tx, dep = world.depositAt[tile];
   let title = null, line = null;
   const w = st.kind === 'band' ? null : siteAt(st, world, tile);
-  if (dep >= 0) {
+  const SHOP_SAY = { tannery: ['Tannery', 'The tannery. Hides become leather here.'], weaver: ['Weaving shed', 'The weaving shed. Wool becomes cloth here.'],
+    smithy: ['Smithy', 'The smithy. Ore and charcoal become copper here.'] };
+  if (w && w.built && SHOP_SAY[w.type]) [title, line] = SHOP_SAY[w.type];
+  else if (dep >= 0) {
     const kind = world.deposits[dep].kind;
     title = { stone: 'Stone', clay: 'Clay', copper: 'Copper' }[kind];
     line = { stone: 'Good stone here.', clay: 'Clay in the bank.', copper: 'Green-stained rock. Copper, maybe.' }[kind];

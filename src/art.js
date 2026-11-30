@@ -598,7 +598,11 @@ export function drawWorks(world, st, year, c0) {
   for (const b of (st && st.buildings) || []) {
     const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8;
     if (b.type === 'granary') granary(put, cx, cy, b);
-    else longhouse(put, cx, cy, b);
+    else if (b.type === 'longhouse') longhouse(put, cx, cy, b);
+    // a workshop's yard is its tile and the tiles beside and above it
+    else if (b.type === 'tannery') tannery(put, cx, cy - 8, b);
+    else if (b.type === 'weaver') weavingShed(put, cx, cy - 8, b);
+    else if (b.type === 'smithy') smithy(put, cx, cy - 8, b);
   }
   g.putImageData(img, 0, 0);
   return c;
@@ -811,4 +815,175 @@ function longhouse(put, cx, cy, b) {
   for (let x = 4; x < L - 4; x++) { put(x0 + x, y0 + D, hex('#cdb98e')); put(x0 + x, y0 + D + 1, hex('#a8936a')); }
   put(x0 + 18, y0 + D, hex('#4a321e')); put(x0 + 19, y0 + D, hex('#4a321e')); put(x0 + 18, y0 + D + 1, hex('#3a2818')); put(x0 + 19, y0 + D + 1, hex('#3a2818'));
   for (const x of [11, 27]) { put(x0 + x, y0 + mid - 1, hex('#3a2a18')); put(x0 + x + 1, y0 + mid - 1, hex('#3a2a18')); }
+}
+
+// --- Workshops: the tannery, the weaving shed and the smithy ---
+
+// A pitched roof seen from above-front, as on the houses: lit upper slope, a ridge, a shaded lower slope and an eave.
+// pal: [upper, ridge light, ridge shadow, lower, eave]; course: how strongly the straw or slates show.
+function shopRoof(put, x0, y0, L, D, pal, course, salt) {
+  const mid = Math.floor(D / 2);
+  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
+    if ((x === 0 || x === L - 1) && (y === 0 || y === D - 1)) continue;
+    let col = hex(y < mid ? pal[0] : pal[3]);
+    if (y === mid - 1) col = hex(pal[1]);
+    if (y === mid) col = hex(pal[2]);
+    if (y === D - 1) col = hex(pal[4]);
+    if (x === 0 || x === L - 1) col = col.map(q => q - 24);
+    else if (y !== mid && y !== mid - 1 && y !== D - 1 && hash(x0 + x, y0 + y, salt) < 0.3) col = col.map(q => q + (y < mid ? course : -course));
+    put(x0 + x, y0 + y, col);
+  }
+}
+const SHADE = [30, 25, 15];
+// Where a workshop will stand: posts or laid stones round the plot, and timber or stone set by once paid for.
+function shopFrame(put, x0, y0, L, D, b, stone) {
+  for (let x = 0; x < L; x++) for (const y of [0, D + 1]) {
+    if (stone ? hash(x, y, x0) < 0.8 : x % 4 === 0) put(x0 + x, y0 + y, hex(stone ? (hash(x, y, y0) < 0.5 ? '#9c998e' : '#827f75') : '#4a321e'));
+  }
+  for (let y = 0; y <= D + 1; y++) for (const x of [0, L - 1]) {
+    if (stone ? hash(x, y, y0) < 0.8 : y % 4 === 0) put(x0 + x, y0 + y, hex(stone ? (hash(x, y, x0) < 0.5 ? '#9c998e' : '#827f75') : '#4a321e'));
+  }
+  if (b.paid) for (let k = 0; k < 3; k++) { // a stack of timber or stone by the plot
+    for (let x = 0; x < 6; x++) put(x0 + L + 2 + x, y0 + 3 + k * 2, hex(stone ? (x % 3 === 2 ? '#7e7b72' : '#b4b0a4') : (x === 5 ? '#c6a36a' : '#7d5c3a')));
+    for (let x = 0; x < 6; x++) put(x0 + L + 3 + x, y0 + 4 + k * 2, SHADE, 0.3);
+  }
+  if (b.progress > 0) for (let x = 2; x < L - 1; x += 3) for (let y = 2; y < D; y += 3) put(x0 + x, y0 + y, hex(stone ? '#a7a397' : '#8b6a42'));
+}
+
+// The tannery: a low timber shed, soaking pits dark with bark liquor, and hides stretched on frames to dry.
+function tannery(put, cx, cy, b) {
+  const x0 = cx - 11, y0 = cy - 9, L = 11, D = 7;
+  if (!b.built) { shopFrame(put, x0, y0, L, D, b, false); return; }
+  // the yard, trodden bare
+  for (let y = -10; y <= 11; y++) for (let x = -13; x <= 13; x++) {
+    const f = Math.hypot(x / 13, y / 10.5) + (lowNoise(cx + x, cy + y, 3, 71) - 0.5) * 0.35;
+    if (f < 1) put(cx + x, cy + y, hex('#8a7f55'), Math.min(0.55, (1 - f) * 1.3));
+  }
+  for (let y = 0; y < D + 3; y++) for (let x = 0; x < L + 1; x++) put(x0 + x + 2, y0 + y + 1, SHADE, 0.3);
+  shopRoof(put, x0, y0, L, D, ['#7d6548', '#93795a', '#40311f', '#5e4a33', '#3a2c1c'], 12, 72);
+  for (let x = 1; x < L - 1; x++) { put(x0 + x, y0 + D, hex(x % 3 === 0 ? '#8a6a44' : '#a8865a')); put(x0 + x, y0 + D + 1, hex('#6b5034')); }
+  put(x0 + 5, y0 + D, hex('#3a2818')); put(x0 + 5, y0 + D + 1, hex('#2e2014'));
+  // soaking pits: sunk vats lined with planks, the liquor brown and still, a sheen where the sky is in it
+  const pit = (px, py, w, h, salt) => {
+    for (let x = 0; x < w + 2; x++) put(px + x + 1, py + h + 2, SHADE, 0.28);
+    for (let y = 0; y < h + 2; y++) for (let x = 0; x < w + 2; x++) {
+      const rim = x === 0 || y === 0 || x === w + 1 || y === h + 1;
+      if (rim && (x === 0 || x === w + 1) && (y === 0 || y === h + 1)) continue;
+      let col;
+      if (rim) col = hex(y === 0 || x === 0 ? '#8d6a43' : '#5e4429');
+      else if (y === 1 || x === 1) col = hex('#33281a');               // the lip's shadow on the liquor
+      else col = hex(hash(px + x, py + y, salt) < 0.15 ? '#6a5530' : '#4e3d22');
+      if (!rim && y === 2 && x > 2 && x < w - 0) col = hex('#7d6a45');  // sheen
+      put(px + x, py + y, col);
+    }
+  };
+  pit(cx + 2, cy - 8, 5, 3, 73); pit(cx + 2, cy - 2, 5, 3, 74); pit(cx + 9, cy - 5, 3, 3, 75);
+  // drying racks: two thin posts and a pole, a hide hung from it with cords, its edges ragged and its hair side pale
+  const rack = (fx, fy, rows, salt) => {
+    const w = Math.max(...rows.map(r => r[0] + r[1])) + 1;
+    for (let y = 0; y < rows.length + 2; y++) { put(fx, fy + y, hex('#4a321e')); put(fx + w + 1, fy + y, hex('#4a321e')); put(fx + w + 2, fy + y + 1, SHADE, 0.3); }
+    for (let x = 0; x <= w + 1; x++) put(fx + x, fy, hex(x % 3 ? '#7a5a36' : '#6b4a2b'));
+    rows.forEach(([a, n], y) => {
+      for (let x = a; x < a + n; x++) {
+        const edge = x === a || x === a + n - 1 || y === rows.length - 1;
+        let col = hex(edge ? '#a88a5c' : (x + y * 2 < w ? '#dcc8a0' : '#cbb085'));
+        if (!edge && hash(fx + x, fy + y, salt) < 0.1) col = col.map(q => q - 12);
+        put(fx + 1 + x, fy + 1 + y, col);
+        put(fx + 2 + x, fy + 2 + y, SHADE, 0.22);
+      }
+    });
+    put(fx + 1 + rows[0][0], fy, hex('#3a2818')); put(fx + rows[0][0] + rows[0][1], fy, hex('#3a2818')); // cords
+  };
+  rack(cx - 11, cy + 2, [[1, 5], [0, 7], [0, 7], [1, 6], [0, 6], [2, 3]], 76);
+  rack(cx - 1, cy + 3, [[0, 5], [0, 6], [1, 5], [1, 4]], 77);
+}
+
+// The weaving shed: a small thatched shed open on the near side, the loom standing in the mouth,
+// fleeces and skeins hung on a line, and a heap of washed wool.
+function weavingShed(put, cx, cy, b) {
+  const x0 = cx - 9, y0 = cy - 9, L = 13, D = 7;
+  if (!b.built) { shopFrame(put, x0, y0, L, D, b, false); return; }
+  for (let y = -9; y <= 11; y++) for (let x = -12; x <= 13; x++) {
+    const f = Math.hypot(x / 12.5, y / 10) + (lowNoise(cx + x, cy + y, 3, 81) - 0.5) * 0.35;
+    if (f < 1) put(cx + x, cy + y, hex('#8f8a5a'), Math.min(0.45, (1 - f) * 1.2));
+  }
+  for (let y = 0; y < D + 4; y++) for (let x = 0; x < L + 1; x++) put(x0 + x + 2, y0 + y + 1, SHADE, 0.3);
+  shopRoof(put, x0, y0, L, D, ['#cdae66', '#e0c47e', '#7a6230', '#a8873f', '#6c5628'], 10, 82);
+  // the open side: shade under the eaves, posts at the corners, and the loom inside
+  for (let x = 1; x < L - 1; x++) for (let y = 0; y < 3; y++) put(x0 + x, y0 + D + y, hex(y === 0 ? '#3a2c1c' : '#4e3d27'));
+  for (let y = 0; y < 3; y++) { put(x0 + 1, y0 + D + y, hex('#6b4a2b')); put(x0 + L - 2, y0 + D + y, hex('#6b4a2b')); }
+  const lx = x0 + 3, ly = y0 + D;                   // loom: two uprights, a beam, the warp and a band of cloth
+  for (let y = 0; y < 4; y++) { put(lx, ly + y, hex('#8b6a42')); put(lx + 7, ly + y, hex('#8b6a42')); }
+  for (let x = 0; x <= 7; x++) put(lx + x, ly, hex('#a07a4c'));
+  for (let x = 1; x < 7; x++) { put(lx + x, ly + 1, hex(x % 2 ? '#e6dcc0' : '#6a5238')); put(lx + x, ly + 2, hex(x % 2 ? '#a0704c' : '#946446')); put(lx + x, ly + 3, hex('#7e5438')); }
+  for (let x = 0; x < 9; x++) put(lx + x, ly + 4, SHADE, 0.35);
+  // a line between two posts with fleeces and skeins hung over it
+  const hx = cx + 6, hy = cy + 3;
+  for (let y = 0; y < 4; y++) { put(hx, hy + y, hex('#4a321e')); put(hx + 7, hy + y, hex('#4a321e')); }
+  for (let x = 0; x <= 7; x++) put(hx + x, hy, hex('#6b4a2b'));
+  for (const [dx, c1, c2] of [[1, '#e9e1c8', '#cbbf9e'], [3, '#b89a6a', '#9a7d50'], [5, '#e9e1c8', '#cbbf9e']]) {
+    put(hx + dx, hy + 1, hex(c1)); put(hx + dx + 1, hy + 1, hex(c1)); put(hx + dx, hy + 2, hex(c2)); put(hx + dx + 1, hy + 2, hex(c2));
+    put(hx + dx + 1, hy + 3, SHADE, 0.3);
+  }
+  // a heap of washed wool, cream and soft
+  const wx = cx - 7, wy = cy + 7;
+  for (let y = -3; y <= 3; y++) for (let x = -4; x <= 4; x++) {
+    const d = Math.hypot(x / 3.6, y / 2.6);
+    if (Math.hypot((x - 1) / 3.6, (y - 1) / 2.6) < 1) put(wx + x, wy + y, SHADE, 0.3);
+    if (d >= 1) continue;
+    const l = -(x / 3.6 + y / 2.6) + (hash(wx + x, wy + y, 83) - 0.5) * 0.5;
+    put(wx + x, wy + y, hex(d > 0.8 && x + y > 0 ? '#b5aa8a' : l > 0.4 ? '#f2ecd8' : l > -0.4 ? '#e2d9bd' : '#cdc2a2'));
+  }
+}
+
+// The smithy: a squat stone hut under a dark turf roof, the forge chimney with a glow in its throat,
+// a charcoal clamp smoking beside it and a stone for an anvil.
+function smithy(put, cx, cy, b) {
+  const x0 = cx - 8, y0 = cy - 9, L = 12, D = 7;
+  if (!b.built) { shopFrame(put, x0, y0, L, D, b, true); return; }
+  for (let y = -10; y <= 11; y++) for (let x = -12; x <= 14; x++) {
+    const f = Math.hypot(x / 13, y / 10.5) + (lowNoise(cx + x, cy + y, 3, 91) - 0.5) * 0.35;
+    if (f < 1) put(cx + x, cy + y, hex('#6e6a52'), Math.min(0.5, (1 - f) * 1.3));
+    if (f < 0.7 && hash(cx + x, cy + y, 92) < 0.03) put(cx + x, cy + y, hex('#4a4640'), 0.45); // cinders
+  }
+  // charcoal clamp: a low dark mound, turf patches on it, the near side catching a little light
+  const kx = cx + 8, ky = cy - 5;
+  for (let y = -4; y <= 4; y++) for (let x = -5; x <= 5; x++) {
+    const d = Math.hypot(x / 4.6, y / 3.4);
+    if (Math.hypot((x - 1.2) / 4.6, (y - 1.2) / 3.4) < 1) put(kx + x, ky + y, SHADE, 0.32);
+    if (d >= 1) continue;
+    const l = -(x / 4.6 + y / 3.4) + (hash(kx + x, ky + y, 93) - 0.5) * 0.4;
+    let col = hex(d > 0.82 ? '#24211d' : l > 0.45 ? '#5a554c' : l > -0.2 ? '#3f3a33' : '#2e2a25');
+    if (lowNoise(kx + x, ky + y, 2, 94) > 0.68 && d < 0.85) col = hex(l > 0 ? '#5f6a3c' : '#4a5530');
+    put(kx + x, ky + y, col);
+  }
+  put(kx - 1, ky - 1, hex('#2a201a')); put(kx, ky - 1, hex('#c8582a'), 0.6);
+  // the hut
+  for (let y = 0; y < D + 4; y++) for (let x = 0; x < L + 1; x++) put(x0 + x + 2, y0 + y + 1, SHADE, 0.32);
+  shopRoof(put, x0, y0, L, D, ['#5d5a4e', '#726e60', '#2f2d28', '#45423a', '#2a2824'], 9, 95);
+  for (let x = 0; x < L; x++) for (let y = 0; y < 3; y++) {
+    const course = (x + (y % 2) * 2) % 4 === 3;
+    put(x0 + x, y0 + D + y, hex(y === 2 ? '#6e6b62' : course ? '#7c786d' : (hash(x0 + x, y0 + y, 96) < 0.5 ? '#a7a397' : '#9a968a')));
+  }
+  // the forge door, the fire's light spilling out of it
+  put(x0 + 4, y0 + D, hex('#1e1610')); put(x0 + 5, y0 + D, hex('#1e1610')); put(x0 + 4, y0 + D + 1, hex('#5a2a14')); put(x0 + 5, y0 + D + 1, hex('#8a3c1c'));
+  put(x0 + 4, y0 + D + 2, hex('#a8582a'), 0.5); put(x0 + 5, y0 + D + 2, hex('#c8702e'), 0.5);
+  // chimney stack at the gable, a dull glow in its throat
+  const sx = x0 + L - 4, sy = y0 - 1;
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 4; x++) put(sx + x, sy + y, hex(x === 3 || y === 4 ? '#6e6b62' : (x + y) % 3 === 0 ? '#8f8b80' : '#b2aea2'));
+  put(sx + 5, sy + 2, SHADE, 0.35); put(sx + 4, sy + 3, SHADE, 0.35); put(sx + 4, sy + 4, SHADE, 0.35);
+  put(sx + 1, sy + 1, hex('#3a1c10')); put(sx + 2, sy + 1, hex('#c8582a')); put(sx + 1, sy + 2, hex('#e08a3a')); put(sx + 2, sy + 2, hex('#7a3418'));
+  // a puff of grey smoke drifting off
+  for (let y = -5; y <= 1; y++) for (let x = -1; x <= 6; x++) {
+    const d = Math.min(Math.hypot(x - 1.5, y + 1) / 2.2, Math.hypot(x - 4, y + 3.5) / 2);
+    if (d < 1) put(sx + 2 + x, sy - 3 + y, hex(d < 0.5 ? '#dcd8cc' : '#b8b4a8'), 0.55 - d * 0.35);
+  }
+  // the anvil stone and a quench tub
+  const ax = cx - 5, ay = cy + 6;
+  for (let x = 0; x < 4; x++) { put(ax + x, ay, hex('#8e8c86')); put(ax + x, ay + 1, hex('#5a5852')); put(ax + x + 1, ay + 2, SHADE, 0.35); }
+  put(ax + 1, ay - 1, hex('#3e3c38')); put(ax + 2, ay - 1, hex('#3e3c38'));
+  const tx = cx + 1, ty = cy + 7;
+  put(tx, ty, hex('#5b3e24')); put(tx + 1, ty, hex('#5b3e24')); put(tx + 2, ty, hex('#5b3e24'));
+  put(tx, ty + 1, hex('#5b3e24')); put(tx + 1, ty + 1, hex('#34506a')); put(tx + 2, ty + 1, hex('#5b3e24'));
+  put(tx, ty + 2, hex('#4a321e')); put(tx + 1, ty + 2, hex('#4a321e')); put(tx + 2, ty + 2, hex('#4a321e')); put(tx + 1, ty + 3, SHADE, 0.35);
 }

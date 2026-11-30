@@ -7,8 +7,11 @@
 //   meat  - beasts slaughtered in autumn; spoils fast
 //   milk  - from the herd in spring and summer; spoils fast
 //   wild  - foraged in the woods; spoils fast
-// Materials sit in the same store but are not eaten: wood, stone, clay, copper (ore), hides, wool.
+// Materials sit in the same store but are not eaten: wood, stone, clay, copper (ore), hides, wool,
+// and the goods made from them: leather, cloth, clothing, tools, copper tools, charcoal, copperbar (smelted copper).
 // Work sites (`works`) take a crew of hands each season: woodcutters' camps, quarries, clay pits, mines.
+// Workshops (tannery, weaving shed, smithy) are buildings that take a crew once raised.
+// Folk wear out clothing and tools each season: `clad` and `tooled` say how well they are kept.
 // Trade (to come) will move `store` entries between settlements; nothing here assumes there is only one.
 //
 // All chance comes from a mulberry32 counter kept in state.rng, so a saved game resumes the same way.
@@ -17,11 +20,22 @@ export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
 export const RATIONS = ['Lean', 'Careful', 'Full'];
 export const RATION_SHARE = [0.75, 0.9, 1.0];
 export const GOODS = ['grain', 'fish', 'meat', 'milk', 'wild'];
-export const MATERIALS = ['wood', 'stone', 'clay', 'copper', 'hides', 'wool'];
+export const MATERIALS = ['wood', 'stone', 'clay', 'copper', 'hides', 'wool', 'leather', 'cloth', 'clothing', 'tools', 'coppertools', 'charcoal', 'copperbar'];
 export const WORK_TYPES = ['wood', 'quarry', 'claypit', 'mine'];
-export const BUILD_TYPES = ['granary', 'longhouse'];
+export const WORKSHOPS = ['tannery', 'weaver', 'smithy'];
+export const BUILD_TYPES = ['granary', 'longhouse', ...WORKSHOPS];
 export const WORK_DEPOSIT = { quarry: 'stone', claypit: 'clay', mine: 'copper' };
-export const BUILD_COST = { granary: { stone: 30, wood: 10 }, longhouse: { wood: 40, stone: 10 } };
+export const BUILD_COST = { granary: { stone: 30, wood: 10 }, longhouse: { wood: 40, stone: 10 },
+  tannery: { wood: 15, stone: 5 }, weaver: { wood: 20 }, smithy: { stone: 15, wood: 10, clay: 5 } };
+// Workshops: crew, and the season's pace (winter is spinning time).
+const SHOP_CREW = { tannery: 4, weaver: 6, smithy: 4 };
+const SHOP_SEASON = { tannery: [1, 1, 1, 0.5], weaver: [0.8, 0.8, 1, 1.2], smithy: [1, 1, 1, 1] };
+export const TANNERY_WATER = 3; // tiles
+// Clothing worn out per head each season, and tools per grown hand.
+const CLOTH_WEAR = 0.025, TOOL_WEAR = 0.1;
+// Home-made goods: wool and hides per garment sewn by hand, garments per head a season at most; share of tool wear whittled at home.
+const FORAGE_HIDES = 0.05;
+const HOME_WOOL = 4, HOME_HIDES = 2, HOME_RATE = 0.03, HOME_TOOLS = 0.55;
 export const CREW = 6;
 export const MAX_CAMPS = 4;
 export const CAMP_REACH = 5; // tiles of forest a woodcutters' camp works
@@ -186,7 +200,10 @@ function siteAt(st, world, tile) {
     if (w.type === 'wood') { if (Math.max(Math.abs(w.tile % N - tx), Math.abs(Math.floor(w.tile / N) - ty)) <= 1) return w; }
     else if (dep >= 0 && w.dep === dep) return w;
   }
-  for (const b of st.buildings || []) if (Math.floor(b.tile / N) === ty && Math.abs(b.tile % N - tx) <= (b.type === 'longhouse' ? 1 : 0)) return b;
+  for (const b of st.buildings || []) {
+    const dy = ty - Math.floor(b.tile / N), dx = Math.abs(b.tile % N - tx);
+    if (WORKSHOPS.includes(b.type) ? (dx <= 1 && (dy === 0 || dy === -1)) : (dy === 0 && dx <= (b.type === 'longhouse' ? 1 : 0))) return b;
+  }
   return null;
 }
 export { siteAt };
@@ -212,7 +229,13 @@ export function canWork(state, world, type, tile) {
   if (BUILD_TYPES.includes(type)) {
     if (!world.farmable[tile] || d > FIELD_RADIUS || st.fields.includes(tile) || siteAt(st, world, tile)) return false;
     if (state.start !== 'farm' && d < 2) return false;
-    if (type === 'granary' && st.buildings.some(b => b.type === 'granary')) return false;
+    if (type !== 'longhouse' && st.buildings.some(b => b.type === type)) return false;
+    if (WORKSHOPS.includes(type)) { // a yard of three tiles by two, all open ground
+      for (const j of [tile - 1, tile + 1, tile - N - 1, tile - N, tile - N + 1, tile]) {
+        if (j < 0 || !world.farmable[j] || st.fields.includes(j) || (world.depositAt && world.depositAt[j] >= 0) || (j !== tile && siteAt(st, world, j))) return false;
+      }
+      if (type === 'tannery' && !nearWater(world, tile, TANNERY_WATER)) return false;
+    }
     if (type === 'longhouse') { // a long building needs the tiles either side clear too
       for (const j of [tile - 1, tile + 1]) if (!world.farmable[j] || st.fields.includes(j) || siteAt(st, world, j)) return false;
     }
@@ -230,6 +253,15 @@ export function canWork(state, world, type, tile) {
   if (!kind || dep < 0 || world.deposits[dep].kind !== kind) return false;
   if (st.works.some(w => w.dep === dep)) return false;
   return d <= WORK_MAX;
+}
+
+export function nearWater(world, tile, r) {
+  const N = world.N, tx = tile % N, ty = Math.floor(tile / N);
+  for (let y = ty - r; y <= ty + r; y++) for (let x = tx - r; x <= tx + r; x++) {
+    if (x < 0 || y < 0 || x >= N || y >= N || Math.hypot(x - tx, y - ty) > r + 0.01) continue;
+    if (world.tiles[y * N + x] === 1) return true;
+  }
+  return false;
 }
 
 function placeWork(st, world, type, tile) {
@@ -341,24 +373,25 @@ export function newSim(seed, world, start = 'farm') {
     x: 0, y: 0, woods: 0, pasture: 0, fields: [], plots: [], sown: 0, weather: 1,
     last: { births: 0, deaths: { age: 0, childbirth: 0, sickness: 0, hunger: 0, cold: 0 }, harvest: 0, fed: 1 },
     year: blankYear(), lastYear: null, history: [],
-    works: [], buildings: [], felled: {}, pots: 0, told: {},
+    works: [], buildings: [], felled: {}, pots: 0, told: {}, clad: 1, worn: [1, 1, 1, 1], tooled: 1, copperShare: 0,
   };
-  const mats = (wood, hides, wool) => ({ wood, stone: 0, clay: 0, copper: 0, hides, wool });
+  const mats = (wood, hides, wool, clothing, tools) => ({ wood, stone: 0, clay: 0, copper: 0, hides, wool,
+    leather: 0, cloth: 0, clothing, tools, coppertools: 0, charcoal: 0, copperbar: 0 });
   let st;
   if (start === 'fish') {
     st = { ...base, kind: 'hamlet', name: 'The hamlet', bands: [6, 10, 18, 10, 6],
-      store: { grain: 24, fish: 20, meat: 0, milk: 0, wild: 0, ...mats(25, 2, 4) }, herd: 8, dockHands: 20, fishRate: 2.6, houses: 14, pots: 6 };
+      store: { grain: 24, fish: 20, meat: 0, milk: 0, wild: 0, ...mats(25, 2, 4, 50, 12) }, herd: 8, dockHands: 20, fishRate: 2.6, houses: 14, pots: 6 };
     placeAt(st, world, ...hamletSpot(world));
   } else if (start === 'band') {
     const sites = bandSites(world);
     st = { ...base, kind: 'band', name: 'The band', bands: [4, 7, 13, 8, 3],
-      store: { grain: 0, fish: 0, meat: 10, milk: 0, wild: 10, ...mats(10, 8, 0) }, herd: 0, dockHands: 0, houses: 10, sites, site: 0, visited: [] };
+      store: { grain: 0, fish: 0, meat: 10, milk: 0, wild: 10, ...mats(10, 8, 0, 35, 0) }, herd: 0, dockHands: 0, houses: 10, sites, site: 0, visited: [] };
     let best = 0; sites.forEach((q, i) => { if (q.val > sites[best].val) best = i; });
     st.site = best; st.visited = [best];
     placeAt(st, world, sites[best].x, sites[best].y);
   } else {
     st = { ...base, kind: 'village', name: 'The village', bands: [9, 14, 25, 14, 8],
-      store: { grain: 180, fish: 0, meat: 0, milk: 0, wild: 0, ...mats(40, 6, 10) }, herd: 30, dockHands: world.dock ? 12 : 0,
+      store: { grain: 180, fish: 0, meat: 0, milk: 0, wild: 0, ...mats(40, 6, 10, 70, 20) }, herd: 30, dockHands: world.dock ? 12 : 0,
       houses: 19, pots: 10 };
     st.plots = startFields(world); st.fields = st.plots.flatMap(p => p.tiles);
     placeAt(st, world, world.village.x, world.village.y);
@@ -377,7 +410,10 @@ export function upgrade(state, world) {
     if (!st.plots) st.plots = (st.fields || []).map(t => ({ id: t, ang: 0, tiles: [t] })); // older saves: a plot for each tile
     // saves from before the works: materials, houses as room, a first camp
     const fresh = !st.works;
-    for (const k of MATERIALS) if (st.store[k] == null) st.store[k] = k === 'wood' ? 30 : k === 'hides' ? 4 : k === 'wool' ? 6 : 0;
+    for (const k of MATERIALS) if (st.store[k] == null) st.store[k] = k === 'wood' ? 30 : k === 'hides' ? 4 : k === 'wool' ? 6
+      : k === 'clothing' ? folkOf(st) : k === 'tools' ? Math.round((st.bands[2] + st.bands[3]) * 0.5) : 0;
+    // saves from before clothing and tools
+    if (st.clad == null) { st.clad = 1; st.worn = [1, 1, 1, 1]; st.tooled = 1; st.copperShare = 0; }
     if (fresh) st.houses = Math.ceil(folkOf(st) * 1.2 / HOUSE_ROOM);
     st.works = st.works || []; st.buildings = st.buildings || []; st.felled = st.felled || {}; st.told = st.told || {};
     if (st.pots == null) st.pots = 6;
@@ -420,6 +456,7 @@ function say(state, text) {
   if (state.chronicle.length > 60) state.chronicle.splice(0, state.chronicle.length - 60);
 }
 
+const SHOP_WORDS = { weaver: 'weaving shed' };
 let said = null;
 export function step(state, world) {
   said = [];
@@ -448,6 +485,7 @@ function stepSettlement(state, st, world) {
 
   // Hands to work.
   let hands = b.reduce((a, n, i) => a + n * LABOUR[i], 0);
+  const youngOld = (b[1] + b[4]) * 0.3; // children's and elders' share of the hands
   const take = want => { const h = Math.min(hands, Math.max(0, want)); hands -= h; return h; };
 
   if (st.kind === 'band') {
@@ -455,7 +493,19 @@ function stepSettlement(state, st, world) {
     st.store.hides += got * 0.08;
     // a band gathers its own firewood as it goes
     st.store.wood = Math.min(10, st.store.wood + folk * FUEL[season] * 1.1);
+    // hides sewn into clothing at the fire, as wanted
+    const sew = Math.min(st.store.hides, Math.max(0, folk * CLOTH_WEAR * 4 - st.store.clothing));
+    st.store.hides -= sew; st.store.clothing += sew;
   } else {
+
+  // Tools wear with use: copper first, then plain. Worn or missing tools make every field and work slower.
+  const toolNeed = (b[2] + b[3]) * TOOL_WEAR;
+  // a copper tool lasts twice as long as one of wood and stone
+  const cuUse = Math.min(st.store.coppertools * 2, toolNeed), plainUse = Math.min(st.store.tools, toolNeed - cuUse);
+  st.store.coppertools -= cuUse / 2; st.store.tools -= plainUse;
+  st.copperShare = toolNeed > 0 ? cuUse / toolNeed : 0;
+  st.tooled = toolNeed > 0 ? (cuUse + plainUse) / toolNeed : 1;
+  const toolX = 0.85 + 0.15 * st.tooled + 0.25 * st.copperShare;
 
   // Fields.
   let reapCover = 0;
@@ -498,16 +548,19 @@ function stepSettlement(state, st, world) {
   const hungry = storeTotal(st) < needOf(st) && st.last.fed < 0.98;
   if (hungry && st.works.length) { if (!st.told.hungry) { st.told.hungry = 1; say(s, `${when}. Hands were sent from the works to find food.`); } }
   else st.told.hungry = 0;
+  // A work rests when the store already holds plenty of what it brings in, so hands go to the workshops.
+  const plenty = { wood: folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]) * 3 + 120, quarry: 150, claypit: 60, mine: 40 };
   for (const w of st.works) {
-    w.hands = 0;
+    w.hands = 0; w.resting = 0;
     if (hungry) continue;
+    if (st.store[WORK_DEPOSIT[w.type] || 'wood'] >= plenty[w.type]) { w.resting = 1; continue; }
     if (w.type === 'wood') {
       const up = w.reach.filter(j => standing(st, j));
       if (!up.length) { if (!w.cleared) { w.cleared = 1; say(s, `${when}. The woods by the camp are cleared.`); } continue; }
       w.cleared = 0;
       const h = take(w.crew);
       w.hands = h;
-      const got = h * WORK_RATE.wood * (0.85 + 0.15 * ((world && world.mix && world.mix.wood) || 1)) * WORK_SEASON.wood[season] * Math.min(1, up.length / 20) * (w.far ? 0.7 : 1);
+      const got = h * WORK_RATE.wood * (0.85 + 0.15 * ((world && world.mix && world.mix.wood) || 1)) * WORK_SEASON.wood[season] * Math.min(1, up.length / 20) * (w.far ? 0.7 : 1) * toolX;
       st.store.wood += got; w.taken += got; w.cut += got;
       let k = 0;
       while (w.cut >= WOOD_PER_TILE && k < up.length) { w.cut -= WOOD_PER_TILE; st.felled[up[k++]] = s.year; }
@@ -518,7 +571,7 @@ function stepSettlement(state, st, world) {
     const h = take(w.crew);
     w.hands = h;
     const wear = w.type === 'quarry' ? 1 : Math.sqrt(left / w.amount);
-    const got = Math.min(left, h * WORK_RATE[w.type] * WORK_SEASON[w.type][season] * wear * (w.far ? 0.7 : 1));
+    const got = Math.min(left, h * WORK_RATE[w.type] * WORK_SEASON[w.type][season] * wear * (w.far ? 0.7 : 1) * (w.type === 'mine' ? 1 : toolX));
     w.taken += got;
     const kind = WORK_DEPOSIT[w.type];
     st.store[kind] += got;
@@ -532,17 +585,78 @@ function stepSettlement(state, st, world) {
     if (!bd.paid && Object.keys(cost).every(k => st.store[k] >= cost[k])) { for (const k in cost) st.store[k] -= cost[k]; bd.paid = true; st.year.builtWood = (st.year.builtWood || 0) + (cost.wood || 0); }
     if (!bd.paid || season > 1 || hungry) continue;
     bd.progress += take(BUILD_HANDS) / BUILD_HANDS;
-    if (bd.progress >= 0.999) { bd.built = true; bd.progress = 1; say(s, `${when}. The ${bd.type} is raised.`); }
+    if (bd.progress >= 0.999) { bd.built = true; bd.progress = 1; say(s, `${when}. The ${SHOP_WORDS[bd.type] || bd.type} is raised.`); }
+  }
+
+  // Workshops: crews from the hands left over, grown hands for the tannery and the smithy;
+  // the weaving shed takes children and elders first.
+  let yoLeft = Math.min(youngOld, hands);
+  const fuelKeep = folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]); // a year of firewood is kept back
+  for (const bd of st.buildings) {
+    if (!WORKSHOPS.includes(bd.type)) continue;
+    bd.hands = 0;
+    if (!bd.built || hungry) continue;
+    const sf = SHOP_SEASON[bd.type][season], spare = () => Math.max(0, st.store.wood - fuelKeep);
+    // only as many hands as there is work for; the rest go foraging
+    const work = bd.type === 'tannery' ? st.store.hides / 2 : bd.type === 'weaver' ? st.store.wool / 3
+      : (Math.min(Math.max(0, Math.floor(st.store.copper / 2) * 2 - st.store.charcoal), spare() / 3)
+        + Math.max(0, Math.min(toolNeed * 6 - st.store.tools - st.store.coppertools, spare(), st.store.stone))) / 4;
+    const crew = Math.min(SHOP_CREW[bd.type], Math.ceil(work / sf * 2) / 2);
+    let h;
+    if (bd.type === 'weaver') { const hy = Math.min(crew, yoLeft); yoLeft -= hy; h = hy + Math.min(crew - hy, Math.max(0, hands - hy - yoLeft)); }
+    else h = Math.min(crew, Math.max(0, hands - yoLeft));
+    hands -= h; bd.hands = h;
+    if (bd.type === 'tannery') {
+      const n = Math.min(st.store.hides, h * 2 * sf);
+      st.store.hides -= n; st.store.leather += n;
+    } else if (bd.type === 'weaver') {
+      const n = Math.min(st.store.wool / 2, h * 1.5 * sf);
+      st.store.wool -= n * 2; st.store.cloth += n;
+    } else {
+      // charcoal enough for the ore in hand, then copper, then copper tools; plain tools when short
+      const coal = Math.max(0, Math.min(h * 4 * sf, spare() / 3, Math.floor(st.store.copper / 2) * 2 - st.store.charcoal));
+      st.store.wood -= coal * 3; st.store.charcoal += coal;
+      const bars = Math.floor(Math.min(st.store.copper, st.store.charcoal) / 2);
+      if (bars > 0) {
+        st.store.copper -= bars * 2; st.store.charcoal -= bars * 2; st.store.copperbar += bars;
+        if (!st.told.smelt) { st.told.smelt = 1; say(s, `${when}. The smith poured the first copper.`); }
+      }
+      const cu = Math.floor(st.store.copperbar);
+      if (cu > 0) {
+        st.store.copperbar -= cu; st.store.coppertools += cu;
+        if (!st.told.cutools) { st.told.cutools = 1; say(s, `${when}. Copper blades for the fields and woods.`); }
+      }
+      const short = toolNeed * 6 - st.store.tools - st.store.coppertools;
+      const plain = Math.max(0, Math.min(short, h * 4 * sf, spare(), st.store.stone));
+      st.store.wood -= plain; st.store.stone -= plain; st.store.tools += plain;
+    }
+  }
+  // Clothing, as much as is wanted for a year's wear: cloth first, then leather.
+  // What the weaving shed and tannery cannot meet, households make by hand, wasting much of the wool and hides.
+  {
+    let want = Math.max(0, folk * CLOTH_WEAR * 4 - st.store.clothing);
+    for (const [k, raw, per] of [['cloth', 'wool', HOME_WOOL], ['leather', 'hides', HOME_HIDES]]) {
+      const n = Math.min(want, st.store[k]); st.store[k] -= n; st.store.clothing += n; want -= n;
+      const m = Math.min(want, st.store[raw] / per, HOME_RATE * folk);
+      st.store[raw] -= m * per; st.store.clothing += m; want -= m;
+    }
+    // and whittle their own tools from spare wood when there is no smithy
+    {
+      const m = Math.max(0, Math.min(toolNeed * 2 - st.store.tools - st.store.coppertools, toolNeed * HOME_TOOLS, (st.store.wood - folk * FUEL[3]) * 2));
+      st.store.wood -= m / 2; st.store.tools += m; // a handle and a haft: half a measure of wood a tool
+    }
   }
 
   // Foraging, with diminishing returns on the woods near home.
   const wood = Math.max(10, st.woods);
   const fh = take(hands);
-  st.store.wild += wood * 0.09 * FORAGE[season] * (1 - Math.exp(-fh / (wood * 0.04)));
+  const wild = wood * 0.09 * FORAGE[season] * (1 - Math.exp(-fh / (wood * 0.04)));
+  st.store.wild += wild;
+  st.store.hides += wild * FORAGE_HIDES; // deer and smaller game taken in the woods
 
   // Harvest.
   if (season === 2 && st.sown) {
-    const h = Math.round(st.sown * FIELD_YIELD * st.weather * reapCover * (0.9 + rand(s) * 0.2));
+    const h = Math.round(st.sown * FIELD_YIELD * st.weather * reapCover * toolX * (0.9 + rand(s) * 0.2));
     st.store.grain += h;
     st.last.harvest = h; st.year.harvest += h;
     say(s, `${when}. The harvest is in: ${h} measures of grain.`);
@@ -578,8 +692,16 @@ function stepSettlement(state, st, world) {
     st.store[k] = Math.max(0, st.store[k] * (st.kind === 'band' && (k === 'meat' || k === 'wild') ? 0.5 : keep));
   }
 
+  // Clothing wears out; ragged folk feel the cold more, and well-clad folk need less fire.
+  const clothNeed = folk * CLOTH_WEAR, worn = Math.min(st.store.clothing, clothNeed);
+  st.store.clothing -= worn;
+  st.worn = (st.worn || [1, 1, 1, 1]).slice(-3).concat(clothNeed > 0 ? worn / clothNeed : 1);
+  const clad = st.clad = st.worn.reduce((a, v) => a + v, 0) / st.worn.length;
+  if (clad < 0.5 && !st.told.rags) { st.told.rags = 1; say(s, `${when}. The folk go in rags. Winter will bite.`); }
+  if (clad > 0.8) st.told.rags = 0;
+
   // Firewood: the cooking fires come first, then warmth. Too little for cooking breeds sickness; too little for warmth, cold.
-  const cookNeed = folk * COOK, heatNeed = folk * HEAT[season];
+  const cookNeed = folk * COOK, heatNeed = folk * HEAT[season] * (1 - 0.25 * clad);
   const cooked = Math.min(cookNeed, st.store.wood);
   st.store.wood -= cooked;
   const warmed = Math.min(heatNeed, st.store.wood);
@@ -613,9 +735,10 @@ function stepSettlement(state, st, world) {
     b[i] -= starve;
     if (i === 4) deaths.age += base; else deaths.sickness += base;
     deaths.hunger += starve;
-    if (cold > 0) { const c = binom(s, b[i], Math.min(0.3, cold * COLD_DEATH[season] * (i === 0 || i === 4 ? 2 : 1))); b[i] -= c; deaths.cold += c; }
+    const chill = cold > 0 ? cold * COLD_DEATH[season] * (1.6 - 0.8 * clad) : season === 3 ? COLD_DEATH[3] * 0.15 * (1 - clad) : 0;
+    if (chill > 0) { const c = binom(s, b[i], Math.min(0.3, chill * (i === 0 || i === 4 ? 2 : 1))); b[i] -= c; deaths.cold += c; }
   }
-  if (deaths.cold >= 1) say(s, `${when}. Firewood ran short; the cold took ${deaths.cold}.`);
+  if (deaths.cold >= 1) say(s, cold > 0 ? `${when}. Firewood ran short; the cold took ${deaths.cold}.` : `${when}. The cold took ${deaths.cold} who had no warm clothes.`);
   // Outbreaks of sickness, likelier when crowded or hungry.
   const crowd = Math.max(0, folk / Math.max(20, st.kind === 'band' ? 180 : room * 2) - 0.6);
   if (rand(s) < 0.025 + crowd * 0.08 + (1 - fed) * 0.2 + (2 - s.ration) * 0.01 + raw * 0.12) {
@@ -638,7 +761,7 @@ function stepSettlement(state, st, world) {
   for (let i = 0; i < 4; i++) moves.push(binom(s, b[i], 1 / (BAND_YEARS[i] * 4)));
   for (let i = 0; i < 4; i++) { b[i] -= moves[i]; b[i + 1] += moves[i]; }
 
-  st.last.births = births; st.last.deaths = deaths;
+  st.last.births = births; st.last.deaths = deaths; st.last.cold = cold;
   const y = st.year;
   y.births += births; for (const k in deaths) y.deaths[k] = (y.deaths[k] || 0) + deaths[k]; y.fed += fed / 4;
   y.burned = (y.burned || 0) + burnt; y.cooked = (y.cooked || 0) + cooked; y.warmed = (y.warmed || 0) + warmed;
