@@ -554,11 +554,11 @@ window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === 'escape') { e.preventDefault(); setMenu(!ui.menu); return; }
   if (ui.menu) return;
-  if (k === 'arrowleft' || k === 'arrowright' || k === 'arrowup' || k === 'arrowdown' || k === 'a' || k === 'd' || k === 's') { held.add(k); e.preventDefault(); return; }
-  if (e.repeat) { if (k === 'w') held.add(k); return; }
+  if (k === 'arrowleft' || k === 'arrowright' || k === 'arrowup' || k === 'arrowdown' || k === 'w' || k === 'a' || k === 'd' || k === 's') { held.add(k); e.preventDefault(); return; }
+  if (e.repeat) return;
   if (k === ' ') { e.preventDefault(); setSpeed(ui.speed ? 0 : lastSpeed); }
   else if (k in SPEED_FOR) setSpeed(SPEED_FOR[k]);
-  else if (k === 'w') { held.add(k); bars.tab('works'); }
+  else if (k === 'b') bars.tab('works');
   else if (k === 'l') bars.tab('ledger');
   else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; refresh(); } }
   else if (k === 'r') { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); }

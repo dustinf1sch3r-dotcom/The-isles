@@ -743,13 +743,13 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     const k1 = await cam(x.page);
     console.log('key pan', k0.cx.toFixed(1), '->', k1.cx.toFixed(1));
     if (!(k1.cx > k0.cx + 10)) fail('ArrowRight held did not pan');
-    // L and W switch the tabs; auto pause on a great event
+    // L and B switch the tabs; auto pause on a great event
     await x.page.keyboard.press('l');
     const tabL = await x.page.evaluate(() => getComputedStyle(document.querySelector('.ledger')).display !== 'none');
     await x.page.screenshot({ path: path.join(out, 'x4-ledger-tab.png') });
-    await x.page.keyboard.press('w');
+    await x.page.keyboard.press('b');
     const tabW = await x.page.evaluate(() => getComputedStyle(document.querySelector('.workspane')).display !== 'none');
-    if (!tabL || !tabW) fail('L and W did not switch the tabs');
+    if (!tabL || !tabW) fail('L and B did not switch the tabs');
     await x.ctx.close();
 
     // (y) a phone still loads without errors

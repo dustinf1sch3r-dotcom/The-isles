@@ -42,7 +42,7 @@ const HELP = [
   ['+ and -', 'Draw near or stand back.'],
   ['Space', 'Halt or go on.'],
   ['1 2 3 4', 'Pace of the seasons: 1×, 2×, 4×, 8×.'],
-  ['W, L', 'Works or Ledger.'],
+  ['B, L', 'Works or Ledger.'],
   ['F', 'Break a field.'],
   ['R', 'Change the rations.'],
   ['Esc', 'This menu.'],
@@ -72,7 +72,7 @@ export function makeUI(view, on) {
   const panel = h('div', 'panel');
   const tabs = h('div', 'tabs');
   const tabBtns = {};
-  for (const [k, name, key] of [['works', 'Works', 'W'], ['ledger', 'Ledger', 'L']]) {
+  for (const [k, name, key] of [['works', 'Works', 'B'], ['ledger', 'Ledger', 'L']]) {
     const b = h('button', 'tab', name);
     b.dataset.tab = k; b.title = `${name} (${key})`;
     b.addEventListener('click', () => setTab(k));
