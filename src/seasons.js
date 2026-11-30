@@ -59,15 +59,18 @@ export function makeSeasons(THREE) {
             bool water = c.b > c.r + 0.06 && c.b > c.g;
             if (!water) {
               c *= uGround;
-              float cover = patchy * 0.88 + grain * 0.12;
-              if (cover < uSnow * 0.72 - 0.03) c = mix(vec3(0.5, 0.53, 0.58), vec3(0.7, 0.72, 0.76), clamp(lum * 4.0, 0.0, 1.0)) * (0.96 + 0.04 * grain);
+              // a dusting: the ground pales a little, and light flecks lie thicker in the hollows, never hiding what is there
+              vec3 snow = vec3(0.7, 0.72, 0.76);
+              c = mix(c, snow, uSnow * 0.16);
+              float cover = patchy * 0.55 + grain * 0.45;
+              if (cover < uSnow * 0.5 - 0.02) c = mix(c, snow, 0.5);
             } else c *= mix(vec3(1.0), vec3(0.86, 0.9, 0.96), uSnow);` : ''}
             ${kind === 'tree' ? `
             float leaf = clamp((c.g - max(c.r, c.b)) * 8.0, 0.0, 1.0);
             c = mix(c, c * uLeaf, leaf);
-            if (diffuseColor.a > 0.7 && lum > 0.05 && grain * 0.5 + patchy * 0.5 < uSnow * 0.8 - 0.05) c = mix(c, vec3(0.68, 0.7, 0.75), 0.8);` : ''}
+            if (diffuseColor.a > 0.7 && lum > 0.05 && grain * 0.5 + patchy * 0.5 < uSnow * 0.45 - 0.03) c = mix(c, vec3(0.68, 0.7, 0.75), 0.45);` : ''}
             ${kind === 'thing' ? `
-            if (diffuseColor.a > 0.7 && lum > 0.07 && grain * 0.4 + patchy * 0.6 < uSnow * 0.8 - 0.04) c = mix(vec3(0.5, 0.53, 0.58), vec3(0.72, 0.74, 0.78), clamp(lum * 3.0, 0.0, 1.0));` : ''}
+            if (diffuseColor.a > 0.7 && lum > 0.07 && grain * 0.6 + patchy * 0.4 < uSnow * 0.5 - 0.03) c = mix(c, vec3(0.72, 0.74, 0.78), 0.5);` : ''}
             diffuseColor.rgb = c;
           }`);
     };
