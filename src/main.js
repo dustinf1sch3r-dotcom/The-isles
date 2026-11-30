@@ -266,12 +266,52 @@ function layout(st) {
   return { out, huts };
 }
 
-const trackKey = st => (st.tracks || []).map(t => t.id).join(',');
+const trackKey = st => (st.tracks || []).map(t => t.id + ':' + t.pts.length).join(',');
+// Footpaths: a cottage standing off every road, lane and track gets a worn path from its door to the nearest
+// one, and its neighbours' paths join it where that is nearer. Drawn only; nothing in the game stands on them.
+const footHash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+function footpaths(st, cottages) {
+  const ways = world.roads.map(r => ({ pts: r.shown || r.pts })).concat((st.tracks || []).map(t => ({ pts: t.pts })));
+  const P = world.plaza, out = [], paths = [];
+  const toWay = (x, y) => {
+    const q = nearestOn(ways, x, y), dp = Math.hypot(x - P.x, y - P.y) - P.r;
+    return dp < q.d ? { d: dp, x: P.x + (x - P.x) * P.r / (dp + P.r), y: P.y + (y - P.y) * P.r / (dp + P.r) } : q;
+  };
+  // does the straight way from a to b cross a road, lane or track?
+  const cross = (ax, ay, bx, by) => ways.some(L => L.pts.some((p, i) => {
+    if (!i) return false;
+    const [cx, cy] = L.pts[i - 1], [dx, dy] = p;
+    const d1 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), d2 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
+    const d3 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx), d4 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
+    return d1 * d2 < 0 && d3 * d4 < 0;
+  }));
+  const list = cottages.map(c => ({ c, d: toWay(c.x, c.y).d })).sort((a, b) => a.d - b.d);
+  for (const { c } of list) {
+    const reach = c.w * 0.5 + 10; // a cottage this near a way fronts it
+    let q = toWay(c.x, c.y);
+    if (q.d <= reach || q.d > 140) continue;
+    // a neighbour's path, if it is a good deal nearer and on this side of the road
+    if (paths.length) {
+      const f = nearestOn(paths, c.x, c.y);
+      if (f.d < q.d * 0.7 && !cross(c.x, c.y, f.x, f.y)) q = f;
+    }
+    // a gentle bend, the same for a cottage every time it is drawn
+    const k = footHash(Math.round(c.x), Math.round(c.y)), dx = q.x - c.x, dy = q.y - c.y, L = Math.hypot(dx, dy);
+    const bend = (k - 0.5) * Math.min(10, L * 0.25);
+    const mx = (c.x + q.x) / 2 - dy / L * bend, my = (c.y + q.y) / 2 + dx / L * bend;
+    const pts = [[c.x, c.y]];
+    for (let i = 1; i <= 6; i++) { const t = i / 6, u = 1 - t; pts.push([u * u * c.x + 2 * u * t * mx + t * t * q.x, u * u * c.y + 2 * u * t * my + t * t * q.y]); }
+    out.push({ pts, w: 3 });
+    paths.push({ pts: pts.slice(2) }); // later cottages may join it, away from its own doorstep
+  }
+  return out;
+}
 let groundKey = '';
 function refreshLook() {
   const st = sim.settlements[0], farm = isFarm(), band = st.kind === 'band';
   const where = `${sim.start}:${st.kind}:${Math.round(st.x)}:${Math.round(st.y)}`;
-  const gk = where + '|' + (band ? '' : trackKey(st));
+  const cottages = farm ? cottagesOf(sim) : [];
+  const gk = where + '|' + (band ? '' : trackKey(st)) + '|' + cottages.map(c => c.key).join(',');
   const look = gk + '|' + (farm || band ? '' : st.fields.length + ':' + [...(st.works || []), ...(st.buildings || [])].map(w => w.tile).join(','));
   if (look === lookKey) return false;
   lookKey = look; shownHouses = -1; houseKey = '';
@@ -280,7 +320,7 @@ function refreshLook() {
     // the ground: the town's roads and plaza only for the farming start; tracks to the works for all but the band
     const paths = farm ? [] : settlementPaths(world, st);
     const old = ground.material.map;
-    ground.material.map = toTexture(drawGround(world, { town: farm, paths, tracks: band ? [] : st.tracks || [] }));
+    ground.material.map = toTexture(drawGround(world, { town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? footpaths(st, cottages) : [] }));
     ground.material.needsUpdate = true;
     if (old) old.dispose();
   }
@@ -706,6 +746,7 @@ window.__isles = {
   asking: () => bars.asking(),
   marks: () => marks.length,
   cottages: () => cottagesOf(sim).map(c => c.key),
+  footpaths: () => footpaths(sim.settlements[0], cottagesOf(sim)).map(f => f.pts.map(p => p.map(Math.round))),
   canWork: (type, tx, ty) => simCanWork(sim, world, type, ty * world.N + tx),
   deposits: () => world.deposits.map(d => ({ kind: d.kind, tiles: [...d.tiles], x: d.x, y: d.y, size: d.size, amount: d.amount })),
   tellAbout: (tx, ty) => tellAbout(tx, ty),

@@ -170,12 +170,21 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     mg.strokeStyle = style; mg.lineWidth = w; mg.beginPath();
     pts.forEach((p, i) => i ? mg.lineTo(p[0], p[1]) : mg.moveTo(p[0], p[1])); mg.stroke();
   };
-  // Tracks to the works: the same pale dirt, a little fainter, with a few worn spots.
+  // Tracks to the works: the same pale dirt, a little fainter, with a few worn spots. The village's back lanes
+  // are minor roads: the roads' own dirt, narrower. Footpaths from the cottages: thin and faint.
   const trodden = () => {
-    if (!opts.tracks || !opts.tracks.length) return;
-    layer(mg => {
-      for (const r of opts.tracks) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
-      for (const r of opts.tracks) stroke(mg, r.pts, Math.max(1, r.w - 1.5), 'rgb(0,255,0)');
+    const tracks = (opts.tracks || []).filter(r => !r.lane), lanes = (opts.tracks || []).filter(r => r.lane), foot = opts.foot || [];
+    if (foot.length) layer(mg => {
+      for (const r of foot) stroke(mg, r.pts, r.w + 1, 'rgb(255,0,0)');
+      for (const r of foot) stroke(mg, r.pts, r.w - 0.5, 'rgb(0,255,0)');
+    }, (r, gg) => gg > 128 ? [ROAD, 0.8] : [ROAD, 0.3]);
+    if (lanes.length) layer(mg => {
+      for (const r of lanes) stroke(mg, r.pts, r.w + 3, 'rgb(255,0,0)');
+      for (const r of lanes) stroke(mg, r.pts, Math.max(1, r.w - 0.5), 'rgb(0,255,0)');
+    }, (r, gg) => gg > 128 ? [ROAD, 0.68] : [ROAD, 0.32]);
+    if (tracks.length) layer(mg => {
+      for (const r of tracks) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
+      for (const r of tracks) stroke(mg, r.pts, Math.max(1, r.w - 1.5), 'rgb(0,255,0)');
     }, (r, gg, b, a) => gg > 128 ? [ROAD, 0.5] : [ROAD, 0.2]);
   };
   // Pale roads and paths, with the plaza.
