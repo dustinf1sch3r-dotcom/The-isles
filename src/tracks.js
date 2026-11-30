@@ -22,7 +22,8 @@ export function settlementPaths(world, st) {
 // and its centre; and every track already trodden.
 export function network(world, state, skip = null) {
   const st = state.settlements[0], lines = [];
-  if (state.start === 'farm' && st.kind === 'village') for (const r of world.roads) lines.push({ pts: r.pts, id: null });
+  // the roads as drawn: a road that stops short of the sea is joined only where it can be seen
+  if (state.start === 'farm' && st.kind === 'village') for (const r of world.roads) lines.push({ pts: r.shown || r.pts, id: null });
   else {
     for (const p of settlementPaths(world, st)) lines.push({ pts: p.pts, id: null });
     lines.push({ pts: [[st.x, st.y], [st.x + 0.01, st.y]], id: null });
@@ -208,6 +209,24 @@ export function layTrack(world, state, thing) {
   const track = { id: st.nextTrack, from: thing.tile, to: meet.id, w: isWork ? 3 : 4, pts: thin.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]) };
   st.tracks.push(track);
   return track;
+}
+
+// Saves from before tracks kept to the drawn roads: a track or lane that joins a road where it is not
+// drawn (the stretch a sea road runs on past its end) is let go, with any that join it, to be trodden anew.
+export function dropHiddenJoins(world, st) {
+  if (!st.tracks || !st.tracks.length) return;
+  const near = (lines, p) => nearestOn(lines, p[0], p[1]).d < 2;
+  const roads = world.roads.map(r => ({ pts: r.shown || r.pts }));
+  let keep = [], left = st.tracks.slice(), changed = true;
+  while (changed) {
+    changed = false;
+    const lines = roads.concat(keep.map(t => ({ pts: t.pts })));
+    for (const t of left.slice()) {
+      const at = t.lane ? t.pts[0] : t.pts[t.pts.length - 1];
+      if (near(lines, at)) { keep.push(t); left.splice(left.indexOf(t), 1); changed = true; }
+    }
+  }
+  if (left.length) st.tracks = st.tracks.filter(t => keep.includes(t));
 }
 
 // Tracks whose work or building is gone, and that nothing else joins, are let go.

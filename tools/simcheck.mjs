@@ -270,5 +270,23 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
   }
 }
 
+// Tracks join the roads only where the roads are drawn: none runs to the hidden end of a road that
+// stops short of the sea. Seed 1 has such a road; the clay pit and smithy sit right by its hidden end.
+{
+  const world = generateWorld(1), s = newSim(1, world, 'farm'), st = s.settlements[0];
+  Object.assign(st.store, { stone: 500, wood: 500, clay: 200 });
+  for (const [t, x, y] of [['claypit', 79, 52], ['smithy', 77, 51], ['longhouse', 71, 48]]) toggleWork(s, world, t, y * world.N + x);
+  for (let k = 0; k < 40; k++) step(s, world);
+  const roads = world.roads.map(r => ({ pts: r.shown || r.pts }));
+  let off = 0;
+  for (const t of st.tracks) {
+    const at = t.lane ? t.pts[0] : t.pts[t.pts.length - 1];
+    const lines = roads.concat(st.tracks.filter(o => o !== t).map(o => ({ pts: o.pts })));
+    if (nearestOn(lines, at[0], at[1]).d > 2) off++;
+  }
+  console.log(`tracks joining a hidden road end: ${off} of ${st.tracks.length}`);
+  if (off) fail(off + ' tracks join a road where it is not drawn');
+}
+
 console.log(bad ? `\n${bad} failures` : '\nall good');
 process.exit(bad ? 1 : 0);

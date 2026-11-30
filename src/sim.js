@@ -17,7 +17,7 @@
 //
 // All chance comes from a mulberry32 counter kept in state.rng, so a saved game resumes the same way.
 
-import { layTrack, pruneTracks, trackTiles, wayNear, footprint } from './tracks.js';
+import { layTrack, pruneTracks, trackTiles, wayNear, footprint, dropHiddenJoins } from './tracks.js';
 import { HOUSE_SIZES } from './world.js';
 
 export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
@@ -444,7 +444,7 @@ export function coreHomes(world) {
 const growing = (state, st) => state.start === 'farm' && st.kind === 'village';
 function wayLines(world, state) {
   const st = state.settlements[0];
-  return world.roads.map(r => ({ pts: r.pts, w: r.w, main: r.kind === 'road' })).concat((st.tracks || []).map(t => ({ pts: t.pts, w: t.w || 3, lane: t.lane }))).map(L => {
+  return world.roads.map(r => ({ pts: r.shown || r.pts, w: r.w, main: r.kind === 'road' })).concat((st.tracks || []).map(t => ({ pts: t.pts, w: t.w || 3, lane: t.lane }))).map(L => {
     const xs = L.pts.map(p => p[0]), ys = L.pts.map(p => p[1]);
     return { ...L, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
   });
@@ -855,6 +855,7 @@ export function upgrade(state, world) {
     // saves from before the tracks: tread one to each work and building
     if (!st.tracks) st.tracks = [];
     if (world && st.kind !== 'band' && state.settlements[0] === st) {
+      if (state.start === 'farm' && st.kind === 'village') dropHiddenJoins(world, st);
       for (const w of st.works) if (!st.tracks.some(t => t.from === w.tile)) layTrack(world, state, w);
       for (const b of st.buildings) if (!st.tracks.some(t => t.from === b.tile)) layTrack(world, state, b);
     }
