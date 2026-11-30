@@ -24,7 +24,9 @@ const DEATH_YEAR = [0.07, 0.01, 0.01, 0.025, 0.11];
 const SEED_PER_FIELD = 3;
 const FIELD_YIELD = 24;
 const SOW_HANDS = 2, TEND_HANDS = 0.5, REAP_HANDS = 2;
-const DOCK_HANDS = 12;
+const BAND_BIRTHS = 0.95; // wanderers space their children further apart
+const BAND_FOOD = [0.7, 1.0, 1.15, 0.5];
+const BAND_K = 80;
 const FISH = [1.0, 1.5, 1.0, 0.35];
 const FORAGE = [0.35, 1.0, 1.2, 0.15];
 const KEEP = { grain: 0.97, fish: 0.25, meat: 0.35, milk: 0.1, wild: 0.3 };
@@ -82,33 +84,113 @@ export function startFields(world, count = 6) {
 
 export function canFarm(state, world, tile) {
   const st = state.settlements[0], N = world.N;
-  if (!world.farmable[tile]) return false;
+  if (st.kind === 'band' || !world.farmable[tile]) return false;
   return Math.hypot(tile % N + 0.5 - st.x / world.TILE, Math.floor(tile / N) + 0.5 - st.y / world.TILE) <= FIELD_RADIUS;
 }
 
-export function newSim(seed, world) {
-  const { N, TILE } = world;
-  const vx = world.village.x / TILE, vy = world.village.y / TILE;
-  let woods = 0, pasture = 0;
-  for (let i = 0; i < N * N; i++) {
-    const d = Math.hypot(i % N + 0.5 - vx, Math.floor(i / N) + 0.5 - vy);
-    if (d > 20) continue;
-    if (world.tiles[i] === 2) woods++;
-    else if (world.tiles[i] === 0) pasture++;
+function around(world, x, y, r) {
+  const { N, TILE } = world, vx = x / TILE, vy = y / TILE;
+  let woods = 0, pasture = 0, water = 0, land = 0;
+  for (let ty = Math.max(0, Math.floor(vy - r)); ty <= Math.min(N - 1, Math.ceil(vy + r)); ty++)
+    for (let tx = Math.max(0, Math.floor(vx - r)); tx <= Math.min(N - 1, Math.ceil(vx + r)); tx++) {
+      if (Math.hypot(tx + 0.5 - vx, ty + 0.5 - vy) > r) continue;
+      const t = world.tiles[ty * N + tx];
+      if (t === 2) woods++; else if (t === 0) pasture++; else water++;
+      if (t !== 1) land++;
+    }
+  return { woods, pasture, water, land };
+}
+
+// Where a fishing hamlet stands: on land just behind the dock.
+export function hamletSpot(world) {
+  const { TILE, N } = world;
+  let x = world.dock.x - 3 * TILE, y = world.dock.y - 2.5 * TILE;
+  for (let k = 0; k < 20 && world.tiles[Math.floor(y / TILE) * N + Math.floor(x / TILE)] === 1; k++) x -= TILE;
+  return [x, y];
+}
+
+// The band's hunting grounds: a ring of camp sites on land around the start.
+export const TERRITORY_R = 18; // tiles
+function bandSites(world) {
+  const { N, TILE } = world, cx = world.village.x / TILE, cy = world.village.y / TILE;
+  const sites = [];
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
+    let tx = Math.round(cx - 13.5 + i * 9), ty = Math.round(cy - 13.5 + j * 9);
+    // walk inland until on dry ground
+    for (let k = 0; k < 12 && (tx < 1 || ty < 1 || tx >= N - 1 || ty >= N - 1 || world.tiles[ty * N + tx] === 1); k++) {
+      tx += Math.sign(cx - tx); ty += Math.sign(cy - ty);
+    }
+    if (world.tiles[ty * N + tx] === 1 || Math.hypot(tx - cx, ty - cy) > TERRITORY_R) continue;
+    if (sites.some(q => Math.hypot(q.tx - tx, q.ty - ty) < 5)) continue;
+    const a = around(world, (tx + 0.5) * TILE, (ty + 0.5) * TILE, 5);
+    const val = Math.min(1, (a.woods * 1.0 + a.pasture * 0.45) / Math.max(1, a.land) + (a.water > 3 ? 0.15 : 0));
+    sites.push({ tx, ty, x: (tx + 0.5) * TILE, y: (ty + 0.5) * TILE, val: Math.round(val * 1000) / 1000, rich: 1, coast: a.water > 3, stays: 0 });
   }
-  const fields = startFields(world);
-  const st = {
-    name: 'The village', x: world.village.x, y: world.village.y,
-    bands: [9, 14, 25, 14, 8],
-    store: { grain: 180, fish: 0, meat: 0, milk: 0, wild: 0 },
-    herd: 30, woods, pasture, dock: !!world.dock,
-    houses: world.objects.filter(o => o.type === 'house').length,
-    fields, sown: 0, weather: 1,
+  return sites;
+}
+
+function placeAt(st, world, x, y) {
+  const a = around(world, x, y, 20);
+  st.x = x; st.y = y; st.woods = a.woods; st.pasture = a.pasture;
+}
+
+export function newSim(seed, world, start = 'farm') {
+  const base = {
+    x: 0, y: 0, woods: 0, pasture: 0, fields: [], sown: 0, weather: 1,
     last: { births: 0, deaths: { age: 0, childbirth: 0, sickness: 0, hunger: 0 }, harvest: 0, fed: 1 },
-    year: blankYear(), lastYear: null,
-    history: [],
+    year: blankYear(), lastYear: null, history: [],
   };
-  return { v: 1, seed, rng: (seed * 2654435761 + 777) >>> 0, year: 1, season: 0, ration: 2, settlements: [st], chronicle: [] };
+  let st;
+  if (start === 'fish') {
+    st = { ...base, kind: 'hamlet', name: 'The hamlet', bands: [6, 10, 18, 10, 6],
+      store: { grain: 24, fish: 20, meat: 0, milk: 0, wild: 0 }, herd: 8, dockHands: 26, fishRate: 2.0, houses: 50 };
+    placeAt(st, world, ...hamletSpot(world));
+  } else if (start === 'band') {
+    const sites = bandSites(world);
+    st = { ...base, kind: 'band', name: 'The band', bands: [4, 7, 13, 8, 3],
+      store: { grain: 0, fish: 0, meat: 10, milk: 0, wild: 10 }, herd: 0, dockHands: 0, houses: 40, sites, site: 0, visited: [] };
+    let best = 0; sites.forEach((q, i) => { if (q.val > sites[best].val) best = i; });
+    st.site = best; st.visited = [best];
+    placeAt(st, world, sites[best].x, sites[best].y);
+  } else {
+    st = { ...base, kind: 'village', name: 'The village', bands: [9, 14, 25, 14, 8],
+      store: { grain: 180, fish: 0, meat: 0, milk: 0, wild: 0 }, herd: 30, dockHands: world.dock ? 12 : 0,
+      houses: world.objects.filter(o => o.type === 'house').length, fields: startFields(world) };
+    placeAt(st, world, world.village.x, world.village.y);
+  }
+  return { v: 1, seed, start, rng: (seed * 2654435761 + 777) >>> 0, year: 1, season: 0, ration: 2, settlements: [st], chronicle: [] };
+}
+
+// Old saves from before there were three starts.
+export function upgrade(state) {
+  state.start = state.start || 'farm';
+  for (const st of state.settlements) {
+    st.kind = st.kind || 'village';
+    if (st.dockHands == null) st.dockHands = st.dock ? 12 : 0;
+  }
+  return state;
+}
+
+// A band may settle once it has lingered at a good site.
+export function canSettle(st) {
+  if (st.kind !== 'band') return false;
+  const q = st.sites[st.site], vals = st.sites.map(z => z.val).sort((a, b) => a - b);
+  return q.stays >= 4 && q.val >= vals[Math.floor(vals.length / 2)];
+}
+
+export function settle(state, world) {
+  const st = state.settlements[0];
+  if (st.kind !== 'band') return false;
+  const q = st.sites[st.site];
+  st.kind = 'village'; st.name = 'The new village';
+  st.dockHands = q.coast ? 6 : 0;
+  st.houses = 60; st.herd = 8;
+  st.store.grain += 40;
+  st.fields = [];
+  st.settled = { year: state.year, season: state.season };
+  placeAt(st, world, q.x, q.y);
+  say(state, `${SEASONS[state.season]}, year ${state.year}. The band put up walls of wattle and swore to stay. Seed of the wild grass was gathered for sowing.`);
+  return true;
 }
 
 function blankYear() { return { births: 0, deaths: { age: 0, childbirth: 0, sickness: 0, hunger: 0 }, harvest: 0, fed: 0 }; }
@@ -146,6 +228,9 @@ function stepSettlement(state, st) {
   let hands = b.reduce((a, n, i) => a + n * LABOUR[i], 0);
   const take = want => { const h = Math.min(hands, Math.max(0, want)); hands -= h; return h; };
 
+  if (st.kind === 'band') bandSeason(s, st, hands, when);
+  else {
+
   // Fields.
   let reapCover = 0;
   if (season === 0) {
@@ -176,7 +261,7 @@ function stepSettlement(state, st) {
   if (season === 3 && herdCare < 1) st.herd = Math.max(0, st.herd - binom(s, Math.round(st.herd), 0.1));
 
   // Fishing.
-  if (st.dock) st.store.fish += take(DOCK_HANDS) * FISH[season] * (0.8 + rand(s) * 0.4);
+  if (st.dockHands) st.store.fish += take(st.dockHands) * (st.fishRate || 1) * FISH[season] * (0.8 + rand(s) * 0.4);
 
   // Foraging, with diminishing returns on the woods near home.
   const wood = Math.max(10, st.woods);
@@ -184,11 +269,12 @@ function stepSettlement(state, st) {
   st.store.wild += wood * 0.09 * FORAGE[season] * (1 - Math.exp(-fh / (wood * 0.04)));
 
   // Harvest.
-  if (season === 2) {
+  if (season === 2 && st.sown) {
     const h = Math.round(st.sown * FIELD_YIELD * st.weather * reapCover * (0.9 + rand(s) * 0.2));
     st.store.grain += h;
     st.last.harvest = h; st.year.harvest += h;
     say(s, `${when}. The harvest is in: ${h} measures of grain.`);
+  }
   }
 
   // Eating: perishables first, in full; then grain at the chosen ration. Seed for next spring is never eaten.
@@ -207,12 +293,13 @@ function stepSettlement(state, st) {
   st.last.fed = fed;
 
   // Spoiling.
-  for (const k of GOODS) st.store[k] = Math.max(0, st.store[k] * KEEP[k]);
+  for (const k of GOODS) st.store[k] = Math.max(0, st.store[k] * (st.kind === 'band' && (k === 'meat' || k === 'wild') ? 0.5 : KEEP[k]));
 
   // Births.
   const lean = 1 - (2 - s.ration) * 0.08;
   const women = Math.round(b[2] / 2);
-  const births = binom(s, women, BIRTH_SEASON * Math.pow(fed, 3) * lean);
+  const plenty = fed >= 1 && folk < 50 && storeTotal(st) > need * 4 ? 1.3 : 1; // a small, well-stocked folk marries young
+  const births = binom(s, women, BIRTH_SEASON * Math.pow(fed, 3) * lean * plenty * (st.kind === 'band' ? BAND_BIRTHS : 1));
   const childbirth = binom(s, births, 0.012);
   b[0] += births;
 
@@ -254,7 +341,7 @@ function stepSettlement(state, st) {
     st.history.push({ year: s.year, folk: folkOf(st), births: y.births, deaths: Object.values(y.deaths).reduce((a, c) => a + c, 0), grain: Math.round(st.store.grain) });
     if (st.history.length > 200) st.history.shift();
     st.lastYear = y; st.year = blankYear();
-    if (folkOf(st) === 0) say(s, `Year ${s.year}. The village stands empty.`);
+    if (folkOf(st) === 0) say(s, `Year ${s.year}. ${st.kind === 'band' ? 'The band is no more.' : 'The ' + (st.kind === 'hamlet' ? 'hamlet' : 'village') + ' stands empty.'}`);
   }
 }
 
@@ -266,4 +353,27 @@ export function toggleField(state, world, tile) {
   if (!canFarm(state, world, tile)) return false;
   st.fields.push(tile);
   return true;
+}
+
+// A wandering season: move to the best ground, then hunt, gather and fish there.
+function bandSeason(s, st, hands, when) {
+  const sites = st.sites;
+  let best = st.site, bs = -1;
+  sites.forEach((q, i) => {
+    const sc = q.rich * q.val + (q.coast && s.season === 1 ? 0.05 : 0) + (i === st.site ? 0.03 : 0);
+    if (sc > bs) { bs = sc; best = i; }
+  });
+  if (best !== st.site) {
+    st.site = best;
+    if (!st.visited.includes(best)) st.visited.push(best);
+    if (st.visited.length > 40) st.visited.shift();
+  }
+  const q = sites[st.site];
+  q.stays++;
+  st.x = q.x; st.y = q.y;
+  const got = BAND_K * q.rich * q.val * BAND_FOOD[s.season] * st.weather * (1 - Math.exp(-hands / 6)) * (0.85 + rand(s) * 0.3);
+  st.store.meat += got * 0.45; st.store.wild += got * 0.55;
+  if (q.coast) st.store.fish += Math.min(4, hands * 0.2) * FISH[s.season];
+  for (const z of sites) z.rich = Math.round(Math.min(1, z === q ? z.rich - 0.16 : z.rich + 0.05) * 1000) / 1000;
+  q.rich = Math.max(0.1, q.rich);
 }
