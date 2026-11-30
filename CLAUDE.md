@@ -62,6 +62,22 @@ tools. After 20 copper tools a bloomery can be built and bog pits dug in wet gro
 after 20 iron tools iron mines can be sunk in iron rock. Every work and building gets a track to
 the road; new homes go up along roads and tracks; tracks may pass through cottages.
 
+## Design decisions Dustin has approved (keep to them)
+
+- One tick per season, 4 a year; pause and 1x/2x/4x. Harvest in autumn, lean winter.
+- Light control: the player places fields, works and buildings and sets rations; births, deaths,
+  harvests and houses run on their own. A field is an uneven strip of ~12 tiles following the roads.
+- Growth target: a well-tended village doubles in ~20 years (70, ~150 by y20, ~300 by y40);
+  left alone it grows a little (~100) and levels off. simcheck holds these targets.
+- Goods are named stocks in each settlement's `store` (no coin yet), so trade can move them.
+- Resources show as drawn terrain, never icons; working changes the map. Each seed has its own mix.
+  Forest regrows over decades; stone is near endless; clay, copper and iron wear thin.
+- Wood is burned passively for cooking all year and for warmth in cold seasons.
+- Copper tools +25% to fields, woods and quarry; iron +40% and last longest. Iron takes two ore and
+  four charcoal per bar. Bog iron comes before mined iron.
+- The band gathers wood and hides only and sews its own clothing at camp until it settles.
+- Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in.
+
 ## Art and text
 
 - Original top-down pixel art, drawn in code, muted and organic; no icons, do not copy any game's art.
