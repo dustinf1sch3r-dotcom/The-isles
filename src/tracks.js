@@ -226,24 +226,27 @@ export function pruneTracks(st) {
 
 // The tiles a set of tracks runs over.
 const tileCache = new WeakMap();
-export function trackTiles(world, st) {
+export function trackTiles(world, st, noLanes = false) {
   const tr = st.tracks || [];
-  const key = tr.map(t => t.id).join(',');
-  const c = tileCache.get(st);
-  if (c && c.key === key) return c.set;
-  const { N, TILE } = world, set = new Set();
-  for (const t of tr) {
-    const p = t.pts;
-    for (let k = 0; k < p.length - 1; k++) {
-      const [ax, ay] = p[k], [bx, by] = p[k + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
-      for (let i = 0; i <= n; i++) {
-        const tx = Math.floor((ax + (bx - ax) * i / n) / TILE), ty = Math.floor((ay + (by - ay) * i / n) / TILE);
-        if (tx >= 0 && ty >= 0 && tx < N && ty < N) set.add(ty * N + tx);
+  // the list is replaced whenever a track is pruned or cut short, and only grows otherwise
+  let c = tileCache.get(st);
+  if (!c || c.arr !== tr || c.len !== tr.length) {
+    const { N, TILE } = world, set = new Set(), lanes = new Set();
+    for (const t of tr) {
+      const p = t.pts, into = t.lane ? lanes : set;
+      for (let k = 0; k < p.length - 1; k++) {
+        const [ax, ay] = p[k], [bx, by] = p[k + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
+        for (let i = 0; i <= n; i++) {
+          const tx = Math.floor((ax + (bx - ax) * i / n) / TILE), ty = Math.floor((ay + (by - ay) * i / n) / TILE);
+          if (tx >= 0 && ty >= 0 && tx < N && ty < N) into.add(ty * N + tx);
+        }
       }
     }
+    const all = new Set([...set, ...lanes]);
+    c = { arr: tr, len: tr.length, all, set };
+    tileCache.set(st, c);
   }
-  tileCache.set(st, { key, set });
-  return set;
+  return noLanes ? c.set : c.all;
 }
 
 // How far a point lies from the nearest track, less the track's half width.

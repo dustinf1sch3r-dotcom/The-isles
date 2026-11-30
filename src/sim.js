@@ -216,7 +216,7 @@ export function whyNotFarm(state, world, tile) {
   if (siteAt(st, world, tile)) return 'Something stands there.';
   if (d > FIELD_RADIUS) return 'Too far from home.';
   // no ploughing over a trodden track
-  if (trackTiles(world, st).has(tile)) return 'A track runs there.';
+  if (trackTiles(world, st, true).has(tile)) return 'A track runs there.'; // a lane gives way to the plough
   const plough = (state.start === 'farm' ? world.ploughFarm : world.ploughBare) || world.farmable;
   if (!plough[tile] || !groundFree(state, world, tile, true)) return world.tiles[tile] === 2 ? 'Woods stand there.' : world.depositAt[tile] >= 0 ? 'Rock and clay, no soil.' : 'No room to plough there.';
   return null;
@@ -444,7 +444,7 @@ export function coreHomes(world) {
 const growing = (state, st) => state.start === 'farm' && st.kind === 'village';
 function wayLines(world, state) {
   const st = state.settlements[0];
-  return world.roads.map(r => ({ pts: r.pts, w: r.w })).concat((st.tracks || []).map(t => ({ pts: t.pts, w: t.w || 3, lane: t.lane }))).map(L => {
+  return world.roads.map(r => ({ pts: r.pts, w: r.w, main: r.kind === 'road' })).concat((st.tracks || []).map(t => ({ pts: t.pts, w: t.w || 3, lane: t.lane }))).map(L => {
     const xs = L.pts.map(p => p[0]), ys = L.pts.map(p => p[1]);
     return { ...L, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
   });
@@ -495,6 +495,7 @@ export function standingHomes(world, state) {
 function homeSpots(world, state, st, taken, maxR) {
   const lines = wayLines(world, state), cx = st.x, cy = st.y, out = [];
   lines.forEach((L, li) => {
+    if (L.main) return; // new cottages keep to the lanes and tracks, off the main roads
     const p = L.pts;
     for (let i = 0; i < p.length - 1; i++) {
       const [ax, ay] = p[i], [bx, by] = p[i + 1], len = Math.hypot(bx - ax, by - ay);
@@ -559,19 +560,36 @@ function branchLane(world, state, st, taken, homes, reachR) {
           const salt = li * 4231 + i * 97 + Math.round(d) + side;
           let nx = -uy * side, ny = ux * side;
           if (nx * (ox - cx) + ny * (oy - cy) < -0.3 * dc) continue; // not back towards the middle
-          const length = (5 + siteHash(salt, n + 21) * 3) * T, bend = (siteHash(salt, 23) - 0.5) * 0.5;
-          const mx = ox + nx * length * 0.5 + ux * length * bend * 0.5, my = oy + ny * length * 0.5 + uy * length * bend * 0.5;
-          const ex = ox + nx * length + ux * length * bend, ey = oy + ny * length + uy * length * bend;
-          const pts = [[Math.round(ox), Math.round(oy)], [Math.round(mx), Math.round(my)], [Math.round(ex), Math.round(ey)]];
-          let ok = true;
-          for (let q = 0.12; q <= 1.001 && ok; q += 0.04) {
-            const [x, y] = q < 0.5 ? [ox + (mx - ox) * q * 2, oy + (my - oy) * q * 2] : [mx + (ex - mx) * (q - 0.5) * 2, my + (ey - my) * (q - 0.5) * 2];
-            if (!homeGround(world, st, taken, x, y)) ok = false;
-            else if (homes.some(h => Math.hypot(h.x - x, h.y - y) < h.size * 0.5 + 3)) ok = false;
-            else if (q > 0.3 && lines.some((M, mi) => mi !== li && distLine(M, x, y) < 2.2 * T)) ok = false;
+          // a spur straight out, or a back lane: a short way in, then running behind the road and along it
+          const back = siteHash(salt, n + 31) < (L.main ? 0.6 : 0.25);
+          let pts;
+          if (back) {
+            const link = 2.6 * T, run = (5 + siteHash(salt, n + 21) * 3) * T, dir = siteHash(salt, 37) < 0.5 ? 1 : -1, bend = (siteHash(salt, 23) - 0.5) * 0.3;
+            const kx = ox + nx * link, ky = oy + ny * link;
+            pts = [[ox, oy], [kx + ux * dir * 6, ky + uy * dir * 6], [kx + ux * dir * run * 0.5 + nx * run * bend * 0.5, ky + uy * dir * run * 0.5 + ny * run * bend * 0.5],
+              [kx + ux * dir * run + nx * run * bend, ky + uy * dir * run + ny * run * bend]];
+          } else {
+            const length = (5 + siteHash(salt, n + 21) * 3) * T, bend = (siteHash(salt, 23) - 0.5) * 0.5;
+            pts = [[ox, oy], [ox + nx * length * 0.5 + ux * length * bend * 0.5, oy + ny * length * 0.5 + uy * length * bend * 0.5],
+              [ox + nx * length + ux * length * bend, oy + ny * length + uy * length * bend]];
+          }
+          pts = pts.map(([x, y]) => [Math.round(x), Math.round(y)]);
+          let ok = true, walked = 0;
+          const total = pts.slice(1).reduce((a, q, k) => a + Math.hypot(q[0] - pts[k][0], q[1] - pts[k][1]), 0);
+          for (let k = 0; k < pts.length - 1 && ok; k++) {
+            const [x0, y0] = pts[k], [x1, y1] = pts[k + 1], sl = Math.hypot(x1 - x0, y1 - y0);
+            for (let t = 0; t <= sl && ok; t += 4) {
+              const x = x0 + (x1 - x0) * t / (sl || 1), y = y0 + (y1 - y0) * t / (sl || 1), f = (walked + t) / total;
+              if (f < 0.08) continue;
+              if (!homeGround(world, st, taken, x, y)) ok = false;
+              else if (homes.some(h => Math.hypot(h.x - x, h.y - y) < h.size * 0.5 + 3)) ok = false;
+              else if (f > 0.3 && lines.some((M, mi) => mi !== li && distLine(M, x, y) < 2.2 * T)) ok = false;
+              else if (back && f > 0.3 && distLine(L, x, y) < 2.2 * T) ok = false;
+            }
+            walked += sl;
           }
           if (!ok) continue;
-          const score = dc + siteHash(salt, 29) * 30;
+          const score = dc + siteHash(salt, 29) * 30 - (L.main ? 12 : 0);
           if (score < bs) { bs = score; best = pts; }
         }
       }
@@ -579,8 +597,40 @@ function branchLane(world, state, st, taken, homes, reachR) {
   });
   if (!best) return false;
   st.tracks = st.tracks || [];
-  st.tracks.push({ id: 'lane' + n, from: -1 - n, to: null, w: 3, pts: best, lane: true });
+  st.tracks.push({ id: 'lane' + n, from: -1 - n, to: null, w: 4, pts: best, lane: true });
   return true;
+}
+// A field ploughed across a lane: the lane now ends at the field's edge (or goes, if little is left),
+// and cottages left standing off any way go with it.
+function trimLanes(world, state, tiles) {
+  const st = state.settlements[0], T = world.TILE, N = world.N, gone = new Set(tiles);
+  if (!st.tracks || !st.tracks.some(t => t.lane)) return;
+  const onField = (x, y) => gone.has(Math.floor(y / T) * N + Math.floor(x / T));
+  let changed = false;
+  st.tracks = st.tracks.filter(t => {
+    if (!t.lane) return true;
+    const out = [t.pts[0]];
+    for (let k = 0; k < t.pts.length - 1; k++) {
+      const [x0, y0] = t.pts[k], [x1, y1] = t.pts[k + 1], sl = Math.hypot(x1 - x0, y1 - y0);
+      let cut = -1;
+      for (let d = k === 0 ? 8 : 0; d <= sl; d += 3) if (onField(x0 + (x1 - x0) * d / sl, y0 + (y1 - y0) * d / sl)) { cut = d; break; }
+      if (cut < 0) { out.push(t.pts[k + 1]); continue; }
+      const e = Math.max(0, cut - 10);
+      if (e > 2) out.push([Math.round(x0 + (x1 - x0) * e / sl), Math.round(y0 + (y1 - y0) * e / sl)]);
+      changed = true;
+      break;
+    }
+    if (out.length === t.pts.length) return true;
+    let len = 0;
+    for (let k = 0; k < out.length - 1; k++) len += Math.hypot(out[k + 1][0] - out[k][0], out[k + 1][1] - out[k][1]);
+    if (len < 2 * T) return false;
+    t.pts = out;
+    return true;
+  });
+  if (changed && st.homes) {
+    const lines = wayLines(world, state);
+    st.homes = st.homes.filter(h => lines.some(L => distLine(L, h.x, h.y) < L.w / 2 + HOUSE_SIZES[h.v][1] / 2 + 6));
+  }
 }
 // Raise the homes the folk have built beyond the first village, and lanes to hold them.
 export function growHomes(state, world) {
@@ -1225,6 +1275,7 @@ export function toggleField(state, world, tile) {
   const q = layPlot(world, tile, j => !have.has(j) && canFarm(state, world, j));
   if (!q) return false;
   st.plots.push(q); st.fields.push(...q.tiles);
+  trimLanes(world, state, q.tiles);
   if (st.homes && st.homes.length) { const T = world.TILE, gone = new Set(q.tiles); st.homes = st.homes.filter(h => ![[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]].some(([a, b]) => gone.has(Math.floor((h.y + b) / T) * world.N + Math.floor((h.x + a) / T)))); }
   return true;
 }
