@@ -20,9 +20,10 @@ Next on the roadmap: trade. In flight: PR #46 (villagers at work on the map when
 - Run: `python3 -m http.server` from the repo root, open http://localhost:8000/.
 - Balance check: `node tools/simcheck.mjs` runs the sim headless over several seeds and starts
   (growth targets, determinism, save and resume). Must exit 0 after any sim change.
-- Screens and input: `node tools/shot.js <outdir>` (Playwright) takes screenshots and checks drag,
-  pinch, wheel and taps; exits non-zero on console errors. Run before committing and look at the shots.
-- Save key is `isles2.sim` (src/main.js). Keys 'the-isles', 'the-isles.save', 'the-isles.meta'
+- Screens and input: `node tools/shot.js <outdir>` (Playwright, 1440x900) takes screenshots and checks drag,
+  wheel, clicks, keys, the Esc menu and save slots; exits non-zero on console errors. Run before committing and look at the shots.
+- Save keys (src/main.js): `isles2.sim` is the running autosave, `isles2.slot1`..`3` the menu's save slots
+  ({savedAt, label, sim}), `isles2.settings` the menu settings. Loading a slot writes it to `isles2.sim` and reloads with its `?seed=`. Keys 'the-isles', 'the-isles.save', 'the-isles.meta'
   belong to the old game: never use them.
 - When adding files, add them to FILES in `sw.js` and bump its cache name (`the-isles-vN`).
 
@@ -36,8 +37,8 @@ Next on the roadmap: trade. In flight: PR #46 (villagers at work on the map when
   Placement rules live here too (`whyNotFarm`, `whyNotWork`, `groundFree`, `nearestSpot`).
 - `src/tracks.js` dirt tracks from each work or building to the nearest road (route + smoothing, no DOM).
 - `src/art.js` all pixel art, drawn in code (fields by season, tents, works, buildings, workshops).
-- `src/ui.js` start screen, top bar, bottom bar, the ledger, banners, player wording.
-- `src/main.js` scene, orthographic camera, touch/mouse input, draw loop, save and load.
+- `src/ui.js` start screen, top bar (speeds, Menu), the side panel (Works and Ledger tabs), the Esc menu, banners, player wording.
+- `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
 - `tools/` the two check scripts above. `old/` the previous game: never touch it.
 
 ## Core sim loop (`stepSettlement` in sim.js, in this order each season)
@@ -82,7 +83,16 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 
 - Original top-down pixel art, drawn in code, muted and organic; no icons, do not copy any game's art.
 - Player text: plain, short, in period, no modern words.
-- Phone first: the owner plays as an iPhone home-screen app. Check every screen at 390 px wide.
+- Desktop first (since 2026-11-30): played on a laptop, target 1440x900, must work 1280x720 to 1920x1080.
+  Phone is parked: it must still load without errors, but its layout is not checked or designed for.
+- Layout: map on the left, a side panel on the right (Works and Ledger tabs) that never covers the map; top bar
+  over the map with folk, stores, season, speeds and Menu.
+- Mouse: wheel zooms at the cursor, left-drag pans, left-click places or tells what is there, right-click stops placing.
+  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, W Works, L Ledger, F field, R rations, WASD/arrows pan, +/- zoom,
+  Esc the game menu (Resume, Save to three slots, Load, New game, Settings, Help). Every button's tooltip names its key.
+- Play is balanced for long sittings: 8x for quiet years, and the clock pauses itself on great events (a building
+  raised, the smith's steps, fever, hunger deaths, rags, no firewood, a work worked out, the end), unless turned off in Settings.
+- Map size stays 96x96 until the game grows into a full world of many villages with trade.
 
 ## Working with Dustin
 

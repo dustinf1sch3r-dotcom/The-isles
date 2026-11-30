@@ -10,7 +10,7 @@ Any static server from the repo root, for example:
 
     python3 -m http.server
 
-then open http://localhost:8000/ (add `?seed=2` for another map). On an iPhone it can be added to the home screen from GitHub Pages.
+then open http://localhost:8000/ (add `?seed=2` for another map). Played with mouse and keyboard on a computer; Esc opens the game menu.
 
 ## Files
 
@@ -21,7 +21,7 @@ then open http://localhost:8000/ (add `?seed=2` for another map). On an iPhone i
 - `src/sim.js` – the settlement, one season at a time: folk in age bands, food and goods, works, buildings and workshops, clothing and tools, firewood, felling and regrowth, births and deaths (no DOM; runs under node)
 - `src/art.js` – draws all the pixel art in code: fields by season, tents, hearth, the band's grounds, rock and clay, quarries, pits, mines, bog iron and iron rock, bog pits, camps, felled woods, granary, longhouse, tannery, weaving shed, smithy and bloomery
 - `src/ui.js` – start screen, top bar, bottom bar, the ledger and banners
-- `src/main.js` – scene, camera, touch and mouse input, draw loop
+- `src/main.js` – scene, camera, mouse and keyboard input, draw loop
 - `lib/` – three.js (vendored)
 - `sw.js`, `manifest.webmanifest`, `icon-*.png` – home-screen web app
 - `tools/shot.js` – screenshots and input checks with Playwright
