@@ -185,38 +185,29 @@ export function drawTree(v) {
   return c;
 }
 
-// The windmill drawn standing up, as old maps show it: a tapering tower, its cap on top, a door at the foot.
-// The sails turn in front of the cap (see drawSails), so the wheel reads as upright, not lying on the ground.
-export const MILL_W = 18, MILL_H = 28, MILL_HUB = 8; // canvas size; hub height from the top
+// The windmill from above: a round tower under its cap. The sails turn in an upright wheel on the cap's
+// south side, so from above they show edge-on (see drawSailBlade), and their shadow turns on the ground.
 export function drawWindmillBody() {
-  const [c, g] = canvas(MILL_W, MILL_H), put = painter(g), cx = MILL_W / 2;
-  const body = hex('#b48a60'), lit = hex('#cfa679'), dk = hex('#6e4c2e'), line = hex('#9a7550');
-  const cap = hex('#6b3a26'), capLit = hex('#8c4a30'), capDk = hex('#3e2216');
-  // shadow cast to the lower right
-  for (let y = 22; y < MILL_H; y++) for (let x = 0; x < MILL_W; x++) if (((x + 0.5 - cx - 3) / 8) ** 2 + ((y + 0.5 - 25.5) / 2.6) ** 2 < 1) put(x, y, 'rgba(25,20,10,0.4)');
-  // the tower, wider at the foot
-  for (let y = 8; y < 26; y++) {
-    const hw = 3.6 + (y - 8) * 3.2 / 17;
-    for (let x = 0; x < MILL_W; x++) {
-      const dx = x + 0.5 - cx;
-      if (Math.abs(dx) > hw) continue;
-      let col = dx < -hw + 2 ? lit : dx > hw - 1.2 ? dk : body;
-      if (y % 4 === 1 && Math.abs(dx) < hw - 1) col = line;
-      if (Math.abs(dx) > hw - 0.6 || y === 25) col = dk;
-      put(x, y, col);
-    }
-  }
-  // the door and a small window
-  for (let y = 21; y < 25; y++) for (let x = cx - 1; x < cx + 1; x++) put(x, y, capDk);
-  put(cx - 1, 14, capDk); put(cx, 14, capDk); put(cx - 1, 15, capDk); put(cx, 15, capDk);
-  // the cap, a rounded hood
-  for (let y = 2; y < 10; y++) for (let x = 0; x < MILL_W; x++) {
-    const dx = x + 0.5 - cx, dy = y + 0.5 - 9;
-    if ((dx / 5.6) ** 2 + (dy / 7) ** 2 >= 1 || y > 9) continue;
-    let col = dx < -1.5 && dy < -1 ? capLit : cap;
-    if ((dx / 5.6) ** 2 + (dy / 7) ** 2 > 0.72) col = capDk;
+  const S = 16, [c, g] = canvas(S, S), put = painter(g), cx = 7, cy = 7, r = 6;
+  const body = hex('#8c4a30'), lit = hex('#a85f3c'), dk = hex('#4e2818');
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (Math.hypot(x + 0.5 - cx - 2, y + 0.5 - cy - 2) < r) put(x, y, 'rgba(25,20,10,0.45)');
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy);
+    if (d >= r) continue;
+    let col = d > r - 1 ? dk : (dx + dy < -2 ? lit : body);
+    if (d < 2.2) col = hex('#6e3a24');
     put(x, y, col);
   }
+  return c;
+}
+
+// One sail seen from above, lying along +x from the hub: the stock (a dark line) and the cloth beside it.
+export function drawSailBlade() {
+  const [c, g] = canvas(20, 5);
+  g.fillStyle = '#5b4632'; g.fillRect(0, 2, 20, 1);
+  g.fillStyle = '#e6dbbf'; g.fillRect(3, 0, 16, 2);
+  g.fillStyle = '#cfc2a0'; for (let x = 5; x < 19; x += 4) g.fillRect(x, 0, 1, 2);
+  g.fillStyle = '#5b4632'; g.fillRect(3, 0, 16, 1); g.fillRect(18, 0, 1, 3);
   return c;
 }
 

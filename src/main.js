@@ -1,7 +1,7 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
-import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, MILL_H, MILL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture } from './art.js';
+import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture } from './art.js';
 import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, siteAt, leftWords, ironMineAllowed } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
@@ -368,12 +368,34 @@ const trees = byType('tree');
 const mill = byType('windmill')[0];
 let sails = null, millMeshes = null;
 if (mill) {
-  // the mill stands up from its foot at (x, y); the sails turn on the cap, facing us
-  millMeshes = [addLayer(drawWindmillBody(), [{ ...mill, y: mill.y - MILL_H / 2 + 6 }], 5)];
-  sails = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), material(toTexture(drawSails())));
-  sails.position.set(mill.x + 1, wy(mill.y + 6 - MILL_H + MILL_HUB), 0);
-  sails.renderOrder = 6;
-  scene.add(sails);
+  millMeshes = [addLayer(drawWindmillBody(), [mill], 5)];
+  // The sails turn in an upright wheel on the south side of the cap. From above, each sail shows edge-on,
+  // longest when it lies level and gone to nothing when it points straight up or down; its shadow on the
+  // ground, cast down and to the right, shows the whole wheel turning.
+  const hubX = mill.x + 1, hubY = mill.y + 6;
+  const shadowMat = material(toTexture(drawSails()), null);
+  shadowMat.color.set(0x000000); shadowMat.opacity = 0.22;
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), shadowMat);
+  shadow.matrixAutoUpdate = false; shadow.renderOrder = 4.9;
+  scene.add(shadow);
+  const bladeTex = toTexture(drawSailBlade());
+  const blades = [0, 1, 2, 3].map(() => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(20, 5).translate(10, 0, 0), material(bladeTex));
+    m.position.set(hubX, wy(hubY), 0); m.renderOrder = 6; scene.add(m); return m;
+  });
+  const hub = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ color: 0x3e2a1a, depthTest: false }));
+  hub.position.set(hubX, wy(hubY), 0); hub.renderOrder = 6.1; scene.add(hub);
+  const R = new THREE.Matrix4(), SH = new THREE.Matrix4();
+  sails = {
+    set(a) {
+      // the shadow: the wheel stands in the x-height plane; height falls on the ground as (+0.55 x, -0.4 y)
+      SH.set(1, 0.55, 0, hubX + 6, 0, -0.4, 0, wy(hubY + 8), 0, 0, 1, 0, 0, 0, 0, 1);
+      R.makeRotationZ(a);
+      shadow.matrix.multiplyMatrices(SH, R);
+      blades.forEach((m, k) => { m.scale.x = Math.cos(a + k * Math.PI / 2); });
+    },
+    set visible(v) { shadow.visible = hub.visible = v; for (const m of blades) m.visible = v; },
+  };
   millMeshes.push(sails);
 }
 
@@ -624,7 +646,7 @@ function frame() {
     acc += dt * ui.speed;
     if (acc >= PERIOD) { acc -= PERIOD; runSeasons(1); }
   }
-  if (sails) sails.rotation.z = -t * 0.5;
+  if (sails) sails.set(-t * 0.5);
   // the year drifts on through the season, not all at once at its turn
   seasons.set(yearPeek ?? sim.season + (choosing ? 0 : Math.min(1, acc / PERIOD)));
   const fade = (performance.now() / 1000 - fieldFadeAt) / FIELD_FADE;
