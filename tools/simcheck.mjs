@@ -101,13 +101,13 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
 const row = (seed, r, marks) => console.log(pad(seed, 4), marks.map(y => pad(r.folk[y])).join(''), pad(Math.min(...r.folk)), pad(Math.max(...r.folk)), pad(r.fields), pad(r.hunger), pad(r.hungryYears), pad(r.sites));
 
 const scen = [
-  ['Starting fields, full rations, 50 years', 50, 'start', [0, 10, 20, 30, 40, 50], r => { const e = r.folk[50]; return e >= 52 && e <= 88 && Math.min(...r.folk) > 30; }],
-  ['Adding fields as stores run low, 100 years', 100, 'add', [0, 20, 40, 60, 80, 100], r => { const m = r.folk.slice(90).reduce((a, c) => a + c, 0) / 11; return m >= 250 && m <= 450; }],
+  ['Starting fields, full rations, 50 years', 50, 'start', [0, 10, 20, 30, 40, 50], r => { const e = r.folk[50]; return e >= 70 && e <= 125 && Math.min(...r.folk) > 45; }],
+  ['Adding fields as stores run low, 100 years', 100, 'add', [0, 20, 40, 60, 80, 100], r => { const m = r.folk.slice(90).reduce((a, c) => a + c, 0) / 11; return m >= 200 && m <= 450 && r.folk[20] >= 120; }],
   ['No fields at all, 20 years', 20, 'none', [0, 5, 10, 15, 20], r => r.folk[20] < 60 && r.folk[20] > 5],
   ['Fishing hamlet, no fields, 50 years', 50, 'start', [0, 10, 20, 30, 40, 50], r => r.folk.slice(5).every(f => f >= 30 && f <= 75) && r.hungryYears >= 1, 'fish'],
   ['Fishing hamlet adding fields as stores run low, 100 years', 100, 'add', [0, 20, 40, 60, 80, 100], r => r.folk[100] > 120, 'fish'],
   ['Wandering band, never settling, 50 years', 50, 'start', [0, 10, 20, 30, 40, 50], r => r.folk.slice(5).every(f => f >= 18 && f <= 52) && r.sites >= 4 && r.dip && r.regrow, 'band'],
-  ['Band settling in year 5, then adding fields, 100 years', 100, 'add', [0, 5, 20, 40, 60, 80, 100], r => r.folk[100] > 100, 'band', 5],
+  ['Band settling in year 5, then adding fields, 100 years', 100, 'add', [0, 5, 20, 40, 60, 80, 100], r => r.folk[100] > 80 && r.folk[40] > 70, 'band', 5],
 ];
 for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of scen) {
   console.log(`\n${title}`);
@@ -117,6 +117,26 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
     row(seed, r, marks);
     if (!ok(r)) fail(`${mode} seed ${seed}`);
   }
+}
+
+// Growth: a well-tended village should double in about twenty years (GROWTH in sim.js); one left alone creeps up and levels off.
+{
+  const marks = [0, 10, 20, 30, 40, 60];
+  console.log('\nGrowth, farm start: folk left alone | tended (fields and camps as needed), 60 years');
+  console.log('seed', marks.map(y => pad('a' + y)).join(''), ' |', marks.map(y => pad('t' + y)).join(''), pad('dbl'));
+  const dbl = [], a20 = [], t20 = [], t40 = [];
+  for (let seed = 1; seed <= 5; seed++) {
+    const a = run(seed, 60, 'start'), t = run(seed, 60, 'add');
+    const d = t.folk.findIndex(f => f >= 2 * t.folk[0]);
+    dbl.push(d); a20.push(a.folk[20]); t20.push(t.folk[20]); t40.push(t.folk[40]);
+    console.log(pad(seed, 4), marks.map(y => pad(a.folk[y])).join(''), ' |', marks.map(y => pad(t.folk[y])).join(''), pad(d));
+    if (Math.max(...a.folk.slice(10)) > 140) fail(`growth seed ${seed}: left alone grew past 140`);
+  }
+  const mean = v => v.reduce((x, y) => x + y, 0) / v.length;
+  console.log(`mean: doubling ${mean(dbl).toFixed(1)} years; left alone y20 ${mean(a20).toFixed(0)}; tended y20 ${mean(t20).toFixed(0)}, y40 ${mean(t40).toFixed(0)}`);
+  if (dbl.some(d => d < 0) || mean(dbl) < 13 || mean(dbl) > 27) fail('tended village does not double in about twenty years');
+  if (mean(a20) < 75 || mean(a20) > 115) fail('left alone, folk do not creep up and level off');
+  if (mean(t20) < 120 || mean(t20) > 190 || mean(t40) < 180 || mean(t40) > 380) fail('tended growth off target');
 }
 
 // Works: wood, stone and clay, felling and regrowth, cold without a woodcutters' camp.
@@ -131,7 +151,8 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
     if (r.minWood < 0) fail(`all seed ${seed}: wood went below nothing`);
     if (!(r.houses > r.houses0)) fail(`all seed ${seed}: no houses built`);
     if (!(r.maxFelled > 0 && r.regrown > 0)) fail(`all seed ${seed}: no felling or no regrowth`);
-    if (r.woodColdYears > 4) fail(`all seed ${seed}: ${r.woodColdYears} years of cold deaths with firewood short`);
+    // once folk pass ~300 the four camps can no longer keep every hearth lit: the woods are the limit
+    if (r.woodColdYears > 15) fail(`all seed ${seed}: ${r.woodColdYears} years of cold deaths with firewood short`);
     { const m = Math.round(r.folk.slice(90).reduce((a, c) => a + c, 0) / 11); if (m < 200) fail(`all seed ${seed}: folk (mean of years 90-100) ${m}`); } // one year swings with late famines
   }
   console.log('\nStarting fields with the woodcutters\' camp taken away, 50 years (against the same with the camp)');
@@ -161,7 +182,8 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
     fa += a.folk.slice(50).reduce((x, y) => x + y, 0) / 51; fn += n.folk.slice(50).reduce((x, y) => x + y, 0) / 51;
     ca += a.cold; cb += b.cold;
     if (mined) { cuSeeds++; if (made) cu++; }
-    if (a.cladOk <= 50) fail(`workshops seed ${seed}: well clad only ${a.cladOk} years of 100`);
+    // once folk pass ~300 the herd's hides and wool fall short: well clad for the first forty years or so
+    if (a.cladOk < 40) fail(`workshops seed ${seed}: well clad only ${a.cladOk} years of 100`);
     if (!(b.cladMin < 0.5)) fail(`no tannery or weaver seed ${seed}: clad never fell`);
   }
   console.log(`mean folk over years 50-100: with workshops ${(fa / 5).toFixed(0)}, without ${(fn / 5).toFixed(0)}; cold deaths with ${ca}, without tannery and weaver ${cb}; copper tools on ${cu} of ${cuSeeds} seeds with a mine`);
