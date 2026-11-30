@@ -1,11 +1,12 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
-import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture } from './art.js';
+import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, TREE_SUBS } from './art.js';
 import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, siteAt, leftWords, ironMineAllowed } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
+import { makeAmbient } from './ambient.js';
 import { settlementPaths, footprint, nearestOn } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
@@ -318,6 +319,7 @@ function refreshTrees() {
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
 }
 
+const ambientHouses = []; // shown houses, for chimney smoke
 function refreshHouses() {
   refreshLook();
   const st = sim.settlements[0], farm = isFarm();
@@ -347,6 +349,8 @@ function refreshHouses() {
   world.shownHomes = new Set(); houseRank.forEach((o, k) => { if (show.has(o)) world.shownHomes.add(k); });
   houseRank.forEach(o => { o.mesh.setMatrixAt(o.index, show.has(o) ? o.matrix : HIDDEN); touched.add(o.mesh); });
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
+  ambientHouses.length = 0;
+  for (const o of show) ambientHouses.push({ x: o.x, y: o.y, rot: o.rot, variant: o.variant });
   const used = {};
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
   let homes = 0;
@@ -357,12 +361,13 @@ function refreshHouses() {
     const pl = pools[p.name]; used[p.name] = used[p.name] || 0;
     if (used[p.name] >= pl.cap) continue;
     if (/^(hut|house|tent)/.test(p.name)) shownHomes.push({ x: p.x, y: p.y });
+    if (/^house\d/.test(p.name)) ambientHouses.push({ x: p.x, y: p.y, rot: p.rot, variant: +p.name.slice(5) });
     Q.setFromAxisAngle(Z, -p.rot); M.compose(new THREE.Vector3(p.x, wy(p.y), 0), Q, S1);
     pl.mesh.setMatrixAt(used[p.name]++, M);
   }
   for (const [name, pl] of Object.entries(pools)) { for (let i = used[name] || 0; i < pl.cap; i++) pl.mesh.setMatrixAt(i, HIDDEN); pl.mesh.instanceMatrix.needsUpdate = true; }
 }
-for (let v = 0; v < 4; v++) { const m = addLayer(drawTree(v), objs.filter(o => o.type === 'tree' && o.variant === v), 4); if (m) seasons.patch(m.material, 'tree'); }
+for (let v = 0; v < 4; v++) for (let sb = 0; sb < TREE_SUBS; sb++) { const m = addLayer(drawTree(v, sb), objs.filter(o => o.type === 'tree' && o.variant === v && (Math.round(o.x * 7 + o.y * 13) % TREE_SUBS) === sb), 4); if (m) seasons.patch(m.material, 'tree'); }
 const trees = byType('tree');
 
 const mill = byType('windmill')[0];
@@ -638,6 +643,7 @@ window.__isles = {
 // --- Loop ---
 const clock = new THREE.Clock();
 let yearPeek = null; // for the checks: hold the year at a set point
+const ambient = makeAmbient(THREE, scene, world, wy, material);
 let lastT = 0;
 function frame() {
   const t = clock.getElapsedTime();
@@ -668,6 +674,7 @@ function frame() {
     });
   }
   folk.update(sim, t, dt, choosing ? 0 : cam.scale);
+  ambient.update(t, dt, cam, ambientHouses, seasons.uniforms.uSnow.value);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

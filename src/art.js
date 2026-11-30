@@ -31,41 +31,124 @@ const FOREST_G = ['#3e5a34', '#425f37', '#46633a', '#4a673c'].map(hex);
 const WATER_C = hex('#3d6c9c'), WATER_LIGHT = hex('#5584b2'), WATER_DARK = hex('#34608d'), SHORE = hex('#7d8650');
 const ROAD = hex('#c9b98a'), TRACK = hex('#a8915f'), TRACK_EDGE = hex('#7a6a42'), PLAZA = hex('#d3c49a');
 
+// --- Terrain, painted pixel by pixel ---
+// The tile grid stays in the data, but the picture does not show it: tile values are blended between tile
+// centres, roughened with small noise, then laid down in a few tones with an ordered dither, so grass,
+// forest floor and water meet in soft, wandering pixel edges. Water darkens with depth; a wet margin,
+// a strip of foam and a lip of sand mark the shore; forest edges cast a little shade onto the grass.
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
+const GRASS_T = ['#838d51', '#8a9456', '#909a5b', '#97a05f', '#9ea563', '#a5aa68', '#acb06e'].map(hex);
+const FOREST_T = ['#34502e', '#3a5631', '#405c35', '#466239', '#4d683d'].map(hex);
+const WATER_T = ['#5a8bb0', '#4f80a8', '#46769f', '#3f6c97', '#3a658f', '#355e87', '#315780'].map(hex);
+const SAND = hex('#b8a874'), SAND_D = hex('#9c9462'), WET = hex('#77845a'), FOAM = hex('#b4cad9'), FOAM_D = hex('#8fb0c9');
+function smallNoise(seed) {
+  const r = makeRng(seed), T = new Float32Array(256 * 256);
+  for (let i = 0; i < T.length; i++) T[i] = r();
+  const at = (i, j) => T[(j & 255) * 256 + (i & 255)];
+  return (x, y, cell) => {
+    const fx = x / cell, fy = y / cell, i = Math.floor(fx), j = Math.floor(fy);
+    let u = fx - i, v = fy - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+    const a = at(i, j), b = at(i + 1, j), cc = at(i, j + 1), d = at(i + 1, j + 1);
+    return a + (b - a) * u + (cc - a) * v + (a - b - cc + d) * u * v;
+  };
+}
+// How watery the map is at a pixel: tile water blended between tile centres and roughened with noise.
+// Over 0.5 is water; the shoreline is where it crosses 0.5. The ground and the swells both follow it.
+export function coastField(world) {
+  const { tiles } = world, T = TILE, nz = smallNoise(world.seed * 31 + 5);
+  const cl = (v, a, b) => v < a ? a : v > b ? b : v;
+  const isW = (x, y) => tiles[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)] === WATER ? 1 : 0;
+  return (px, py) => {
+    const fx = px / T - 0.5, fy = py / T - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), u = fx - x0, v = fy - y0;
+    const b = (isW(x0, y0) * (1 - u) + isW(x0 + 1, y0) * u) * (1 - v) + (isW(x0, y0 + 1) * (1 - u) + isW(x0 + 1, y0 + 1) * u) * v;
+    return b + (nz(px, py, 9) - 0.5) * 0.5 + (nz(px + 500, py, 4) - 0.5) * 0.22;
+  };
+}
+function paintTerrain(g, world, rng) {
+  const { tiles, shade } = world, T = TILE;
+  const nz = smallNoise(world.seed * 31 + 5);
+  const cl = (v, a, b) => v < a ? a : v > b ? b : v;
+  const tAt = (x, y) => tiles[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)];
+  // per tile: water depth in tiles (from land), and a smoothed shade
+  const depth = new Float32Array(N * N).fill(99);
+  const q = [];
+  for (let i = 0; i < N * N; i++) if (tiles[i] !== WATER) { depth[i] = 0; q.push(i); }
+  for (let h = 0; h < q.length; h++) {
+    const i = q[h], x = i % N, y = (i / N) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= N || Y >= N) continue;
+      const j = Y * N + X; if (depth[j] > depth[i] + 1) { depth[j] = depth[i] + 1; q.push(j); }
+    }
+  }
+  // bilinear sample of a per-tile function at pixel (px, py), tile centres at (t + 0.5) * T
+  const bil = (fn, px, py) => {
+    const fx = px / T - 0.5, fy = py / T - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), u = fx - x0, v = fy - y0;
+    const a = fn(x0, y0), b = fn(x0 + 1, y0), c2 = fn(x0, y0 + 1), d = fn(x0 + 1, y0 + 1);
+    return (a * (1 - u) + b * u) * (1 - v) + (c2 * (1 - u) + d * u) * v;
+  };
+  const wAt = coastField(world);
+  const isF = (x, y) => tAt(x, y) === FOREST ? 1 : 0;
+  const shd = (x, y) => shade[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)];
+  const dep = (x, y) => Math.min(6, depth[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)]);
+  const img = g.createImageData(SIZE, SIZE), d = img.data;
+  const set = (i, col) => { d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = 255; };
+  for (let py = 0; py < SIZE; py++) for (let px = 0; px < SIZE; px++) {
+    const i = (py * SIZE + px) * 4, th = BAYER[(py & 3) * 4 + (px & 3)];
+    const w = wAt(px, py);
+    if (w > 0.5) {
+      // water: shallow and lighter near the shore, deeper and darker out to sea, banded with a dither
+      const dd = bil(dep, px, py) + (nz(px, py + 900, 22) - 0.5) * 1.2;
+      const k = cl(dd * 1.15 + th * 1.0 - 0.5, 0, WATER_T.length - 1) | 0;
+      let col = WATER_T[k];
+      if (w < 0.56) col = th < 0.6 ? FOAM : FOAM_D;            // a broken line of foam where it laps
+      else if (w < 0.64 && th < 0.35) col = FOAM_D;
+      set(i, col); continue;
+    }
+    const f = bil(isF, px, py) + (nz(px + 200, py + 300, 7) - 0.5) * 0.55 + (nz(px, py, 3) - 0.5) * 0.18;
+    const n2 = nz(px, py, 30) * 0.9 + nz(px + 77, py + 11, 5) * 0.35;
+    if (f > 0.5) {
+      const k = cl((f - 0.5) * 3 + n2 * 2.4 + th * 1.2 - 0.6, 0, FOREST_T.length - 1) | 0;
+      set(i, FOREST_T[FOREST_T.length - 1 - k]); continue;
+    }
+    // grass: the old tile shades, blended smooth, with drifts of lighter and darker sward
+    const s = bil(shd, px, py) / 3;
+    let v = s * 3.2 + (n2 - 0.6) * 3 + th * 1.1 + 1.6;
+    if (f > 0.3) v -= (f - 0.3) * 9;                            // the woods' shade spills onto the grass
+    let col = GRASS_T[cl(v, 0, GRASS_T.length - 1) | 0];
+    if (w > 0.44) col = th < 0.7 ? SAND : SAND_D;               // a lip of sand and shingle
+    else if (w > 0.38) col = th < 0.5 ? WET : col;              // damp ground behind it
+    set(i, col);
+  }
+  g.putImageData(img, 0, 0);
+  // tufts: a dark blade with a sunlit tip, a few low flowers, and calm ripples on the sea
+  const lit = hex('#b4b778'), dk = hex('#7a844a'), fl = ['#d8cfa6', '#c9b46a', '#a99ab0'].map(hex);
+  const P = painter(g);
+  for (let k = 0; k < 16000; k++) {
+    const x = rng.int(1, SIZE - 2), y = rng.int(1, SIZE - 2);
+    const t = tiles[Math.floor(y / T) * N + Math.floor(x / T)];
+    if (t === WATER) continue;
+    if (t === FOREST) { if (rng.chance(0.4)) P(x, y, '#2e4629'); continue; }
+    if (rng.chance(0.05)) { P(x, y, rng.pick(fl)); continue; }
+    P(x, y + 1, dk); P(x, y, rng.chance(0.5) ? lit : dk);
+    if (rng.chance(0.4)) P(x + 1, y + 1, dk);
+  }
+  for (let k = 0; k < 1400; k++) {
+    const x = rng.int(0, SIZE - 8), y = rng.int(0, SIZE - 1);
+    if (tiles[Math.floor(y / T) * N + Math.floor(x / T)] !== WATER || depth[Math.floor(y / T) * N + Math.floor(x / T)] < 2) continue;
+    const L = rng.int(3, 6);
+    g.fillStyle = rng.chance(0.5) ? 'rgba(120,160,195,0.55)' : 'rgba(40,75,110,0.5)'; g.fillRect(x, y, L, 1);
+  }
+}
+
 // opts.town: the farming village's roads, plaza and well. opts.paths: footpaths [{pts, w}] drawn instead.
 // opts.tracks: ways trodden to the works [{pts, w}], drawn over either.
 export function drawGround(world, opts = { town: true, paths: [] }) {
   const [c, g] = canvas(SIZE, SIZE);
-  const rng = makeRng(world.seed * 7 + 3);
-  const { tiles, shade } = world;
-  const at = (x, y) => (x < 0 || y < 0 || x >= N || y >= N) ? -1 : tiles[y * N + x];
-  for (let ty = 0; ty < N; ty++) for (let tx = 0; tx < N; tx++) {
-    const t = tiles[ty * N + tx];
-    const col = t === WATER ? WATER_C : t === FOREST ? FOREST_G[shade[ty * N + tx]] : GRASS[shade[ty * N + tx]];
-    g.fillStyle = css(col);
-    g.fillRect(tx * TILE, ty * TILE, TILE, TILE);
-  }
-  const put = painter(g);
-  // Coast edge: a dark line on the land, a light line in the water, along the tile grid.
-  for (let ty = 0; ty < N; ty++) for (let tx = 0; tx < N; tx++) {
-    if (at(tx, ty) !== WATER) continue;
-    const X = tx * TILE, Y = ty * TILE;
-    const landL = at(tx - 1, ty) >= 0 && at(tx - 1, ty) !== WATER;
-    const landU = at(tx, ty - 1) >= 0 && at(tx, ty - 1) !== WATER;
-    const landD = at(tx, ty + 1) >= 0 && at(tx, ty + 1) !== WATER;
-    if (landL) { g.fillStyle = css(SHORE); g.fillRect(X - 1, Y, 1, TILE); g.fillStyle = css(WATER_LIGHT); g.fillRect(X, Y, 2, TILE); g.fillStyle = css(WATER_DARK); g.fillRect(X + 2, Y, 1, TILE); }
-    if (landU) { g.fillStyle = css(SHORE); g.fillRect(X - 1, Y - 1, TILE + 1, 1); g.fillStyle = css(WATER_LIGHT); g.fillRect(X, Y, TILE, 2); g.fillStyle = css(WATER_DARK); g.fillRect(X + (landL ? 2 : 0), Y + 2, TILE, 1); }
-    if (landD) { g.fillStyle = css(SHORE); g.fillRect(X - 1, Y + TILE, TILE + 1, 1); g.fillStyle = css(WATER_LIGHT); g.fillRect(X, Y + TILE - 2, TILE, 2); }
-    // a few calm ripples
-    if (rng.chance(0.06)) { const rx = X + rng.int(2, 10), ry = Y + rng.int(3, 13); g.fillStyle = css(WATER_LIGHT); g.fillRect(rx, ry, rng.int(3, 5), 1); }
-  }
-  // Grass specks: a few darker and lighter pixels so the ground is not flat.
-  for (let k = 0; k < 9000; k++) {
-    const x = rng.int(0, SIZE - 1), y = rng.int(0, SIZE - 1);
-    const t = tiles[Math.floor(y / TILE) * N + Math.floor(x / TILE)];
-    if (t === WATER) continue;
-    put(x, y, t === FOREST ? '#37502f' : (rng.chance(0.7) ? '#868f53' : '#adb174'));
-  }
 
+  // the terrain is painted once per map and kept; later redraws (new tracks) only copy it
+  if (!world._terrain) { const [tc, tg] = canvas(SIZE, SIZE); paintTerrain(tg, world, makeRng(world.seed * 7 + 3)); world._terrain = tc; }
+  g.drawImage(world._terrain, 0, 0);
+  const put = painter(g);
   // Roads: stroke a mask, then lay the colour pixel by pixel with stepped alpha for a soft pixel edge.
   const layer = (draw, colorFn) => {
     const [m, mg] = canvas(SIZE, SIZE);
@@ -130,13 +213,16 @@ const ROOFS = [['#b5502e', '#cf7048', '#8e3c22', '#5e2a18'], ['#a8492c', '#c4673
 
 // A pitched roof seen from above and a little from the front: sunlit upper slope, shaded lower slope,
 // a crisp ridge, an eave line, a sliver of pale wall below, and a soft shadow down-right.
+export const chimneyAt = (L, D) => [Math.round(L * 0.68), Math.floor(D / 2) - 3];
 export function drawHouse(L, D, tint) {
   const [c, g] = canvas(L + 3, D + 5);
   const put = painter(g);
   const [base, light, dark, line] = ROOFS[tint].map(hex);
   const WALL = hex('#ddcba1'), WALL_D = hex('#b49f74');
-  g.fillStyle = 'rgba(30,25,15,0.18)'; g.fillRect(3, 3, L, D + 2);
-  g.fillStyle = 'rgba(30,25,15,0.2)'; g.fillRect(2, 2, L, D + 2);
+  // a soft two-step shadow, cast down and to the right as the trees' are
+  g.fillStyle = 'rgba(30,25,15,0.14)'; g.fillRect(3, 3, L, D + 2);
+  g.fillStyle = 'rgba(30,25,15,0.22)'; g.fillRect(2, 2, L, D + 2);
+  g.fillStyle = 'rgba(30,25,15,0.12)'; g.fillRect(1, D + 2, L + 1, 1);
   const mid = Math.floor(D / 2);
   for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
     let col = y < mid ? light.map((v, i) => (v + base[i]) >> 1) : dark;
@@ -146,7 +232,18 @@ export function drawHouse(L, D, tint) {
     if (y === D - 1) col = line;                           // eave
     if (x === 0 || x === L - 1) col = col.map(v => v - 28); // gable ends
     else if (x % 2 === 0 && y > 0 && y < D - 1 && y !== mid - 1 && y !== mid) col = col.map(v => v - 9); // courses of tile or thatch
+    // weathering: a few darker and mossy tiles, the lower slope more than the sunlit one
+    const h = ((x * 73 + y * 151 + L * 17 + tint * 29) % 97) / 97;
+    if (y > 0 && y < D - 1 && y !== mid - 1 && h < (y >= mid ? 0.1 : 0.05)) col = h < 0.03 ? col.map((v, i) => (v * 3 + [96, 100, 64][i]) >> 2) : col.map(v => v - 14);
+    // the ridge's sunlit tiles catch a brighter glint here and there
+    if (y === mid - 1 && h > 0.8) col = light.map(v => Math.min(255, v + 14));
     put(x, y, col);
+  }
+  // a stone chimney on the upper slope with a dark flue and its own small shadow (smoke rises from here)
+  const [chx, chy] = chimneyAt(L, D);
+  if (D >= 8) {
+    put(chx + 2, chy + 1, line); put(chx + 2, chy + 2, line); put(chx, chy + 2, line); put(chx + 1, chy + 2, line);
+    put(chx, chy, '#a39a88'); put(chx + 1, chy, '#8a8170'); put(chx, chy + 1, '#7c7362'); put(chx + 1, chy + 1, '#3a2f26');
   }
   for (let x = 0; x < L; x++) { put(x, D, x === 0 || x === L - 1 ? WALL_D : WALL); put(x, D + 1, WALL_D); }
   if (L >= 14) { put(Math.floor(L / 2), D, '#5a3f26'); put(Math.floor(L / 2), D + 1, '#4a321e'); }
@@ -155,33 +252,56 @@ export function drawHouse(L, D, tint) {
 }
 
 const TREES = [
-  { r: 5.2, c: ['#2f4628', '#4c6b3a', '#5f7f45', '#7a9552'] },
-  { r: 4.2, c: ['#2c4126', '#46663a', '#587a43', '#6f8d4d'] },
-  { r: 6.2, c: ['#2a3f25', '#43603a', '#557543', '#6c8a4c'] },
-  { r: 3.6, c: ['#34492a', '#557443', '#69894c', '#86a05b'] },
+  { r: 5.4, kind: 'oak', c: ['#2c4326', '#456538', '#587a43', '#748f50', '#8ea35e'] },
+  { r: 4.4, kind: 'oak', c: ['#2c4126', '#43633a', '#557743', '#6c8a4c', '#859d58'] },
+  { r: 6.0, kind: 'pine', c: ['#1f3322', '#2c4630', '#385739', '#4a6b45', '#5d7d50'] },
+  { r: 3.8, kind: 'birch', c: ['#3a4f2c', '#5a7845', '#6e8d50', '#88a35e', '#a3b66d'] },
 ];
+export const TREE_SUBS = 3;
 
-export function drawTree(v) {
-  const t = TREES[v], r = t.r, S = Math.ceil(r * 2) + 4, cx = S / 2 - 1, cy = S / 2 - 1;
+// A tree from above, lit from the upper left. Oaks are lumpy clusters of rounded crowns, pines a dark
+// many-pointed star, birches small and pale. sub picks one of a few shapes of each kind.
+export function drawTree(v, sub = 0) {
+  const t = TREES[v], r = t.r, S = Math.ceil(r * 2) + 7, cx = S / 2 - 1.5, cy = S / 2 - 1.5;
   const [c, g] = canvas(S, S);
   const put = painter(g);
-  const [outline, mid, lit, hi] = t.c.map(hex);
-  // shadow
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    if (Math.hypot(x + 0.5 - cx - 2, y + 0.5 - cy - 2) < r) put(x, y, 'rgba(20,30,15,0.5)');
+  const C = t.c.map(hex), rng = makeRng(v * 17 + sub * 5 + 1);
+  // the crown as a set of round lobes
+  const lobes = [[0, 0, r * 0.78]];
+  if (t.kind !== 'pine') {
+    const n = t.kind === 'birch' ? 3 : 4 + (sub % 2), a0 = rng.range(0, 6.28);
+    for (let k = 0; k < n; k++) { const a = a0 + k * 6.28 / n + rng.range(-0.4, 0.4); lobes.push([Math.cos(a) * r * 0.46, Math.sin(a) * r * 0.46, r * rng.range(0.42, 0.56)]); }
   }
+  const spikes = 7 + sub * 2, ph = rng.range(0, 6.28);
+  const inside = (x, y) => {
+    const dx = x - cx, dy = y - cy;
+    if (t.kind === 'pine') { const a = Math.atan2(dy, dx); return Math.hypot(dx, dy) < r * (0.8 + 0.2 * Math.cos(spikes * a + ph)); }
+    return lobes.some(([lx, ly, lr]) => Math.hypot(dx - lx, dy - ly) < lr);
+  };
+  // shadow, longer than the crown is wide
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (inside(x + 0.5 - 2.5, y + 0.5 - 3) || inside(x + 0.5 - 1.5, y + 0.5 - 1.5)) put(x, y, 'rgba(20,30,15,0.42)');
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy);
-    if (d >= r) continue;
-    let col = d > r - 1.1 ? outline : mid;
-    if (d <= r - 1.1) {
-      const l = -(dx + dy) / r;
-      if (l > 0.55 && Math.hypot(dx + r * 0.35, dy + r * 0.35) < r * 0.35) col = hi;
-      else if (l > -0.1) col = lit;
-      else if (l < -0.8) col = outline.map((v, i) => (v + mid[i]) >> 1);
+    const X = x + 0.5, Y = y + 0.5;
+    if (!inside(X, Y)) continue;
+    const edge = !inside(X - 1, Y) || !inside(X + 1, Y) || !inside(X, Y - 1) || !inside(X, Y + 1);
+    let l;
+    if (t.kind === 'pine') {
+      const dx = X - cx, dy = Y - cy, d = Math.hypot(dx, dy) / r;
+      l = -(dx + dy) / r * 0.9 + (1 - d) * 0.9 - 0.3;           // a raised cone: light falls on its upper-left side
+      if (((Math.atan2(dy, dx) * spikes / 6.28 + 10) % 1) < 0.25) l -= 0.35; // the dark lines between the boughs
+    } else {
+      // light from the lobe this pixel sits highest on
+      let best = -9, bl = lobes[0];
+      for (const lb of lobes) { const q = lb[2] - Math.hypot(X - cx - lb[0], Y - cy - lb[1]); if (q > best) { best = q; bl = lb; } }
+      const dx = (X - cx - bl[0]) / bl[2], dy = (Y - cy - bl[1]) / bl[2];
+      l = -(dx + dy) * 0.75 + (bl === lobes[0] ? 0 : 0.1);
     }
-    put(x, y, col);
+    l += (((x * 37 + y * 61 + sub * 13) % 11) / 11 - 0.5) * 0.35;  // leafy grain
+    let k = l > 0.75 ? 4 : l > 0.2 ? 3 : l > -0.35 ? 2 : 1;
+    if (edge) k = Math.min(k, l > 0.6 ? 2 : 0);
+    put(x, y, C[k]);
   }
+  if (t.kind === 'birch') { put(Math.round(cx) + 2, Math.round(cy) + 2, '#d8d2bf'); }  // a glimpse of pale bark
   return c;
 }
 
