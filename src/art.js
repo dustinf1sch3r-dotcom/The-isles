@@ -6,13 +6,20 @@ import { makeRng } from './rand.js';
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 
-function canvas(w, h) {
+// Art is drawn at RES canvas pixels per world pixel (a 16 px tile is 32 px of art). Drawing code works in
+// world pixels: the context is scaled, so put(x, y) fills a RES x RES block and put(x + 0.5, y, c, 0.5)
+// one fine pixel. c.w and c.h give the size in world pixels, which is what meshes are sized by.
+export const RES = 2;
+function canvas(w, h, res = RES) {
   const c = document.createElement('canvas');
-  c.width = w; c.height = h;
+  c.width = Math.round(w * res); c.height = Math.round(h * res); c.w = w; c.h = h;
   const g = c.getContext('2d');
   g.imageSmoothingEnabled = false;
+  g.setTransform(res, 0, 0, res, 0, 0);
   return [c, g];
 }
+// size in world pixels of a canvas from canvas() (or a plain canvas, taken at 1:1)
+export const sizeOf = c => [c.w ?? c.width, c.h ?? c.height];
 
 export function toTexture(c) {
   const t = new THREE.CanvasTexture(c);
@@ -24,12 +31,12 @@ export function toTexture(c) {
 }
 
 // Pixel painter: put(x, y, color) with integer coords.
-function painter(g) { return (x, y, c) => { g.fillStyle = typeof c === 'string' ? c : css(c); g.fillRect(x, y, 1, 1); }; }
+function painter(g) { return (x, y, c, s = 1) => { g.fillStyle = typeof c === 'string' ? c : css(c); g.fillRect(x, y, s, s); }; }
 
 const GRASS = ['#8e985a', '#959e5e', '#9ca363', '#a3a866'].map(hex);
 const FOREST_G = ['#3e5a34', '#425f37', '#46633a', '#4a673c'].map(hex);
 const WATER_C = hex('#3d6c9c'), WATER_LIGHT = hex('#5584b2'), WATER_DARK = hex('#34608d'), SHORE = hex('#7d8650');
-const ROAD = hex('#c9b98a'), TRACK = hex('#a8915f'), TRACK_EDGE = hex('#7a6a42'), PLAZA = hex('#d3c49a');
+const ROAD = hex('#c9b98a'), ROAD_D = hex('#b8a678'), ROAD_L = hex('#d6c89c'), PEBBLE = hex('#e0d6bb'), PLAZA_D = hex('#c8b98e'), TRACK = hex('#a8915f'), TRACK_EDGE = hex('#7a6a42'), PLAZA = hex('#d3c49a');
 
 // --- Terrain, painted pixel by pixel ---
 // The tile grid stays in the data, but the picture does not show it: tile values are blended between tile
@@ -90,53 +97,73 @@ function paintTerrain(g, world, rng) {
   const isF = (x, y) => tAt(x, y) === FOREST ? 1 : 0;
   const shd = (x, y) => shade[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)];
   const dep = (x, y) => Math.min(6, depth[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)]);
-  const img = g.createImageData(SIZE, SIZE), d = img.data;
+  const W = SIZE * RES, img = g.createImageData(W, W), d = img.data;
   const set = (i, col) => { d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = 255; };
-  for (let py = 0; py < SIZE; py++) for (let px = 0; px < SIZE; px++) {
-    const i = (py * SIZE + px) * 4, th = BAYER[(py & 3) * 4 + (px & 3)];
-    const w = wAt(px, py);
+  // The smooth fields (water, depth, woods, sward, shade) are worked out once per world pixel corner and
+  // blended across the fine pixels between; only the dither and the tone steps are done per fine pixel.
+  const G = SIZE + 1, Wg = new Float32Array(G * G), Dg = new Float32Array(G * G), Fg = new Float32Array(G * G), Ng = new Float32Array(G * G), Sg = new Float32Array(G * G);
+  for (let gy = 0; gy < G; gy++) for (let gx = 0; gx < G; gx++) {
+    const j = gy * G + gx;
+    Wg[j] = wAt(gx, gy);
+    Dg[j] = bil(dep, gx, gy) + (nz(gx, gy + 900, 22) - 0.5) * 1.2;
+    Fg[j] = bil(isF, gx, gy) + (nz(gx + 200, gy + 300, 7) - 0.5) * 0.55 + (nz(gx, gy, 3) - 0.5) * 0.18;
+    Ng[j] = nz(gx, gy, 30) * 0.9 + nz(gx + 77, gy + 11, 5) * 0.35;
+    Sg[j] = bil(shd, gx, gy) / 3;
+  }
+  let j00, j10, j01, j11, a00, a10, a01, a11;
+  const at = A => A[j00] * a00 + A[j10] * a10 + A[j01] * a01 + A[j11] * a11;
+  for (let fy = 0; fy < W; fy++) {
+    const py = Math.max(0, (fy + 0.5) / RES - 0.5), y0 = Math.min(G - 2, py | 0), vv = py - y0;
+    for (let fx = 0; fx < W; fx++) {
+    const px = Math.max(0, (fx + 0.5) / RES - 0.5), x0 = Math.min(G - 2, px | 0), u = px - x0;
+    j00 = y0 * G + x0; j10 = j00 + 1; j01 = j00 + G; j11 = j01 + 1;
+    a00 = (1 - u) * (1 - vv); a10 = u * (1 - vv); a01 = (1 - u) * vv; a11 = u * vv;
+    const i = (fy * W + fx) * 4, th = BAYER[(fy & 3) * 4 + (fx & 3)];
+    const w = at(Wg);
     if (w > 0.5) {
       // water: shallow and lighter near the shore, deeper and darker out to sea, banded with a dither
-      const dd = bil(dep, px, py) + (nz(px, py + 900, 22) - 0.5) * 1.2;
+      const dd = at(Dg);
       const k = cl(dd * 1.15 + th * 1.0 - 0.5, 0, WATER_T.length - 1) | 0;
       let col = WATER_T[k];
       if (w < 0.56) col = th < 0.6 ? FOAM : FOAM_D;            // a broken line of foam where it laps
       else if (w < 0.64 && th < 0.35) col = FOAM_D;
       set(i, col); continue;
     }
-    const f = bil(isF, px, py) + (nz(px + 200, py + 300, 7) - 0.5) * 0.55 + (nz(px, py, 3) - 0.5) * 0.18;
-    const n2 = nz(px, py, 30) * 0.9 + nz(px + 77, py + 11, 5) * 0.35;
+    const f = at(Fg), n2 = at(Ng);
     if (f > 0.5) {
       const k = cl((f - 0.5) * 3 + n2 * 2.4 + th * 1.2 - 0.6, 0, FOREST_T.length - 1) | 0;
       set(i, FOREST_T[FOREST_T.length - 1 - k]); continue;
     }
     // grass: the old tile shades, blended smooth, with drifts of lighter and darker sward
-    const s = bil(shd, px, py) / 3;
+    const s = at(Sg);
     let v = s * 3.2 + (n2 - 0.6) * 3 + th * 1.1 + 1.6;
     if (f > 0.3) v -= (f - 0.3) * 9;                            // the woods' shade spills onto the grass
     let col = GRASS_T[cl(v, 0, GRASS_T.length - 1) | 0];
     if (w > 0.44) col = th < 0.7 ? SAND : SAND_D;               // a lip of sand and shingle
     else if (w > 0.38) col = th < 0.5 ? WET : col;              // damp ground behind it
     set(i, col);
-  }
+  }}
   g.putImageData(img, 0, 0);
-  // tufts: a dark blade with a sunlit tip, a few low flowers, and calm ripples on the sea
-  const lit = hex('#b4b778'), dk = hex('#7a844a'), fl = ['#d8cfa6', '#c9b46a', '#a99ab0'].map(hex);
-  const P = painter(g);
-  for (let k = 0; k < 16000; k++) {
-    const x = rng.int(1, SIZE - 2), y = rng.int(1, SIZE - 2);
-    const t = tiles[Math.floor(y / T) * N + Math.floor(x / T)];
-    if (t === WATER) continue;
-    if (t === FOREST) { if (rng.chance(0.4)) P(x, y, '#2e4629'); continue; }
-    if (rng.chance(0.05)) { P(x, y, rng.pick(fl)); continue; }
-    P(x, y + 1, dk); P(x, y, rng.chance(0.5) ? lit : dk);
-    if (rng.chance(0.4)) P(x + 1, y + 1, dk);
+  // tufts, in fine pixels: a dark blade or two with a sunlit tip, a few low flowers, leaf litter in the woods,
+  // and calm ripples on the sea
+  const lit = hex('#b4b778'), dk = hex('#7a844a'), dk2 = hex('#6e7a44'), fl = ['#d8cfa6', '#c9b46a', '#a99ab0', '#e0d6b8'].map(hex);
+  const P = painter(g), h = 1 / RES;
+  for (let k = 0; k < 42000; k++) {
+    const x = rng.int(RES, SIZE * RES - 2 * RES) * h, y = rng.int(RES, SIZE * RES - 2 * RES) * h;
+    const ti = Math.floor(y / T) * N + Math.floor(x / T), t = tiles[ti];
+    if (t === WATER || wAt(x, y) > 0.4) continue;
+    if (t === FOREST) { if (rng.chance(0.35)) { P(x, y, rng.chance(0.7) ? '#2b4227' : '#56673a', h); if (rng.chance(0.3)) P(x + h, y, '#2b4227', h); } continue; }
+    if (rng.chance(0.04)) { const f = rng.pick(fl); P(x, y, f, h); if (rng.chance(0.5)) P(x + h, y + h, f, h); continue; }
+    // a blade leaning a little left or right: two or three fine pixels, the top one lit
+    const lean = rng.chance(0.5) ? h : -h, tall = rng.chance(0.4) ? 3 : 2;
+    for (let j = 0; j < tall; j++) P(x + (j === tall - 1 ? lean : 0), y - j * h, j === tall - 1 && rng.chance(0.6) ? lit : (j ? dk : dk2), h);
   }
-  for (let k = 0; k < 1400; k++) {
-    const x = rng.int(0, SIZE - 8), y = rng.int(0, SIZE - 1);
+  for (let k = 0; k < 2200; k++) {
+    const x = rng.int(0, SIZE - 8), y = rng.int(0, SIZE - 1) + rng.int(0, RES - 1) * h;
     if (tiles[Math.floor(y / T) * N + Math.floor(x / T)] !== WATER || depth[Math.floor(y / T) * N + Math.floor(x / T)] < 2) continue;
-    const L = rng.int(3, 6);
-    g.fillStyle = rng.chance(0.5) ? 'rgba(120,160,195,0.55)' : 'rgba(40,75,110,0.5)'; g.fillRect(x, y, L, 1);
+    const L = rng.int(3, 7);
+    g.fillStyle = rng.chance(0.5) ? 'rgba(120,160,195,0.5)' : 'rgba(40,75,110,0.45)'; g.fillRect(x, y, L, h);
+    if (rng.chance(0.5)) { g.fillStyle = 'rgba(150,185,215,0.35)'; g.fillRect(x + 1, y - h, L - 2, h); }
   }
 }
 
@@ -147,24 +174,32 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
 
   // the terrain is painted once per map and kept; later redraws (new tracks) only copy it
   if (!world._terrain) { const [tc, tg] = canvas(SIZE, SIZE); paintTerrain(tg, world, makeRng(world.seed * 7 + 3)); world._terrain = tc; }
-  g.drawImage(world._terrain, 0, 0);
+  g.drawImage(world._terrain, 0, 0, SIZE, SIZE);
   const put = painter(g);
   // Roads: stroke a mask, then lay the colour pixel by pixel with stepped alpha for a soft pixel edge.
   const layer = (draw, colorFn) => {
     const [m, mg] = canvas(SIZE, SIZE);
     mg.lineCap = 'round'; mg.lineJoin = 'round';
     draw(mg);
-    const md = mg.getImageData(0, 0, SIZE, SIZE).data;
-    const img = g.getImageData(0, 0, SIZE, SIZE), d = img.data;
+    const W = SIZE * RES, md = mg.getImageData(0, 0, W, W).data;
+    const img = g.getImageData(0, 0, W, W), d = img.data;
     for (let i = 0; i < md.length; i += 4) {
       const a = md[i + 3];
       if (a < 40) continue;
-      const res = colorFn(md[i], md[i + 1], md[i + 2], a);
+      const q = i >> 2, res = colorFn(md[i], md[i + 1], md[i + 2], a, q % W, (q / W) | 0);
       if (!res) continue;
       const [col, al] = res;
       d[i] = d[i] + (col[0] - d[i]) * al; d[i + 1] = d[i + 1] + (col[1] - d[i + 1]) * al; d[i + 2] = d[i + 2] + (col[2] - d[i + 2]) * al;
     }
     g.putImageData(img, 0, 0);
+  };
+  // a road's surface, per fine pixel: grain, darker worn patches and a few pale pebbles
+  const dirt = (fx, fy) => {
+    const n = hash(fx, fy, 1);
+    if (n < 0.012) return PEBBLE;
+    if (n < 0.06) return ROAD_D;
+    if (lowNoise(fx, fy, 9, 7) < 0.3) return n < 0.5 ? ROAD_D : ROAD;
+    return n > 0.93 ? ROAD_L : ROAD;
   };
   const stroke = (mg, pts, w, style) => {
     mg.strokeStyle = style; mg.lineWidth = w; mg.beginPath();
@@ -176,14 +211,14 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     if (tracks.length) layer(mg => {
       for (const r of tracks) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
       for (const r of tracks) stroke(mg, r.pts, Math.max(1, r.w - 1.5), 'rgb(0,255,0)');
-    }, (r, gg, b, a) => gg > 128 ? [ROAD, 0.5] : [ROAD, 0.2]);
+    }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.5] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.26 : 0.16]);
   };
   // Pale roads and paths, with the plaza.
   if (!opts.town) {
     if (opts.paths && opts.paths.length) layer(mg => {
       for (const r of opts.paths) stroke(mg, r.shown || r.pts, r.w + 2, 'rgb(255,0,0)');
       for (const r of opts.paths) stroke(mg, r.shown || r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
-    }, (r, gg) => gg > 128 ? [ROAD, 0.55] : [ROAD, 0.25]);
+    }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.55] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.3 : 0.2]);
     trodden();
     return c;
   }
@@ -198,17 +233,25 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     for (const r of world.roads) if (r.kind !== 'track') stroke(mg, line(r), Math.max(1, r.w - 1), 'rgb(0,255,0)');
     for (const r of minor) stroke(mg, r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
     mg.fillStyle = 'rgb(0,255,0)'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r, 0, 7); mg.fill();
-  }, (r, gg, b, a) => gg > 128 ? [ROAD, 0.72] : [ROAD, 0.36]);
-  // The plaza: paler, with a well in the middle.
-  layer(mg => { mg.fillStyle = '#fff'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r - 3, 0, 7); mg.fill(); }, () => [PLAZA, 0.6]);
-  const wx = Math.round(world.plaza.x), wy = Math.round(world.plaza.y);
-  g.fillStyle = 'rgba(40,30,20,0.35)'; g.fillRect(wx - 2, wy - 1, 6, 5);
-  g.fillStyle = '#8b8577'; g.fillRect(wx - 3, wy - 3, 6, 6); g.fillStyle = '#2f4a66'; g.fillRect(wx - 2, wy - 2, 4, 4);
+  }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.72] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.42 : 0.3]);
+  // The plaza: paler, trodden hard, with a stone well in the middle.
+  layer(mg => { mg.fillStyle = '#fff'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r - 3, 0, 7); mg.fill(); }, (r, gg, b, a, fx, fy) => [hash(fx, fy, 9) < 0.06 ? ROAD_D : hash(fx >> 2, fy >> 2, 4) < 0.15 ? PLAZA_D : PLAZA, 0.6]);
+  const wx = Math.round(world.plaza.x), wy = Math.round(world.plaza.y), h = 1 / RES;
+  // a round stone well-head, lit upper left, with a soft shadow down-right and dark water inside
+  for (let fy = -8; fy < 10; fy++) for (let fx = -8; fx < 10; fx++) {
+    const x = (fx + 0.5) * h, y = (fy + 0.5) * h, r = Math.hypot(x, y), rs = Math.hypot(x - 1, y - 1.2);
+    let col = null;
+    if (r < 1.7) col = r < 1.2 ? '#22394f' : '#2f4a66';
+    else if (r < 3.3) { const l = -(x + y) / r; col = l > 0.5 ? '#aea796' : l < -0.5 ? '#6c6557' : '#8b8577'; if (hash(fx, fy, 11) < 0.18) col = '#7a7466'; if (r > 3.0 && l < 0.5) col = '#5f594c'; }
+    else if (rs < 3.4) col = rs < 2.9 ? 'rgba(40,30,20,0.32)' : 'rgba(40,30,20,0.16)';
+    if (col) { g.fillStyle = col; g.fillRect(wx + fx * h, wy + fy * h, h, h); }
+  }
+  g.fillStyle = '#7fa2bf'; g.fillRect(wx - 0.5, wy - 1, h, h);
   // The darker track with a visible edge.
   layer(mg => {
     for (const r of world.roads) if (r.kind === 'track') stroke(mg, line(r), r.w + 2, 'rgb(255,0,0)');
     for (const r of world.roads) if (r.kind === 'track') stroke(mg, line(r), r.w - 1, 'rgb(0,255,0)');
-  }, (r, gg) => gg > 128 ? [TRACK, 0.85] : [TRACK_EDGE, 0.7]);
+  }, (r, gg, b, a, fx, fy) => gg > 128 ? [hash(fx, fy, 6) < 0.07 ? TRACK_EDGE : TRACK, 0.85] : [TRACK_EDGE, hash(fx, fy, 2) < 0.4 ? 0.55 : 0.7]);
   trodden();
   return c;
 }
@@ -222,38 +265,76 @@ const ROOFS = [['#b5502e', '#cf7048', '#8e3c22', '#5e2a18'], ['#a8492c', '#c4673
 export const chimneyAt = (L, D) => [Math.round(L * 0.68), Math.floor(D / 2) - 3];
 export function drawHouse(L, D, tint) {
   const [c, g] = canvas(L + 3, D + 5);
-  const put = painter(g);
+  const put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
   const [base, light, dark, line] = ROOFS[tint].map(hex);
-  const WALL = hex('#ddcba1'), WALL_D = hex('#b49f74');
-  // a soft two-step shadow, cast down and to the right as the trees' are
-  g.fillStyle = 'rgba(30,25,15,0.14)'; g.fillRect(3, 3, L, D + 2);
-  g.fillStyle = 'rgba(30,25,15,0.22)'; g.fillRect(2, 2, L, D + 2);
-  g.fillStyle = 'rgba(30,25,15,0.12)'; g.fillRect(1, D + 2, L + 1, 1);
-  const mid = Math.floor(D / 2);
-  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
-    let col = y < mid ? light.map((v, i) => (v + base[i]) >> 1) : dark;
-    if (y === mid - 1) col = light;                        // ridge catches the sun
-    if (y === mid) col = line.map((v, i) => (v * 2 + dark[i]) / 3 | 0); // ridge shadow
-    if (y === 0) col = base;
-    if (y === D - 1) col = line;                           // eave
-    if (x === 0 || x === L - 1) col = col.map(v => v - 28); // gable ends
-    else if (x % 2 === 0 && y > 0 && y < D - 1 && y !== mid - 1 && y !== mid) col = col.map(v => v - 9); // courses of tile or thatch
-    // weathering: a few darker and mossy tiles, the lower slope more than the sunlit one
-    const h = ((x * 73 + y * 151 + L * 17 + tint * 29) % 97) / 97;
-    if (y > 0 && y < D - 1 && y !== mid - 1 && h < (y >= mid ? 0.1 : 0.05)) col = h < 0.03 ? col.map((v, i) => (v * 3 + [96, 100, 64][i]) >> 2) : col.map(v => v - 14);
-    // the ridge's sunlit tiles catch a brighter glint here and there
-    if (y === mid - 1 && h > 0.8) col = light.map(v => Math.min(255, v + 14));
-    put(x, y, col);
+  const mix = (a, b, t) => a.map((v, i) => Math.round(v * (1 - t) + b[i] * t));
+  const sh = (col, d) => col.map(v => Math.max(0, Math.min(255, v + d)));
+  const MOSS = hex('#6a6a3e'), MOSS_L = hex('#80804a');
+  // a soft shadow cast down-right: a dense core and a fainter fine-pixel rim
+  g.fillStyle = 'rgba(30,25,15,0.13)'; g.fillRect(2.5, 2.5, L, D + 2);
+  g.fillStyle = 'rgba(30,25,15,0.16)'; g.fillRect(2, 2, L, D + 2);
+  g.fillStyle = 'rgba(30,25,15,0.10)'; g.fillRect(1, D + 2, L + 1, 0.5);
+  const mid = Math.floor(D / 2), W = L * 2, H = D * 2, M = mid * 2;
+  const hh = (a, b) => hash(a + L * 31, b + D * 17, tint + 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const upper = y < M;
+    let col = upper ? mix(base, light, 0.5) : dark;
+    // courses: each row of tiles is 2 fine pixels deep, a lit lip over a shadowed underside
+    const row = upper ? y >> 1 : (y - M) >> 1, sub = upper ? y & 1 : (y - M) & 1;
+    col = sh(col, sub ? (upper ? -24 : -20) : (upper ? 10 : 6));
+    // tiles staggered course to course, a dark seam between them
+    if ((x + (row % 2) * 2) % 4 === 3) col = sh(col, sub ? -6 : -18);
+    else if ((x + (row % 2) * 2) % 4 === 0 && sub === 0) col = sh(col, 6);
+    // light falls off a little from left to right
+    col = sh(col, Math.round((W / 2 - x) / W * 8));
+    // weathering: clusters of moss and darkened tiles, more on the shaded slope
+    const n = hh(x >> 2, y >> 2), m = hh(x, y + 50);
+    if (n < (upper ? 0.06 : 0.12) && m < 0.75) col = mix(col, m < 0.3 ? MOSS : MOSS_L, 0.8);
+    else if (hh(x >> 1, y) < 0.05) col = sh(col, -14);
+    // ridge: a crisp lit top tile, then the cap's shadow
+    if (y === M - 2) col = sh(light, hh(x >> 1, 7) > 0.8 ? 26 : 14);
+    if (y === M - 1) col = mix(light, base, 0.4);
+    if (y === M) col = sh(line, -10);
+    if (y === 0) col = sh(base, -4);
+    if (y === H - 2) col = mix(dark, line, 0.5);
+    if (y === H - 1) col = line;                       // eave shadow
+    if (x < 2) col = sh(col, x === 0 ? -34 : -18);     // gable ends
+    if (x >= W - 2) col = sh(col, x === W - 1 ? -40 : -24);
+    f(x / 2, y / 2, col);
   }
-  // a stone chimney on the upper slope with a dark flue and its own small shadow (smoke rises from here)
+  // a stone chimney on the upper slope: stones and mortar, a dark flue, a shadow down-right (smoke rises from here)
   const [chx, chy] = chimneyAt(L, D);
   if (D >= 8) {
-    put(chx + 2, chy + 1, line); put(chx + 2, chy + 2, line); put(chx, chy + 2, line); put(chx + 1, chy + 2, line);
-    put(chx, chy, '#a39a88'); put(chx + 1, chy, '#8a8170'); put(chx, chy + 1, '#7c7362'); put(chx + 1, chy + 1, '#3a2f26');
+    g.fillStyle = css(line); g.fillRect(chx + 2, chy + 0.5, 0.5, 2); g.fillRect(chx + 0.5, chy + 2, 2, 0.5);
+    g.fillStyle = css(mix(line, dark, 0.5)); g.fillRect(chx + 2.5, chy + 1, 0.5, 1.5); g.fillRect(chx + 1, chy + 2.5, 1.5, 0.5);
+    const st = ['#b3aa96', '#a39a88', '#8a8170', '#7c7362'];
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+      let col = st[Math.min(3, ((x + y) >> 1) + (hh(x + 40, y) > 0.7 ? 1 : 0))];
+      if (x === 3 || y === 3 || (y === 2 && x === 1)) col = '#6c6354';
+      f(chx + x / 2, chy + y / 2, col);
+    }
+    g.fillStyle = '#2a211a'; g.fillRect(chx + 0.5, chy + 0.5, 1, 1);
+    f(chx + 0.5, chy + 0.5, '#3a2f26');
   }
-  for (let x = 0; x < L; x++) { put(x, D, x === 0 || x === L - 1 ? WALL_D : WALL); put(x, D + 1, WALL_D); }
-  if (L >= 14) { put(Math.floor(L / 2), D, '#5a3f26'); put(Math.floor(L / 2), D + 1, '#4a321e'); }
-  if (L >= 12) { put(2, D, '#7d6a4c'); put(L - 3, D, '#7d6a4c'); }
+  // the wall strip under the eave: pale daub between timber posts, a door and small windows
+  const WALL = hex('#ddcba1'), WALL_L = hex('#e6d6ae'), WALL_D = hex('#b49f74'), POST = '#6e5a3e';
+  for (let y = 0; y < 4; y++) for (let x = 0; x < W; x++) {
+    let col = y === 0 ? sh(WALL_D, -20) : y === 3 ? WALL_D : y === 1 ? WALL_L : WALL;
+    if (y > 0 && y < 3 && hh(x, y + 90) < 0.12) col = sh(col, -10);
+    if (x < 2 || x >= W - 2) col = sh(WALL_D, -10);
+    f(x / 2, D + y / 2, col);
+  }
+  if (L >= 8) for (let x = 6; x < W - 4; x += 8) { g.fillStyle = POST; g.fillRect(x / 2, D + 0.5, 0.5, 1.5); }
+  const dx = Math.floor(L / 2);
+  if (L >= 10) {
+    g.fillStyle = '#3a2716'; g.fillRect(dx, D + 0.5, 1, 1.5);
+    g.fillStyle = '#5a3f26'; g.fillRect(dx, D + 0.5, 0.5, 1.5);
+    f(dx + 0.5, D + 1, '#4a321e');
+  }
+  if (L >= 12) for (const wx of [2, L - 4]) {
+    g.fillStyle = '#7d6a4c'; g.fillRect(wx + 0.5, D + 0.5, 1.5, 1);
+    g.fillStyle = '#3a3026'; g.fillRect(wx + 1, D + 0.5, 0.5, 1); f(wx + 0.5, D + 1, '#2e2820');
+  }
   return c;
 }
 
@@ -270,8 +351,11 @@ export const TREE_SUBS = 3;
 export function drawTree(v, sub = 0) {
   const t = TREES[v], r = t.r, S = Math.ceil(r * 2) + 7, cx = S / 2 - 1.5, cy = S / 2 - 1.5;
   const [c, g] = canvas(S, S);
-  const put = painter(g);
+  const put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
   const C = t.c.map(hex), rng = makeRng(v * 17 + sub * 5 + 1);
+  // in-between tones of the crown palette, so the fine grain has steps to fall on
+  const T = [];
+  for (let k = 0; k < C.length; k++) { T.push(C[k]); if (k < C.length - 1) T.push(C[k].map((q, i) => (q + C[k + 1][i]) >> 1)); }
   // the crown as a set of round lobes
   const lobes = [[0, 0, r * 0.78]];
   if (t.kind !== 'pine') {
@@ -284,45 +368,76 @@ export function drawTree(v, sub = 0) {
     if (t.kind === 'pine') { const a = Math.atan2(dy, dx); return Math.hypot(dx, dy) < r * (0.8 + 0.2 * Math.cos(spikes * a + ph)); }
     return lobes.some(([lx, ly, lr]) => Math.hypot(dx - lx, dy - ly) < lr);
   };
-  // shadow, longer than the crown is wide
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (inside(x + 0.5 - 2.5, y + 0.5 - 3) || inside(x + 0.5 - 1.5, y + 0.5 - 1.5)) put(x, y, 'rgba(20,30,15,0.42)');
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const X = x + 0.5, Y = y + 0.5;
+  const F = S * 2;
+  // shadow down-right in two steps: a faint fine rim and a denser core
+  for (let y = 0; y < F; y++) for (let x = 0; x < F; x++) {
+    const X = x / 2 + 0.25, Y = y / 2 + 0.25;
+    const core = inside(X - 2, Y - 2.5) || inside(X - 1.5, Y - 1.5);
+    if (core) f(x / 2, y / 2, 'rgba(20,30,15,0.40)');
+    else if (inside(X - 2.5, Y - 3) || inside(X - 1.5, Y - 2) || inside(X - 2, Y - 1.5)) f(x / 2, y / 2, 'rgba(20,30,15,0.2)');
+  }
+  const salt = v * 7 + sub * 3;
+  for (let y = 0; y < F; y++) for (let x = 0; x < F; x++) {
+    const X = x / 2 + 0.25, Y = y / 2 + 0.25;
     if (!inside(X, Y)) continue;
-    const edge = !inside(X - 1, Y) || !inside(X + 1, Y) || !inside(X, Y - 1) || !inside(X, Y + 1);
+    const e = 0.5, edge = !inside(X - e, Y) || !inside(X + e, Y) || !inside(X, Y - e) || !inside(X, Y + e);
+    const dx = X - cx, dy = Y - cy;
     let l;
     if (t.kind === 'pine') {
-      const dx = X - cx, dy = Y - cy, d = Math.hypot(dx, dy) / r;
-      l = -(dx + dy) / r * 0.9 + (1 - d) * 0.9 - 0.3;           // a raised cone: light falls on its upper-left side
-      if (((Math.atan2(dy, dx) * spikes / 6.28 + 10) % 1) < 0.25) l -= 0.35; // the dark lines between the boughs
+      const d = Math.hypot(dx, dy) / r, a = Math.atan2(dy, dx);
+      l = -(dx + dy) / r * 0.9 + (1 - d) * 0.9 - 0.3;           // a raised cone: light on its upper-left side
+      const sp = ((a * spikes / 6.28 + 10) % 1);
+      if (sp < 0.2) l -= 0.4;                                      // dark lines between the boughs
+      else if (sp < 0.45) l += 0.12;                               // each bough's lit side
+      // bough layers: rings of needles, each with a lit outer lip and a dark step under it
+      const ring = (d * 3.2 + sp * 0.3) % 1;
+      if (ring < 0.2) l -= 0.45; else if (ring > 0.72) l += 0.25;
+      l += (hash(x >> 1, y, salt) - 0.5) * 0.25;
     } else {
       // light from the lobe this pixel sits highest on
       let best = -9, bl = lobes[0];
-      for (const lb of lobes) { const q = lb[2] - Math.hypot(X - cx - lb[0], Y - cy - lb[1]); if (q > best) { best = q; bl = lb; } }
-      const dx = (X - cx - bl[0]) / bl[2], dy = (Y - cy - bl[1]) / bl[2];
-      l = -(dx + dy) * 0.75 + (bl === lobes[0] ? 0 : 0.1);
+      for (const lb of lobes) { const q = lb[2] - Math.hypot(dx - lb[0], dy - lb[1]); if (q > best) { best = q; bl = lb; } }
+      const ux = (dx - bl[0]) / bl[2], uy = (dy - bl[1]) / bl[2];
+      l = -(ux + uy) * 0.75 + (bl === lobes[0] ? 0 : 0.1);
+      // leaf clusters: small staggered blobs of 3x3 fine pixels, each lit at its upper left and shaded below right
+      const row = Math.floor(y / 3), cxl = Math.floor((x + (row % 2) * 1.5) / 3);
+      const i = (x + (row % 2) * 1.5) - cxl * 3, j = y - row * 3;
+      l += (hash(cxl, row, salt) - 0.5) * 0.5;
+      if (i < 1 && j < 1) l += 0.28; else if (i >= 2 && j >= 2) l -= 0.32; else if (i + j >= 3) l -= 0.12;
     }
-    l += (((x * 37 + y * 61 + sub * 13) % 11) / 11 - 0.5) * 0.35;  // leafy grain
-    let k = l > 0.75 ? 4 : l > 0.2 ? 3 : l > -0.35 ? 2 : 1;
-    if (edge) k = Math.min(k, l > 0.6 ? 2 : 0);
-    put(x, y, C[k]);
+    let k = l > 0.95 ? 8 : l > 0.7 ? 7 : l > 0.45 ? 6 : l > 0.2 ? 5 : l > -0.05 ? 4 : l > -0.35 ? 3 : l > -0.65 ? 2 : 1;
+    if (edge) k = Math.min(k, l > 0.6 && dx + dy < 0 ? 3 : 1);   // a darker rim, lighter on the sunlit side
+    f(x / 2, y / 2, T[k]);
   }
-  if (t.kind === 'birch') { put(Math.round(cx) + 2, Math.round(cy) + 2, '#d8d2bf'); }  // a glimpse of pale bark
+  if (t.kind === 'birch') {  // glimpses of pale bark
+    const bx = Math.round(cx) + 2, by = Math.round(cy) + 2;
+    f(bx, by, '#d8d2bf'); f(bx + 0.5, by, '#b8b2a0'); f(bx, by + 0.5, '#3a3a30');
+  }
   return c;
 }
 
 // The windmill from above: a round tower under its cap. The sails turn in an upright wheel on the cap's
 // south side, so from above they show edge-on (see drawSailBlade), and their shadow turns on the ground.
 export function drawWindmillBody() {
-  const S = 16, [c, g] = canvas(S, S), put = painter(g), cx = 7, cy = 7, r = 6;
-  const body = hex('#8c4a30'), lit = hex('#a85f3c'), dk = hex('#4e2818');
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (Math.hypot(x + 0.5 - cx - 2, y + 0.5 - cy - 2) < r) put(x, y, 'rgba(25,20,10,0.45)');
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy);
+  const S = 16, [c, g] = canvas(S, S), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5), cx = 7, cy = 7, r = 6;
+  const body = hex('#8c4a30'), lit = hex('#a85f3c'), hi = hex('#b86c46'), dk = hex('#4e2818'), mid = hex('#7a4028');
+  for (let y = 0; y < S * 2; y++) for (let x = 0; x < S * 2; x++) {
+    const d = Math.hypot(x / 2 + 0.25 - cx - 2, y / 2 + 0.25 - cy - 2);
+    if (d < r) f(x / 2, y / 2, d > r - 0.6 ? 'rgba(25,20,10,0.25)' : 'rgba(25,20,10,0.45)');
+  }
+  for (let y = 0; y < S * 2; y++) for (let x = 0; x < S * 2; x++) {
+    const dx = x / 2 + 0.25 - cx, dy = y / 2 + 0.25 - cy, d = Math.hypot(dx, dy);
     if (d >= r) continue;
-    let col = d > r - 1 ? dk : (dx + dy < -2 ? lit : body);
-    if (d < 2.2) col = hex('#6e3a24');
-    put(x, y, col);
+    const l = -(dx + dy) / r;
+    // the cap's boards run round it in rings, with a seam every few
+    let col = l > 0.55 ? hi : l > 0.15 ? lit : l > -0.45 ? body : mid;
+    const a = Math.atan2(dy, dx);
+    if (((a * 16 / 6.28) + 20) % 1 < 0.12 && d > 2.8) col = col.map(q => q - 14);
+    if (d > r - 0.5) col = dk; else if (d > r - 1) col = mid.map(q => q - 12);
+    if (d < 2.6) col = hex('#6e3a24');
+    if (d < 2.6 && d > 2.1) col = hex('#5a2e1c');
+    if (d < 1) col = hex('#4a2616');
+    f(x / 2, y / 2, col);
   }
   return c;
 }
@@ -331,79 +446,121 @@ export function drawWindmillBody() {
 export function drawSailBlade() {
   const [c, g] = canvas(20, 5);
   g.fillStyle = '#5b4632'; g.fillRect(0, 2, 20, 1);
+  g.fillStyle = '#76604a'; g.fillRect(0, 2, 20, 0.5);
   g.fillStyle = '#e6dbbf'; g.fillRect(3, 0, 16, 2);
-  g.fillStyle = '#cfc2a0'; for (let x = 5; x < 19; x += 4) g.fillRect(x, 0, 1, 2);
-  g.fillStyle = '#5b4632'; g.fillRect(3, 0, 16, 1); g.fillRect(18, 0, 1, 3);
+  g.fillStyle = '#efe6cd'; g.fillRect(3, 0.5, 16, 0.5);
+  g.fillStyle = '#cfc2a0'; for (let x = 5; x < 19; x += 2) g.fillRect(x, 0.5, 0.5, 1.5);
+  g.fillStyle = '#5b4632'; g.fillRect(3, 0, 16, 0.5); g.fillRect(18.5, 0, 0.5, 3);
   return c;
 }
 
 export function drawSails() {
   const S = 40, [c, g] = canvas(S, S), m = S / 2;
-  const frame = '#5b4632', cloth = '#e6dbbf', cloth2 = '#cfc2a0';
+  const frame = '#5b4632', frameL = '#76604a', cloth = '#e6dbbf', clothL = '#efe6cd', cloth2 = '#cfc2a0';
   for (let k = 0; k < 4; k++) {
     g.save(); g.translate(m, m); g.rotate(k * Math.PI / 2);
     g.fillStyle = frame; g.fillRect(-1, -m + 1, 2, m - 1);
+    g.fillStyle = frameL; g.fillRect(-1, -m + 1, 0.5, m - 1);
     g.fillStyle = cloth; g.fillRect(1, -m + 2, 4, m - 6);
-    g.fillStyle = cloth2; for (let y = -m + 4; y < -4; y += 4) g.fillRect(1, y, 4, 1);
-    g.fillStyle = frame; g.fillRect(5, -m + 2, 1, m - 6);
+    g.fillStyle = clothL; g.fillRect(1, -m + 2, 1, m - 6);
+    g.fillStyle = cloth2; for (let y = -m + 4; y < -4; y += 2) g.fillRect(1, y, 4, 0.5);
+    g.fillStyle = frame; for (let y = -m + 4; y < -4; y += 4) g.fillRect(1, y, 4, 0.5);
+    g.fillStyle = frame; g.fillRect(5, -m + 2, 0.5, m - 6);
     g.restore();
   }
   g.fillStyle = '#3e2a1a'; g.fillRect(m - 2, m - 2, 4, 4);
+  g.fillStyle = '#5a4028'; g.fillRect(m - 1.5, m - 1.5, 2, 1); g.fillRect(m - 1.5, m - 1.5, 1, 2);
+  g.fillStyle = '#2a1c10'; g.fillRect(m - 0.5, m - 0.5, 1, 1);
   return c;
 }
 
 export function drawDock(len) {
-  const W = 12, [c, g] = canvas(len + 2, W + 3), put = painter(g);
+  const W = 12, [c, g] = canvas(len + 2, W + 3), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
   const top = 1;
-  g.fillStyle = 'rgba(20,30,50,0.4)'; g.fillRect(2, top + 2, len, W);
-  for (let x = 0; x < len; x++) {
-    const plank = Math.floor(x / 3), dark = x % 3 === 2;
-    for (let y = 0; y < W; y++) {
+  g.fillStyle = 'rgba(20,30,50,0.25)'; g.fillRect(2.5, top + 2.5, len, W);
+  g.fillStyle = 'rgba(20,30,50,0.2)'; g.fillRect(2, top + 2, len, W);
+  for (let x = 0; x < len * 2; x++) {
+    const plank = Math.floor(x / 6), px = x % 6;
+    for (let y = 0; y < W * 2; y++) {
       let col = (plank % 2) ? '#8d6a43' : '#9a7549';
-      if (dark) col = '#5e4429';
-      if (y === 0 || y === W - 1) col = '#4f3822';
-      put(x, top + y, col);
+      if (px === 0) col = (plank % 2) ? '#9a7752' : '#a6825a';                 // the lit edge of each plank
+      if (px === 4) col = '#6e5032';
+      if (px === 5) col = '#5e4429';                                          // the gap between planks
+      else if (hash(plank, y >> 2, len) < 0.12 && px > 0 && px < 4) col = '#7d5d3a'; // grain and knots
+      if (px === 2 && ((y + plank * 5) % 11 === 0)) col = '#3b2a18';           // nail heads
+      if (y < 2 || y >= W * 2 - 2) col = y === 0 || y === W * 2 - 1 ? '#4f3822' : '#5e4429';
+      f(x / 2, top + y / 2, col);
     }
   }
-  for (const px of [0, len - 2, Math.floor(len / 2)]) { g.fillStyle = '#3b2a18'; g.fillRect(px, top - 1, 2, 2); g.fillRect(px, top + W - 1, 2, 2); }
+  for (const px of [0, len - 2, Math.floor(len / 2)]) for (const py of [top - 1, top + W - 1]) {
+    g.fillStyle = '#3b2a18'; g.fillRect(px, py, 2, 2);
+    g.fillStyle = '#5a4128'; g.fillRect(px, py, 1, 0.5); g.fillRect(px, py, 0.5, 1);
+  }
   // Crates and barrels.
-  const crate = (x, y) => { g.fillStyle = '#3b2a18'; g.fillRect(x, y, 5, 5); g.fillStyle = '#b08a55'; g.fillRect(x + 1, y + 1, 3, 3); put(x + 2, y + 2, '#6d5030'); };
-  const barrel = (x, y) => { g.fillStyle = '#3b2a18'; g.fillRect(x + 1, y, 3, 5); g.fillRect(x, y + 1, 5, 3); g.fillStyle = '#8a5a34'; g.fillRect(x + 1, y + 1, 3, 3); put(x + 2, y + 2, '#a8754a'); };
+  const crate = (x, y) => {
+    g.fillStyle = 'rgba(20,20,10,0.3)'; g.fillRect(x + 1, y + 1, 5, 5);
+    g.fillStyle = '#3b2a18'; g.fillRect(x, y, 5, 5); g.fillStyle = '#b08a55'; g.fillRect(x + 0.5, y + 0.5, 4, 4);
+    g.fillStyle = '#c49c64'; g.fillRect(x + 0.5, y + 0.5, 4, 0.5); g.fillRect(x + 0.5, y + 0.5, 0.5, 4);
+    g.fillStyle = '#8a6a40'; g.fillRect(x + 0.5, y + 2.25, 4, 0.5); g.fillRect(x + 4, y + 0.5, 0.5, 4);
+    put(x + 2, y + 2, '#6d5030', 0.5);
+  };
+  const barrel = (x, y) => {
+    g.fillStyle = 'rgba(20,20,10,0.3)'; g.fillRect(x + 1.5, y + 1, 4, 5);
+    g.fillStyle = '#3b2a18'; g.fillRect(x + 1, y, 3, 5); g.fillRect(x, y + 1, 5, 3);
+    g.fillStyle = '#8a5a34'; g.fillRect(x + 1, y + 0.5, 3, 4); g.fillRect(x + 0.5, y + 1, 4, 3);
+    g.fillStyle = '#a8754a'; g.fillRect(x + 1, y + 1, 1.5, 1);
+    g.fillStyle = '#4a3420'; g.fillRect(x + 0.5, y + 2.5, 4, 0.5);
+    put(x + 2.5, y + 2, '#5a3a20', 0.5);
+  };
   crate(6, top + 2); crate(11, top + 4); barrel(18, top + 2); barrel(len - 10, top + 5);
   return c;
 }
 
 export function drawBoat() {
-  const L = 24, H = 10, [c, g] = canvas(L + 2, H + 2), put = painter(g);
+  const L = 24, H = 10, [c, g] = canvas(L + 2, H + 2), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
   const inside = (x, y) => {
     const t = x / (L - 1); // 0 stern .. 1 bow
     const half = (H / 2) * (t < 0.65 ? 1 : 1 - (t - 0.65) / 0.35 * 0.95);
     return Math.abs(y + 0.5 - H / 2) < half;
   };
-  for (let y = 0; y < H; y++) for (let x = 0; x < L; x++) if (inside(x, y)) put(x + 2, y + 2, 'rgba(15,30,55,0.4)');
-  for (let y = 0; y < H; y++) for (let x = 0; x < L; x++) {
-    if (!inside(x, y)) continue;
-    const edge = !inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1);
-    const rim = !edge && (!inside(x - 1, y - 1) || !inside(x + 1, y + 1) || !inside(x - 1, y + 1) || !inside(x + 1, y - 1));
-    let col = edge ? '#3f2b18' : rim ? '#9a7048' : '#6e4c2c';
-    if (!edge && !rim && (x === 7 || x === 13)) col = '#a47a4e';
-    put(x, y, col);
+  const inF = (x, y) => inside(x / 2 - 0.25, y / 2 - 0.25);
+  for (let y = 0; y < H * 2; y++) for (let x = 0; x < L * 2; x++) {
+    if (inF(x, y)) f(x / 2 + 2, y / 2 + 2, 'rgba(15,30,55,0.4)');
+    else if (inF(x - 1, y - 1)) f(x / 2 + 2, y / 2 + 2, 'rgba(15,30,55,0.2)');
   }
-  put(10, 4, '#2a1c10'); put(10, 5, '#2a1c10');
+  for (let y = 0; y < H * 2; y++) for (let x = 0; x < L * 2; x++) {
+    if (!inF(x, y)) continue;
+    const e1 = !inF(x - 1, y) || !inF(x + 1, y) || !inF(x, y - 1) || !inF(x, y + 1);
+    const e2 = !e1 && (!inF(x - 2, y) || !inF(x + 2, y) || !inF(x, y - 2) || !inF(x, y + 2));
+    let col;
+    if (e1) col = y < H ? '#4f3720' : '#3f2b18';                     // the gunwale, darker on the shaded side
+    else if (e2) col = y < H ? '#b08258' : '#9a7048';                // its lit inner lip
+    else {
+      col = (y >> 1) % 2 ? '#6e4c2c' : '#76522f';                      // strakes of the floor
+      if (y % 4 === 3) col = '#5e4024';
+      if (x === 14 || x === 26) col = '#a47a4e';                      // thwarts
+      if (x === 15 || x === 27) col = '#7a5634';
+    }
+    f(x / 2, y / 2, col);
+  }
+  put(10, 4, '#2a1c10'); put(10, 5, '#2a1c10'); put(10, 4, '#4a3420', 0.5);
   return c;
 }
 
 // Fields as a see-through overlay the size of the map. Each plot is drawn as one piece of
 // ploughland: long strips of slightly different tones running along the nearest road, a ragged
 // hedgerow round the outside, a strip of grass between neighbours, now and then a bush in the hedge.
+// Drawn per fine pixel (RES per world pixel): furrows and crop rows are lit on the side facing the
+// upper left and shadowed on the other; the hedge is leafy clumps that cast a little shade down-right.
 const FIELD_PAL = [
-  { t: ['#8a714a', '#826a44', '#907851'], row: '#6f5a3b', fleck: '#8c9a58' },             // spring: dark earth, first green
-  { t: ['#7c8949', '#748247', '#838e4f'], row: '#69763f', fleck: '#8e9a58' },             // summer: green corn
-  { t: ['#b39a58', '#a98f50', '#b9a161'], row: '#97814a', fleck: '#8a7140', hi: '#c8b06c' }, // autumn: ripe, with stooks
-  { t: ['#9c8d6d', '#948566', '#a49576'], row: '#887a5a', fleck: '#b2a484' },             // winter: stubble
+  { t: ['#6f5a39', '#675335', '#76603e'], row: '#4e3e28', fleck: '#7f8f4a', hi: '#9aa95c' },    // spring: dark earth, first green
+  { t: ['#7c8949', '#748247', '#838e4f'], row: '#5d6a39', fleck: '#8e9a58', hi: '#99a462' },    // summer: green corn
+  { t: ['#b39a58', '#a98f50', '#b9a161'], row: '#8d7744', fleck: '#8a7140', hi: '#d2bb74' },    // autumn: ripe, with stooks
+  { t: ['#a39474', '#9b8c6c', '#a99a7b'], row: '#887a5a', fleck: '#c3b693', hi: '#857458' },    // winter: stubble, bare earth
 ];
-const HEDGE = ['#5c6a3a', '#54623a', '#66733f'].map(hex);
-const BUSH = ['#3f4f2c', '#4b5c32', '#6c7c46'].map(hex);
+const STUBBLE = hex('#c8b885'), STUBBLE_D = hex('#a89769'); // reaped strips in autumn
+const HEDGE = ['#5c6a3a', '#54623a', '#66733f', '#75823f', '#46542f'].map(hex); // mid, mid, mid, lit, underside
+const BUSH = ['#3f4f2c', '#4b5c32', '#6c7c46', '#7c8a4c'].map(hex);            // rim, body, lit, top light
 const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
 export function drawFields(world, plots, season, c0, territory) {
@@ -412,61 +569,116 @@ export function drawFields(world, plots, season, c0, territory) {
   g.clearRect(0, 0, SIZE, SIZE);
   if (territory) drawTerritory(g, world, territory.x, territory.y, territory.r);
   if (!plots.length) return c;
-  const img = g.getImageData(0, 0, SIZE, SIZE), d = img.data;
-  const pal = FIELD_PAL[season], tones = pal.t.map(hex), row = hex(pal.row), fleck = hex(pal.fleck);
-  const set = (x, y, col, a = 255) => { const i = (y * SIZE + x) * 4; d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a; };
-  const bushes = [];
+  const R = RES, W = SIZE * R, F = TILE * R, img = g.getImageData(0, 0, W, W), d = img.data;
+  const pal = FIELD_PAL[season], tones = pal.t.map(hex), row = hex(pal.row), fleck = hex(pal.fleck), hi = hex(pal.hi);
+  const put = (i, r, gg, b, a = 255) => { d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = a; };
+  const shade = (i, f) => { d[i] *= f; d[i + 1] *= f; d[i + 2] *= f; };
+  const bushes = [], stooks = new Map();
+  const wobT = new Float32Array(W + 240 * R + 2);
   for (const p of plots) {
     const own = new Set(p.tiles), ca = Math.cos(p.ang), sa = Math.sin(p.ang);
     const shift = Math.round((hash(p.id, 7) - 0.5) * 14);       // each plot a shade apart
     const ph = hash(p.id, 3) * 6.28;
-    const wob = t => 2.1 + 0.8 * Math.sin(t * 0.21 + ph) + 0.45 * Math.sin(t * 0.53 + ph * 2); // a gentle wander
+    // a gentle wander, tabled per fine pixel: wobT[k] is the margin at world coordinate (k + 0.5) / R
+    for (let k = 0; k < wobT.length; k++) { const t = (k + 0.5) / R; wobT[k] = 2.1 + 0.8 * Math.sin(t * 0.21 + ph) + 0.45 * Math.sin(t * 0.53 + ph * 2); }
+    const lowLit = ca - sa > 0;   // which side of a ridge faces the upper left
+    const reapedP = hash(p.id, 9) * 0.3 + 0.3;
     for (const tile of p.tiles) {
       const tx = tile % N, ty = Math.floor(tile / N), X = tx * TILE, Y = ty * TILE;
-      const open = { l: !own.has(tile - 1) || tx === 0, r: !own.has(tile + 1) || tx === N - 1, u: !own.has(tile - N), dn: !own.has(tile + N) };
-      for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
-        const px = X + x, py = Y + y;
-        // how far inside the plot's outer edge this pixel lies, against a wobbling margin
-        let inX = Infinity, inY = Infinity;
-        if (open.l) inX = Math.min(inX, x + 0.5 - wob(py));
-        if (open.r) inX = Math.min(inX, TILE - x - 0.5 - wob(py + 40));
-        if (open.u) inY = Math.min(inY, y + 0.5 - wob(px + 80));
-        if (open.dn) inY = Math.min(inY, TILE - y - 0.5 - wob(px + 120));
-        let inside = Math.min(inX, inY);
-        if (inX < 4 && inY < 4) inside = 4 - Math.hypot(4 - Math.max(inX, -4), 4 - Math.max(inY, -4)); // round the corners
-        if (inside < 0) continue;
-        if (inside < 1.4) { // hedgerow
-          const hcol = inside < 0.5 ? HEDGE[1] : (hash(Math.floor(px / 3), Math.floor(py / 3)) < 0.3 ? HEDGE[2] : HEDGE[0]);
-          set(px, py, hcol, 235);
-          if (hash(Math.floor(px / 4), Math.floor(py / 4), p.id) < 0.05 && hash(px, py) < 0.08) bushes.push([px, py]);
-          continue;
-        }
-        const v = -px * sa + py * ca, u = px * ca + py * sa;   // across and along the strips
-        const strip = Math.floor(v / 6), within = v - strip * 6;
-        let col = tones[Math.floor(hash(strip, p.id) * 3)];
-        col = col.map(q => q + shift);
-        if (within < 1) col = row.map(q => q + shift);
-        else if (season === 1 && Math.floor(within) % 2 === 0) col = col.map(q => q - 6);
-        const n = hash(px, py, 5);
-        if (season === 0 && Math.floor(within) === 3 && n < 0.55) col = fleck;
-        if (season === 3 && n < 0.07) col = fleck;
-        if (season === 1 && n < 0.05) col = fleck;
-        if (n < 0.03 && season !== 3) col = col.map(q => q + (n < 0.015 ? 4 : -4));
-        set(px, py, col);
-        // stooks standing in the middle of a strip, spaced along it
-        if (season === 2 && Math.floor(within) === 3 && Math.floor(u) % 11 === 0 && hash(strip, Math.floor(u / 11), p.id) < 0.45) {
-          set(px, py, hex(pal.hi));
-          if (px + 1 < SIZE) set(px + 1, py, fleck);
-          if (py + 1 < SIZE) set(px, py + 1, fleck);
+      const oL = !own.has(tile - 1) || tx === 0, oR = !own.has(tile + 1) || tx === N - 1, oU = !own.has(tile - N), oD = !own.has(tile + N);
+      for (let fy = 0; fy < F; fy++) {
+        const FY = Y * R + fy, wy = (FY + 0.5) / R, y = wy - Y;
+        for (let fx = 0; fx < F; fx++) {
+          const FX = X * R + fx, wx = (FX + 0.5) / R, x = wx - X;
+          // how far inside the plot's outer edge this pixel lies, against a wobbling margin
+          let inX = Infinity, inY = Infinity, sx = 0, sy = 0;
+          if (oL) { inX = x - wobT[FY]; sx = 1; }
+          if (oR) { const q = TILE - x - wobT[FY + 40 * R]; if (q < inX) { inX = q; sx = -1; } }
+          if (oU) { inY = y - wobT[FX + 80 * R]; sy = 1; }
+          if (oD) { const q = TILE - y - wobT[FX + 120 * R]; if (q < inY) { inY = q; sy = -1; } }
+          let inside = Math.min(inX, inY);
+          if (inX < 4 && inY < 4) inside = 4 - Math.hypot(4 - Math.max(inX, -4), 4 - Math.max(inY, -4)); // round the corners
+          if (inside < 0) continue;
+          const i = (FY * W + FX) * 4;
+          if (inside < 1.4) { // hedgerow: offset clumps of leaves, lit top-left, dark beneath
+            if (inside < 0.45 && hash(FX, FY, 31) < 0.35) continue; // ragged outer edge
+            const cy = Math.floor(FY / 3), ox = Math.floor(hash(cy, 11, p.id) * 3), cx = Math.floor((FX + ox) / 3);
+            const lx = FX + ox - cx * 3, ly = FY - cy * 3, s = lx + ly + (hash(cx, cy, 13) < 0.35 ? 1 : 0);
+            const col = inside < 0.45 || s >= 4 ? HEDGE[4] : s <= 1 ? (hash(cx, cy, 17) < 0.5 ? HEDGE[3] : HEDGE[2]) : s === 2 ? HEDGE[hash(cx, cy, 19) < 0.5 ? 0 : 2] : HEDGE[1];
+            put(i, col[0], col[1], col[2], 235);
+            if (hash(Math.floor(wx / 4), Math.floor(wy / 4), p.id) < 0.05 && hash(FX, FY) < 0.02) bushes.push([FX, FY]);
+            continue;
+          }
+          const v = -wx * sa + wy * ca, u = wx * ca + wy * sa;   // across and along the strips
+          const strip = Math.floor(v / 6), wf = Math.floor((v - strip * 6) * R); // fine pixel across the strip, 0..11
+          const vf = Math.floor(v * R), uf = Math.floor(u * R);
+          const base = tones[Math.floor(hash(strip, p.id) * 3)];
+          let r = base[0] + shift, gg = base[1] + shift, b = base[2] + shift, k;
+          const n = hash(FX, FY, 5);
+          if (season === 0) {        // furrows: lit ridge, flank, shadowed flank, trough; shoots along the ridges
+            k = ((vf % 4) + 4) % 4; if (!lowLit) k = 3 - k;
+            if (wf < 2) { r = row[0] + shift; gg = row[1] + shift; b = row[2] + shift; }
+            else if (k === 0) { r += 15; gg += 13; b += 9; }
+            else if (k === 2) { r -= 10; gg -= 9; b -= 7; }
+            else if (k === 3) { r = row[0] + shift + 6; gg = row[1] + shift + 5; b = row[2] + shift + 4; }
+            if (wf >= 2 && k === 1 && (uf % 3 === 0) && hash(uf, vf >> 2, p.id) < 0.7) { const c2 = hash(uf, vf, 2) < 0.35 ? hi : fleck; r = c2[0]; gg = c2[1]; b = c2[2]; }
+            else if (n < 0.02) { r += 6; gg += 5; b += 4; }
+          } else if (season === 1) { // corn in rows: lit tops, body, dark gap; a little grain along each row
+            k = ((vf % 3) + 3) % 3; if (!lowLit) k = 2 - k;
+            const t = (hash(uf >> 1, vf, p.id) - 0.5) * 8;
+            if (wf < 1) { r = row[0] + shift; gg = row[1] + shift; b = row[2] + shift; }
+            else if (k === 0) { r += 10 + t; gg += 10 + t; b += 5 + t; if (n < 0.06) { r = hi[0]; gg = hi[1]; b = hi[2]; } }
+            else if (k === 1) { r += t * 0.5; gg += t * 0.5; b += t * 0.5; }
+            else { r -= 13; gg -= 12; b -= 8; }
+          } else if (season === 2) {
+            const reaped = hash(strip, p.id, 9) < reapedP;
+            k = ((vf % 3) + 3) % 3; if (!lowLit) k = 2 - k;
+            if (reaped) {            // pale stubble in short lines, stooks standing down the middle
+              r = STUBBLE[0] + shift; gg = STUBBLE[1] + shift; b = STUBBLE[2] + shift;
+              if (k === 2 || (k === 0 && hash(uf >> 1, vf, 4) < 0.3)) { r = STUBBLE_D[0] + shift; gg = STUBBLE_D[1] + shift; b = STUBBLE_D[2] + shift; }
+              if (wf === 6 && ((uf % (11 * R)) + 11 * R) % (11 * R) === 5 && inside > 2.6 && hash(strip, Math.floor(u / 11), p.id) < 0.7) stooks.set(p.id + ',' + strip + ',' + Math.floor(u / 11), [FX, FY]);
+            } else if (wf < 1) { r = row[0] + shift; gg = row[1] + shift; b = row[2] + shift; }
+            else if (k === 0) { if (hash(uf, vf, p.id) < 0.4) { r = hi[0]; gg = hi[1]; b = hi[2]; } else { r += 8; gg += 7; b += 3; } } // heads catching the light
+            else if (k === 2) { r -= 16; gg -= 15; b -= 9; }
+          } else {                   // winter: stubble ends in short lines, bare earth showing through
+            if (lowNoise(wx, wy, 3.5, p.id + 21) + (hash(FX >> 1, FY >> 1, 23) - 0.5) * 0.12 < 0.3) { r = hi[0] + shift; gg = hi[1] + shift; b = hi[2] + shift; if (n < 0.15) { r -= 6; gg -= 6; b -= 5; } }
+            else {
+              k = ((vf % 3) + 3) % 3; if (!lowLit) k = 2 - k;
+              if (wf < 1) { r = row[0] + shift; gg = row[1] + shift; b = row[2] + shift; }
+              else if (k === 0 && hash(uf >> 1, vf, p.id) < 0.55) { r = fleck[0]; gg = fleck[1]; b = fleck[2]; }
+              else if (k === 1 && hash((uf >> 1), vf - 1, p.id) < 0.55) { r -= 9; gg -= 9; b -= 8; }
+              else if (k === 2) { r -= 4; gg -= 4; b -= 3; }
+            }
+          }
+          put(i, r, gg, b);
+          // the hedge on the upper or left side throws a little shade onto the crop
+          if (inside < 2.3 && ((inX <= inY && sx > 0) || (inY < inX && sy > 0) || (inX < 2 && sx > 0) || (inY < 2 && sy > 0))) shade(i, inside < 1.8 ? 0.76 : 0.87);
         }
       }
     }
   }
-  // a few bushes and small trees along the hedges
-  for (const [bx, by] of bushes) for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) {
-    const r = Math.hypot(x, y);
-    if (r > 2.3 || bx + x < 0 || by + y < 0 || bx + x >= SIZE || by + y >= SIZE) continue;
-    set(bx + x, by + y, r > 1.6 ? BUSH[0] : (x + y < 0 ? BUSH[2] : BUSH[1]));
+  // stooks: small sheaves, a lit side, a darker side and a tiny shadow down-right
+  if (season === 2) {
+    const L = hex('#e2cd88'), M = hex('#c4aa62'), D = hex('#8f7743'), Dk = hex('#6f5b33');
+    const SK = [[0, -2, L], [1, -2, M], [-1, -1, L], [0, -1, L], [1, -1, M], [2, -1, D], [-1, 0, L], [0, 0, M], [1, 0, D], [2, 0, D], [0, 1, D], [1, 1, Dk]];
+    const SH = [[3, -1], [3, 0], [3, 1], [2, 1], [2, 2], [1, 2], [3, 2]];
+    for (const [sx, sy] of stooks.values()) {
+      for (const [ox, oy] of SH) { const x = sx + ox, y = sy + oy; if (x >= 0 && y >= 0 && x < W && y < W) shade((y * W + x) * 4, 0.68); }
+      for (const [ox, oy, col] of SK) { const x = sx + ox, y = sy + oy; if (x >= 0 && y >= 0 && x < W && y < W) put((y * W + x) * 4, col[0], col[1], col[2]); }
+    }
+  }
+  // a few bushes and small trees along the hedges, with a shadow down-right
+  for (const [bx, by] of bushes) {
+    const rad = 4 + Math.floor(hash(bx, by, 3) * 3);
+    for (let y = -rad; y <= rad + 2; y++) for (let x = -rad; x <= rad + 2; x++) {
+      const X = bx + x, Y = by + y;
+      if (X < 0 || Y < 0 || X >= W || Y >= W) continue;
+      const i = (Y * W + X) * 4, rr = Math.hypot(x, y) + (hash(X, Y, 8) - 0.5) * 1.2;
+      if (rr > rad + 0.3) { if (Math.hypot(x - 2, y - 2) <= rad + 0.3 && d[i + 3]) shade(i, 0.72); continue; }
+      const t = (x + y) / rad + (hash(X >> 1, Y >> 1, 9) - 0.5) * 0.7; // lit top-left, dark beneath, leafy breakup
+      const col = rr > rad - 1 ? BUSH[0] : t < -0.9 ? BUSH[3] : t < -0.2 ? BUSH[2] : t < 0.6 ? BUSH[1] : BUSH[0];
+      put(i, col[0], col[1], col[2]);
+    }
   }
   g.putImageData(img, 0, 0);
   return c;
@@ -475,48 +687,66 @@ export function drawFields(world, plots, season, c0, territory) {
 // A hide tent seen from above: a cone of hide panels in two tones, lit from the upper left,
 // pole tips standing out of the smoke hole at the top.
 export function drawTent(v) {
-  const S = 20, [c, g] = canvas(S, S), put = painter(g);
+  const S = 20, [c, g] = canvas(S, S), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
   const cx = 9, cy = 10, r = 7.5;
   const hides = v ? [hex('#c4a470'), hex('#9a7a4c')] : [hex('#d0b482'), hex('#a8895a')];
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const d = Math.hypot(x + 0.5 - cx - 1.5, y + 0.5 - cy - 1.5);
-    if (d < r + 0.3) put(x, y, 'rgba(30,25,15,0.35)');
+  for (let y = 0; y < S * 2; y++) for (let x = 0; x < S * 2; x++) {
+    const d = Math.hypot(x / 2 + 0.25 - cx - 1.5, y / 2 + 0.25 - cy - 1.5);
+    if (d < r - 0.2) f(x / 2, y / 2, 'rgba(30,25,15,0.35)');
+    else if (d < r + 0.5) f(x / 2, y / 2, 'rgba(30,25,15,0.18)');
   }
   // the peak sits a little up and left of the hem's centre, as a cone seen from above-front
   const px = cx - 1, py = cy - 2;
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy);
+  for (let y = 0; y < S * 2; y++) for (let x = 0; x < S * 2; x++) {
+    const X = x / 2 + 0.25, Y = y / 2 + 0.25;
+    const dx = X - cx, dy = Y - cy, d = Math.hypot(dx, dy);
     if (d >= r) continue;
-    const ax = x + 0.5 - px, ay = y + 0.5 - py, a = Math.atan2(ay, ax) + Math.PI;
+    const ax = X - px, ay = Y - py, a = Math.atan2(ay, ax) + Math.PI;
     const panel = Math.floor(a / (Math.PI / 3));
     let col = hides[panel % 2];
     const lit = -(ax * 0.7 + ay * 0.7) / r;         // sun from the upper left
-    col = col.map(q => Math.max(0, Math.min(255, q + lit * 40)));
-    if (Math.abs(((a / (Math.PI / 3)) % 1) - 0.5) > 0.42 && Math.hypot(ax, ay) > 2) col = col.map(q => q - 38); // seams from the peak
-    if (d > r - 1) col = hex('#5a4128');
-    else if (d > r - 2) col = col.map(q => q - 22);  // the hem, pegged down
-    put(x, y, col);
+    col = col.map(q => Math.max(0, Math.min(255, Math.round(q + Math.round(lit * 4) * 10))));
+    const fr = (a / (Math.PI / 3)) % 1;
+    if (Math.abs(fr - 0.5) > 0.45 && Math.hypot(ax, ay) > 2) col = col.map(q => q - 38); // seams from the peak
+    else if (Math.abs(fr - 0.5) > 0.4 && Math.hypot(ax, ay) > 2 && (x + y) % 3 === 0) col = col.map(q => q - 24); // stitching
+    else if (hash(x >> 1, y >> 1, v + 7) < 0.06) col = col.map(q => q - 12); // marks in the hide
+    if (d > r - 0.5) col = hex('#5a4128');
+    else if (d > r - 1.5) col = col.map(q => q - (d > r - 1 ? 26 : 16));  // the hem, pegged down
+    f(x / 2, y / 2, col);
   }
+  for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4 + 0.3; f(Math.round((cx + Math.cos(a) * (r - 0.3)) * 2) / 2, Math.round((cy + Math.sin(a) * (r - 0.3)) * 2) / 2, '#3b2a18'); } // pegs
   // pole tips crossing out of the smoke hole
-  const pole = '#3f2a17', tip = '#7a5a36';
+  const pole = '#3f2a17', poleL = '#5a3e22', tip = '#7a5a36';
   for (const [dx, dy] of [[-1, -1], [1, -1], [0, -1], [-1, 0], [1, 0]]) {
-    for (let k = 1; k <= 3; k++) put(px - 1 + dx * k + (dx ? 0 : 0), py - 1 + dy * k, pole);
-    put(px - 1 + dx * 4, py - 1 + dy * 4, tip);
+    for (let k = 1; k <= 3; k++) { put(px - 1 + dx * k, py - 1 + dy * k, pole); f(px - 1 + dx * k, py - 1 + dy * k, poleL); }
+    put(px - 1 + dx * 4, py - 1 + dy * 4, tip); f(px - 0.5 + dx * 4, py - 0.5 + dy * 4, pole);
   }
   g.fillStyle = '#2a1d12'; g.fillRect(px - 1, py - 1, 2, 2);
-  put(px, py - 1, '#4a3420');
+  g.fillStyle = '#1e140c'; g.fillRect(px - 0.5, py - 0.5, 1, 1);
+  put(px, py - 1, '#4a3420', 0.5);
   return c;
 }
 
 // A fire in a ring of stones.
 export function drawHearth() {
-  const S = 14, [c, g] = canvas(S, S), put = painter(g);
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const d = Math.hypot(x + 0.5 - 7, y + 0.5 - 7);
-    if (d < 6.4 && d > 4.2) put(x, y, ((x * 3 + y * 5) % 7) < 3 ? '#6e695e' : ((x + y) % 2 ? '#9a9486' : '#857f72'));
-    else if (d <= 4.2) put(x, y, d < 2.5 ? '#2c2018' : '#3d3024');
+  const S = 14, [c, g] = canvas(S, S), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
+  for (let y = 0; y < S * 2; y++) for (let x = 0; x < S * 2; x++) {
+    const X = x / 2 + 0.25 - 7, Y = y / 2 + 0.25 - 7, d = Math.hypot(X, Y);
+    let col = null;
+    if (d < 6.4 && d > 4.2) {
+      // round stones: each a lit upper-left and a dark lower-right, mortar of earth between
+      const a = Math.atan2(Y, X), k = Math.floor((a + Math.PI) / (2 * Math.PI) * 11), fa = ((a + Math.PI) / (2 * Math.PI) * 11) % 1;
+      const rr = (d - 4.2) / 2.2, tone = hash(k, 3, 1);
+      if (fa < 0.1 || rr < 0.1 || rr > 0.92) col = '#4e4a40';
+      else {
+        const l = (0.5 - fa) * 0.8 + (0.5 - rr) * 0.6 * (Y < 0 ? 1 : -1) - (X + Y) / 16;
+        col = l > 0.25 ? '#aaa496' : l > -0.05 ? (tone < 0.5 ? '#9a9486' : '#8f897b') : l > -0.3 ? '#857f72' : '#6e695e';
+      }
+    } else if (d <= 4.2) col = d < 2.5 ? (hash(x, y, 2) < 0.15 ? '#3d3024' : '#2c2018') : (hash(x, y, 3) < 0.2 ? '#4a3c2e' : '#3d3024');
+    if (col) f(x / 2, y / 2, col);
   }
-  put(5, 8, '#6a4a2a'); put(6, 8, '#6a4a2a'); put(7, 6, '#6a4a2a'); put(8, 7, '#6a4a2a');
+  for (const [x, y] of [[5, 8], [6, 8], [7, 6], [8, 7]]) { put(x, y, '#6a4a2a'); f(x, y, '#82603a'); f(x + 0.5, y + 0.5, '#4a321c'); }
+  f(6.5, 7, '#c8582a'); f(7.5, 7.5, '#8a3a20');  // embers
   return c;
 }
 export function drawFlame() {
@@ -527,63 +757,104 @@ export function drawFlame() {
 }
 export function drawSmoke() {
   const S = 10, [c, g] = canvas(S, S), put = painter(g);
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const d = Math.min(Math.hypot(x - 3.5, y - 5.5) / 3.5, Math.hypot(x - 6, y - 3.5) / 3);
-    if (d < 1) put(x, y, `rgba(${d < 0.5 ? '226,220,206' : '200,194,182'},${(0.7 - d * 0.5).toFixed(2)})`);
+  for (let y = 0; y < S * 2; y++) for (let x = 0; x < S * 2; x++) {
+    const X = x / 2, Y = y / 2;
+    const d = Math.min(Math.hypot(X - 3.5, Y - 5.5) / 3.5, Math.hypot(X - 6, Y - 3.5) / 3, Math.hypot(X - 2.5, Y - 6.5) / 2);
+    if (d >= 1) continue;
+    // puffs lit on their upper-left, a few stepped tones and alphas
+    const lit = (X - 3.5) + (Y - 5) < -1.5;
+    const tone = d < 0.45 ? (lit ? '236,232,220' : '226,220,206') : d < 0.75 ? '210,204,192' : '196,190,178';
+    const al = d < 0.45 ? 0.6 : d < 0.75 ? 0.45 : 0.28;
+    put(X, Y, `rgba(${tone},${al})`, 0.5);
   }
   return c;
 }
 
 // A drying rack: two posts, a pole, and fish (or strips of meat) hung along it.
 export function drawRack(meat) {
-  const [c, g] = canvas(16, 9), put = painter(g);
-  g.fillStyle = 'rgba(30,25,15,0.3)'; g.fillRect(2, 5, 14, 3);
+  const [c, g] = canvas(16, 9), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
+  g.fillStyle = 'rgba(30,25,15,0.18)'; g.fillRect(2, 5, 14, 3.5);
+  g.fillStyle = 'rgba(30,25,15,0.18)'; g.fillRect(2.5, 5.5, 13, 2);
   g.fillStyle = '#4a321c'; g.fillRect(0, 2, 2, 5); g.fillRect(13, 2, 2, 5);
+  g.fillStyle = '#5e4226'; g.fillRect(0, 2, 0.5, 5); g.fillRect(13, 2, 0.5, 5);
   g.fillStyle = '#6b4a2b'; g.fillRect(0, 2, 15, 1);
+  g.fillStyle = '#82603a'; g.fillRect(0, 2, 15, 0.5);
   for (let x = 2; x < 13; x += 2) {
-    if (meat) { put(x, 3, '#8a3c28'); put(x, 4, '#9e4a30'); put(x, 5, '#7a3422'); }
-    else { put(x, 3, '#a9b3b6'); put(x, 4, '#c9d1d0'); put(x, 5, '#8c979b'); put(x, 6, '#6f7a7c'); }
+    if (meat) {
+      f(x, 3, '#6a2c1c'); f(x + 0.5, 3, '#8a3c28');
+      for (let y = 3.5; y < 6; y += 0.5) { f(x, y, y < 4.5 ? '#a85238' : '#9e4a30'); f(x + 0.5, y, y < 5 ? '#8a3c28' : '#7a3422'); }
+      f(x, 4, '#c8b08a');                     // a streak of fat
+    } else {
+      f(x, 3, '#6f7a7c'); f(x + 0.5, 3, '#6f7a7c');                                   // tail tied to the pole
+      for (let y = 3.5; y < 7; y += 0.5) { f(x, y, y < 5 ? '#c9d1d0' : '#a9b3b6'); f(x + 0.5, y, y < 5 ? '#a9b3b6' : '#8c979b'); }
+      f(x, 6.5, '#5a6466'); f(x + 0.5, 6.5, '#6f7a7c'); f(x, 4.5, '#8c979b');          // head, and a fin line
+    }
   }
   return c;
 }
 // A net spread on the grass to dry.
 export function drawNet() {
-  const [c, g] = canvas(12, 10), put = painter(g);
-  for (let y = 0; y < 10; y++) for (let x = 0; x < 12; x++) {
-    const inside = Math.abs(x - 5.5) / 6 + Math.abs(y - 4.5) / 5.5 < 1.05;
-    if (inside && ((x + y) % 3 === 0 || (x - y + 30) % 3 === 0)) put(x, y, 'rgba(70,52,32,0.85)');
+  const [c, g] = canvas(12, 10), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
+  for (let y = 0; y < 20; y++) for (let x = 0; x < 24; x++) {
+    const X = x / 2, Y = y / 2;
+    const inside = Math.abs(X - 5.5) / 6 + Math.abs(Y - 4.5) / 5.5 < 1.05;
+    if (!inside) continue;
+    const a = (x + y) % 5 === 0, b = (x - y + 60) % 5 === 0;
+    if (a && b) f(X, Y, 'rgba(50,36,22,0.95)');                            // knots
+    else if (a || b) f(X, Y, (x + y) % 2 ? 'rgba(82,62,38,0.85)' : 'rgba(70,52,32,0.85)');
   }
-  put(0, 4, '#c9c0a8'); put(11, 5, '#c9c0a8'); put(5, 0, '#c9c0a8');
+  for (const [x, y] of [[0, 4], [11, 5], [5, 0]]) { put(x, y, '#c9c0a8'); f(x, y, '#e0d8c2'); f(x + 0.5, y + 0.5, '#a89f88'); } // floats
   return c;
 }
 // A hide pegged out to dry.
 export function drawHide() {
-  const [c, g] = canvas(10, 9), put = painter(g);
+  const [c, g] = canvas(10, 9), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
   const rows = ['..xxxxx...', '.xxxxxxx..', 'xxxxxxxxx.', '.xxxxxxxx.', '.xxxxxxxx.', 'xxxxxxxxx.', '.xxxxxxx..', '..xxx.xx..', '..........'];
-  rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch === 'x') put(x, y, (x + y) % 4 ? '#c8a878' : '#b89566'); }));
-  for (const [x, y] of [[1, 2], [8, 2], [0, 5], [8, 5], [2, 7], [7, 7]]) put(x, y, '#3b2a18');
+  const at = (x, y) => y >= 0 && y < 9 && x >= 0 && x < 10 && rows[y][x] === 'x';
+  for (let y = 0; y < 18; y++) for (let x = 0; x < 20; x++) {
+    const X = x >> 1, Y = y >> 1;
+    if (!at(X, Y)) continue;
+    let col = hash(x >> 1, y >> 1, 4) < 0.25 ? '#b89566' : '#c8a878';
+    if (!at(X + 1, Y) && (x & 1)) col = '#a8885a';            // curled edges in shade
+    else if (!at(X, Y + 1) && (y & 1)) col = '#a8885a';
+    else if (!at(X - 1, Y) && !(x & 1)) col = '#d6b88a';      // lit edge
+    else if (!at(X, Y - 1) && !(y & 1)) col = '#d6b88a';
+    else if (Math.abs(x - 9) < 1 && y > 3 && y < 13) col = '#b89566'; // the line of the spine
+    f(x / 2, y / 2, col);
+  }
+  for (const [x, y] of [[1, 2], [8, 2], [0, 5], [8, 5], [2, 7], [7, 7]]) { put(x, y, '#3b2a18'); f(x, y, '#5a4128'); }
   return c;
 }
 // A fisher's hut: low and round-cornered, with a thatch or turf roof.
 export function drawHut(v) {
   const L = v === 2 ? 13 : 11, D = v === 2 ? 9 : 8;
-  const [c, g] = canvas(L + 3, D + 5), put = painter(g);
+  const [c, g] = canvas(L + 3, D + 5), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
   const pal = v === 1 ? ['#7d6f45', '#8f8152', '#5f5434', '#4a4128'] : ['#b39557', '#c9ab68', '#937642', '#6b5430'];
   const [base, light, dark, line] = pal.map(hex);
+  const sh = (col, d) => col.map(q => Math.max(0, Math.min(255, q + d)));
   g.fillStyle = 'rgba(30,25,15,0.22)'; g.fillRect(1, 3, L + 2, D + 2);
-  g.fillStyle = 'rgba(30,25,15,0.36)'; g.fillRect(2, 3, L, D + 1);
-  const mid = Math.floor(D / 2);
-  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
-    if ((x === 0 || x === L - 1) && (y === 0 || y === D - 1)) continue; // rounded corners
-    let col = y < mid ? base : dark;
-    if (y === mid - 1) col = light;
-    if (y === mid) col = line;
-    if (y === D - 1 || x === 0 || x === L - 1) col = line;
-    else if ((x * 3 + y * 7) % 5 === 0) col = col.map(q => q + (y < mid ? 14 : -10)); // straw ends
-    put(x, y, col);
+  g.fillStyle = 'rgba(30,25,15,0.16)'; g.fillRect(2, 3, L + 0.5, D + 1.5);
+  g.fillStyle = 'rgba(30,25,15,0.2)'; g.fillRect(2, 3, L, D + 1);
+  const mid = Math.floor(D / 2), W = L * 2, H = D * 2;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    // rounded corners, cut a fine pixel deeper than before
+    const cxp = x < 2 ? 2 - x : x >= W - 2 ? x - W + 3 : 0, cyp = y < 2 ? 2 - y : y >= H - 2 ? y - H + 3 : 0;
+    if (cxp + cyp > 2) continue;
+    const Y = y >> 1, upper = Y < mid;
+    let col = upper ? base : dark;
+    if (Y === mid - 1) col = light;
+    if (Y === mid) col = line;
+    // straw: short combed strands, lit tips on the sunny slope, dark between bundles
+    const strand = hash(x, Math.floor(y / 3), v + 11);
+    if (Y !== mid && Y !== mid - 1) col = sh(col, strand < 0.2 ? -16 : strand > 0.85 ? (upper ? 16 : 6) : 0);
+    if (Y !== mid && y % 3 === 2 && hash(x >> 1, y, v) < 0.5) col = sh(col, -10);
+    if (Y === mid - 1 && (y & 1) === 0) col = sh(light, 8);
+    if (y >= H - 2 || x < 2 || x >= W - 2) col = (y === H - 1 || x === 0 || x === W - 1) ? sh(line, -8) : line;
+    f(x / 2, y / 2, col);
   }
-  for (let x = 1; x < L - 1; x++) { put(x, D, '#cdb98e'); put(x, D + 1, '#a8936a'); }
-  put(Math.floor(L / 2), D, '#4a321e');
+  for (let x = 1; x < L - 1; x++) { put(x, D, '#cdb98e'); put(x, D + 1, '#a8936a'); f(x, D, '#b8a47a'); f(x + 0.5, D, '#b8a47a'); }
+  g.fillStyle = '#4a321e'; g.fillRect(Math.floor(L / 2), D, 1, 1.5);
+  f(Math.floor(L / 2), D, '#2e2014');
   return c;
 }
 
@@ -616,15 +887,21 @@ export function drawWorks(world, st, year, c0) {
   const c = c0 || canvas(SIZE, SIZE)[0];
   const g = c.getContext('2d');
   g.clearRect(0, 0, SIZE, SIZE);
-  const img = g.getImageData(0, 0, SIZE, SIZE), d = img.data;
-  // paint over what is already there, with alpha
-  const put = (x, y, col, a = 1) => {
-    x = Math.round(x); y = Math.round(y);
-    if (x < 0 || y < 0 || x >= SIZE || y >= SIZE || a <= 0) return;
-    const i = (y * SIZE + x) * 4, da = d[i + 3] / 255, oa = a + da * (1 - a);
+  const W = SIZE * RES, img = g.getImageData(0, 0, W, W), d = img.data;
+  // paint over what is already there, with alpha. put(x, y) fills a world pixel (RES x RES fine pixels);
+  // put.fine(fx, fy) one fine pixel, in fine coordinates (world x RES).
+  const fine = (fx, fy, col, a = 1) => {
+    fx = Math.round(fx); fy = Math.round(fy);
+    if (fx < 0 || fy < 0 || fx >= W || fy >= W || a <= 0) return;
+    const i = (fy * W + fx) * 4, da = d[i + 3] / 255, oa = a + da * (1 - a);
     for (let k = 0; k < 3; k++) d[i + k] = Math.round((col[k] * a + d[i + k] * da * (1 - a)) / (oa || 1));
     d[i + 3] = Math.round(oa * 255);
   };
+  const put = (x, y, col, a = 1) => {
+    x = Math.round(x) * RES; y = Math.round(y) * RES;
+    for (let j = 0; j < RES; j++) for (let k = 0; k < RES; k++) fine(x + k, y + j, col, a);
+  };
+  put.fine = fine;
   const isWater = (x, y) => { const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE); return tx < 0 || ty < 0 || tx >= N || ty >= N || world.tiles[ty * N + tx] === WATER; };
   // how much of the ground about a pixel belongs to a set of tiles (0..1, smooth across tile edges)
   const coverage = (own, px, py) => {
@@ -648,22 +925,23 @@ export function drawWorks(world, st, year, c0) {
     const ph = hash(salt, 1) * 6.28, ph2 = hash(salt, 2) * 6.28;
     const R = a => r * (1 + 0.16 * Math.sin(3 * a + ph) + 0.09 * Math.sin(5 * a + ph2));
     const S = Math.ceil(r * 1.4) + 2;
-    for (let y = -S; y <= S; y++) for (let x = -S; x <= S; x++) {
-      const dx = x - 1.3, dy = y - 1.1, a = Math.atan2(dy, dx);
-      if (Math.hypot(dx, dy) < R(a)) put(cx + x, cy + y, [32, 34, 26], 0.3);
-    }
-    for (let y = -S; y <= S; y++) for (let x = -S; x <= S; x++) {
-      const a = Math.atan2(y, x), dist = Math.hypot(x, y), rr = R(a);
-      if (dist >= rr) continue;
-      const l = -(x + y) / (rr * 1.4) + (hash(cx + x, cy + y, salt) - 0.5) * 0.25;
-      let col = l > 0.45 ? pal[3] : l > 0.05 ? pal[2] : l > -0.45 ? pal[1] : pal[0];
-      if (dist > rr - 1 && x + y > -1) col = pal[0].map(q => q - 14);
-      if (stain) col = stain(cx + x, cy + y, col);
-      put(cx + x, cy + y, col);
-    }
-    if (r > 3 && hash(salt, 9) < 0.5) { // a crack
-      let x = Math.round(-r * 0.3), y = Math.round(-r * 0.5);
-      for (let k = 0; k < r; k++) { put(cx + x, cy + y, pal[0]); x += hash(salt, k) < 0.5 ? 1 : 0; y += 1; }
+    // drawn in fine pixels: a soft-edged shadow, facets lit by the light, a bright lip on the lit edge
+    shadowFine(put, cx, cy, -S, -S, S + 1, S + 1, (x, y) => { const dx = x - 1.3, dy = y - 1.1; return Math.hypot(dx, dy) < R(Math.atan2(dy, dx)); }, 0.3);
+    const hi = pal[3].map(q => q + 10), rimD = pal[0].map(q => q - 14);
+    fineFill(put, cx, cy, -S, -S, S, S, (x, y, gx, gy) => {
+      const dist = Math.hypot(x, y), rr = R(Math.atan2(y, x));
+      if (dist >= rr) return null;
+      // facets: the light steps across planes the noise breaks the rock into
+      const l = -(x + y) / (rr * 1.4) + (lowNoise(gx, gy, 3, salt) - 0.5) * 0.5 + (hash(gx, gy, salt) - 0.5) * 0.12;
+      let col = l > 0.55 ? hi : l > 0.35 ? pal[3] : l > 0.02 ? pal[2] : l > -0.45 ? pal[1] : pal[0];
+      if (dist > rr - 0.5 && x + y > -1) col = rimD;
+      else if (dist > rr - 0.5 && x + y < -rr * 0.6) col = hi;
+      if (stain) col = stain(gx / RES, gy / RES, col);
+      return col;
+    });
+    if (r > 3 && hash(salt, 9) < 0.5) { // a crack, a fine pixel wide, with a lit edge beside it
+      let x = Math.round(-r * 0.3 * RES), y = Math.round(-r * 0.5 * RES);
+      for (let k = 0; k < r * RES; k++) { put.fine(cx * RES + x, cy * RES + y, pal[0]); put.fine(cx * RES + x - 1, cy * RES + y, pal[3]); x += hash(salt, k) < 0.4 ? 1 : 0; y += 1; }
     }
   };
   const STONE = ['#5d6168', '#868b91', '#a4a9ad', '#c3c6c5'].map(hex);
@@ -785,7 +1063,12 @@ export function drawWorks(world, st, year, c0) {
       if (age < 15) {
         const n = 2 + Math.floor(hash(t, 3) * 3);
         for (let q = 0; q < n; q++) stump(put, X + 2 + Math.floor(hash(t, q, 11) * 12), Y + 2 + Math.floor(hash(t, q, 12) * 12), age, t + q);
-        for (let q = 0; q < 10; q++) if (age < 6 || q < 3) put(X + Math.floor(hash(t, q, 13) * 16), Y + Math.floor(hash(t, q, 14) * 16), hex(age < 6 ? '#d2bb8c' : '#a89670'), 0.9);
+        // chips and the odd cut branch, in fine pixels
+        for (let q = 0; q < 18; q++) if (age < 6 || q < 5) {
+          const fx = (X + hash(t, q, 13) * 16) * RES, fy = (Y + hash(t, q, 14) * 16) * RES, h = hash(t, q, 15);
+          put.fine(fx, fy, hex(age < 6 ? (h < 0.5 ? '#d2bb8c' : '#bfa676') : '#a89670'), 0.9);
+          if (h > 0.75) { put.fine(fx + 1, fy, hex('#6e5032')); put.fine(fx + 2, fy + 1, hex('#6e5032')); put.fine(fx + 3, fy + 1, hex('#5e432a')); }
+        }
       } else {
         const grow = Math.min(1, (age - 15) / 25);
         const n = 3 + Math.floor(hash(t, 4) * 3);
@@ -799,23 +1082,31 @@ export function drawWorks(world, st, year, c0) {
   // A building turned to the way it fronts: drawn flat into a scrap, then laid down turned (nearest pixel, no blur).
   const turned = (a, ox, oy, draw) => {
     if (!a || Math.abs(a) < 0.03) { draw(put); return; }
+    // the scrap is kept in fine pixels, so a turned building keeps its fine detail
     const buf = new Map();
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    draw((x, y, col, al = 1) => {
+    const add = (x, y, col, al = 1) => {
       x = Math.round(x); y = Math.round(y);
       if (al <= 0) return;
-      const k = (y + 4096) * 8192 + (x + 4096), o = buf.get(k);
+      const k = (y + 8192) * 16384 + (x + 8192), o = buf.get(k);
       if (!o) { buf.set(k, [col[0], col[1], col[2], al]); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); return; }
       const oa = al + o[3] * (1 - al);
       for (let q = 0; q < 3; q++) o[q] = (col[q] * al + o[q] * o[3] * (1 - al)) / (oa || 1);
       o[3] = oa;
-    });
+    };
+    const p = (x, y, col, al = 1) => {
+      x = Math.round(x) * RES; y = Math.round(y) * RES;
+      for (let j = 0; j < RES; j++) for (let k = 0; k < RES; k++) add(x + k, y + j, col, al);
+    };
+    p.fine = add;
+    draw(p);
     if (!buf.size) return;
-    const ca = Math.cos(a), sa = Math.sin(a), R = Math.ceil(Math.max(Math.hypot(x0 - ox, y0 - oy), Math.hypot(x1 - ox, y1 - oy), Math.hypot(x0 - ox, y1 - oy), Math.hypot(x1 - ox, y0 - oy))) + 1;
+    const OX = ox * RES + (RES - 1) / 2, OY = oy * RES + (RES - 1) / 2;
+    const ca = Math.cos(a), sa = Math.sin(a), R = Math.ceil(Math.max(Math.hypot(x0 - OX, y0 - OY), Math.hypot(x1 - OX, y1 - OY), Math.hypot(x0 - OX, y1 - OY), Math.hypot(x1 - OX, y0 - OY))) + 1;
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
-      const sx = Math.round(ox + ca * dx + sa * dy), sy = Math.round(oy - sa * dx + ca * dy);
-      const o = buf.get((sy + 4096) * 8192 + (sx + 4096));
-      if (o) put(ox + dx, oy + dy, o, o[3]);
+      const sx = Math.round(OX + ca * dx + sa * dy), sy = Math.round(OY - sa * dx + ca * dy);
+      const o = buf.get((sy + 8192) * 16384 + (sx + 8192));
+      if (o) fine(Math.round(OX + dx), Math.round(OY + dy), o, o[3]);
     }
   };
   for (const b of (st && st.buildings) || []) {
@@ -831,6 +1122,67 @@ export function drawWorks(world, st, year, c0) {
   return c;
 }
 
+// --- Fine-pixel helpers for the works and buildings (RES fine pixels to a world pixel) ---
+const shift = (c, k) => [c[0] + k, c[1] + k, c[2] + k];
+const mixC = (a, b, t) => [Math.round(a[0] + (b[0] - a[0]) * t), Math.round(a[1] + (b[1] - a[1]) * t), Math.round(a[2] + (b[2] - a[2]) * t)];
+// Fill fine pixels over a box given in world units about (ox, oy). fn(x, y, gx, gy) gets the fine pixel's centre in
+// world units and its fine canvas coordinates, and returns a colour ([r, g, b] or [r, g, b, alpha]) or nothing.
+function fineFill(put, ox, oy, x0, y0, x1, y1, fn) {
+  const F = put.fine, bx = Math.round(ox) * RES, by = Math.round(oy) * RES, fx0 = Math.floor(x0 * RES), fx1 = Math.ceil(x1 * RES), fy1 = Math.ceil(y1 * RES);
+  for (let fy = Math.floor(y0 * RES); fy < fy1; fy++) for (let fx = fx0; fx < fx1; fx++) {
+    const c = fn((fx + 0.5) / RES, (fy + 0.5) / RES, bx + fx, by + fy);
+    if (c) F(bx + fx, by + fy, c, c.length > 3 ? c[3] : 1);
+  }
+}
+// A shadow cast down-right over the shape ins(x, y); its outermost fine pixels half as dark, so the edge is soft.
+function shadowFine(put, ox, oy, x0, y0, x1, y1, ins, a = 0.3) {
+  // the shape is sampled once into a grid with a margin of one, then each fine pixel looks at its four neighbours
+  const fx0 = Math.floor(x0 * RES) - 1, fy0 = Math.floor(y0 * RES) - 1, w = Math.ceil(x1 * RES) - fx0 + 1, h = Math.ceil(y1 * RES) - fy0 + 1;
+  const m = new Uint8Array(w * h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) m[j * w + i] = ins((fx0 + i + 0.5) / RES, (fy0 + j + 0.5) / RES) ? 1 : 0;
+  const F = put.fine, bx = Math.round(ox) * RES + fx0, by = Math.round(oy) * RES + fy0, S = [30, 25, 15];
+  for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) {
+    const k = j * w + i;
+    if (m[k]) F(bx + i, by + j, S, m[k - 1] && m[k + 1] && m[k - w] && m[k + w] ? a : a * 0.5);
+  }
+}
+const boxShadow = (put, x0, y0, w, h, a = 0.3) => shadowFine(put, x0, y0, 0, 0, w, h,
+  (x, y) => x >= 0 && y >= 0 && x < w && y < h && !((x < 0.5 || x > w - 0.5) && (y < 0.5 || y > h - 0.5)), a);
+// A heap seen from above, lumpy, lit from the upper left, with a soft shadow. pick(l, d, gx, gy) gives its colour
+// from the light l (about -1 dark to 1 lit) and how far out the pixel is, d (0 at the top, 1 at the foot).
+function heap(put, cx, cy, rx, ry, salt, pick, lump = 0.6) {
+  const S = Math.max(rx, ry) + 1.5;
+  shadowFine(put, cx, cy, -S, -S, S + 1.5, S + 1.5, (x, y) => Math.hypot((x - 1.1) / rx, (y - 1.1) / ry) < 1);
+  fineFill(put, cx, cy, -S, -S, S, S, (x, y, gx, gy) => {
+    const n = lowNoise(gx, gy, 2.2, salt), d = Math.hypot(x / rx, y / ry) + (n - 0.5) * 0.2;
+    if (d >= 1) return null;
+    return pick(-(x / rx + y / ry) * 0.75 + (n - 0.5) * lump + (hash(gx, gy, salt + 1) - 0.5) * 0.25, d, gx, gy);
+  });
+}
+// A log seen end on: bark round a pale cut face with growth rings and a dark heart. (fx, fy) fine centre, r fine radius.
+function logEnd(put, fx, fy, r, salt, aged) {
+  const F = put.fine, face = hex(aged ? '#b39a6c' : '#d4b47c'), ring = hex(aged ? '#97805a' : '#b8955e'), bark = hex('#5c4028'), barkL = hex('#7a5a3a');
+  for (let y = -r - 1; y <= r + 1; y++) for (let x = -r - 1; x <= r + 1; x++) {
+    const d = Math.hypot(x + 0.5, y + 0.5);
+    if (d >= r + 0.6) continue;
+    let col = d > r - 0.6 ? (x + y < 0 ? barkL : bark) : Math.round(d) % 2 === 1 && d > 0.9 ? ring : face;
+    if (d < 0.9 && r > 1) col = hex(aged ? '#8d7756' : '#a8834e');
+    if (d <= r - 0.6 && x + y < -r * 0.6) col = shift(col, 10);
+    if (d <= r - 0.6 && hash(x, y, salt) < 0.06) col = shift(col, -12); // a check crack
+    F(fx + x, fy + y, col);
+  }
+  F(fx + r + 1, fy + 1, SHADE, 0.3); F(fx + 1, fy + r + 1, SHADE, 0.3); F(fx + r, fy + r, SHADE, 0.3);
+}
+// A door at fine scale: a lit frame, dark planks with a seam or two, a step of shadow at the foot. Fine coordinates.
+function doorFine(put, fx, fy, w, h, dark = '#3a2818') {
+  const F = put.fine, d = hex(dark), frame = hex('#8a6a44'), frameD = hex('#5b3e24');
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let col = x === 0 || y === 0 ? frame : x === w - 1 ? frameD : (x % 2 === 0 ? shift(d, 8) : d);
+    if (y === 1 && x > 0 && x < w - 1) col = shift(d, -10);
+    F(fx + x, fy + y, col);
+  }
+}
+
 // A quarry: a pale stepped pit cut into the rock, wider as more is taken, with dressed blocks stacked by it.
 function quarry(put, cx, cy, taken, salt) {
   const r = 5 + 11 * Math.sqrt(Math.min(1, taken / 900));
@@ -839,31 +1191,59 @@ function quarry(put, cx, cy, taken, salt) {
   const R = a => r * (1 + 0.14 * Math.sin(2 * a + ph) + 0.08 * Math.sin(5 * a + ph * 2));
   const lvl = (x, y) => { const a = Math.atan2(y, x), f = Math.hypot(x, y) / R(a); return f >= 1 ? -1 : Math.min(steps, Math.floor((1 - f) * (steps + 0.6))); };
   const S = Math.ceil(r * 1.3) + 2;
-  const TOP = ['#a7a597', '#bdb9aa', '#cbc7b8', '#d6d2c3'].map(hex), FACE_D = hex('#6f6c62'), FACE_L = hex('#e4e0d2'), RIM = hex('#7d7a6c');
-  for (let y = -S; y <= S; y++) for (let x = -S; x <= S; x++) {
-    const L = lvl(x, y);
-    if (L < 0) { if (lvl(x - 1, y) >= 0 || lvl(x, y - 1) >= 0 || lvl(x + 1, y) >= 0 || lvl(x, y + 1) >= 0) put(cx + x, cy + y, RIM, 0.85); continue; }
+  const TOP = ['#a7a597', '#bdb9aa', '#cbc7b8', '#d6d2c3'].map(hex), FACE_D = hex('#6f6c62'), FACE_DD = hex('#5e5b53'), FACE_L = hex('#e4e0d2'), FACE_M = hex('#d2cebf'), RIM = hex('#7d7a6c');
+  // the levels sampled once at fine scale, with a margin for the neighbours looked at below
+  const M = RES + 1, G0 = -S * RES - M, GW = 2 * (S + 1) * RES + 2 * M, grid = new Int8Array(GW * GW);
+  for (let j = 0; j < GW; j++) for (let i = 0; i < GW; i++) grid[j * GW + i] = lvl((G0 + i + 0.5) / RES, (G0 + j + 0.5) / RES);
+  fineFill(put, cx, cy, -S, -S, S + 1, S + 1, (x, y, gx, gy) => {
+    const k = (Math.floor(y * RES) - G0) * GW + Math.floor(x * RES) - G0, at = (dx, dy) => grid[k + dy * GW + dx];
+    const L = grid[k], o = RES;
+    if (L < 0) {
+      if (at(-o, 0) >= 0 || at(0, -o) >= 0 || at(o, 0) >= 0 || at(0, o) >= 0) {
+        const near = at(-1, 0) >= 0 || at(0, -1) >= 0 || at(1, 0) >= 0 || at(0, 1) >= 0;
+        return [...(near ? RIM : shift(RIM, 14)), near ? 0.9 : 0.45]; // rubble at the rim, thinning outward
+      }
+      return null;
+    }
     let col = TOP[Math.min(3, L)];
-    // the cut face where the next step drops away: shaded on the north-west side of the pit, lit on the south-east
-    const deeper = lvl(x + 1, y + 1) > L || lvl(x - 1, y - 1) > L || lvl(x + 1, y) > L || lvl(x, y + 1) > L || lvl(x - 1, y) > L || lvl(x, y - 1) > L;
-    const outer = L === 0 && (lvl(x + 1, y + 1) < 0 || lvl(x - 1, y - 1) < 0 || lvl(x, y - 1) < 0 || lvl(x - 1, y) < 0);
-    if (deeper) col = (x + y < 0) ? FACE_D : FACE_L;
-    else if (outer) col = (x + y < 0) ? FACE_D.map(q => q + 20) : TOP[0];
-    else if (hash(cx + x, cy + y, 31) < 0.08) col = col.map(q => q - 16);
-    put(cx + x, cy + y, col);
-  }
-  // dressed blocks stacked beside the pit
+    const deeper = at(o, o) > L || at(-o, -o) > L || at(o, 0) > L || at(0, o) > L || at(-o, 0) > L || at(0, -o) > L;
+    const outer = L === 0 && (at(o, o) < 0 || at(-o, -o) < 0 || at(0, -o) < 0 || at(-o, 0) < 0);
+    if (deeper) {
+      // the cut face: the nearer half of it the lip, then the face itself, with the wedge holes the quarrymen split it by
+      const lip = !(at(1, 1) > L || at(-1, -1) > L || at(1, 0) > L || at(0, 1) > L || at(-1, 0) > L || at(0, -1) > L);
+      if (x + y < 0) col = lip ? FACE_D : FACE_DD; else col = lip ? FACE_L : FACE_M;
+      if (!lip && (gx + gy) % 5 === 0) col = shift(col, -22);
+    } else if (outer) col = (x + y < 0) ? FACE_D.map(q => q + 20) : TOP[0];
+    else {
+      // the step tops: tooled with short slanting chisel strokes, a few chips and stains
+      const hh = hash(gx, gy, 31);
+      if ((gx * 2 + gy) % 7 === 0 && hash(gx >> 2, gy >> 2, 32) < 0.55) col = shift(col, -13);
+      else if (hh < 0.05) col = shift(col, -18);
+      else if (hh > 0.96) col = shift(col, 10);
+      if (lowNoise(gx, gy, 9, salt + 33) > 0.72) col = mixC(col, hex('#a39a80'), 0.35);
+    }
+    return col;
+  });
+  // dressed blocks stacked beside the pit: lit top tooled in diagonal strokes, darker faces, a split line or two
   const bx = Math.round(cx + r * 0.9 + 3), by = Math.round(cy + r * 0.3);
+  const TOPB = hex('#e2dccb'), TOPB2 = hex('#d4cdba'), SIDE = hex('#cfc9b7'), SIDE2 = hex('#bfb8a4'), END = hex('#8f8a7a');
   const block = (x, y) => {
-    for (let q = 0; q < 5; q++) put(x + q + 1, y + 4, [30, 30, 24], 0.3);
-    for (let yy = 0; yy < 4; yy++) for (let xx = 0; xx < 5; xx++) put(x + xx, y + yy, yy === 3 || xx === 4 ? hex('#8f8a7a') : yy === 0 ? hex('#e2dccb') : hex('#cfc9b7'));
+    boxShadow(put, x + 1, y + 1, 5, 4, 0.32);
+    fineFill(put, x, y, 0, 0, 5, 4, (xx, yy, gx, gy) => {
+      const fx = Math.floor(xx * RES), fy = Math.floor(yy * RES);
+      if (fx >= 4 * RES) return fx === 4 * RES ? shift(END, 10) : END;          // the shaded end
+      if (fy >= 3 * RES) return fy === 3 * RES ? SIDE2 : shift(END, 6);         // the near face's foot
+      if (fy < RES + 1) return fy === 0 ? shift(TOPB, 8) : (fx + fy) % 3 === 0 ? TOPB2 : TOPB; // tooled top
+      return (fx * 3 + fy) % 7 === 0 ? SIDE2 : hash(gx, gy, 35) < 0.06 ? shift(SIDE, -14) : SIDE;
+    });
   };
   if (taken > 20) { block(bx, by); block(bx + 5, by + 1); }
   if (taken > 120) block(bx + 2, by - 3);
   if (taken > 400) block(bx - 1, by + 5);
 }
 
-// A clay pit: a dug hollow, darker inside, with water standing in the bottom and a heap of spoil.
+// A clay pit: a dug hollow, darker inside, the cut sides showing spade marks, water standing in the bottom
+// with the sky in it, a wet sheen on the clay at its edge, and a heap of spoil.
 function clayPit(put, cx, cy, worn, salt) {
   const r = 3.5 + 5 * Math.sqrt(worn);
   const ph = hash(salt, 41) * 6.28;
@@ -871,236 +1251,382 @@ function clayPit(put, cx, cy, worn, salt) {
   const S = Math.ceil(r * 1.4) + 2;
   // spoil heap first, up and to the left of the hollow
   const hx = cx - Math.round(r) - 3, hy = cy - 3, hr = 2.5 + worn * 2;
-  for (let y = -6; y <= 6; y++) for (let x = -6; x <= 6; x++) {
-    const dd = Math.hypot(x / 1.3, y);
-    if (Math.hypot((x - 1) / 1.3, y - 1) < hr) put(hx + x, hy + y, [40, 28, 16], 0.3);
-    if (dd < hr) put(hx + x, hy + y, hex(x + y < -1 ? '#bf9264' : dd > hr - 1 && x + y > 0 ? '#7a5234' : '#a47650'));
-  }
-  for (let y = -S; y <= S; y++) for (let x = -S; x <= S; x++) {
+  const SP = ['#7a5234', '#946a46', '#a47650', '#bf9264'].map(hex);
+  heap(put, hx, hy, hr * 1.3, hr, salt + 44, (l, d) => SP[l > 0.45 ? 3 : l > -0.05 ? 2 : l > -0.5 || d < 0.8 ? 1 : 0]);
+  const RIMC = hex('#a87a4e'), DARK = hex('#4c3220'), CUT = hex('#8a5e3c'), CUT2 = hex('#7a5034'), FLOOR = hex('#6a4630'), FLOOR2 = hex('#5a3a26');
+  const WAT = hex('#4d6d84'), WAT2 = hex('#5a7c92'), SKY = hex('#87a6b6'), SHEEN = hex('#b89878'), GLINT = hex('#d0b494');
+  fineFill(put, cx, cy, -S, -S, S, S, (x, y, gx, gy) => {
     const a = Math.atan2(y, x), f = Math.hypot(x, y) / R(a);
-    if (f >= 1.12) continue;
-    if (f >= 1) { put(cx + x, cy + y, hex('#a87a4e'), 0.8); continue; }
-    let col = f > 0.8 ? (x + y < 0 ? hex('#4c3220') : hex('#8a5e3c')) : hex(f > 0.55 ? '#6a4630' : '#5a3a26');
-    // standing water in the lowest part
-    if (f < 0.55 && y > -r * 0.2) col = hash(cx + x, cy + y, 43) < 0.12 || (y < 0 && f < 0.3) ? hex('#87a6b6') : hex('#4d6d84');
-    put(cx + x, cy + y, col);
-  }
+    if (f >= 1.12) return null;
+    if (f >= 1) return [...(hash(gx, gy, 45) < 0.2 ? shift(RIMC, -12) : RIMC), 0.8];
+    let col;
+    if (f > 0.8) col = x + y < 0 ? ((gx + gy * 3) % 4 === 0 ? shift(DARK, 10) : DARK) : ((gx * 3 + gy) % 5 === 0 ? CUT2 : CUT); // spade-cut sides
+    else col = f > 0.55 ? FLOOR : FLOOR2;
+    if (f < 0.55 && y > -r * 0.2) {
+      // standing water: ripples drawn as broken pale lines, the sky reflected toward the near side
+      const v = (y * RES + lowNoise(gx, gy, 6, salt + 46) * 3) % 3;
+      col = (y < 0 && f < 0.3) ? SKY : v < 0.5 && hash(gx >> 1, gy, 47) < 0.5 ? WAT2 : WAT;
+      if (hash(gx, gy, 43) < 0.04) col = SKY;
+    } else if (f < 0.63 && y > -r * 0.35) { const h = hash(gx, gy, 48); if (h < 0.55) col = h < 0.15 ? GLINT : SHEEN; } // the wet clay at the water's edge
+    else if (f <= 0.8 && hash(gx, gy, 49) < 0.06) col = shift(col, 14);
+    return col;
+  });
 }
 
-// A mine: a dark adit in the rock under a timber frame, and a spoil heap below, greenish for copper, rust-red for iron.
+// A mine: a dark adit in the rock under a timber frame of props, a spoil heap below, greenish for copper,
+// rust-red for iron, and a couple of spare props lying by.
 function mine(put, cx, cy, worn, salt, iron) {
   const hr = 2.5 + worn * 3;
   const sx = cx + 3, sy = cy + 7;
-  for (let y = -7; y <= 7; y++) for (let x = -8; x <= 8; x++) {
-    const dd = Math.hypot(x / 1.4, y);
-    if (Math.hypot((x - 1) / 1.4, y - 1) < hr) put(sx + x, sy + y, [30, 30, 24], 0.3);
-    if (dd >= hr) continue;
-    let col = iron ? hex(x + y < -1 ? '#a87a5e' : dd > hr - 1 && x + y > 0 ? '#5e3e2e' : '#86604a')
-      : hex(x + y < -1 ? '#a6a397' : dd > hr - 1 && x + y > 0 ? '#5e5d55' : '#87857a');
-    if (hash(sx + x, sy + y, salt) < 0.14) col = hex(iron ? '#9a4424' : '#5f9a86');
-    put(sx + x, sy + y, col);
+  const PAL = (iron ? ['#5e3e2e', '#86604a', '#9a7058', '#a87a5e'] : ['#5e5d55', '#87857a', '#9a988c', '#a6a397']).map(hex);
+  const ORE = hex(iron ? '#9a4424' : '#5f9a86'), ORE2 = hex(iron ? '#b8603a' : '#7ab8a2');
+  heap(put, sx, sy, hr * 1.4, hr, salt + 2, (l, d, gx, gy) => {
+    const hh = hash(gx, gy, salt);
+    if (hh < 0.07) return l > 0.2 ? ORE2 : ORE;
+    return PAL[l > 0.45 ? 3 : l > 0 ? 2 : l > -0.5 ? 1 : 0];
+  }, 0.9);
+  // the adit: a dark mouth, deeper in the middle, its edge broken
+  const M0 = hex('#120e0a'), M1 = hex('#2a221a'), M2 = hex('#3e3428');
+  fineFill(put, cx, cy, -4.5, -3.5, 4.5, 3.5, (x, y, gx, gy) => {
+    const f = Math.hypot(x / 4.2, (y + 0.5) / 3.6) + (hash(gx, gy, salt + 3) - 0.5) * 0.08;
+    return f < 1 ? (f < 0.55 ? M0 : f < 0.85 ? M1 : (x + y < 0 ? M1 : M2)) : null;
+  });
+  // timber frame: two props and a lintel, adzed, lit on the left, the lintel's ends showing their rings
+  const WOOD = hex('#5b3e24'), WOODL = hex('#7a5634'), WOODD = hex('#4a321e'), LINT = hex('#9a7248'), LINTD = hex('#7d5a36');
+  const F = put.fine, X = cx * RES, Y = cy * RES;
+  for (const px of [-5, 5]) for (let fy = -3 * RES; fy < 4 * RES; fy++) {
+    F(X + px * RES, Y + fy, WOODL); F(X + px * RES + 1, Y + fy, fy % 5 === 0 ? WOODD : WOOD);
+    F(X + px * RES + 2, Y + fy + 1, SHADE, 0.35); F(X + px * RES + 3, Y + fy + 1, SHADE, 0.15);
   }
-  // the adit: a dark mouth, deeper in the middle
-  for (let y = -3; y <= 3; y++) for (let x = -4; x <= 4; x++) {
-    const f = Math.hypot(x / 4.2, (y + 0.5) / 3.6);
-    if (f < 1) put(cx + x, cy + y, hex(f < 0.6 ? '#120e0a' : '#2a221a'));
+  for (let fx = -6 * RES; fx < 7 * RES; fx++) {
+    F(X + fx, Y - 4 * RES, fx < 0 ? shift(LINT, 10) : LINT); F(X + fx, Y - 4 * RES + 1, fx % 6 === 0 ? LINTD : fx < 0 ? LINT : LINTD);
+    F(X + fx, Y - 3 * RES, WOODD); F(X + fx, Y - 3 * RES + 1, M1, 0.6);
   }
-  // timber frame: two posts and a lintel
-  for (let y = -3; y <= 3; y++) { put(cx - 5, cy + y, hex('#5b3e24')); put(cx + 5, cy + y, hex('#5b3e24')); put(cx + 6, cy + y, [30, 24, 16], 0.35); }
-  for (let x = -6; x <= 6; x++) { put(cx + x, cy - 4, hex(x < 0 ? '#9a7248' : '#7d5a36')); put(cx + x, cy - 3, hex('#4a321e')); }
+  logEnd(put, X - 6 * RES - 1, Y - 4 * RES + 1, 1, salt, true); logEnd(put, X + 7 * RES, Y - 4 * RES + 1, 1, salt + 1, true);
+  // spare props on the ground, to the left of the heap
+  for (let k = 0; k < 2; k++) {
+    const lx = X - 9 * RES, ly = Y + (5 + k * 2) * RES;
+    for (let fx = 0; fx < 7 * RES; fx++) { F(lx + fx + k * 2, ly, WOODL); F(lx + fx + k * 2, ly + 1, WOOD); F(lx + fx + k * 2 + 1, ly + 2, SHADE, 0.3); }
+    F(lx + 7 * RES + k * 2, ly, hex('#c6a36a')); F(lx + 7 * RES + k * 2, ly + 1, hex('#a8874f'));
+  }
 }
 
-// A tuft of reeds: a few thin stalks fanning out, dark at the foot, pale at the tips.
+// A tuft of reeds: thin stalks a fine pixel wide fanning out, dark at the foot, pale at the tips, a seed head or two.
 function reeds(put, x, y, salt) {
-  const n = 2 + Math.floor(hash(salt, 1) * 3);
+  const F = put.fine, n = 3 + Math.floor(hash(salt, 1) * 4), X = x * RES, Y = y * RES;
+  const FOOT = hex('#4e5430'), MIDC = hex('#6f7a40'), MIDL = hex('#8a9450'), TIP = hex('#b0a86a'), HEAD = hex('#6a4a2c');
   for (let k = 0; k < n; k++) {
-    const dx = (k - (n - 1) / 2) * 2, h = 3 + Math.floor(hash(salt, k, 2) * 3), lean = Math.sign(dx);
-    put(x + Math.round(dx) + 1, y + 1, [30, 30, 18], 0.25);
+    const dx = (k - (n - 1) / 2) * 1.6, h = 6 + Math.floor(hash(salt, k, 2) * 6), lean = dx * 0.5 + (hash(salt, k, 3) - 0.5) * 2;
+    F(X + Math.round(dx) + 1, Y + 1, [30, 30, 18], 0.25); F(X + Math.round(dx) + 2, Y + 1, [30, 30, 18], 0.15);
     for (let i = 0; i < h; i++) {
-      const xx = x + Math.round(dx * (0.4 + 0.6 * i / h)) + (i === h - 1 ? lean : 0);
-      put(xx, y - i, hex(i === 0 ? '#4e5430' : i === h - 1 ? '#b0a86a' : '#6f7a40'), i === h - 1 ? 0.85 : 1);
+      const t = i / h, xx = X + Math.round(dx * (0.4 + 0.6 * t) + lean * t * t);
+      F(xx, Y - i, i < 2 ? FOOT : i >= h - 2 ? TIP : (k % 2 ? MIDL : MIDC), i >= h - 1 ? 0.85 : 1);
     }
+    if (hash(salt, k, 4) < 0.35) { const xx = X + Math.round(dx + lean); F(xx, Y - h, HEAD); F(xx, Y - h - 1, HEAD); F(xx, Y - h - 2, shift(HEAD, 14), 0.9); }
   }
 }
 
-// A bog pit: a hollow dug in the peat, brown water standing in it, rusty lumps heaped to dry, reeds about the edge.
+// A bog pit: a hollow cut in the peat with spade-squared sides, rusty brown water standing in it with an oily
+// film of rust on it, turves of peat drying, rusty lumps heaped beside, reeds about the edge.
 function bogPit(put, cx, cy, worn, salt) {
   const r = 3.5 + 4.5 * Math.sqrt(worn);
   const ph = hash(salt, 51) * 6.28;
   const R = a => r * (1 + 0.2 * Math.sin(2 * a + ph) + 0.1 * Math.sin(3 * a + ph * 1.3));
   const S = Math.ceil(r * 1.4) + 2;
-  for (let y = -S; y <= S; y++) for (let x = -S; x <= S; x++) {
+  const EDGE = hex('#5a4630'), FAR = hex('#2a2018'), NEAR = hex('#6a5034'), NEAR2 = hex('#5a4228'), FL = hex('#3e3022'), FL2 = hex('#33291e');
+  const WAT = hex('#4e3e26'), WAT2 = hex('#5a4628'), FILM = hex('#8a5a30'), FILM2 = hex('#a0683a'), SHEEN = hex('#6f7a70'), SKY = hex('#7c6a4a');
+  fineFill(put, cx, cy, -S, -S, S, S, (x, y, gx, gy) => {
     const a = Math.atan2(y, x), f = Math.hypot(x, y) / R(a);
-    if (f >= 1.15) continue;
-    if (f >= 1) { put(cx + x, cy + y, hex('#5a4630'), 0.7); continue; }
-    // cut peat sides: dark on the far side, a lighter cut face toward the light
-    let col = f > 0.75 ? (x + y < 0 ? hex('#2a2018') : hex('#6a5034')) : hex(f > 0.5 ? '#3e3022' : '#33291e');
-    if (f < 0.62 && y > -r * 0.25) col = hash(cx + x, cy + y, 53) < 0.1 || (y < 1 && f < 0.3) ? hex('#7c6a4a') : hex('#4e3e26');
-    put(cx + x, cy + y, col);
-  }
-  // the heap of bog ore: a low mound of knobbly rust-brown lumps, lit on top, growing as more is dug
+    if (f >= 1.15) return null;
+    if (f >= 1) return [...(hash(gx, gy, 54) < 0.25 ? shift(EDGE, 14) : EDGE), 0.7];
+    // the cut sides, squared off by the spade in courses
+    let col = f > 0.75 ? (x + y < 0 ? ((gy % 3 === 0) ? shift(FAR, 10) : FAR) : ((gx + (gy >> 1)) % 4 === 0 ? NEAR2 : NEAR)) : (f > 0.5 ? FL : FL2);
+    if (f < 0.62 && y > -r * 0.25) {
+      const film = lowNoise(gx, gy, 5, salt + 55);
+      col = film > 0.62 ? (film > 0.7 ? FILM2 : FILM) : hash(gx >> 1, gy, 53) < 0.12 ? WAT2 : WAT;
+      if (film > 0.56 && film <= 0.62 && (gx + gy) % 2 === 0) col = SHEEN; // the oily sheen at the film's edge
+      if (y < 1 && f < 0.3) col = SKY;
+    }
+    return col;
+  });
+  // the heap of bog ore: knobbly rust-brown lumps, lit on top, growing as more is dug
   const hx = cx + Math.round(r) + 3, hy = cy + 3, hr = 2.2 + worn * 2.2;
-  for (let y = -5; y <= 5; y++) for (let x = -6; x <= 6; x++) {
-    const d = Math.hypot(x / 1.35, y);
-    if (Math.hypot((x - 1) / 1.35, y - 1) < hr) put(hx + x, hy + y, [34, 24, 14], 0.3);
-    if (d >= hr) continue;
-    const l = -(x / 1.35 + y) / hr + (hash(hx + x, hy + y, salt + 61) - 0.5) * 0.9;
-    put(hx + x, hy + y, hex(l > 0.6 ? '#c27a44' : l > 0.1 ? '#a0592c' : l > -0.4 ? '#7e4422' : '#5a3018'));
+  const ORE = ['#5a3018', '#7e4422', '#a0592c', '#c27a44'].map(hex);
+  heap(put, hx, hy, hr * 1.35, hr, salt + 61, l => ORE[l > 0.5 ? 3 : l > 0.05 ? 2 : l > -0.45 ? 1 : 0], 1.3);
+  // turves of peat laid out to dry, below the pit
+  const F = put.fine, tx = (cx - Math.round(r) + 1) * RES, ty = (cy + Math.round(r) + 2) * RES;
+  for (let k = 0; k < 3; k++) for (let y = 0; y < 3; y++) for (let x = 0; x < 4; x++) {
+    const X = tx + k * 5, Y = ty + (k % 2);
+    F(X + x, Y + y, y === 0 ? hex('#5e4a34') : x === 3 ? hex('#2e2418') : hex('#433426'));
+    if (y === 2) F(X + x + 1, Y + y + 1, SHADE, 0.3);
   }
   // a few reeds left standing at the rim
   reeds(put, cx - Math.round(r) - 2, cy + 2, salt + 1);
   reeds(put, cx + 2, cy - Math.round(r) - 1, salt + 2);
 }
 
-// A cut stump: pale wood in a ring of bark, greying as the years pass.
+// A cut stump: a pale face of growth rings in a ring of bark, greying as the years pass; chips about it.
 function stump(put, x, y, age, salt) {
-  const top = hex(age < 6 ? '#d4b47c' : age < 11 ? '#b39a6c' : '#8d7d5e'), bark = hex('#5c4028');
-  put(x + 1, y + 2, [25, 30, 15], 0.4); put(x + 2, y + 1, [25, 30, 15], 0.4); put(x + 2, y + 2, [25, 30, 15], 0.4);
-  put(x - 1, y, bark); put(x + 1, y, bark); put(x, y - 1, bark); put(x, y + 1, bark);
-  put(x, y, top);
-  if (hash(salt, 2) < 0.5) { put(x - 1, y - 1, bark, 0.6); put(x + 1, y + 1, bark); }
+  const F = put.fine, X = x * RES, Y = y * RES, r = 2 + (hash(salt, 1) < 0.5 ? 1 : 0);
+  // the roots spreading under the bark, then the face
+  const ROOT = hex('#4e3622');
+  for (const [dx, dy] of [[-r - 1, 1], [r + 1, 0], [0, r + 1], [-1, -r - 1]]) if (hash(salt, dx, dy) < 0.7) { F(X + dx, Y + dy, ROOT); F(X + dx + 1, Y + dy + 1, SHADE, 0.3); }
+  logEnd(put, X, Y, r, salt, age >= 6);
+  if (age >= 11) for (let k = 0; k < 3; k++) F(X - 1 + k, Y - 1 + (k & 1), hex('#6f7a46'), 0.8); // moss on the old face
 }
 
-// A young tree: a small round bush of light green.
+// A young tree: a small round bush of light green, leaves clumped, lit to the upper left.
 function sapling(put, x, y, r, salt) {
-  const S = Math.ceil(r) + 1;
-  for (let yy = -S; yy <= S + 1; yy++) for (let xx = -S; xx <= S + 1; xx++) if (Math.hypot(xx - 1, yy - 1) < r) put(x + xx, y + yy, [20, 30, 15], 0.35);
-  for (let yy = -S; yy <= S; yy++) for (let xx = -S; xx <= S; xx++) {
-    const dd = Math.hypot(xx, yy);
-    if (dd >= r) continue;
-    const l = -(xx + yy) / r + (hash(x + xx, y + yy, salt) - 0.5) * 0.4;
-    put(x + xx, y + yy, hex(dd > r - 0.9 ? '#46613a' : l > 0.5 ? '#a3bb66' : l > -0.2 ? '#86a352' : '#6a8743'));
-  }
+  const S = r + 1;
+  shadowFine(put, x, y, -S, -S, S + 2, S + 2, (xx, yy) => Math.hypot(xx - 1, yy - 1) < r, 0.35);
+  const EDGE = hex('#46613a'), LIT = hex('#a3bb66'), MIDC = hex('#86a352'), DARK = hex('#6a8743'), HI = hex('#b9cc7c');
+  fineFill(put, x, y, -S, -S, S, S, (xx, yy, gx, gy) => {
+    const n = lowNoise(gx, gy, 2, salt), dd = Math.hypot(xx, yy) + (n - 0.5) * 0.7;
+    if (dd >= r) return null;
+    const l = -(xx + yy) / r + (n - 0.5) * 0.9 + (hash(gx, gy, salt) - 0.5) * 0.3;
+    return dd > r - 0.6 && xx + yy > -r * 0.5 ? EDGE : l > 0.9 ? HI : l > 0.4 ? LIT : l > -0.3 ? MIDC : DARK;
+  });
 }
 
-// A woodcutters' camp: a low bark-roofed hut, a stack of cut logs showing their ends, a chopping block and a sawhorse.
+// A woodcutters' camp: a low bark-roofed hut, a stack of cut logs showing their ringed ends, a chopping block and a sawhorse.
 function camp(put, cx, cy, salt) {
-  const shade = [30, 25, 15];
+  const shade = [30, 25, 15], F = put.fine;
   // ground beaten bare, strewn with chips
+  const BARE = hex('#8f8457'), CHIP = hex('#d2bd8e'), CHIP2 = hex('#b89c6a');
   for (let y = -9; y <= 9; y++) for (let x = -12; x <= 12; x++) {
     const f = Math.hypot(x / 12, y / 9) + (lowNoise(cx + x, cy + y, 3, 61) - 0.5) * 0.35;
-    if (f < 1) put(cx + x, cy + y, hex('#8f8457'), Math.min(0.6, (1 - f) * 1.4));
-    if (f < 0.9 && hash(cx + x, cy + y, 62) < 0.06) put(cx + x, cy + y, hex('#d2bd8e'));
+    if (f < 1) put(cx + x, cy + y, BARE, Math.min(0.6, (1 - f) * 1.4));
+    if (f < 0.9 && hash(cx + x, cy + y, 62) < 0.1) { const h = hash(cx + x, cy + y, 63); F((cx + x) * RES + (h < 0.5 ? 0 : 1), (cy + y) * RES + (h * 4 & 1), h < 0.6 ? CHIP : CHIP2); if (h > 0.8) F((cx + x) * RES + 1, (cy + y) * RES + 1, CHIP); }
   }
-  // the hut, up and to the left
+  // the hut, up and to the left: strips of bark laid down the slopes, a ridge pole, a dark doorway
   const hx = cx - 11, hy = cy - 8, L = 10, D = 7, mid = 3;
-  for (let y = 0; y < D + 2; y++) for (let x = 0; x < L + 1; x++) put(hx + x + 2, hy + y + 1, shade, 0.3);
-  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
-    if ((x === 0 || x === L - 1) && (y === 0 || y === D - 1)) continue;
-    let col = hex(y < mid ? '#7d6548' : '#5e4a33');
-    if (y === mid - 1) col = hex('#93795a');
-    if (y === mid) col = hex('#40311f');
-    if (y === D - 1 || x === 0 || x === L - 1) col = hex('#3a2c1c');
-    else if ((x * 5 + y * 3) % 7 === 0) col = col.map(q => q + 12);
-    put(hx + x, hy + y, col);
-  }
-  for (let x = 1; x < L - 1; x++) { put(hx + x, hy + D, hex('#b9a47a')); }
-  put(hx + 4, hy + D, hex('#3e2a18'));
-  // the woodpile: logs stacked along their length, the cut ends showing pale on the near side
-  const px = cx + 1, py = cy - 6;
-  for (let y = 0; y < 8; y++) for (let x = 0; x < 12; x++) put(px + x + 1, py + y + 1, shade, 0.28);
-  for (let row = 0; row < 3; row++) {
-    const y = py + row * 2, len = row === 0 ? 9 : 11, x0 = px + (row === 0 ? 1 : 0);
-    for (let x = 0; x < len; x++) {
-      put(x0 + x, y, hex(x % 5 === 2 ? '#6e5032' : '#7d5c3a'));            // bark, lit on top
-      put(x0 + x, y + 1, hex(hash(salt, row, x) < 0.3 ? '#4a321e' : '#5e432a'));
+  boxShadow(put, hx + 2, hy + 1, L + 1, D + 2, 0.3);
+  const UP = hex('#7d6548'), LO = hex('#5e4a33'), RIDGE = hex('#93795a'), RIDGED = hex('#40311f'), EDGE = hex('#3a2c1c');
+  fineFill(put, hx, hy, 0, 0, L, D, (x, y, gx, gy) => {
+    const fx = Math.floor(x * RES), fy = Math.floor(y * RES), W = L * RES, H = D * RES;
+    if ((fx < 2 || fx >= W - 2) && (fy < 2 || fy >= H - 2)) return null;
+    let col = y < mid ? UP : LO;
+    if (fy === mid * RES - 2) col = RIDGE; else if (fy === mid * RES - 1) col = shift(RIDGE, 14);
+    else if (fy === mid * RES) col = RIDGED; else if (fy === mid * RES + 1) col = shift(RIDGED, 8);
+    else {
+      const strip = Math.floor((fx + hash(fy >> 2, 0, salt) * 2) / 3);
+      col = shift(col, (hash(strip, y < mid ? 1 : 2, salt) - 0.5) * 22 | 0);
+      if ((fx + 1) % 3 === 0) col = shift(col, -12); // the gaps between the strips
+      if (fy === 0) col = shift(col, 10);
     }
-    // the ends of the logs at the right of the stack
-    put(x0 + len, y, hex(hash(salt, row) < 0.5 ? '#d6b67c' : '#c6a36a')); put(x0 + len, y + 1, hex('#a8874f'));
-    put(x0 + len + 1, y + 1, shade, 0.4);
+    if (fy >= H - 2 || fx < 2 || fx >= W - 2) col = fy === H - 2 ? shift(EDGE, 10) : EDGE;
+    return col;
+  });
+  for (let fx = 2; fx < (L - 1) * RES; fx++) { F(hx * RES + fx, (hy + D) * RES, hex('#b9a47a')); F(hx * RES + fx, (hy + D) * RES + 1, hex('#a08c64')); }
+  for (let fy = 0; fy < 2; fy++) for (let fx = 0; fx < 3; fx++) F((hx + 4) * RES + fx, (hy + D) * RES + fy, fx === 0 ? hex('#5a4028') : hex('#2e2014'));
+  // the woodpile: logs stacked along their length, bark lit on top, the ringed ends on the near side
+  const px = cx + 1, py = cy - 6;
+  boxShadow(put, px + 1, py + 1, 12, 8, 0.28);
+  const BARK = hex('#7d5c3a'), BARK2 = hex('#6e5032'), BARKD = hex('#5e432a'), BARKDD = hex('#4a321e');
+  for (let row = 0; row < 3; row++) {
+    const y = (py + row * 2) * RES, len = (row === 0 ? 9 : 11) * RES, x0 = (px + (row === 0 ? 1 : 0)) * RES;
+    for (let fx = 0; fx < len; fx++) {
+      const knot = hash(row, fx, salt) < 0.05;
+      F(x0 + fx, y, shift(BARK, 10)); F(x0 + fx, y + 1, knot ? BARKDD : fx % 7 === 3 ? BARK2 : BARK);
+      F(x0 + fx, y + 2, knot ? BARKDD : BARKD); F(x0 + fx, y + 3, BARKDD);
+    }
+    for (let k = 0; k < 2; k++) logEnd(put, x0 + len + 1, y + 1 + k * 0, 1, salt + row * 3 + k, false);
   }
-  for (let x = 0; x < 11; x++) put(px + x, py + 6, hex('#3e2a18'), 0.8);
-  // a split log lying by the pile
-  for (let x = 0; x < 7; x++) { put(px + x, py + 9, hex(x === 0 ? '#c8a66e' : '#6e4e30')); put(px + x + 1, py + 10, shade, 0.3); }
-  // chopping block with an axe in it
+  for (let fx = 0; fx < 11 * RES; fx++) F(px * RES + fx, (py + 6) * RES, hex('#3e2a18'), 0.8);
+  // a split log lying by the pile, its pale split face up
+  for (let fx = 0; fx < 7 * RES; fx++) { F(px * RES + fx, (py + 9) * RES, hex(fx < 2 ? '#d6b67c' : '#c8a66e')); F(px * RES + fx, (py + 9) * RES + 1, hex(fx % 4 === 1 ? '#5e432a' : '#6e4e30')); F(px * RES + fx + 2, (py + 10) * RES, shade, 0.3); }
+  // chopping block, its face ringed and hacked, with an axe in it
   const bx = cx - 3, by = cy + 4;
-  for (const [x, y] of [[1, 2], [2, 1], [2, 2]]) put(bx + x, by + y, shade, 0.4);
-  put(bx - 1, by, hex('#5c4028')); put(bx + 1, by, hex('#5c4028')); put(bx, by - 1, hex('#5c4028')); put(bx, by + 1, hex('#5c4028'));
-  put(bx, by, hex('#c9a978')); put(bx - 1, by - 1, hex('#7a5634')); put(bx - 2, by - 2, hex('#7a5634')); put(bx - 2, by - 1, hex('#9aa0a2'));
-  // sawhorse: two crossed legs and a bar
-  const sx = cx + 7, sy = cy + 4;
-  for (let k = -2; k <= 2; k++) { put(sx + k, sy + k, hex('#5b3e24')); put(sx + k, sy - k, hex('#5b3e24')); put(sx + 6 + k, sy + k, hex('#5b3e24'), 0.9); put(sx + 6 + k, sy - k, hex('#5b3e24'), 0.9); }
-  for (let x = 0; x <= 6; x++) put(sx + x, sy, hex('#8b6a42'));
+  logEnd(put, bx * RES, by * RES, 2, salt + 9, true);
+  F(bx * RES - 1, by * RES, hex('#5a4028')); F(bx * RES, by * RES + 1, hex('#5a4028'));
+  for (let k = 0; k < 4; k++) F(bx * RES - 1 - k, by * RES - 1 - k, hex(k === 0 ? '#5a3c22' : '#8a6440')); // the haft
+  F(bx * RES - 5, by * RES - 4, hex('#b4babc')); F(bx * RES - 5, by * RES - 3, hex('#9aa0a2')); F(bx * RES - 4, by * RES - 5, hex('#7d8486')); F(bx * RES - 6, by * RES - 3, hex('#7d8486'));
+  // sawhorse: two crossed pairs of legs and a bar, a log laid on it
+  const sx = cx + 7, sy = cy + 4, LEG = hex('#5b3e24');
+  for (let k = -2 * RES; k <= 2 * RES; k++) for (const ox of [0, 6 * RES]) {
+    F(sx * RES + ox + k, sy * RES + k, LEG); F(sx * RES + ox + k, sy * RES - k, LEG);
+    F(sx * RES + ox + k + 1, sy * RES + k + 1, shade, 0.25);
+  }
+  for (let fx = -1; fx <= 6 * RES + 1; fx++) { F(sx * RES + fx, sy * RES, hex('#8b6a42')); F(sx * RES + fx, sy * RES + 1, hex('#6b4a2b')); }
+  for (let fx = -2; fx <= 6 * RES + 3; fx++) { F(sx * RES + fx, sy * RES - 3, hex('#8a6a46')); F(sx * RES + fx, sy * RES - 2, hex('#6b4e30')); }
+  logEnd(put, sx * RES + 6 * RES + 4, sy * RES - 2, 1, salt + 11, false);
 }
 
-// The granary: stone walls under a straw roof, standing clear of the ground on staddle stones.
+// --- Big buildings: roofs, walls and the work of raising them, at fine scale ---
+
+// A pitched roof seen from above-front at fine scale: courses of tile with a lit lip and a shadowed underside,
+// staggered joints (or ragged straw for thatch), a crisp capped ridge, an eave, darker gables, weathering and moss.
+// pal: [upper, ridge light, ridge shadow, lower, eave]; ins(x, y), in world units from (x0, y0), trims the outline;
+// hip(x) > 0 marks the rounded or hipped ends, which are lit on the left and shaded on the right.
+function roofFine(put, x0, y0, L, D, pal, salt, ins, hip, thatch) {
+  const P = pal.map(c => typeof c === 'string' ? hex(c) : c), F = put.fine;
+  const W = L * RES, H = D * RES, mid = Math.floor(D / 2) * RES, BX = x0 * RES, BY = y0 * RES;
+  const MOSS = ['#5a6a3c', '#6f7a46', '#848c52'].map(hex);
+  const jit = [0, 1, 2, 3, 0, 2, 1, 3].map(k => (k + Math.floor(hash(salt, k) * 4)) % 4);
+  for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    const x = (fx + 0.5) / RES, y = (fy + 0.5) / RES;
+    if (ins && !ins(x, y)) continue;
+    const gx = BX + fx, gy = BY + fy, up = fy < mid - 1;
+    let col;
+    if (fy >= H - RES) col = fy === H - RES ? shift(P[4], 16) : P[4];                       // the eave: tile ends, then the dark underside
+    else if (fy >= mid - 2 && fy < mid + 2) {                                                // the ridge, capped
+      col = fy === mid - 2 ? P[1] : fy === mid - 1 ? shift(P[1], 14) : fy === mid ? P[2] : shift(P[2], -10);
+      if (fx % 6 === 0) col = shift(col, -14);
+    } else {
+      const dist = up ? mid - 3 - fy : fy - mid - 2, row = dist % 3, course = (dist / 3) | 0;
+      col = up ? P[0] : P[3];
+      if (row === 2) col = shift(col, up ? 14 : 9);                                         // the lip of the course, catching light
+      else if (row === 0) col = shift(col, up ? -10 : -16);                                 // under the lip of the course above
+      if (thatch) { if (hash(gx, course, salt) < 0.3) col = shift(col, row === 0 ? -6 : 8); else if (hash(gx, gy, salt + 2) < 0.12) col = shift(col, -10); }
+      else if (row !== 0 && (fx + jit[course & 7]) % 4 === 0) col = shift(col, -12);         // the joints between the tiles
+      const h = hash(gx, gy, salt);
+      if (h < 0.06) col = shift(col, -9); else if (h > 0.96) col = shift(col, 9);           // grain and chips
+      if (lowNoise(gx, gy, 10, salt + 4) > 0.68) col = shift(col, -8);                      // weathered patches
+      const m = up ? 0 : lowNoise(gx, gy, 3, salt + 3) * 0.8 + lowNoise(gx, gy, 9, salt + 5) * 0.4;
+      if (m > 0.86 && h < 0.8) col = mixC(col, MOSS[row === 2 ? 2 : row === 0 ? 0 : 1], m > 0.95 ? 0.8 : 0.55); // cushions of moss on the damp side
+    }
+    if (hip) { const e = hip(x); if (e > 0) col = shift(col, x < L / 2 ? 8 : -14); }
+    if (fx === 0 || fx === W - 1 || (ins && (!ins(x - 1 / RES, y) || !ins(x + 1 / RES, y)))) col = shift(col, -26); // the gables
+    else if (fx === 1 || fx === W - 2) col = shift(col, -12);
+    F(gx, gy, col);
+  }
+}
+// A wall of dressed stone at fine scale: courses of stones of their own tints, mortar between, lit on their
+// upper edges, darker at the foot. (x0, y0, L, h) in world pixels.
+function stoneWall(put, x0, y0, L, h, salt) {
+  const T = ['#a7a397', '#9a968a', '#b2aea2', '#8f8b80'].map(hex), MORT = hex('#6e6b62');
+  fineFill(put, x0, y0, 0, 0, L, h, (x, y, gx, gy) => {
+    const fy = Math.floor(y * RES), row = (fy / 3) | 0, ir = fy % 3, k = Math.floor(x * RES) + row * 3 + Math.floor(hash(row, salt) * 5);
+    if (ir === 2 || k % 5 === 0) return fy >= h * RES - 2 ? shift(MORT, -12) : MORT;
+    let col = T[Math.floor(hash(Math.floor(k / 5), row, salt) * 4)];
+    if (ir === 0) col = shift(col, 12);
+    if (fy >= h * RES - 2) col = shift(col, -20);
+    return hash(gx, gy, salt + 1) < 0.05 ? shift(col, -14) : col;
+  });
+}
+// A wall of upright planks at fine scale, a beam along its head, a darker foot.
+function plankWall(put, x0, y0, L, h, salt, light = '#a8865a', dark = '#8a6a44') {
+  const A = hex(light), B = hex(dark), GAP = hex('#4a321e'), BEAM = hex('#6b5034');
+  fineFill(put, x0, y0, 0, 0, L, h, (x, y, gx, gy) => {
+    const fx = Math.floor(x * RES), fy = Math.floor(y * RES);
+    if (fy === 0) return shift(BEAM, 18);
+    if (fy === h * RES - 1) return BEAM;
+    if (fx % 3 === 2) return GAP;
+    let col = hash((fx / 3) | 0, 0, salt) < 0.5 ? A : B;
+    if (fx % 3 === 0) col = shift(col, 10);
+    return hash(gx, gy, salt) < 0.05 ? shift(col, -14) : col;
+  });
+}
+
+// The raising of a building, in fine timber or stone: the plot pegged out, timber or stone stacked by once paid for,
+// then posts and sills, tie beams, rafters climbing to the ridge, and scaffold poles with ledgers and a ladder.
+function raising(put, x0, y0, L, D, b, stone) {
+  const F = put.fine, X = x0 * RES, Y = y0 * RES, W = L * RES, H = (D + 2) * RES, p = b.progress || 0;
+  const POST = hex('#4a321e'), POSTL = hex('#6b4a2b'), BEAM = hex('#8b6a42'), BEAML = hex('#a8865a'), RAF = hex('#7a5a36');
+  const ST = ['#9c998e', '#827f75', '#b4b0a4'].map(hex), CORD = hex('#d8cfae');
+  // the line of the walls: stones laid for a stone building, pegs and cord for a timber one
+  for (let fx = 0; fx < W; fx++) for (const fy of [0, H - 1]) {
+    if (stone) { if (hash(fx >> 1, fy, X) < 0.85) F(X + fx, Y + fy, ST[(fx >> 2) % 2 ? 0 : (hash(fx >> 2, fy, Y) < 0.5 ? 1 : 2)]); }
+    else F(X + fx, Y + fy, fx % 8 === 0 ? POST : CORD, fx % 8 === 0 ? 1 : 0.55);
+  }
+  for (let fy = 0; fy < H; fy++) for (const fx of [0, W - 1]) {
+    if (stone) { if (hash(fx, fy >> 1, Y) < 0.85) F(X + fx, Y + fy, ST[(fy >> 2) % 2 ? 0 : 1]); }
+    else F(X + fx, Y + fy, fy % 8 === 0 ? POST : CORD, fy % 8 === 0 ? 1 : 0.55);
+  }
+  if (b.paid) for (let k = 0; k < 3; k++) { // a stack of squared timber, ends showing, or of dressed stone
+    const sx = X + W + 2 * RES, sy = Y + (3 + k * 2) * RES;
+    for (let fx = 0; fx < 6 * RES; fx++) {
+      if (stone) { F(sx + fx, sy, fx % 5 === 4 ? ST[1] : shift(ST[2], 10)); F(sx + fx, sy + 1, fx % 5 === 4 ? ST[1] : ((fx + k) % 3 ? ST[2] : ST[0])); F(sx + fx, sy + 2, ST[1]); }
+      else { F(sx + fx, sy, BEAML); F(sx + fx, sy + 1, fx % 5 === 2 ? RAF : BEAM); F(sx + fx, sy + 2, POSTL); }
+      F(sx + fx + 1, sy + 3, SHADE, 0.3);
+    }
+    if (!stone) { F(sx + 6 * RES, sy, hex('#d6b67c')); F(sx + 6 * RES, sy + 1, hex('#c6a36a')); F(sx + 6 * RES, sy + 2, hex('#a8874f')); }
+  }
+  if (p <= 0) return;
+  // walls rising (stone) or posts and sills (timber)
+  const post = (fx, fy) => { F(fx, fy, POSTL); F(fx + 1, fy, POST); F(fx, fy + 1, POST); F(fx + 1, fy + 1, POST); F(fx + 2, fy + 1, SHADE, 0.35); F(fx + 1, fy + 2, SHADE, 0.35); F(fx + 2, fy + 2, SHADE, 0.2); };
+  if (stone) {
+    const t = Math.max(2, Math.round(p * 6));
+    for (let fy = 1; fy < H - 1; fy++) for (let fx = 1; fx < W - 1; fx++) {
+      const e = Math.min(fx - 1, fy - 1, W - 2 - fx, H - 2 - fy);
+      if (e >= t) continue;
+      let col = ST[Math.floor(hash(fx >> 2, fy >> 1, X + 3) * 3)];
+      if (fy % 2 === 0 || (fx + (fy >> 1) * 2) % 5 === 0) col = shift(col, -18);
+      if (e === t - 1) col = shift(col, 14);
+      F(X + fx, Y + fy, col);
+    }
+  } else {
+    for (let fx = 2; fx < W - 2; fx++) for (const fy of [2, H - 4]) { F(X + fx, Y + fy, BEAML); F(X + fx, Y + fy + 1, BEAM); }
+    for (let fx = 2; fx < W - 3; fx += 4 * RES) for (const fy of [1, H - 5]) post(X + fx, Y + fy);
+    post(X + W - 4, Y + 1); post(X + W - 4, Y + H - 5);
+  }
+  // tie beams and rafters across, as far along as the raising has come; the ridge pole once half done
+  const upTo = Math.floor((W - 4) * Math.min(1, p * 1.25));
+  for (let fx = 2; fx < 2 + upTo; fx += 3 * RES) for (let fy = 3; fy < H - 4; fy++) { F(X + fx, Y + fy, fy === (H >> 1) ? POST : RAF); F(X + fx + 1, Y + fy, SHADE, 0.3); }
+  if (p > 0.5) for (let fx = 2; fx < W - 2; fx++) { F(X + fx, Y + (H >> 1) - 1, BEAML); F(X + fx, Y + (H >> 1), POSTL); F(X + fx + 1, Y + (H >> 1) + 1, SHADE, 0.3); }
+  // scaffold before the near wall: poles, a ledger board along them, and a ladder leaning at the end
+  const sy = Y + H + 2;
+  for (let fx = 2; fx < W; fx += 5 * RES) { F(X + fx, sy, POST); F(X + fx, sy + 1, POST); F(X + fx + 1, sy + 1, SHADE, 0.3); }
+  for (let fx = 0; fx < W; fx++) { F(X + fx, sy - 1, BEAML); F(X + fx + 1, sy, SHADE, 0.25); }
+  for (let k = 0; k < 7; k++) { F(X - 2, Y + H - k * 2, BEAM); F(X - 2, Y + H - k * 2 - 1, BEAM); F(X - 5, Y + H - k * 2, BEAM); F(X - 5, Y + H - k * 2 - 1, BEAM); F(X - 4, Y + H - k * 2, POSTL); F(X - 3, Y + H - k * 2, POSTL); }
+}
+
+// The granary: stone walls under a tiled roof, standing clear of the ground on staddle stones.
 function granary(put, cx, cy, b) {
   const P = tileRoof(cx * 7 + cy);
-  const L = 13, D = 9, x0 = cx - 6, y0 = cy - 6, shade = [30, 25, 15];
+  const L = 13, D = 9, x0 = cx - 6, y0 = cy - 6, F = put.fine;
   if (!b.built) {
-    // stones laid out where it will stand, and the staddles set
-    for (let x = 0; x < L; x++) for (const y of [0, D + 1]) if (hash(x, y, cx) < 0.85) put(x0 + x, y0 + y, hex(hash(x, y, cy) < 0.5 ? '#9c998e' : '#827f75'));
-    for (let y = 0; y <= D + 1; y++) for (const x of [0, L - 1]) if (hash(x, y, cy) < 0.85) put(x0 + x, y0 + y, hex(hash(x, y, cx) < 0.5 ? '#9c998e' : '#827f75'));
-    if (b.paid) for (const [x, y] of [[2, 2], [L - 3, 2], [2, D - 1], [L - 3, D - 1], [6, 5]]) { put(x0 + x, y0 + y, hex('#a9a69b')); put(x0 + x + 1, y0 + y + 1, shade, 0.4); }
-    if (b.progress > 0) for (let x = 0; x < L; x += 3) put(x0 + x, y0 + D + 3, hex('#c7a65c'));
+    raising(put, x0, y0, L, D, b, true);
+    if (b.paid) for (const [x, y] of [[2, 2], [L - 3, 2], [2, D - 1], [L - 3, D - 1], [6, 5]]) staddle(put, (x0 + x) * RES, (y0 + y) * RES);
     return;
   }
-  for (let y = 0; y < D + 5; y++) for (let x = 0; x < L; x++) put(x0 + x + 2, y0 + y + 2, shade, 0.32);
-  const mid = 4;
-  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
-    let col = hex(y < mid ? P[0] : P[3]);
-    if (y === mid - 1) col = hex(P[1]);
-    if (y === mid) col = hex(P[2]);
-    if (y === 0) col = hex(P[0]);
-    if (y === D - 1) col = hex(P[4]);
-    if (x === 0 || x === L - 1) col = col.map(q => q - 26);
-    else if ((x * 3 + y * 5) % 4 === 0 && y !== mid && y !== mid - 1) col = col.map(q => q + (y < mid ? 10 : -10));
-    put(x0 + x, y0 + y, col);
-  }
-  // stone wall below the eaves, then a dark gap and the staddle stones it stands on
-  for (let x = 0; x < L; x++) { put(x0 + x, y0 + D, hex((x + 1) % 4 === 0 ? '#6e6b62' : '#a7a397')); put(x0 + x, y0 + D + 1, hex(x % 4 === 2 ? '#6e6b62' : '#8f8b80')); }
-  put(x0 + 6, y0 + D, hex('#4a3420')); put(x0 + 6, y0 + D + 1, hex('#3a2818'));
-  for (let x = 0; x < L; x++) put(x0 + x, y0 + D + 2, [20, 16, 10], 0.55);
-  for (const x of [1, 6, 11]) { put(x0 + x, y0 + D + 2, hex('#9c998e')); put(x0 + x + 1, y0 + D + 2, hex('#7e7b72')); put(x0 + x, y0 + D + 3, hex('#7e7b72')); }
+  boxShadow(put, x0 + 2, y0 + 2, L, D + 5, 0.32);
+  roofFine(put, x0, y0, L, D, P, cx * 3 + cy);
+  // stone wall below the eaves with a small planked door, then the dark gap under the floor and the staddles
+  stoneWall(put, x0, y0 + D, L, 2, cx + cy);
+  doorFine(put, (x0 + 6) * RES, (y0 + D) * RES, 3, 4);
+  for (let fx = 0; fx < L * RES; fx++) for (let k = 0; k < RES; k++) F(x0 * RES + fx, (y0 + D + 2) * RES + k, [20, 16, 10], k === 0 ? 0.6 : 0.4);
+  for (const x of [1, 6, 11]) staddle(put, (x0 + x) * RES, (y0 + D + 2) * RES);
+}
+// A staddle stone: a round cap, lit on its upper left, on a tapering foot. Fine coordinates of the cap's top left.
+function staddle(put, fx, fy) {
+  const F = put.fine, C = ['#c3c0b4', '#a9a69b', '#9c998e', '#7e7b72', '#66635b'].map(hex);
+  const cap = [[1, 0, 1], [2, 0, 1], [0, 1, 0], [1, 1, 1], [2, 1, 2], [3, 1, 3], [0, 2, 2], [1, 2, 2], [2, 2, 3], [3, 2, 3], [1, 3, 4], [2, 3, 4]];
+  for (const [x, y, c] of cap) F(fx + x, fy + y, C[c]);
+  F(fx + 1, fy + 4, C[3]); F(fx + 2, fy + 4, C[4]); F(fx + 3, fy + 4, SHADE, 0.35); F(fx + 4, fy + 2, SHADE, 0.3); F(fx + 3, fy + 3, SHADE, 0.35);
 }
 
-// The longhouse: a long, low hall under a straw roof with rounded ends.
+// The longhouse: a long, low hall under a tiled roof with rounded ends, daubed walls between posts, a door and two smoke holes.
 function longhouse(put, cx, cy, b) {
   const P = tileRoof(cx * 7 + cy);
-  const L = 38, D = 11, x0 = cx - 19, y0 = cy - 7, shade = [30, 25, 15];
-  const inside = (x, y) => { const ex = Math.max(0, Math.abs(x + 0.5 - L / 2) - (L / 2 - 4)); return Math.hypot(ex / 4, (y + 0.5 - D / 2) / (D / 2)) < 1; };
-  if (!b.built) {
-    // the timber frame: posts down both sides, tie beams across, a ridge pole once raising has begun
-    for (let x = 1; x < L - 1; x += 4) { for (const y of [1, D - 1]) { put(x0 + x, y0 + y, hex('#4a321e')); put(x0 + x + 1, y0 + y + 1, shade, 0.4); } }
-    if (b.paid) for (let x = 1; x < L - 1; x += 4) for (let y = 2; y < D - 1; y++) put(x0 + x, y0 + y, hex(y === Math.floor(D / 2) ? '#5b3e24' : '#8b6a42'));
-    if (b.progress > 0 || b.paid) for (let x = 1; x < L - 1; x++) put(x0 + x, y0 + Math.floor(D / 2), hex('#6b4a2b'));
-    for (let x = 0; x < L; x++) for (const y of [0, D]) if (hash(x, y, cx) < 0.25) put(x0 + x, y0 + y, hex('#8f8457'));
-    return;
+  const L = 38, D = 11, x0 = cx - 19, y0 = cy - 7, F = put.fine;
+  const ex = x => Math.max(0, Math.abs(x - L / 2) - (L / 2 - 4));
+  const inside = (x, y) => Math.hypot(ex(x) / 4, (y - D / 2) / (D / 2)) < 1;
+  if (!b.built) { raising(put, x0, y0, L, D - 2, b, false); return; }
+  shadowFine(put, x0 + 2, y0 + 3, 0, 0, L, D, inside, 0.32);
+  roofFine(put, x0, y0, L, D, P, cx * 3 + cy, inside, ex);
+  // wall below the eaves: pale daub between dark posts, a planked door
+  const DAUB = hex('#cdb98e'), DAUB2 = hex('#bfa97c'), FOOT = hex('#a8936a'), PST = hex('#5b3e24'), PSTL = hex('#7a5634');
+  for (let fx = 4 * RES; fx < (L - 4) * RES; fx++) for (let fy = 0; fy < 2 * RES; fy++) {
+    let col = fy >= 2 * RES - 1 ? FOOT : fy === 0 ? shift(DAUB, -24) : hash(x0 * RES + fx, fy, 7) < 0.2 ? DAUB2 : DAUB;
+    if (fx % (4 * RES) === 0) col = PSTL; else if (fx % (4 * RES) === 1) col = PST;
+    F(x0 * RES + fx, (y0 + D) * RES + fy, col);
   }
-  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) if (inside(x, y)) put(x0 + x + 2, y0 + y + 3, shade, 0.32);
+  doorFine(put, (x0 + 18) * RES - 1, (y0 + D) * RES, 6, 4);
+  // smoke holes on the ridge, a thin smoke going up from them
   const mid = Math.floor(D / 2);
-  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
-    if (!inside(x, y)) continue;
-    const edge = !inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1);
-    let col = hex(y < mid ? P[0] : P[3]);
-    if (y === mid - 1) col = hex(P[1]);
-    if (y === mid) col = hex(P[2]);
-    if (edge) col = hex(y < mid ? P[3] : P[4]);
-    else if ((x * 3 + y * 7) % 5 === 0 && y !== mid && y !== mid - 1) col = col.map(q => q + (y < mid ? 11 : -11));
-    put(x0 + x, y0 + y, col);
+  for (const x of [11, 27]) {
+    for (let k = 0; k < 4; k++) { F((x0 + x) * RES + k, (y0 + mid - 1) * RES, hex('#3a2a18')); F((x0 + x) * RES + k, (y0 + mid - 1) * RES + 1, hex('#24180e')); }
+    for (let k = 0; k < 6; k++) F((x0 + x) * RES + 1 + Math.round(Math.sin(k * 0.9) + k * 0.4), (y0 + mid - 1) * RES - 2 - k, hex('#d8d4c8'), 0.4 - k * 0.05);
   }
-  // wall below the eaves, with a door and two smoke holes on the ridge
-  for (let x = 4; x < L - 4; x++) { put(x0 + x, y0 + D, hex('#cdb98e')); put(x0 + x, y0 + D + 1, hex('#a8936a')); }
-  put(x0 + 18, y0 + D, hex('#4a321e')); put(x0 + 19, y0 + D, hex('#4a321e')); put(x0 + 18, y0 + D + 1, hex('#3a2818')); put(x0 + 19, y0 + D + 1, hex('#3a2818'));
-  for (const x of [11, 27]) { put(x0 + x, y0 + mid - 1, hex('#3a2a18')); put(x0 + x + 1, y0 + mid - 1, hex('#3a2a18')); }
 }
 
 // --- Workshops: the tannery, the weaving shed and the smithy ---
 
 // A pitched roof seen from above-front, as on the houses: lit upper slope, a ridge, a shaded lower slope and an eave.
-// pal: [upper, ridge light, ridge shadow, lower, eave]; course: how strongly the straw or slates show.
+// pal: [upper, ridge light, ridge shadow, lower, eave]; course: how strongly the straw or slates show (now drawn in fine courses).
 function shopRoof(put, x0, y0, L, D, pal, course, salt) {
-  const mid = Math.floor(D / 2);
-  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
-    if ((x === 0 || x === L - 1) && (y === 0 || y === D - 1)) continue;
-    let col = hex(y < mid ? pal[0] : pal[3]);
-    if (y === mid - 1) col = hex(pal[1]);
-    if (y === mid) col = hex(pal[2]);
-    if (y === D - 1) col = hex(pal[4]);
-    if (x === 0 || x === L - 1) col = col.map(q => q - 24);
-    else if (y !== mid && y !== mid - 1 && y !== D - 1 && hash(x0 + x, y0 + y, salt) < 0.3) col = col.map(q => q + (y < mid ? course : -course));
-    put(x0 + x, y0 + y, col);
-  }
+  roofFine(put, x0, y0, L, D, pal, salt, (x, y) => !((x < 0.5 || x > L - 0.5) && (y < 0.5 || y > D - 0.5)));
 }
 const SHADE = [30, 25, 15];
 // A roof in the cottages' red tile, one of their three tints, as a shopRoof palette.
@@ -1109,206 +1635,244 @@ function tileRoof(salt) {
   const mix = (a, b, t) => '#' + a.map((v, i) => Math.round(v * (1 - t) + b[i] * t).toString(16).padStart(2, '0')).join('');
   return [mix(light, base, 0.5), mix(light, light, 0), mix(line, dark, 0.34), mix(dark, dark, 0), mix(line, line, 0)];
 }
-// Where a workshop will stand: posts or laid stones round the plot, and timber or stone set by once paid for.
-function shopFrame(put, x0, y0, L, D, b, stone) {
-  for (let x = 0; x < L; x++) for (const y of [0, D + 1]) {
-    if (stone ? hash(x, y, x0) < 0.8 : x % 4 === 0) put(x0 + x, y0 + y, hex(stone ? (hash(x, y, y0) < 0.5 ? '#9c998e' : '#827f75') : '#4a321e'));
-  }
-  for (let y = 0; y <= D + 1; y++) for (const x of [0, L - 1]) {
-    if (stone ? hash(x, y, y0) < 0.8 : y % 4 === 0) put(x0 + x, y0 + y, hex(stone ? (hash(x, y, x0) < 0.5 ? '#9c998e' : '#827f75') : '#4a321e'));
-  }
-  if (b.paid) for (let k = 0; k < 3; k++) { // a stack of timber or stone by the plot
-    for (let x = 0; x < 6; x++) put(x0 + L + 2 + x, y0 + 3 + k * 2, hex(stone ? (x % 3 === 2 ? '#7e7b72' : '#b4b0a4') : (x === 5 ? '#c6a36a' : '#7d5c3a')));
-    for (let x = 0; x < 6; x++) put(x0 + L + 3 + x, y0 + 4 + k * 2, SHADE, 0.3);
-  }
-  if (b.progress > 0) for (let x = 2; x < L - 1; x += 3) for (let y = 2; y < D; y += 3) put(x0 + x, y0 + y, hex(stone ? '#a7a397' : '#8b6a42'));
-}
+// Where a workshop will stand, and its raising.
+function shopFrame(put, x0, y0, L, D, b, stone) { raising(put, x0, y0, L, D, b, stone); }
 
 // The tannery: a low timber shed, soaking pits dark with bark liquor, and hides stretched on frames to dry.
 function tannery(put, cx, cy, b) {
-  const x0 = cx - 11, y0 = cy - 9, L = 11, D = 7;
+  const x0 = cx - 11, y0 = cy - 9, L = 11, D = 7, F = put.fine;
   if (!b.built) { shopFrame(put, x0, y0, L, D, b, false); return; }
   // the yard, trodden bare
   for (let y = -10; y <= 11; y++) for (let x = -13; x <= 13; x++) {
     const f = Math.hypot(x / 13, y / 10.5) + (lowNoise(cx + x, cy + y, 3, 71) - 0.5) * 0.35;
     if (f < 1) put(cx + x, cy + y, hex('#8a7f55'), Math.min(0.55, (1 - f) * 1.3));
   }
-  for (let y = 0; y < D + 3; y++) for (let x = 0; x < L + 1; x++) put(x0 + x + 2, y0 + y + 1, SHADE, 0.3);
+  boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 3, 0.3);
   shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 72);
-  for (let x = 1; x < L - 1; x++) { put(x0 + x, y0 + D, hex(x % 3 === 0 ? '#8a6a44' : '#a8865a')); put(x0 + x, y0 + D + 1, hex('#6b5034')); }
-  put(x0 + 5, y0 + D, hex('#3a2818')); put(x0 + 5, y0 + D + 1, hex('#2e2014'));
-  // soaking pits: sunk vats lined with planks, the liquor brown and still, a sheen where the sky is in it
+  plankWall(put, x0 + 1, y0 + D, L - 2, 2, 73);
+  doorFine(put, (x0 + 5) * RES - 1, (y0 + D) * RES, 4, 4, '#2e2014');
+  // soaking pits: sunk vats lined with planks, the liquor brown and still, a sheen where the sky is in it, a hide soaking
+  const RIML = hex('#8d6a43'), RIMD = hex('#5e4429'), LIP = hex('#33281a'), LIQ = hex('#4e3d22'), LIQ2 = hex('#5a4628'), SHEEN = hex('#7d6a45'), HIDE = hex('#a88a5c');
   const pit = (px, py, w, h, salt) => {
-    for (let x = 0; x < w + 2; x++) put(px + x + 1, py + h + 2, SHADE, 0.28);
-    for (let y = 0; y < h + 2; y++) for (let x = 0; x < w + 2; x++) {
-      const rim = x === 0 || y === 0 || x === w + 1 || y === h + 1;
-      if (rim && (x === 0 || x === w + 1) && (y === 0 || y === h + 1)) continue;
-      let col;
-      if (rim) col = hex(y === 0 || x === 0 ? '#8d6a43' : '#5e4429');
-      else if (y === 1 || x === 1) col = hex('#33281a');               // the lip's shadow on the liquor
-      else col = hex(hash(px + x, py + y, salt) < 0.15 ? '#6a5530' : '#4e3d22');
-      if (!rim && y === 2 && x > 2 && x < w - 0) col = hex('#7d6a45');  // sheen
-      put(px + x, py + y, col);
-    }
+    boxShadow(put, px + 1, py + 1, w + 2, h + 2, 0.28);
+    fineFill(put, px, py, 0, 0, w + 2, h + 2, (x, y, gx, gy) => {
+      const fx = Math.floor(x * RES), fy = Math.floor(y * RES), FW = (w + 2) * RES, FH = (h + 2) * RES;
+      const rim = fx < 2 || fy < 2 || fx >= FW - 2 || fy >= FH - 2;
+      if (rim && (fx < 2 || fx >= FW - 2) && (fy < 2 || fy >= FH - 2)) return fx === 1 && fy === 1 ? RIMD : null;
+      if (rim) { let c = fy < 2 || fx < 2 ? RIML : RIMD; if (fy === 0 || fx === 0) c = shift(c, 12); return ((fx + fy) % 6 === 0) ? shift(c, -16) : c; } // planks and their joints
+      if (fy < 4 || fx < 3) return LIP;
+      if (fy === 5 && fx > 4 && fx < FW - 4) return SHEEN;
+      if (salt === 73 && fx > 5 && fx < FW - 4 && fy > 6 && fy < FH - 3 && hash(gx >> 1, gy >> 1, salt) < 0.85) return fy === 7 ? shift(HIDE, 14) : HIDE;
+      return hash(gx, gy, salt) < 0.12 ? LIQ2 : LIQ;
+    });
   };
   pit(cx + 2, cy - 8, 5, 3, 73); pit(cx + 2, cy - 2, 5, 3, 74); pit(cx + 9, cy - 5, 3, 3, 75);
-  // drying racks: two thin posts and a pole, a hide hung from it with cords, its edges ragged and its hair side pale
-  const rack = (fx, fy, rows, salt) => {
-    const w = Math.max(...rows.map(r => r[0] + r[1])) + 1;
-    for (let y = 0; y < rows.length + 2; y++) { put(fx, fy + y, hex('#4a321e')); put(fx + w + 1, fy + y, hex('#4a321e')); put(fx + w + 2, fy + y + 1, SHADE, 0.3); }
-    for (let x = 0; x <= w + 1; x++) put(fx + x, fy, hex(x % 3 ? '#7a5a36' : '#6b4a2b'));
-    rows.forEach(([a, n], y) => {
-      for (let x = a; x < a + n; x++) {
-        const edge = x === a || x === a + n - 1 || y === rows.length - 1;
-        let col = hex(edge ? '#a88a5c' : (x + y * 2 < w ? '#dcc8a0' : '#cbb085'));
-        if (!edge && hash(fx + x, fy + y, salt) < 0.1) col = col.map(q => q - 12);
-        put(fx + 1 + x, fy + 1 + y, col);
-        put(fx + 2 + x, fy + 2 + y, SHADE, 0.22);
-      }
+  // a stirring pole laid across the far pit
+  for (let k = 0; k < 9 * RES; k++) { F((cx + 1) * RES + k, (cy - 3) * RES + (k >> 3), hex('#8b6a42')); F((cx + 1) * RES + k + 1, (cy - 3) * RES + (k >> 3) + 1, SHADE, 0.3); }
+  // drying frames: two posts and a pole, a hide laced into it with cords at its edges, hair side pale, ragged at the rim
+  const HAIR = hex('#dcc8a0'), HAIR2 = hex('#cbb085'), RAG = hex('#a88a5c'), LACE = hex('#4a3620');
+  const rack = (fx0, fy0, rows, salt) => {
+    const w = Math.max(...rows.map(r => r[0] + r[1])) + 1, X = fx0 * RES, Y = fy0 * RES;
+    for (let fy = 0; fy < (rows.length + 2) * RES; fy++) for (const px of [X, X + (w + 1) * RES]) { F(px, fy + Y, hex('#6b4a2b')); F(px + 1, fy + Y, hex('#4a321e')); F(px + 2, fy + Y + 1, SHADE, 0.3); }
+    for (let fx = 0; fx <= (w + 1) * RES + 1; fx++) { F(X + fx, Y, hex('#8a6a46')); F(X + fx, Y + 1, hex(fx % 6 ? '#6b4a2b' : '#5b3e24')); }
+    shadowFine(put, fx0 + 1, fy0 + 1, 0, 0, w + 2, rows.length + 1, (x, y) => { const r = rows[Math.floor(y - 1)]; return r && x - 1 >= r[0] && x - 1 < r[0] + r[1]; }, 0.22);
+    fineFill(put, fx0 + 1, fy0 + 1, 0, 0, w, rows.length, (x, y, gx, gy) => {
+      const r = rows[Math.floor(y)];
+      if (!r || x < r[0] || x >= r[0] + r[1]) return null;
+      const edge = x < r[0] + 0.5 || x >= r[0] + r[1] - 0.5 || y >= rows.length - 0.5;
+      if (edge) return ((gx + gy) % 3 === 0) ? LACE : RAG;
+      let col = x + y * 2 < w ? HAIR : HAIR2;
+      if (hash(gx, gy, salt) < 0.12) col = shift(col, -12);
+      if (lowNoise(gx, gy, 3, salt) > 0.72) col = mixC(col, RAG, 0.5);
+      return col;
     });
-    put(fx + 1 + rows[0][0], fy, hex('#3a2818')); put(fx + rows[0][0] + rows[0][1], fy, hex('#3a2818')); // cords
   };
   rack(cx - 11, cy + 2, [[1, 5], [0, 7], [0, 7], [1, 6], [0, 6], [2, 3]], 76);
   rack(cx - 1, cy + 3, [[0, 5], [0, 6], [1, 5], [1, 4]], 77);
 }
 
-// The weaving shed: a small thatched shed open on the near side, the loom standing in the mouth,
-// fleeces and skeins hung on a line, and a heap of washed wool.
+// The weaving shed: a small tiled shed open on the near side, the loom standing in the mouth with its warp and a
+// band of woven cloth, fleeces and skeins hung on a line, a heap of washed wool and a few folded lengths of cloth.
 function weavingShed(put, cx, cy, b) {
-  const x0 = cx - 9, y0 = cy - 9, L = 13, D = 7;
+  const x0 = cx - 9, y0 = cy - 9, L = 13, D = 7, F = put.fine;
   if (!b.built) { shopFrame(put, x0, y0, L, D, b, false); return; }
   for (let y = -9; y <= 11; y++) for (let x = -12; x <= 13; x++) {
     const f = Math.hypot(x / 12.5, y / 10) + (lowNoise(cx + x, cy + y, 3, 81) - 0.5) * 0.35;
     if (f < 1) put(cx + x, cy + y, hex('#8f8a5a'), Math.min(0.45, (1 - f) * 1.2));
   }
-  for (let y = 0; y < D + 4; y++) for (let x = 0; x < L + 1; x++) put(x0 + x + 2, y0 + y + 1, SHADE, 0.3);
+  boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 4, 0.3);
   shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 82);
-  // the open side: shade under the eaves, posts at the corners, and the loom inside
-  for (let x = 1; x < L - 1; x++) for (let y = 0; y < 3; y++) put(x0 + x, y0 + D + y, hex(y === 0 ? '#3a2c1c' : '#4e3d27'));
-  for (let y = 0; y < 3; y++) { put(x0 + 1, y0 + D + y, hex('#6b4a2b')); put(x0 + L - 2, y0 + D + y, hex('#6b4a2b')); }
-  const lx = x0 + 3, ly = y0 + D;                   // loom: two uprights, a beam, the warp and a band of cloth
-  for (let y = 0; y < 4; y++) { put(lx, ly + y, hex('#8b6a42')); put(lx + 7, ly + y, hex('#8b6a42')); }
-  for (let x = 0; x <= 7; x++) put(lx + x, ly, hex('#a07a4c'));
-  for (let x = 1; x < 7; x++) { put(lx + x, ly + 1, hex(x % 2 ? '#e6dcc0' : '#6a5238')); put(lx + x, ly + 2, hex(x % 2 ? '#a0704c' : '#946446')); put(lx + x, ly + 3, hex('#7e5438')); }
-  for (let x = 0; x < 9; x++) put(lx + x, ly + 4, SHADE, 0.35);
+  // the open side: deep shade under the eaves, a post at each corner
+  for (let fx = RES; fx < (L - 1) * RES; fx++) for (let fy = 0; fy < 3 * RES; fy++) F(x0 * RES + fx, (y0 + D) * RES + fy, hex(fy < 2 ? '#2e2216' : fy < 4 ? '#3a2c1c' : '#4e3d27'));
+  for (let fy = 0; fy < 3 * RES; fy++) for (const x of [1, L - 2]) { F((x0 + x) * RES, (y0 + D) * RES + fy, hex('#7a5634')); F((x0 + x) * RES + 1, (y0 + D) * RES + fy, hex('#5b3e24')); }
+  // the loom: two uprights, a beam, the warp threads a fine pixel apart, and the cloth woven so far in a check
+  const lx = (x0 + 3) * RES, ly = (y0 + D) * RES, UPR = hex('#8b6a42'), UPRL = hex('#a8865a');
+  const WARP = hex('#e6dcc0'), WARPD = hex('#bfb396'), C1 = hex('#a0704c'), C2 = hex('#946446'), C3 = hex('#7e5438');
+  for (let fy = 0; fy < 4 * RES; fy++) for (const x of [0, 7 * RES]) { F(lx + x, ly + fy, UPRL); F(lx + x + 1, ly + fy, UPR); }
+  for (let fx = 0; fx <= 7 * RES + 1; fx++) { F(lx + fx, ly, UPRL); F(lx + fx, ly + 1, hex('#7a5a36')); }
+  for (let fx = 2; fx < 7 * RES; fx++) {
+    for (let fy = 2; fy < 4; fy++) F(lx + fx, ly + fy, fx % 2 ? WARP : WARPD);
+    for (let fy = 4; fy < 7; fy++) F(lx + fx, ly + fy, ((fx >> 1) + (fy >> 1)) % 2 ? C1 : C2);
+    F(lx + fx, ly + 7, C3);
+  }
+  for (let fx = 2; fx < 7 * RES; fx++) F(lx + fx, ly + 4, hex('#c8b48c')); // the weft just beaten up
+  for (let fx = 0; fx < 9 * RES; fx++) { F(lx + fx + 1, ly + 4 * RES, SHADE, 0.35); F(lx + fx + 1, ly + 4 * RES + 1, SHADE, 0.18); }
   // a line between two posts with fleeces and skeins hung over it
-  const hx = cx + 6, hy = cy + 3;
-  for (let y = 0; y < 4; y++) { put(hx, hy + y, hex('#4a321e')); put(hx + 7, hy + y, hex('#4a321e')); }
-  for (let x = 0; x <= 7; x++) put(hx + x, hy, hex('#6b4a2b'));
-  for (const [dx, c1, c2] of [[1, '#e9e1c8', '#cbbf9e'], [3, '#b89a6a', '#9a7d50'], [5, '#e9e1c8', '#cbbf9e']]) {
-    put(hx + dx, hy + 1, hex(c1)); put(hx + dx + 1, hy + 1, hex(c1)); put(hx + dx, hy + 2, hex(c2)); put(hx + dx + 1, hy + 2, hex(c2));
-    put(hx + dx + 1, hy + 3, SHADE, 0.3);
+  const hx = cx + 6, hy = cy + 3, X = hx * RES, Y = hy * RES;
+  for (let fy = 0; fy < 4 * RES; fy++) for (const x of [0, 7 * RES]) { F(X + x, Y + fy, hex('#6b4a2b')); F(X + x + 1, Y + fy, hex('#4a321e')); F(X + x + 2, Y + fy + 1, SHADE, 0.3); }
+  for (let fx = 0; fx <= 7 * RES + 1; fx++) F(X + fx, Y, hex('#7a5a36'));
+  const FL = hex('#e9e1c8'), FL2 = hex('#cbbf9e'), FL3 = hex('#f4eedc');
+  for (const dx of [1, 5]) for (let fy = 1; fy < 6; fy++) for (let fx = 0; fx < 5; fx++) { // fleeces, curly
+    if ((fy === 5 && (fx === 0 || fx === 4))) continue;
+    const h = hash(X + dx * RES + fx, Y + fy, 84);
+    F(X + dx * RES + fx, Y + fy, fy === 5 || fx === 4 ? FL2 : h < 0.25 ? FL3 : h > 0.8 ? FL2 : FL);
+    if (fy === 5) F(X + dx * RES + fx + 1, Y + fy + 1, SHADE, 0.3);
   }
-  // a heap of washed wool, cream and soft
-  const wx = cx - 7, wy = cy + 7;
-  for (let y = -3; y <= 3; y++) for (let x = -4; x <= 4; x++) {
-    const d = Math.hypot(x / 3.6, y / 2.6);
-    if (Math.hypot((x - 1) / 3.6, (y - 1) / 2.6) < 1) put(wx + x, wy + y, SHADE, 0.3);
-    if (d >= 1) continue;
-    const l = -(x / 3.6 + y / 2.6) + (hash(wx + x, wy + y, 83) - 0.5) * 0.5;
-    put(wx + x, wy + y, hex(d > 0.8 && x + y > 0 ? '#b5aa8a' : l > 0.4 ? '#f2ecd8' : l > -0.4 ? '#e2d9bd' : '#cdc2a2'));
+  for (let fy = 1; fy < 6; fy++) for (let fx = 0; fx < 3; fx++) { // a skein of dyed yarn, twisted
+    F(X + 3 * RES + 1 + fx, Y + fy, ((fx + fy) % 3 === 0) ? hex('#9a7d50') : hex('#b89a6a'));
+    if (fy === 5) F(X + 3 * RES + 2 + fx, Y + fy + 1, SHADE, 0.3);
   }
+  // a heap of washed wool, cream and soft, in curls
+  const WOOL = ['#b5aa8a', '#cdc2a2', '#e2d9bd', '#f2ecd8'].map(hex);
+  heap(put, cx - 7, cy + 7, 3.6, 2.6, 83, (l, d, gx, gy) => {
+    const curl = lowNoise(gx, gy, 1.6, 85) > 0.6;
+    return WOOL[Math.max(0, Math.min(3, (l > 0.4 ? 3 : l > -0.35 ? 2 : d > 0.8 ? 0 : 1) - (curl ? 1 : 0)))];
+  }, 0.4);
+  // lengths of finished cloth, folded and stacked by the loom
+  const fx0 = (cx - 2) * RES, fy0 = (cy + 8) * RES;
+  for (let k = 0; k < 3; k++) for (let fx = 0; fx < 7; fx++) { F(fx0 + fx, fy0 + k * 2 - 4, k === 1 ? hex('#c8b48c') : C1); F(fx0 + fx, fy0 + k * 2 - 3, k === 1 ? hex('#a8946c') : C3); }
+  for (let fx = 0; fx < 7; fx++) F(fx0 + fx + 1, fy0 + 2, SHADE, 0.3);
 }
 
 // The bloomery by the smithy: a squat shaft furnace of clay on a footing of stones, its throat glowing,
 // a bellows at its foot and a heap of dark slag. Before it is raised: its stones laid in a ring, clay heaped by them.
 function bloomery(put, cx, cy, b) {
+  const F = put.fine;
   if (!b.built) {
-    for (let a = 0; a < 16; a++) { const x = Math.round(cx + Math.cos(a / 16 * 6.28) * 3.6), y = Math.round(cy + 2 + Math.sin(a / 16 * 6.28) * 3); if (hash(x, y, 101) < 0.8) put(x, y, hex(hash(x, y, 102) < 0.5 ? '#9c998e' : '#827f75')); }
-    if (b.paid) for (let x = 0; x < 4; x++) { put(cx - 1 + x, cy + 8, hex('#a87a4e')); put(cx + x, cy + 9, hex('#8a5e3c')); put(cx + x, cy + 10, SHADE, 0.3); }
-    if (b.progress > 0) for (let x = -2; x <= 2; x++) put(cx + x, cy + 2, hex('#9a6a44'));
+    const ST = ['#9c998e', '#827f75', '#b4b0a4'].map(hex);
+    for (let a = 0; a < 26; a++) {
+      const fx = Math.round((cx + Math.cos(a / 26 * 6.28) * 3.6) * RES), fy = Math.round((cy + 2 + Math.sin(a / 26 * 6.28) * 3) * RES);
+      if (hash(fx, fy, 101) < 0.85) { F(fx, fy, ST[2]); F(fx + 1, fy, ST[0]); F(fx, fy + 1, ST[1]); F(fx + 1, fy + 1, ST[1]); F(fx + 2, fy + 2, SHADE, 0.3); }
+    }
+    if (b.paid) heap(put, cx + 1, cy + 9, 2.4, 1.4, 107, l => hex(l > 0.3 ? '#b88a5c' : l > -0.3 ? '#a87a4e' : '#8a5e3c'));
+    if (b.progress > 0) fineFill(put, cx, cy + 2, -3.5, -3, 3.5, 3, (x, y) => { const f = Math.hypot(x / 3.2, y / 2.6); return f < 1 && f > 1 - 0.3 * (1 + b.progress * 3) ? hex(x + y < 0 ? '#a87a54' : '#8a6a44') : null; });
     return;
   }
   // slag heap: glassy black lumps with a grey sheen, out to the side
-  const gx = cx - 3, gy = cy + 9;
-  for (let y = -3; y <= 3; y++) for (let x = -4; x <= 4; x++) {
-    const d = Math.hypot(x / 3.8, y / 2.4);
-    if (Math.hypot((x - 1) / 3.8, (y - 1) / 2.4) < 1) put(gx + x, gy + y, SHADE, 0.3);
-    if (d >= 1) continue;
-    const l = -(x / 3.8 + y / 2.4) + (hash(gx + x, gy + y, 103) - 0.5) * 0.6;
-    put(gx + x, gy + y, hex(l > 0.6 ? '#7a746a' : l > 0 ? '#4a4540' : hash(gx + x, gy + y, 104) < 0.15 ? '#6a3a22' : '#2e2a26'));
-  }
+  heap(put, cx - 3, cy + 9, 3.8, 2.4, 103, (l, d, gx, gy) => hex(l > 0.6 ? '#8a847a' : l > 0.25 ? '#5a554e' : l > -0.2 ? '#3e3a34' : hash(gx, gy, 104) < 0.15 ? '#6a3a22' : '#2a2622'), 1.2);
   // the furnace: a round shaft, wider at the foot, the lit side to the upper left
   for (let y = 0; y < 12; y++) for (let x = -6; x <= 6; x++) put(cx + x + 2, cy - 5 + y + 2, SHADE, Math.abs(x) < 5 - y * 0.15 ? 0.3 : 0);
-  for (let y = 0; y < 10; y++) {
-    const half = y < 8 ? 2.4 + Math.sqrt(y) * 1.05 : 5.4, yy = cy - 5 + y;
-    for (let x = -Math.ceil(half); x <= Math.ceil(half); x++) {
-      if (Math.abs(x) > half + 0.3) continue;
-      const l = -x / half - (y < 2 ? 0.25 : 0);
-      let col = hex(l > 0.5 ? '#a88a64' : l > -0.05 ? '#937452' : l > -0.6 ? '#7a5d42' : '#5a4330');
-      if (y >= 8) col = hex(hash(cx + x, yy, 105) < 0.5 ? '#8f8b80' : '#6e6b62'); // footing stones
-      else if (y % 3 === 2) col = col.map(q => q - 14); // the courses of daubed clay
-      else if (hash(cx + x, yy, 106) < 0.08) col = col.map(q => q + (l > 0 ? 10 : -10));
-      if (y < 8 && Math.abs(x) > half - 0.7) col = col.map(q => q - 16);
-      put(cx + x, yy, col);
+  const CL = ['#5a4330', '#7a5d42', '#937452', '#a88a64', '#b89a72'].map(hex);
+  fineFill(put, cx, cy - 5, -6, 0, 6, 10, (x, y, gx, gy) => {
+    const half = y < 8 ? 2.4 + Math.sqrt(y) * 1.05 : 5.4;
+    if (Math.abs(x) > half + 0.3) return null;
+    const fy = Math.floor(y * RES), l = -x / half - (y < 2 ? 0.25 : 0);
+    if (y >= 8) { // footing stones, each its own tint, mortar between
+      const k = Math.floor((gx + (fy % 2) * 2) / 4);
+      if ((gx + (fy % 2) * 2) % 4 === 0 || fy === 17) return hex('#5e5b53');
+      return hash(k, fy >> 1, 105) < 0.5 ? (fy === 16 ? hex('#a7a397') : hex('#8f8b80')) : hex('#7e7b72');
     }
-  }
-  // the throat at the top, dark with a red glow, and a wisp of heat-haze smoke
-  for (let x = -3; x <= 3; x++) put(cx + x, cy - 6, hex(Math.abs(x) === 3 ? '#6a4c32' : Math.abs(x) === 2 ? '#8a6a48' : '#2a1a12'));
-  put(cx - 1, cy - 5, hex('#3a1c10')); put(cx, cy - 5, hex('#c8582a')); put(cx + 1, cy - 5, hex('#7a3418')); put(cx, cy - 6, hex('#e08a3a'));
+    let col = CL[l > 0.65 ? 4 : l > 0.3 ? 3 : l > -0.1 ? 2 : l > -0.6 ? 1 : 0];
+    if (fy % 5 === 4) col = shift(col, -14);                                    // courses of daubed clay
+    else if (fy % 5 === 0) col = shift(col, 6);
+    if (lowNoise(gx, gy, 3, 106) > 0.72 && fy % 5 !== 4) col = shift(col, -10); // patches of fresh daub
+    if (hash(gx, gy, 106) < 0.03) col = shift(col, -20);                       // cracks from the heat
+    if (Math.abs(x) > half - 0.5) col = shift(col, -16);
+    return col;
+  });
+  // the throat at the top: a lip of baked clay, dark within, embers in the middle glowing red to yellow
+  const EMB = ['#3a1c10', '#7a3418', '#a8481e', '#c8582a', '#e08a3a', '#f0b860'].map(hex);
+  fineFill(put, cx, cy - 6, -3, -0.5, 4, 1.5, (x, y, gx, gy) => {
+    const f = Math.hypot((x - 0.5) / 3.4, (y - 0.5) / 1.2);
+    if (f >= 1) return null;
+    if (f > 0.75) return x < 0.5 ? hex('#8a6a48') : hex('#6a4c32');
+    if (f > 0.55) return EMB[0];
+    return EMB[Math.min(5, 1 + Math.floor((1 - f) * 4 + hash(gx, gy, 108) * 1.5))];
+  });
   for (let y = -6; y <= 0; y++) for (let x = -2; x <= 3; x++) {
     const d = Math.hypot(x - 0.5 - (y + 6) * 0.25, y + 3) / 2.6;
-    if (d < 1) put(cx + x, cy - 9 + y, hex('#cfcabe'), 0.4 - d * 0.3);
+    if (d < 1) put(cx + x, cy - 9 + y, hex(d < 0.5 ? '#dcd8cc' : '#cfcabe'), 0.4 - d * 0.3);
   }
-  // the tapping arch at the foot, glowing, and the bellows of hide beside it
-  put(cx, cy + 3, hex('#3a1c10')); put(cx + 1, cy + 3, hex('#3a1c10')); put(cx, cy + 4, hex('#d0702e')); put(cx + 1, cy + 4, hex('#a8481e'));
-  put(cx, cy + 5, hex('#e08a3a'), 0.5);
-  const bx = cx - 9, by = cy + 2;
-  for (const [x, y, c] of [[0, 0, '#8a6a44'], [1, 0, '#a8865a'], [2, 0, '#8a6a44'], [0, 1, '#6b5034'], [1, 1, '#8a6a44'], [2, 1, '#6b5034'], [3, 0, '#4a321e'], [4, 1, '#4a321e']]) put(bx + x, by + y, hex(c));
-  put(bx + 1, by + 2, SHADE, 0.35); put(bx + 2, by + 2, SHADE, 0.35);
+  // the tapping arch at the foot, glowing, a dribble of slag, and the bellows of hide beside it
+  const AX = cx * RES, AY = (cy + 3) * RES;
+  const arch = [[1, 0, 0], [2, 0, 0], [0, 1, 0], [1, 1, 2], [2, 1, 3], [3, 1, 0], [0, 2, 1], [1, 2, 4], [2, 2, 5], [3, 2, 1], [0, 3, 1], [1, 3, 3], [2, 3, 4], [3, 3, 2]];
+  for (const [x, y, c] of arch) F(AX + x - 1, AY + y, EMB[c]);
+  F(AX, AY + 4, EMB[4], 0.5); F(AX + 1, AY + 4, EMB[3], 0.45); F(AX + 1, AY + 5, EMB[2], 0.3);
+  const BX = (cx - 9) * RES, BY = (cy + 2) * RES;
+  const BL = ['#a8865a', '#8a6a44', '#6b5034', '#4a321e', '#c4a272'].map(hex);
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 7; x++) {
+    if ((y === 0 || y === 4) && (x === 0 || x === 6)) continue;
+    let c = y === 0 ? BL[4] : y === 4 ? BL[3] : x === 0 ? BL[0] : (x + y) % 3 === 0 ? BL[2] : BL[1]; // the hide in folds between boards
+    if (y === 2) c = BL[2];
+    F(BX + x, BY + y, c);
+  }
+  for (let k = 0; k < 4; k++) F(BX + 7 + k, BY + 2 + (k >> 1), BL[3]); // the nozzle toward the furnace
+  for (let x = 0; x < 7; x++) F(BX + x + 1, BY + 5, SHADE, 0.35);
 }
 
-// The smithy: a squat stone hut under a dark turf roof, the forge chimney with a glow in its throat,
-// a charcoal clamp smoking beside it and a stone for an anvil.
+// The smithy: a squat stone hut under a tiled roof, the forge chimney with a glow in its throat, the fire's light
+// spilling from the door, a charcoal clamp smoking beside it, an anvil on its block and a quench tub.
 function smithy(put, cx, cy, b) {
-  const x0 = cx - 8, y0 = cy - 9, L = 12, D = 7;
+  const x0 = cx - 8, y0 = cy - 9, L = 12, D = 7, F = put.fine;
   if (!b.built) { shopFrame(put, x0, y0, L, D, b, true); return; }
   for (let y = -10; y <= 11; y++) for (let x = -12; x <= 14; x++) {
     const f = Math.hypot(x / 13, y / 10.5) + (lowNoise(cx + x, cy + y, 3, 91) - 0.5) * 0.35;
     if (f < 1) put(cx + x, cy + y, hex('#6e6a52'), Math.min(0.5, (1 - f) * 1.3));
-    if (f < 0.7 && hash(cx + x, cy + y, 92) < 0.03) put(cx + x, cy + y, hex('#4a4640'), 0.45); // cinders
+    if (f < 0.7 && hash(cx + x, cy + y, 92) < 0.06) F((cx + x) * RES + (hash(x, y, 97) < 0.5 ? 0 : 1), (cy + y) * RES, hex('#4a4640'), 0.6); // cinders
   }
-  // charcoal clamp: a low dark mound, turf patches on it, the near side catching a little light
+  // charcoal clamp: a low dark mound, turf patches on it, the near side catching a little light, a vent smoking
   const kx = cx + 8, ky = cy - 5;
-  for (let y = -4; y <= 4; y++) for (let x = -5; x <= 5; x++) {
-    const d = Math.hypot(x / 4.6, y / 3.4);
-    if (Math.hypot((x - 1.2) / 4.6, (y - 1.2) / 3.4) < 1) put(kx + x, ky + y, SHADE, 0.32);
-    if (d >= 1) continue;
-    const l = -(x / 4.6 + y / 3.4) + (hash(kx + x, ky + y, 93) - 0.5) * 0.4;
-    let col = hex(d > 0.82 ? '#24211d' : l > 0.45 ? '#5a554c' : l > -0.2 ? '#3f3a33' : '#2e2a25');
-    if (lowNoise(kx + x, ky + y, 2, 94) > 0.68 && d < 0.85) col = hex(l > 0 ? '#5f6a3c' : '#4a5530');
-    put(kx + x, ky + y, col);
-  }
-  put(kx - 1, ky - 1, hex('#2a201a')); put(kx, ky - 1, hex('#c8582a'), 0.6);
+  const CH = ['#24211d', '#2e2a25', '#3f3a33', '#5a554c'].map(hex), TURF = hex('#5f6a3c'), TURFD = hex('#4a5530');
+  heap(put, kx, ky, 4.6, 3.4, 93, (l, d, gx, gy) => {
+    if (lowNoise(gx, gy, 4, 94) > 0.66 && d < 0.85) return l > 0 ? TURF : TURFD;
+    return d > 0.86 ? CH[0] : CH[l > 0.45 ? 3 : l > -0.2 ? 2 : 1];
+  }, 0.7);
+  F(kx * RES - 2, ky * RES - 2, hex('#2a201a')); F(kx * RES - 1, ky * RES - 2, hex('#e08a3a'), 0.8); F(kx * RES - 1, ky * RES - 1, hex('#a8481e'), 0.8);
+  for (let k = 0; k < 7; k++) F(kx * RES - 1 + Math.round(Math.sin(k * 0.8) * 1.2 + k * 0.3), ky * RES - 3 - k, hex('#c8c4b8'), 0.4 - k * 0.04);
   // the hut
-  for (let y = 0; y < D + 4; y++) for (let x = 0; x < L + 1; x++) put(x0 + x + 2, y0 + y + 1, SHADE, 0.32);
+  boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 4, 0.32);
   shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 95);
-  for (let x = 0; x < L; x++) for (let y = 0; y < 3; y++) {
-    const course = (x + (y % 2) * 2) % 4 === 3;
-    put(x0 + x, y0 + D + y, hex(y === 2 ? '#6e6b62' : course ? '#7c786d' : (hash(x0 + x, y0 + y, 96) < 0.5 ? '#a7a397' : '#9a968a')));
-  }
-  // the forge door, the fire's light spilling out of it
-  put(x0 + 4, y0 + D, hex('#1e1610')); put(x0 + 5, y0 + D, hex('#1e1610')); put(x0 + 4, y0 + D + 1, hex('#5a2a14')); put(x0 + 5, y0 + D + 1, hex('#8a3c1c'));
-  put(x0 + 4, y0 + D + 2, hex('#a8582a'), 0.5); put(x0 + 5, y0 + D + 2, hex('#c8702e'), 0.5);
-  // chimney stack at the gable, a dull glow in its throat
+  stoneWall(put, x0, y0 + D, L, 3, 96);
+  // the forge door, the fire's light spilling out of it onto the ground
+  const DX = (x0 + 4) * RES, DY = (y0 + D) * RES, GL = ['#1e1610', '#3a1c10', '#5a2a14', '#8a3c1c', '#c8702e', '#e08a3a'].map(hex);
+  for (let fy = 0; fy < 5; fy++) for (let fx = 0; fx < 4; fx++) F(DX + fx, DY + fy, fy < 2 ? GL[0] : fy === 2 ? GL[fx === 1 || fx === 2 ? 3 : 1] : GL[fx === 1 || fx === 2 ? 4 : 2]);
+  for (let fy = 0; fy < 5; fy++) { F(DX - 1, DY + fy, hex('#b2aea2')); F(DX + 4, DY + fy, hex('#6e6b62')); }
+  fineFill(put, x0 + 4, y0 + D + 3, -2, -0.5, 4, 2.5, (x, y) => { const f = Math.hypot((x - 1) / 2.8, y / 2); return f < 1 ? [...GL[f < 0.4 ? 5 : 4], (1 - f) * 0.45] : null; });
+  // chimney stack at the gable, laid in stones, a glow in its throat and sparks
   const sx = x0 + L - 4, sy = y0 - 1;
-  for (let y = 0; y < 5; y++) for (let x = 0; x < 4; x++) put(sx + x, sy + y, hex(x === 3 || y === 4 ? '#6e6b62' : (x + y) % 3 === 0 ? '#8f8b80' : '#b2aea2'));
-  put(sx + 5, sy + 2, SHADE, 0.35); put(sx + 4, sy + 3, SHADE, 0.35); put(sx + 4, sy + 4, SHADE, 0.35);
-  put(sx + 1, sy + 1, hex('#3a1c10')); put(sx + 2, sy + 1, hex('#c8582a')); put(sx + 1, sy + 2, hex('#e08a3a')); put(sx + 2, sy + 2, hex('#7a3418'));
+  boxShadow(put, sx + 1, sy + 1, 4, 5, 0.35);
+  fineFill(put, sx, sy, 0, 0, 4, 5, (x, y, gx, gy) => {
+    const fx = Math.floor(x * RES), fy = Math.floor(y * RES);
+    if (fx >= 7 || fy >= 9) return hex('#6e6b62');
+    if (fy % 3 === 2 || (fx + (fy / 3 | 0) * 2) % 4 === 0) return hex('#7c786d');
+    return fy % 3 === 0 ? hex('#c3bfb3') : hash(gx >> 2, fy, 98) < 0.5 ? hex('#b2aea2') : hex('#9e9a8e');
+  });
+  for (const [x, y, c] of [[2, 2, 0], [3, 2, 1], [4, 2, 1], [5, 2, 0], [2, 3, 1], [3, 3, 5], [4, 3, 4], [5, 3, 1], [2, 4, 1], [3, 4, 4], [4, 4, 3], [5, 4, 2], [2, 5, 0], [3, 5, 2], [4, 5, 2], [5, 5, 0]]) F(sx * RES + x, sy * RES + y, EMB_S[c]);
+  F(sx * RES + 3, sy * RES - 3, hex('#f0b860'), 0.8); F(sx * RES + 6, sy * RES - 6, hex('#e08a3a'), 0.6);
   // a puff of grey smoke drifting off
-  for (let y = -5; y <= 1; y++) for (let x = -1; x <= 6; x++) {
-    const d = Math.min(Math.hypot(x - 1.5, y + 1) / 2.2, Math.hypot(x - 4, y + 3.5) / 2);
-    if (d < 1) put(sx + 2 + x, sy - 3 + y, hex(d < 0.5 ? '#dcd8cc' : '#b8b4a8'), 0.55 - d * 0.35);
+  fineFill(put, sx + 2, sy - 3, -1, -5, 7, 2, (x, y, gx, gy) => {
+    const d = Math.min(Math.hypot(x - 1.5, y + 1) / 2.2, Math.hypot(x - 4, y + 3.5) / 2) + (lowNoise(gx, gy, 2, 99) - 0.5) * 0.3;
+    return d < 1 ? [...hex(d < 0.45 ? '#dcd8cc' : d < 0.75 ? '#c8c4b8' : '#b8b4a8'), 0.55 - d * 0.35] : null;
+  });
+  // the anvil on its block: a lit face, a horn to the left, a dark waist; and a quench tub of staves and a hoop
+  const AX = (cx - 5) * RES, AY = (cy + 6) * RES;
+  logEnd(put, AX + 4, AY + 3, 2, 99, true);
+  const ANV = ['#c4c2bc', '#a4a29c', '#7a7872', '#4e4c48', '#3a3834'].map(hex);
+  const anvil = ['..1110000...', '.111000000..', '2222233333..', '...3344....', '...3344....'];
+  anvil.forEach((row, y) => [...row].forEach((ch, x) => {
+    if (ch === '.') return;
+    F(AX - 2 + x, AY - 2 + y, ch === '0' || ch === '1' ? ANV[ch === '1' ? 0 : 1] : ch === '2' ? ANV[2] : ch === '3' ? ANV[3] : ANV[4]);
+  }));
+  for (let x = 0; x < 10; x++) F(AX - 1 + x, AY + 1, SHADE, 0.25);
+  const TX = (cx + 1) * RES, TY = (cy + 7) * RES, STV = hex('#6b4a2b'), STVL = hex('#8a6440'), HOOP = hex('#3e3c38'), WAT = hex('#34506a'), SKY = hex('#5a7890');
+  for (let y = 0; y < 6; y++) for (let x = 0; x < 6; x++) {
+    const d = Math.hypot(x - 2.5, y - 2.5);
+    if (d > 3.1) continue;
+    F(TX + x, TY + y, d > 2.3 ? (d > 2.75 ? HOOP : (x + y < 5 ? STVL : STV)) : (x + y < 4 ? SKY : WAT));
   }
-  // the anvil stone and a quench tub
-  const ax = cx - 5, ay = cy + 6;
-  for (let x = 0; x < 4; x++) { put(ax + x, ay, hex('#8e8c86')); put(ax + x, ay + 1, hex('#5a5852')); put(ax + x + 1, ay + 2, SHADE, 0.35); }
-  put(ax + 1, ay - 1, hex('#3e3c38')); put(ax + 2, ay - 1, hex('#3e3c38'));
-  const tx = cx + 1, ty = cy + 7;
-  put(tx, ty, hex('#5b3e24')); put(tx + 1, ty, hex('#5b3e24')); put(tx + 2, ty, hex('#5b3e24'));
-  put(tx, ty + 1, hex('#5b3e24')); put(tx + 1, ty + 1, hex('#34506a')); put(tx + 2, ty + 1, hex('#5b3e24'));
-  put(tx, ty + 2, hex('#4a321e')); put(tx + 1, ty + 2, hex('#4a321e')); put(tx + 2, ty + 2, hex('#4a321e')); put(tx + 1, ty + 3, SHADE, 0.35);
+  for (let k = 0; k < 5; k++) F(TX + 2 + k, TY + 6, SHADE, 0.35);
 }
+const EMB_S = ['#3a1c10', '#7a3418', '#a8481e', '#c8582a', '#e08a3a', '#f0b860'].map(hex);
 
 // --- Folk: tiny working figures, one sheet of 6x8 cells ---
 // Columns are poses (two frames each); rows are clothing: five dyes, then the same for winter,
@@ -1346,28 +1910,56 @@ const FOLK_DYES = [['#b09464', '#806a44'], ['#9a4c30', '#6c3020'], ['#5e7896', '
 const FOLK_WINTER = [['#7a6446', '#54442e'], ['#6c3a2a', '#4a261c'], ['#46546c', '#323c4e'], ['#58625a', '#3e4640'], ['#a09276', '#766a52']];
 export function drawFolkSheet() {
   const [cw, ch] = FOLK_CELL, [c, g] = canvas(FOLK_COLS * cw, FOLK_ROWS * ch), put = painter(g);
-  const skin = '#c99a72', hair = '#3a2a1c', leg = '#4e3e2a', legW = '#3a2e22', handle = '#6a4a2a', metal = '#a8a89c';
+  const f = (x, y, col) => put(x, y, col, 0.5);
+  const skin = '#c99a72', skinL = '#d8ad86', skinD = '#a87c58', hair = '#3a2a1c', hairL = '#54402a';
+  const leg = '#4e3e2a', legW = '#3a2e22', handle = '#6a4a2a', handleL = '#8a6640', metal = '#a8a89c', metalL = '#d0d0c4', metalD = '#76766c';
+  const sh = (h, d) => css(hex(h).map(q => Math.max(0, Math.min(255, q + d))));
   for (let row = 0; row < FOLK_ROWS; row++) {
     const v = row % 5, winter = (row % 10) >= 5, ragged = row >= 10;
     const [cl, dk] = (winter ? FOLK_WINTER : FOLK_DYES)[v];
-    FOLK_POSES.forEach((pose, p) => FOLK_PX[pose].forEach((px, f) => {
-      const ox = (p * 2 + f) * cw, oy = row * ch;
+    const clL = sh(cl, 16), clD = sh(cl, -18);
+    FOLK_POSES.forEach((pose, p) => FOLK_PX[pose].forEach((px, f0) => {
+      const ox = (p * 2 + f0) * cw, oy = row * ch;
+      const at = (x, y) => (px[y] && px[y][x]) || '.';
+      const body = k => k === 'c' || k === 'd' || k === 's';
       px.forEach((line, y) => [...line].forEach((k, x) => {
-        let col = null;
-        if (k === 'h') col = winter ? dk : hair;
-        else if (k === 's') col = skin;
-        else if (k === 'c') col = ragged && y >= 5 && (x + v) % 2 === 0 ? null : cl; // a torn hem
-        else if (k === 'd') col = ragged ? null : dk;
-        else if (k === 'l') col = pose === 'sheep' ? '#3a3026' : ragged ? skin : winter ? legW : leg;
-        else if (k === 't') col = handle;
-        else if (k === 'm') col = metal;
-        else if (k === 'x') col = '#c8a878';
-        else if (k === 'o') col = '#5a3e24';
-        else if (k === 'y') col = '#d8ccb0';
-        else if (k === 'w') col = winter ? '#cfc6b2' : '#e2dccb';
-        else if (k === 'k') col = '#3a3026';
-        else if (k === 'z') col = 'rgba(30,25,15,0.35)';
-        if (col) put(ox + x, oy + y, col);
+        const X = ox + x, Y = oy + y, R = at(x + 1, y), Lf = at(x - 1, y), U = at(x, y - 1), Dn = at(x, y + 1);
+        if (k === 'h') {               // the head: hair or hood on top, a lit face below, the back of the head in shade
+          const top = winter ? dk : hair;
+          f(X, Y, winter ? sh(dk, 14) : hairL); f(X + 0.5, Y, top);
+          f(X, Y + 0.5, skinL); f(X + 0.5, Y + 0.5, winter ? dk : skin);
+        } else if (k === 's') {        // neck and shoulders
+          f(X, Y, skin); f(X + 0.5, Y, skinD);
+          f(X, Y + 0.5, Lf === 'c' || Dn === 'c' ? clL : skin); f(X + 0.5, Y + 0.5, Dn === 'c' ? cl : skinD);
+        } else if (k === 'c') {
+          if (ragged && y >= 5 && (x + v) % 2 === 0) { f(X, Y, cl); return; } // a torn hem, half a pixel left
+          // the tunic: lit on its left edge, shaded on its right, arms as a darker fold at the sides
+          const l = Lf !== 'c' && Lf !== 'd', r = R !== 'c' && R !== 'd';
+          f(X, Y, l ? clL : cl); f(X + 0.5, Y, r ? clD : cl);
+          f(X, Y + 0.5, l ? (y === 3 || y === 4 ? skin : cl) : cl); f(X + 0.5, Y + 0.5, r ? (y === 4 ? skinD : clD) : (Dn === '.' ? clD : cl));
+        } else if (k === 'd') {        // belt and the shade between the legs
+          if (ragged) { f(X, Y + 0.5, skinD); return; }
+          f(X, Y, dk); f(X + 0.5, Y, dk); f(X, Y + 0.5, cl); f(X + 0.5, Y + 0.5, clD);
+        } else if (k === 'l') {
+          const lc = pose === 'sheep' ? '#3a3026' : ragged ? skin : winter ? legW : leg;
+          f(X, Y, lc); f(X + 0.5, Y, pose === 'sheep' ? lc : ragged ? skinD : sh(lc, -10)); f(X, Y + 0.5, lc);
+          if (pose !== 'sheep') f(X + 0.5, Y + 0.5, '#2a2018');   // a shoe
+        } else if (k === 't') {        // a thin shaft, a hand where it meets the body
+          const diag = (R === 't' || Lf === 't') && U !== 't' && Dn !== 't';
+          if (diag) { f(X, Y + 0.5, handle); f(X + 0.5, Y + 0.5, handle); f(X, Y, handleL); }
+          else { f(X, Y, handleL); f(X, Y + 0.5, handle); f(X + 0.5, Y + 0.5, handle); }
+          if (body(Lf) || body(U)) f(X, Y, skinL);
+          else if (body(R) || body(Dn)) f(X + 0.5, Y + 0.5, skin);
+        } else if (k === 'm') {        // iron or stone head of the tool, lit on top
+          f(X, Y, metalL); f(X + 0.5, Y, metal); f(X, Y + 0.5, metal); f(X + 0.5, Y + 0.5, metalD);
+        } else if (k === 'x') { f(X, Y, '#d6b88a'); f(X + 0.5, Y, '#c8a878'); f(X, Y + 0.5, '#c8a878'); f(X + 0.5, Y + 0.5, '#b89566'); }
+        else if (k === 'o') { f(X, Y, '#6e5030'); f(X + 0.5, Y, '#5a3e24'); f(X, Y + 0.5, '#5a3e24'); f(X + 0.5, Y + 0.5, '#4a3220'); }
+        else if (k === 'y') { f(X, Y, '#e6dcc4'); f(X + 0.5, Y, '#d8ccb0'); f(X, Y + 0.5, '#c8bc9e'); f(X + 0.5, Y + 0.5, '#d8ccb0'); }
+        else if (k === 'w') {          // fleece in little curls
+          const w = winter ? '#cfc6b2' : '#e2dccb', wd = winter ? '#b0a894' : '#c8c0ac', wl = winter ? '#ddd4c0' : '#efe9da';
+          f(X, Y, U === 'w' ? w : wl); f(X + 0.5, Y, w); f(X, Y + 0.5, (x + y) % 2 ? wd : w); f(X + 0.5, Y + 0.5, Dn === 'w' ? w : wd);
+        } else if (k === 'k') { f(X, Y, '#3a3026'); f(X + 0.5, Y, '#4a3e32'); f(X, Y + 0.5, '#3a3026'); f(X + 0.5, Y + 0.5, '#2a221a'); }
+        else if (k === 'z') { g.fillStyle = 'rgba(30,25,15,0.3)'; g.fillRect(X, Y, 1, 0.5); g.fillStyle = 'rgba(30,25,15,0.18)'; g.fillRect(X + 0.5, Y + 0.5, 1, 0.5); }
       }));
     }));
   }

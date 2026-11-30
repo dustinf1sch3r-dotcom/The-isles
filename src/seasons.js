@@ -53,7 +53,7 @@ export function makeSeasons(THREE) {
           {
             vec3 c = diffuseColor.rgb;
             float lum = dot(c, vec3(0.3, 0.55, 0.15));
-            vec2 px = floor(vWp) + 0.5;
+            vec2 px = (floor(vWp * 2.0) + 0.5) / 2.0;  // snow grain at the art's fine pixels (RES 2)
             float grain = h21(px), patchy = vnoise(px / 16.0) * 0.55 + vnoise(px / 6.0) * 0.3 + grain * 0.15;
             // snow takes its tone from what it lies on: that colour drained and lifted toward the map's warm
             // parchment white, lighter where the art is lighter, so it reads as part of the ground, not a sheet over it
