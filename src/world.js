@@ -261,11 +261,11 @@ export function generateWorld(seed) {
   return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, deposits, depositAt, mix, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
 }
 
-// Stone, clay and copper in the ground. A separate rng stream, run after everything else,
-// so the map above stays exactly as it was for every seed.
-export const DEPOSIT_KINDS = ['stone', 'clay', 'copper'];
+// Stone, clay, copper and iron in the ground. A separate rng stream, run after everything else,
+// so the map above stays exactly as it was for every seed; iron has a stream of its own after that.
+export const DEPOSIT_KINDS = ['stone', 'clay', 'copper', 'bogiron', 'ironrock'];
 function placeDeposits(seed, m) {
-  const r = makeRng((seed ^ 0x5eed) + 0x51ed);
+  const r = makeRng((seed ^ 0x5eed) + 0x51ed), r0 = r;
   const { tiles, objects, plaza, farmable, vtx, vty, roadDist } = m;
   const mix = {};
   for (const k of ['wood', 'stone', 'clay', 'copper']) mix[k] = Math.round(r.range(0.4, 1.5) * 100) / 100;
@@ -293,11 +293,18 @@ function placeDeposits(seed, m) {
     open[i] = 1;
   }
   const taken = new Uint8Array(N * N);
-  const fits = (i, kind) => open[i] && !taken[i] && (kind === 'clay' ? tiles[i] === GRASS && shore(i) : kind === 'stone' ? tiles[i] === GRASS : true);
+  // iron: bog iron lies in wet ground (by the water or in low wet hollows), iron rock on high ground inland
+  const ri = makeRng((seed ^ 0x1e0) + 0xb0c);
+  const wetN = valueNoise(ri, 7), highN = valueNoise(ri, 11);
+  const coastDist = i => { const tx = i % N, ty = Math.floor(i / N); let x = tx; while (x < N && tiles[ty * N + x] !== WATER) x++; return x - tx; };
+  const wet = i => tiles[i] === GRASS && (shore(i) || wetN(i % N, Math.floor(i / N)) > 0.74);
+  const high = i => tiles[i] !== WATER && coastDist(i) >= 9 && highN(i % N, Math.floor(i / N)) > 0.5;
+  const fits = (i, kind) => open[i] && !taken[i] && (kind === 'clay' ? tiles[i] === GRASS && shore(i) : kind === 'stone' ? tiles[i] === GRASS
+    : kind === 'bogiron' ? wet(i) : kind === 'ironrock' ? high(i) : true);
   // keep a gap of one tile from other deposits
   const clear = i => { const tx = i % N, ty = Math.floor(i / N); for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const x = tx + a, y = ty + b; if (x >= 0 && y >= 0 && x < N && y < N && taken[y * N + x]) return false; } return true; };
   const deposits = [];
-  const grow = (kind, size, dmin, dmax) => {
+  const grow = (kind, size, dmin, dmax, r = r0) => {
     const cand = [];
     for (let i = 0; i < N * N; i++) { const d = dist(i); if (d >= dmin && d <= dmax && fits(i, kind) && clear(i)) cand.push(i); }
     if (!cand.length) return null;
@@ -337,7 +344,20 @@ function placeDeposits(seed, m) {
   const near = r() < 0.75;
   for (let k = 0; k < nCopper; k++) {
     const d = grow('copper', Math.max(2, Math.min(4, Math.round(2 + t('copper') * 2 + r.range(-0.5, 0.5)))), k === 0 && near ? 15 : 25, k === 0 && near ? 23 : 40);
-    if (d) d.amount = Math.round(r.range(150, 300) * mix.copper);
+    if (d) d.amount = Math.round(r.range(150, 300) * mix.copper * 1.5);
+  }
+  // Iron, from its own stream: rarer than stone, commoner than copper.
+  mix.iron = Math.round(ri.range(0.6, 1.4) * 100) / 100;
+  const nBog = ri.int(1, 3), bogNear = ri() < 0.75;
+  for (let k = 0; k < nBog; k++) {
+    const sz = ri.int(3, 6);
+    const d = (k === 0 && bogNear ? grow('bogiron', sz, 11, 24, ri) : null) || grow('bogiron', sz, 25, 55, ri);
+    if (d) d.amount = Math.round(ri.range(200, 400) * mix.iron);
+  }
+  const nRock = ri.int(1, 2);
+  for (let k = 0; k < nRock; k++) {
+    const d = grow('ironrock', ri.int(3, 5), 18, 45, ri);
+    if (d) d.amount = Math.round(ri.range(500, 900) * mix.iron);
   }
   const depositAt = new Int16Array(N * N).fill(-1);
   deposits.forEach((d, n) => { for (const j of d.tiles) { depositAt[j] = n; farmable[j] = 0; } });
