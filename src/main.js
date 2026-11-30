@@ -148,9 +148,11 @@ function spiral(cx, cy, n, gap, maxR, taken = [], startR = 12) {
   return out;
 }
 // the shore nearest a point: a land spot with water just east of it
+// A moored boat: the first spot east of x, at y + dy, where the whole hull (with a margin) is on water.
 function shoreNear(x, y, dy) {
-  for (let k = 0; k < 40; k++) { const yy = y + dy, xx = x + k * 4; if (isWater(xx + 12, yy)) return { x: xx, y: yy }; }
-  return { x, y: y + dy };
+  const yy = y + dy, clear = xx => [-17, -8, 0, 8, 17].every(ox => [-8, 0, 8].every(oy => isWater(xx + ox, yy + oy)));
+  for (let k = 0; k < 60; k++) { const xx = x + k * 4; if (clear(xx)) return { x: xx + 4, y: yy }; }
+  return { x, y: yy };
 }
 
 let props = [], lookKey = '', shownHouses = -1;
@@ -171,7 +173,7 @@ function layout(st) {
   if (fishers) {
     const yard = spiral(st.x, st.y, 5, 14, (YARD + 1) * world.TILE, huts, 30);
     yard.forEach((p, i) => add(i < 3 ? 'rack' : 'net', p.x, p.y, i < 3 ? 0 : p.k * 0.5));
-    for (const dy of [-26, 30]) { const b = shoreNear(dock.x - 40, dock.y, dy); add('boat', b.x, b.y, dy < 0 ? -0.5 : 0.6); }
+    for (const dy of [-26, 30]) { const b = shoreNear(dock.x - 40, dock.y, dy); add('boat', b.x, b.y, dy < 0 ? -0.12 : 0.15); }
   }
   return { out, huts };
 }
