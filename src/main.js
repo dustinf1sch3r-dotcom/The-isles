@@ -271,11 +271,14 @@ const trackKey = st => (st.tracks || []).map(t => t.id + ':' + t.pts.length).joi
 // one, and its neighbours' paths join it where that is nearer. Drawn only; nothing in the game stands on them.
 const footHash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 function footpaths(st, cottages) {
-  const ways = world.roads.map(r => ({ pts: r.shown || r.pts })).concat((st.tracks || []).map(t => ({ pts: t.pts })));
+  const ways = world.roads.map(r => ({ pts: r.shown || r.pts, w: r.w })).concat((st.tracks || []).map(t => ({ pts: t.pts, w: t.w || 3 })));
   const P = world.plaza, out = [], paths = [];
+  // the nearest way, by the gap from its edge
   const toWay = (x, y) => {
-    const q = nearestOn(ways, x, y), dp = Math.hypot(x - P.x, y - P.y) - P.r;
-    return dp < q.d ? { d: dp, x: P.x + (x - P.x) * P.r / (dp + P.r), y: P.y + (y - P.y) * P.r / (dp + P.r) } : q;
+    let best = null;
+    for (const L of ways) { const q = nearestOn([L], x, y); q.gap = q.d - L.w / 2; if (!best || q.gap < best.gap) best = q; }
+    const dp = Math.hypot(x - P.x, y - P.y) - P.r;
+    return dp < best.gap ? { d: dp, gap: dp, x: P.x + (x - P.x) * P.r / (dp + P.r), y: P.y + (y - P.y) * P.r / (dp + P.r) } : best;
   };
   // does the straight way from a to b cross a road, lane or track?
   const cross = (ax, ay, bx, by) => ways.some(L => L.pts.some((p, i) => {
@@ -285,11 +288,10 @@ function footpaths(st, cottages) {
     const d3 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx), d4 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
     return d1 * d2 < 0 && d3 * d4 < 0;
   }));
-  const list = cottages.map(c => ({ c, d: toWay(c.x, c.y).d })).sort((a, b) => a.d - b.d);
+  const list = cottages.map(c => ({ c, d: toWay(c.x, c.y).gap })).sort((a, b) => a.d - b.d);
   for (const { c } of list) {
-    const reach = c.w * 0.5 + 10; // a cottage this near a way fronts it
     let q = toWay(c.x, c.y);
-    if (q.d <= reach || q.d > 140) continue;
+    if (q.gap <= c.h / 2 + 2) continue; // its front stands on the way
     // a neighbour's path, if it is a good deal nearer and on this side of the road
     if (paths.length) {
       const f = nearestOn(paths, c.x, c.y);

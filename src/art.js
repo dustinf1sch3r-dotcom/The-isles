@@ -177,7 +177,7 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     if (foot.length) layer(mg => {
       for (const r of foot) stroke(mg, r.pts, r.w + 1, 'rgb(255,0,0)');
       for (const r of foot) stroke(mg, r.pts, r.w - 0.5, 'rgb(0,255,0)');
-    }, (r, gg) => gg > 128 ? [ROAD, 0.8] : [ROAD, 0.3]);
+    }, (r, gg) => gg > 128 ? [TRACK, 0.7] : [TRACK_EDGE, 0.22]);
     if (lanes.length) layer(mg => {
       for (const r of lanes) stroke(mg, r.pts, r.w + 3, 'rgb(255,0,0)');
       for (const r of lanes) stroke(mg, r.pts, Math.max(1, r.w - 0.5), 'rgb(0,255,0)');
