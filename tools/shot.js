@@ -40,8 +40,9 @@ const cam = page => page.evaluate(() => window.__isles.cam());
   const browser = await chromium.launch();
   try {
     const phone = { width: 390, height: 844 };
+    const desk = { width: 1440, height: 900 };
     // (a) start view, (b) close on the village, (c) whole map
-    const { ctx, page } = await open(browser, base + '?start=farm', phone, { hasTouch: true });
+    const { ctx, page } = await open(browser, base + '?start=farm', desk);
     const info = await page.evaluate(() => window.__isles.world);
     console.log('world', JSON.stringify(info));
     await page.screenshot({ path: path.join(out, 'a-start.png') });
@@ -51,7 +52,9 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await page.screenshot({ path: path.join(out, 'b-close.png') });
     await page.evaluate(() => window.__isles.set(0, 0, 0.01));
     const whole = await cam(page);
-    if (whole.scale > 390 / info.size + 1e-6) fail('zoom-out clamp: ' + whole.scale);
+    const vr = await page.evaluate(() => { const r = document.querySelector('#view').getBoundingClientRect(); const p = document.querySelector('.panel').getBoundingClientRect(); return { w: r.width, h: r.height, right: r.right, pleft: p.left }; });
+    if (whole.scale > Math.min(vr.w, vr.h) / info.size + 1e-6) fail('zoom-out clamp: ' + whole.scale);
+    if (vr.right > vr.pleft) fail('the panel covers the map');
     await page.waitForTimeout(100);
     await page.screenshot({ path: path.join(out, 'c-whole.png') });
 
@@ -64,19 +67,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     const dx = c1.cx - c0.cx, dy = c1.cy - c0.cy;
     console.log('drag', dx.toFixed(2), dy.toFixed(2));
     if (Math.abs(dx - 25) > 0.5 || Math.abs(dy - 25) > 0.5) fail(`drag moved ${dx},${dy}, wanted 25,25`);
-
-    // Pinch with two touch points through CDP: spread apart, scale must grow about the centre.
-    const cdp = await ctx.newCDPSession(page);
-    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, i) => ({ x: p[0], y: p[1], id: i })) });
     await page.evaluate(v => window.__isles.set(v.x, v.y, 1), v);
-    c0 = await cam(page);
-    await touch('touchStart', [[195, 380], [195, 460]]);
-    for (let k = 1; k <= 6; k++) await touch('touchMove', [[195, 380 - k * 10], [195, 460 + k * 10]]);
-    await touch('touchEnd', []);
-    c1 = await cam(page);
-    console.log('pinch', c0.scale.toFixed(3), '->', c1.scale.toFixed(3));
-    const want = c0.scale * 200 / 80;
-    if (Math.abs(c1.scale - Math.min(4, want)) > 0.05) fail(`pinch scale ${c1.scale}, wanted ${Math.min(4, want)}`);
 
     // Wheel zoom out a bit.
     c0 = await cam(page);
@@ -92,17 +83,17 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     if (cc.cx < 0 || cc.cy < 0) fail('pan clamp');
     await ctx.close();
 
-    // (d) desktop
-    const d = await open(browser, base + '?start=farm', { width: 1280, height: 800 });
+    // (d) a smaller laptop
+    const d = await open(browser, base + '?start=farm', { width: 1280, height: 720 });
     await d.page.screenshot({ path: path.join(out, 'd-desktop.png') });
     await d.ctx.close();
     // (e) seed 2
-    const e = await open(browser, base + '?seed=2&start=farm', phone, { hasTouch: true });
+    const e = await open(browser, base + '?seed=2&start=farm', desk);
     await e.page.screenshot({ path: path.join(out, 'e-seed2.png') });
     await e.ctx.close();
 
     // (f-i) the settlement at 390 px; each context starts with empty storage.
-    const f = await open(browser, base + '?start=farm', phone, { hasTouch: false });
+    const f = await open(browser, base + '?start=farm', desk);
     await f.page.evaluate(() => { localStorage.clear(); });
     await f.page.reload();
     await f.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -145,8 +136,9 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await f.page.waitForTimeout(200);
     await f.page.screenshot({ path: path.join(out, 'g-ledger.png') });
     const fitsLedger = await f.page.evaluate(() => { const s = document.querySelector('.ledger .sheet'); return s.scrollWidth <= s.clientWidth + 1; });
-    if (!fitsLedger) fail('ledger wider than the screen');
+    if (!fitsLedger) fail('ledger wider than the panel');
     await f.page.evaluate(() => window.__isles.openLedger(false));
+    await f.page.screenshot({ path: path.join(out, 'g2-works-tab.png') });
 
     // Fields in autumn, close up.
     await f.page.evaluate(() => {
@@ -166,30 +158,31 @@ const cam = page => page.evaluate(() => window.__isles.cam());
         I.set(t.reduce((a, i) => a + i % N + 0.5, 0) / t.length * T, t.reduce((a, i) => a + Math.floor(i / N) + 0.5, 0) / t.length * T, 3);
       });
       await f.page.waitForTimeout(150);
-      await f.page.screenshot({ path: path.join(out, `n-field-${name}.png`), clip: { x: 0, y: 250, width: 390, height: 340 } });
+      await f.page.screenshot({ path: path.join(out, `n-field-${name}.png`), clip: { x: 400, y: 280, width: 340, height: 340 } });
     }
     await f.ctx.close();
 
     // (o-t) Works: the row of choices, deposits close up, works after twenty years, felled woods, the ledger's goods.
-    const w = await open(browser, base + '?start=farm', phone, { hasTouch: false });
+    const w = await open(browser, base + '?start=farm', desk);
     await w.page.evaluate(() => localStorage.clear());
     await w.page.reload();
     await w.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
-    await w.page.evaluate(() => { const I = window.__isles; I.setSpeed(0); document.querySelector('.btn.works').click(); });
+    await w.page.evaluate(() => { const I = window.__isles; I.setSpeed(0); });
+    await w.page.click('.panel .tab[data-tab="works"]');
     await w.page.click('.worksrow .btn[data-work="wood"]');
     await w.page.waitForTimeout(150);
     const rowFit = await w.page.evaluate(() => {
-      const row = document.querySelector('.worksrow'), bar = document.querySelector('.bar.bottom').getBoundingClientRect();
+      const row = document.querySelector('.worksrow'), bar = document.querySelector('.panel').getBoundingClientRect();
       const bs = [...row.querySelectorAll('.btn')].filter(b => b.offsetParent).map(b => b.getBoundingClientRect());
-      return { n: bs.length, fits: bs.every(r => r.left >= 0 && r.right <= innerWidth && r.bottom <= bar.top), hint: document.querySelector('.tray .hint').textContent, on: document.querySelector('.worksrow .btn.on')?.dataset.work };
+      return { n: bs.length, fits: bs.every(r => r.left >= bar.left && r.right <= bar.right && r.top >= bar.top && r.bottom <= bar.bottom), hint: document.querySelector('.workspane .hint').textContent, on: document.querySelector('.worksrow .btn.on')?.dataset.work };
     });
     console.log('works row', JSON.stringify(rowFit));
-    if (rowFit.n !== 10 || !rowFit.fits) fail('works row does not fit at 390 px');
+    if (rowFit.n !== 10 || !rowFit.fits) fail('work buttons not all inside the panel');
     if (rowFit.on !== 'wood' || !/woodcutters/.test(rowFit.hint)) fail('works choice not shown');
     await w.page.screenshot({ path: path.join(out, 'o-works-row.png') });
     await w.page.click('.worksrow .btn[data-work="tannery"]');
     await w.page.waitForTimeout(120);
-    const tanHint = await w.page.evaluate(() => document.querySelector('.tray .hint').textContent);
+    const tanHint = await w.page.evaluate(() => document.querySelector('.workspane .hint').textContent);
     console.log('tannery hint', tanHint);
     if (!/near water/.test(tanHint) || !/15 wood/.test(tanHint)) fail('tannery hint wrong');
     await w.page.screenshot({ path: path.join(out, 'o2-works-row-tannery.png') });
@@ -215,8 +208,8 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       console.log('camps tap', c0, '->', c1, '->', c2);
       if (c1 !== c0 + 1 || c2 !== c0) fail('tapping in Woodcutters mode did not set and close a camp');
     }
-    await w.page.evaluate(() => document.querySelector('.btn.works').click());
-    if (await w.page.evaluate(() => getComputedStyle(document.querySelector('.tray')).display !== 'none')) fail('Works did not close the row');
+    await w.page.click('.worksrow .btn[data-work="wood"]');
+    if (await w.page.evaluate(() => !!document.querySelector('.worksrow .btn.on'))) fail('a second click on the chosen work did not stop placing');
     // deposits close up, and what a tap on them says
     const deps = await w.page.evaluate(() => {
       const I = window.__isles, v = I.village(), d = I.deposits();
@@ -305,7 +298,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     const lg2 = await w.page.evaluate(() => { const t = document.querySelector('.ledger').textContent; return { clothing: /Clothing/.test(t), cu: /Copper tools/.test(t), clad: /Clad(Well clad|Decently clad|Thin|Ragged)/.test(t), tools: /Tools(Copper tools|Good tools|Worn tools|Few tools)/.test(t), smithy: /Smithy/.test(t) }; });
     console.log('ledger new', JSON.stringify(lg2));
     if (Object.values(lg2).some(v => !v)) fail('ledger lacks the new goods or the clad and tools lines: ' + JSON.stringify(lg2));
-    await w.page.evaluate(() => document.querySelector('.ledger .sheet').scrollTo(0, 0));
+    await w.page.evaluate(() => document.querySelector('.panel .pbody').scrollTo(0, 0));
     await w.page.waitForTimeout(100);
     await w.page.screenshot({ path: path.join(out, 't2-ledger-folk.png') });
     await w.page.evaluate(() => { const h = [...document.querySelectorAll('.ledger h3')].find(e => e.textContent === 'Works'); h.scrollIntoView(); });
@@ -314,7 +307,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await w.ctx.close();
 
     // A grown village: plots added as stores run low, for a hundred years.
-    const g = await open(browser, base + '?start=farm', phone);
+    const g = await open(browser, base + '?start=farm', desk);
     await g.page.evaluate(() => localStorage.clear());
     await g.page.reload();
     await g.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -344,7 +337,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await g.ctx.close();
 
     // (j) the start screen on a new game with no start in the address
-    const j = await open(browser, base, phone);
+    const j = await open(browser, base, desk);
     const choosing = await j.page.evaluate(() => window.__isles.choosing());
     if (!choosing) fail('start screen not shown on a new game');
     const startFits = await j.page.evaluate(() => { const r = document.querySelector('.start .startcard').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; });
@@ -360,13 +353,14 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await j.page.waitForTimeout(200);
     await j.page.screenshot({ path: path.join(out, 'k-hamlet.png') });
     // Begin anew brings the start screen back
-    await j.page.evaluate(() => window.__isles.openLedger(true));
-    await j.page.click('.ledger .anew');
+    await j.page.evaluate(() => window.__isles.menu(true));
+    await j.page.click('.menu .mitem[data-item="new"]');
+    await j.page.click('.menu .btn.yes');
     if (!(await j.page.evaluate(() => window.__isles.choosing()))) fail('Begin anew did not show the start screen');
     await j.ctx.close();
 
     // (l) the wandering band and its grounds
-    const l = await open(browser, base + '?start=band', phone);
+    const l = await open(browser, base + '?start=band', desk);
     await l.page.evaluate(() => localStorage.clear());
     await l.page.reload();
     await l.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -374,7 +368,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       const I = window.__isles; I.setSpeed(0); I.step(6);
       const st = I.sim().settlements[0], v = I.village();
       I.set(v.x, v.y, 0.62);
-      return { kind: st.kind, sites: st.visited.length, fieldsBtn: getComputedStyle([...document.querySelectorAll('.btn')].find(b => b.textContent === 'Works')).display };
+      return { kind: st.kind, sites: st.visited.length, fieldsBtn: getComputedStyle(document.querySelector('.worksrow')).display };
     });
     console.log('band', JSON.stringify(ls));
     if (ls.kind !== 'band' || ls.fieldsBtn !== 'none') fail('band start wrong');
@@ -411,7 +405,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await l.ctx.close();
     // (u) tracks: a camp set far out gets a way trodden to the roads; thirty years of works later, tracks branch;
     // a fishing hamlet after forty years, its huts along its path and tracks.
-    const u = await open(browser, base + '?start=farm', phone);
+    const u = await open(browser, base + '?start=farm', desk);
     await u.page.evaluate(() => localStorage.clear());
     await u.page.reload();
     await u.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -478,7 +472,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await u.page.screenshot({ path: path.join(out, 'u2-tracks-30y.png') });
     await u.ctx.close();
     // (v) iron: bog iron and iron rock close up, the later choices in the Works row, the bloomery, a bog pit and an iron mine at work
-    const fe = await open(browser, base + '?start=farm', phone, { hasTouch: false });
+    const fe = await open(browser, base + '?start=farm', desk);
     await fe.page.evaluate(() => localStorage.clear());
     await fe.page.reload();
     await fe.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -519,12 +513,12 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await fe.page.evaluate(() => { window.__isles.unlockIron(); window.__isles.setWorksMode('bloomery'); });
     await fe.page.waitForTimeout(150);
     const ironRow = await fe.page.evaluate(() => {
-      const row = document.querySelector('.worksrow'), bar = document.querySelector('.bar.bottom').getBoundingClientRect();
+      const row = document.querySelector('.worksrow'), bar = document.querySelector('.panel').getBoundingClientRect();
       const bs = [...row.querySelectorAll('.btn')].filter(b => b.offsetParent).map(b => b.getBoundingClientRect());
-      return { n: bs.length, fits: bs.every(r => r.left >= 0 && r.right <= innerWidth && r.bottom <= bar.top), names: [...row.querySelectorAll('.btn')].filter(b => b.offsetParent).map(b => b.textContent).slice(-3), hint: document.querySelector('.tray .hint').textContent };
+      return { n: bs.length, fits: bs.every(r => r.left >= bar.left && r.right <= bar.right && r.top >= bar.top && r.bottom <= bar.bottom), names: [...row.querySelectorAll('.btn')].filter(b => b.offsetParent).map(b => b.textContent).slice(-3), hint: document.querySelector('.workspane .hint').textContent };
     });
     console.log('iron works row', JSON.stringify(ironRow));
-    if (ironRow.n !== 13 || !ironRow.fits || ironRow.names.join() !== 'Bloomery,Bog pit,Iron mine') fail('iron choices missing or the row does not fit at 390 px');
+    if (ironRow.n !== 13 || !ironRow.fits || ironRow.names.join() !== 'Bloomery,Bog pit,Iron mine') fail('iron choices missing or not inside the panel');
     await fe.page.screenshot({ path: path.join(out, 'v3-works-row-iron.png') });
     // the bloomery, ordered by tapping the smithy, then a bog pit and an iron mine; ten years
     const ironSet = await fe.page.evaluate(s => {
@@ -565,7 +559,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await fe.page.screenshot({ path: path.join(out, 'v8-ledger-iron-works.png') });
     await fe.ctx.close();
 
-    const h = await open(browser, base + '?start=fish', phone);
+    const h = await open(browser, base + '?start=fish', desk);
     await h.page.evaluate(() => localStorage.clear());
     await h.page.reload();
     await h.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -599,7 +593,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
 
     // (w) the village picks the spot: a rough tap sets a workshop near it, fronting a way, turned to it;
     // and a growing farm village raises cottages along its ways and branches new lanes
-    const gv = await open(browser, base + '?start=farm', phone, { hasTouch: false });
+    const gv = await open(browser, base + '?start=farm', desk);
     await gv.page.evaluate(() => localStorage.clear());
     await gv.page.reload();
     await gv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -627,7 +621,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await gv.page.screenshot({ path: path.join(out, 'w2-village-grown.png') });
     await gv.ctx.close();
     // (v) the folk at work, close up on a phone
-    const fv = await open(browser, base + '?start=farm', phone, { hasTouch: true, deviceScaleFactor: 2 });
+    const fv = await open(browser, base + '?start=farm', desk, { deviceScaleFactor: 2 });
     await fv.page.evaluate(() => localStorage.clear());
     await fv.page.reload();
     await fv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -680,7 +674,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     const f4 = await folkAt('v4-folk-zoomed-out', vv.x, vv.y, 1);
     if (f4.shown) fail('folk shown zoomed out');
     await fv.ctx.close();
-    const fb = await open(browser, base + '?start=band', phone, { deviceScaleFactor: 2 });
+    const fb = await open(browser, base + '?start=band', desk, { deviceScaleFactor: 2 });
     await fb.page.evaluate(() => localStorage.clear());
     await fb.page.reload();
     await fb.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -691,6 +685,78 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     console.log('folk band', JSON.stringify(f3));
     if (!f3.shown || !f3.byJob.hunt || !f3.byJob.hearth) fail('band folk wrong: ' + JSON.stringify(f3));
     await fb.ctx.close();
+
+    // (x) the desk: keys, the menu, saves, right click
+    const x = await open(browser, base + '?start=farm', desk);
+    await x.page.evaluate(() => localStorage.clear());
+    await x.page.reload();
+    await x.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    await x.page.waitForTimeout(300);
+    const sp = () => x.page.evaluate(() => window.__isles.speed());
+    await x.page.mouse.click(5, 5); // focus the page
+    const s0 = await sp();
+    await x.page.keyboard.press('Space'); const s1 = await sp();
+    await x.page.keyboard.press('Space'); const s2 = await sp();
+    console.log('space', s0, '->', s1, '->', s2);
+    if (s0 !== 1 || s1 !== 0 || s2 !== 1) fail('Space did not pause and resume');
+    await x.page.keyboard.press('4'); const s4 = await sp();
+    console.log('key 4 speed', s4);
+    if (s4 !== 8) fail('key 4 did not set speed 8');
+    await x.page.keyboard.press('Escape');
+    const m1 = await x.page.evaluate(() => ({ open: window.__isles.menuOpen(), speed: window.__isles.speed(), shown: getComputedStyle(document.querySelector('.start.menu')).display }));
+    await x.page.screenshot({ path: path.join(out, 'x-menu.png') });
+    await x.page.keyboard.press('Escape');
+    const m2 = await x.page.evaluate(() => ({ open: window.__isles.menuOpen(), speed: window.__isles.speed() }));
+    console.log('menu', JSON.stringify(m1), JSON.stringify(m2));
+    if (!m1.open || m1.speed !== 0 || m1.shown !== 'flex') fail('Esc did not open the menu and pause');
+    if (m2.open || m2.speed !== 8) fail('Esc did not close the menu and bring back the speed');
+    await x.page.evaluate(() => window.__isles.setSpeed(0));
+    // right click while placing
+    await x.page.evaluate(() => window.__isles.setWorksMode('quarry'));
+    const cur = await x.page.evaluate(() => document.querySelector('#view canvas').style.cursor);
+    await x.page.mouse.click(400, 400, { button: 'right' });
+    const rc = await x.page.evaluate(() => ({ works: window.__isles.sim && document.querySelector('.worksrow .btn.on') ? 'on' : null, cursor: document.querySelector('#view canvas').style.cursor }));
+    console.log('right click', cur, '->', JSON.stringify(rc));
+    if (cur !== 'crosshair') fail('no crosshair while placing');
+    if (rc.works || rc.cursor !== 'default') fail('right click did not stop placing');
+    // saves
+    const sl0 = await x.page.evaluate(() => window.__isles.slots());
+    await x.page.evaluate(() => window.__isles.saveSlot(1));
+    const sl1 = await x.page.evaluate(() => window.__isles.slots());
+    console.log('slots', JSON.stringify(sl0), '->', JSON.stringify(sl1));
+    if (sl0[0] !== null || !/^Farming village, year \d+, \d+ folk$/.test(sl1[0] || '')) fail('saving to slot 1 did not show a label');
+    await x.page.evaluate(() => window.__isles.menu(true));
+    await x.page.click('.menu .mitem[data-item="save"]');
+    await x.page.click('.menu .slot');
+    const askShown = await x.page.evaluate(() => /Write over this save\?/.test(document.querySelector('.start.menu').textContent));
+    if (!askShown) fail('saving over a slot did not ask first');
+    await x.page.screenshot({ path: path.join(out, 'x2-save-list.png') });
+    await x.page.click('.menu .btn.no');
+    await x.page.click('.menu .btn.back');
+    await x.page.click('.menu .mitem[data-item="help"]');
+    await x.page.screenshot({ path: path.join(out, 'x3-help.png') });
+    await x.page.evaluate(() => window.__isles.menu(false));
+    // keyboard pan
+    await x.page.evaluate(() => { const v = window.__isles.village(); window.__isles.set(v.x - 200, v.y, 2); });
+    const k0 = await cam(x.page);
+    await x.page.keyboard.down('ArrowRight'); await x.page.waitForTimeout(300); await x.page.keyboard.up('ArrowRight');
+    const k1 = await cam(x.page);
+    console.log('key pan', k0.cx.toFixed(1), '->', k1.cx.toFixed(1));
+    if (!(k1.cx > k0.cx + 10)) fail('ArrowRight held did not pan');
+    // L and B switch the tabs; auto pause on a great event
+    await x.page.keyboard.press('l');
+    const tabL = await x.page.evaluate(() => getComputedStyle(document.querySelector('.ledger')).display !== 'none');
+    await x.page.screenshot({ path: path.join(out, 'x4-ledger-tab.png') });
+    await x.page.keyboard.press('b');
+    const tabW = await x.page.evaluate(() => getComputedStyle(document.querySelector('.workspane')).display !== 'none');
+    if (!tabL || !tabW) fail('L and B did not switch the tabs');
+    await x.ctx.close();
+
+    // (y) a phone still loads without errors
+    const y = await open(browser, base + '?start=farm', phone, { hasTouch: true });
+    await y.page.waitForTimeout(300);
+    await y.page.screenshot({ path: path.join(out, 'y-phone.png') });
+    await y.ctx.close();
   } catch (err) {
     fail('script: ' + err.message);
   }

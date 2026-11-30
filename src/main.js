@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, TREE_SUBS } from './art.js';
-import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed } from './sim.js';
+import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
@@ -495,6 +495,7 @@ el.addEventListener('pointerdown', e => {
   pointers.set(e.pointerId, local(e));
   startGesture();
   tap = pointers.size === 1 ? { x: local(e)[0], y: local(e)[1], moved: 0 } : null;
+  if (e.button === 2) { tap = null; pointers.delete(e.pointerId); startGesture(); return; }
   e.preventDefault();
 });
 el.addEventListener('pointermove', e => {
@@ -506,6 +507,7 @@ el.addEventListener('pointermove', e => {
     cam.cx -= (p[0][0] - gesture.x) / cam.scale;
     cam.cy -= (p[0][1] - gesture.y) / cam.scale;
     gesture.x = p[0][0]; gesture.y = p[0][1];
+    if (tap && tap.moved >= 6) el.style.cursor = 'grabbing';
     applyCamera();
   } else if (gesture?.mode === 'pinch' && p.length >= 2) {
     const [a, b] = p;
@@ -528,6 +530,7 @@ const up = e => {
     else tellAbout(tx, ty);
   }
   tap = null;
+  setCursor();
 };
 el.addEventListener('pointerup', up);
 el.addEventListener('pointercancel', up);
@@ -537,9 +540,75 @@ el.addEventListener('wheel', e => {
   zoomAt(x, y, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)));
 }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());
+// a right click puts away the work being set
+el.addEventListener('contextmenu', e => { e.preventDefault(); if (ui.works) { ui.works = null; ui.worksOpen = false; refresh(); } });
+function setCursor() { el.style.cursor = ui.works && !choosing ? 'crosshair' : 'default'; }
+
+// --- Keys ---
+const held = new Set();
+const PAN_KEYS = { arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0], arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1] };
+window.addEventListener('keydown', e => {
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || choosing) return;
+  const k = e.key.toLowerCase();
+  if (k === 'escape') { e.preventDefault(); setMenu(!ui.menu); return; }
+  if (ui.menu) return;
+  if (k === 'arrowleft' || k === 'arrowright' || k === 'arrowup' || k === 'arrowdown' || k === 'w' || k === 'a' || k === 'd' || k === 's') { held.add(k); e.preventDefault(); return; }
+  if (e.repeat) return;
+  if (k === ' ') { e.preventDefault(); setSpeed(ui.speed ? 0 : lastSpeed); }
+  else if (k in SPEED_FOR) setSpeed(SPEED_FOR[k]);
+  else if (k === 'b') bars.tab('works');
+  else if (k === 'l') bars.tab('ledger');
+  else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; refresh(); } }
+  else if (k === 'r') { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); }
+  else if (k === '+' || k === '=') zoomAt(W / 2, H / 2, 1.25);
+  else if (k === '-' || k === '_') zoomAt(W / 2, H / 2, 1 / 1.25);
+});
+window.addEventListener('keyup', e => held.delete(e.key.toLowerCase()));
+window.addEventListener('blur', () => held.clear());
+const SPEED_FOR = { 1: 1, 2: 2, 3: 4, 4: 8 };
 
 // --- Seasons pass on a clock ---
-const ui = { speed: 1, worksOpen: false, works: null };
+const ui = { speed: 1, worksOpen: false, works: null, menu: false };
+let lastSpeed = 1, menuPrev = 1;
+function setSpeed(v) { ui.speed = v; if (v) lastSpeed = v; acc = 0; refresh(); }
+function setMenu(open) {
+  if (open === ui.menu || choosing) return;
+  if (open) { menuPrev = ui.speed; ui.menu = true; ui.speed = 0; held.clear(); }
+  else { ui.menu = false; ui.speed = menuPrev; }
+  refresh();
+}
+// settings, kept apart from the game
+const SETTINGS = 'isles2.settings';
+let settings = { autoPause: true };
+try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS) || '{}')); } catch (e) { /* none */ }
+function setSetting(k, v) { settings[k] = v; try { localStorage.setItem(SETTINGS, JSON.stringify(settings)); } catch (e) { /* storage off */ } }
+// three kept games, beside the running one
+const KIND_WORDS = { village: 'Farming village', hamlet: 'Fishing hamlet', band: 'Wandering band' };
+const labelOf = s => { const st = s.settlements[0]; return `${KIND_WORDS[st.kind] || 'Village'}, year ${s.year}, ${folkOf(st)} folk`; };
+const SLOT = n => 'isles2.slot' + n;
+function readSlot(n) {
+  try {
+    if (n === 0) { const d = JSON.parse(localStorage.getItem(SAVE) || 'null'); return d && d.settlements ? { label: labelOf(d), savedAt: null, sim: d } : null; }
+    const d = JSON.parse(localStorage.getItem(SLOT(n)) || 'null'); return d && d.sim ? d : null;
+  } catch (e) { return null; }
+}
+function saveSlot(n) {
+  if (choosing) return false;
+  try { localStorage.setItem(SLOT(n), JSON.stringify({ savedAt: Date.now(), label: labelOf(sim), sim })); return true; } catch (e) { return false; }
+}
+function loadSlot(n) {
+  const d = readSlot(n);
+  if (!d) return false;
+  try { localStorage.setItem(SAVE, JSON.stringify(d.sim)); } catch (e) { return false; }
+  location.search = '?seed=' + d.sim.seed;
+  return true;
+}
+// great events stop the clock, if the player wishes it
+const GREAT = [[/ is raised\./, 'Raised'], [/first copper|first iron|Copper blades|Iron blades|ready to build a bloomery|break the hard red stone/, 'The smith'],
+  [/Fever came/, 'Fever'], [/A hard winter|Lean days/, 'Hunger'], [/go in rags/, 'Cold'], [/not wood enough/, 'Firewood'], [/is worked out/, 'Worked out'],
+  [/is no more|stands empty/, 'The end']];
 const PERIOD = 6;
 let acc = 0;
 // A refused tap says why, in the banner.
@@ -599,21 +668,35 @@ function tellAbout(tx, ty) {
   else bars.hideBanner(); // a tap on open ground puts away what was said
   return line;
 }
-function runSeasons(n) {
-  for (let k = 0; k < n; k++) step(sim, world);
-  saveSim(); refresh();
+function runSeasons(n, onClock = false) {
+  const said = [];
+  for (let k = 0; k < n; k++) said.push(...(step(sim, world) || []));
+  saveSim();
+  if (onClock && settings.autoPause) {
+    for (const line of said) {
+      const g = GREAT.find(([re]) => re.test(line));
+      if (g) { ui.speed = 0; acc = 0; refresh(); bars.banner(g[1], line, true); return; }
+    }
+  }
+  refresh();
 }
-function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); }
+function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); setCursor(); }
 function begin(start) {
-  sim = newSim(seed, world, start); choosing = false; ui.speed = 1; ui.worksOpen = false; ui.works = null; acc = 0;
+  sim = newSim(seed, world, start); choosing = false; ui.speed = 1; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
 }
 const bars = makeUI(view, {
-  speed: v => { ui.speed = v; acc = 0; refresh(); },
-  works: () => { ui.worksOpen = !ui.worksOpen; ui.works = ui.worksOpen ? 'field' : null; refresh(); },
-  pick: k => { ui.works = k; refresh(); },
+  speed: v => setSpeed(v),
+  pick: k => { if (ui.works === k) { ui.works = null; ui.worksOpen = false; } else { ui.works = k; ui.worksOpen = true; } refresh(); },
+  menu: v => setMenu(v),
+  slots: () => [1, 2, 3].map(readSlot),
+  autosave: () => readSlot(0),
+  saveSlot: n => saveSlot(n),
+  load: n => loadSlot(n),
+  settings: () => settings,
+  setSetting,
   ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
-  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; refresh(); },
+  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
   begin,
   settle: () => {
     if (!canSettle(sim.settlements[0])) return;
@@ -630,7 +713,13 @@ window.__isles = {
   choosing: () => choosing,
   settle: (force) => { if (force || canSettle(sim.settlements[0])) { settle(sim, world); saveSim(); refresh(); bars.banner('A village is founded', 'The wandering is over. Here the folk will stay.'); return true; } return false; },
   step: n => runSeasons(n),
-  setSpeed: v => { ui.speed = v; acc = 0; refresh(); },
+  setSpeed: v => setSpeed(v),
+  speed: () => ui.speed,
+  menu: open => setMenu(!!open),
+  menuOpen: () => ui.menu,
+  saveSlot: n => saveSlot(n),
+  slots: () => [1, 2, 3].map(n => (readSlot(n) || {}).label || null),
+  tab: k => bars.tab(k),
   setFieldsMode: v => { ui.worksOpen = !!v; ui.works = v ? 'field' : null; refresh(); },
   setWorksMode: type => { ui.worksOpen = !!type; ui.works = type || null; refresh(); },
   toggleField: (tx, ty) => toggleFieldAt(tx, ty),
@@ -674,7 +763,12 @@ function frame() {
   const dt = Math.min(0.5, t - lastT); lastT = t;
   if (ui.speed && !choosing) {
     acc += dt * ui.speed;
-    if (acc >= PERIOD) { acc -= PERIOD; runSeasons(1); }
+    if (acc >= PERIOD) { acc -= PERIOD; runSeasons(1, true); }
+  }
+  if (held.size && !ui.menu && !choosing) {
+    let vx = 0, vy = 0;
+    for (const k of held) { const d = PAN_KEYS[k]; if (d) { vx += d[0]; vy += d[1]; } }
+    if (vx || vy) { cam.cx += vx * 600 * dt / cam.scale; cam.cy += vy * 600 * dt / cam.scale; applyCamera(); }
   }
   if (sails) sails.set(-t * 0.5);
   // the year drifts on through the season, not all at once at its turn
