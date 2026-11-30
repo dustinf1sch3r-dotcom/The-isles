@@ -23,6 +23,51 @@
     box-shadow: 0 0 0 1px #b9a77c, inset 0 0 0 1px rgba(90, 70, 40, .25);
   }
   #view canvas { display: block; width: 100%; height: 100%; touch-action: none; image-rendering: pixelated; }
+  .bar { position: absolute; left: 6px; right: 6px; display: flex; align-items: center; gap: 6px;
+    font: 15px/1.2 Georgia, "Times New Roman", serif; color: #3b2a18; z-index: 2; pointer-events: none; }
+  .bar.top { top: 6px; justify-content: space-between; background: rgba(233, 221, 193, .93); border: 1px solid #b9a77c;
+    border-radius: 3px; padding: 6px 9px; box-shadow: 0 1px 2px rgba(60, 40, 20, .25); }
+  .bar.top .cell { white-space: nowrap; }
+  .bar.bottom { bottom: 6px; justify-content: space-between; flex-wrap: nowrap; }
+  .bar .group { display: flex; gap: 2px; background: rgba(233, 221, 193, .93); border: 1px solid #b9a77c; border-radius: 3px; padding: 2px; }
+  .btn { pointer-events: auto; font: 15px/1 Georgia, "Times New Roman", serif; color: #3b2a18; background: #e9ddc1;
+    border: 1px solid #b9a77c; border-radius: 3px; padding: 9px 9px; min-height: 38px; cursor: pointer; white-space: nowrap;
+    box-shadow: 0 1px 2px rgba(60, 40, 20, .25); -webkit-tap-highlight-color: transparent; }
+  .group .btn { border: 0; box-shadow: none; min-width: 33px; padding: 9px 5px; background: transparent; }
+  .btn.on, .group .btn.on { background: #6b4a2b; color: #f3ead3; }
+  .btn.ration { min-width: 66px; padding: 3px 7px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .btn.ration small { font-size: 11px; color: #6b5236; }
+  .btn.ration.on small { color: #e0d2b0; }
+  .hint { display: none; position: absolute; left: 12px; right: 12px; bottom: 58px; z-index: 2; pointer-events: none;
+    font: italic 14px/1.3 Georgia, serif; color: #3b2a18; background: rgba(233, 221, 193, .9); border: 1px solid #b9a77c;
+    border-radius: 3px; padding: 6px 9px; text-align: center; }
+  .ledger { display: none; position: absolute; inset: 0; z-index: 3; background: rgba(40, 28, 15, .45); align-items: stretch; justify-content: center; }
+  .ledger .sheet { margin: 8px; max-width: 420px; width: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+    background: #efe5cc; border: 1px solid #a8956a; border-radius: 3px; padding: 10px 14px 16px; box-sizing: border-box;
+    font: 15px/1.35 Georgia, "Times New Roman", serif; color: #3b2a18; -webkit-user-select: text; user-select: text; }
+  .ledger .shead { display: flex; justify-content: space-between; align-items: center; }
+  .ledger h2 { font-size: 20px; margin: 0; font-weight: normal; }
+  .ledger h3 { font-size: 15px; margin: 14px 0 4px; font-weight: bold; border-bottom: 1px solid #c9b88e; padding-bottom: 2px; }
+  .ledger .sub { margin: 4px 0; font-style: italic; color: #5d4630; }
+  .ledger .rows { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; }
+  .ledger .rows .n { text-align: right; font-variant-numeric: tabular-nums; }
+  #view .ledger canvas.spark { width: 100%; height: 60px; image-rendering: pixelated; display: block; }
+  .ledger .chron p { margin: 0 0 5px; }
+  .ledger .anew { margin-top: 14px; }
+  .btn.settle { background: #6b4a2b; color: #f3ead3; }
+  .start { display: none; position: absolute; inset: 0; z-index: 4; background: rgba(40, 28, 15, .35); align-items: center; justify-content: center; }
+  .start .startcard { margin: 12px; max-width: 380px; width: 100%; background: #efe5cc; border: 1px solid #a8956a; border-radius: 3px; padding: 14px 16px 16px;
+    box-sizing: border-box; font: 15px/1.35 Georgia, "Times New Roman", serif; color: #3b2a18; box-shadow: 0 2px 6px rgba(40, 25, 10, .35); }
+  .start h2 { margin: 0; font-size: 24px; font-weight: normal; text-align: center; letter-spacing: .04em; }
+  .start .sub { margin: 4px 0 12px; text-align: center; font-style: italic; color: #5d4630; }
+  .start .choice { display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; margin-top: 10px; padding: 11px 13px;
+    font: 15px/1.3 Georgia, "Times New Roman", serif; color: #3b2a18; background: #e9ddc1; border: 1px solid #b9a77c; border-radius: 3px; cursor: pointer; }
+  .start .choice strong { font-size: 17px; }
+  .start .choice span { color: #5d4630; }
+  .banner { display: none; flex-direction: column; align-items: center; gap: 4px; position: absolute; left: 20px; right: 20px; top: 34%; z-index: 4; pointer-events: none;
+    background: rgba(239, 229, 204, .96); border: 1px solid #a8956a; border-radius: 3px; padding: 14px 12px; text-align: center;
+    font: 15px/1.3 Georgia, "Times New Roman", serif; color: #3b2a18; box-shadow: 0 2px 6px rgba(40, 25, 10, .35); }
+  .banner strong { font-size: 20px; font-weight: normal; letter-spacing: .03em; }
 </style>
 <script type="importmap">{ "imports": { "three": "./lib/three.module.js" } }</script>
 </head>

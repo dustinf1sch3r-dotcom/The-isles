@@ -207,5 +207,54 @@ export function generateWorld(seed) {
     }
   }
 
-  return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
+  // Room to grow: extra house slots further out along the roads, from a separate rng so the
+  // map above is drawn exactly as before. They stand empty until the folk need them.
+  {
+    const r2 = makeRng(seed * 31 + 7);
+    const treeNear = (x, y, rad) => objects.some(o => o.type === 'tree' && Math.abs(o.x - x) < rad + 5 && Math.abs(o.y - y) < rad + 5 && Math.hypot(o.x - x, o.y - y) < rad + 4);
+    const base = houses.length;
+    for (let tries = 0; tries < 9000 && houses.length < base + 170; tries++) {
+      const r = roads[r2.int(0, roads.length - 1)];
+      const i = r2.int(0, r.pts.length - 2), t = r2();
+      const ax = r.pts[i][0], ay = r.pts[i][1], bx = r.pts[i + 1][0], by = r.pts[i + 1][1];
+      const x0 = ax + (bx - ax) * t, y0 = ay + (by - ay) * t;
+      const dc = Math.hypot(x0 - cx, y0 - cy);
+      if (dc > villageR * 2.6 || r2() > (1.4 - dc / (villageR * 2.6))) continue;
+      const ang = Math.atan2(by - ay, bx - ax), side = r2.chance(0.5) ? 1 : -1;
+      const vi = r2.chance(0.12) ? r2.int(4, 6) : r2.int(0, 3);
+      const [L, D] = HOUSE_SIZES[vi];
+      const row = r2.int(0, 2);
+      const off = r.w / 2 + 2 + D / 2 + row * (D + 3);
+      const x = x0 - Math.sin(ang) * off * side, y = y0 + Math.cos(ang) * off * side;
+      const rad = Math.hypot(L, D) / 2 * 0.82;
+      if (!fits(x, y, rad) || roadDist(x, y).d < D / 2 + 1 || treeNear(x, y, rad)) continue;
+      houses.push({ x, y, rad });
+      objects.push({ type: 'house', x, y, rot: ang + r2.range(-0.06, 0.06) + (r2.chance(0.1) ? Math.PI / 2 : 0), size: L, variant: vi, tint: r2.int(0, 2), extra: true });
+    }
+  }
+
+  // Farmable tiles: open grass with nothing standing on it, clear of roads. Uses no rng.
+  const blocked = new Uint8Array(N * N);
+  const mark = (x, y, r) => {
+    for (let ty = Math.floor((y - r) / TILE); ty <= Math.floor((y + r) / TILE); ty++)
+      for (let tx = Math.floor((x - r) / TILE); tx <= Math.floor((x + r) / TILE); tx++)
+        if (tx >= 0 && ty >= 0 && tx < N && ty < N) blocked[ty * N + tx] = 1;
+  };
+  for (const o of objects) {
+    if (o.type === 'house') mark(o.x, o.y, o.size / 2 + 1);
+    else if (o.type === 'tree') mark(o.x, o.y, 4);
+    else if (o.type === 'windmill') mark(o.x, o.y, 22);
+    else if (o.type === 'dock') mark(o.x, o.y, o.size / 2 + 4);
+  }
+  mark(plaza.x, plaza.y, plaza.r + 4);
+  const farmable = new Uint8Array(N * N);
+  for (let ty = 1; ty < N - 1; ty++) for (let tx = 1; tx < N - 1; tx++) {
+    const i = ty * N + tx;
+    if (tiles[i] !== GRASS || blocked[i]) continue;
+    if (isWaterTile(tx + 1, ty) || isWaterTile(tx - 1, ty)) continue;
+    if (roadDist((tx + 0.5) * TILE, (ty + 0.5) * TILE).d < 6 + TILE * 0.71) continue;
+    farmable[i] = 1;
+  }
+
+  return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
 }
