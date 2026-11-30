@@ -127,20 +127,6 @@ export function generateWorld(seed) {
     k++;
   }
 
-  // Winding darker track that leaves the map (to the west or north).
-  {
-    const start = roads[0].pts[Math.min(3, roads[0].pts.length - 1)];
-    let x = start[0], y = start[1];
-    let ang = Math.atan2(-cy, -cx) + rng.range(-0.6, 0.6);
-    const tgt = ang;
-    const pts = [[x, y]];
-    while (x > -20 && y > -20 && x < SIZE + 20 && y < SIZE + 20 && pts.length < 400) {
-      ang += rng.range(-0.5, 0.5) + (tgt - ang) * 0.15;
-      x += Math.cos(ang) * 28; y += Math.sin(ang) * 28;
-      pts.push([x, y]);
-    }
-    roads.push({ kind: 'track', w: 6, pts });
-  }
 
   const plazaR = rng.range(26, 34);
   const plaza = { x: cx, y: cy, r: plazaR };
