@@ -1,0 +1,241 @@
+// Tracks: dirt ways trodden from each work or building to the nearest road, path or track.
+// Pure logic, no DOM, no rng: a route over the tiles, then smoothed into a walked-in line.
+import { WATER, FOREST } from './world.js';
+
+const YARD_T = 6; // a hamlet's yard, in tiles (as in sim.js)
+
+// The paths a hamlet or a new village treads round itself (the farming village has the world's roads).
+export function settlementPaths(world, st) {
+  const out = [];
+  if (st.kind === 'hamlet') {
+    const d = world.objects.find(o => o.type === 'dock');
+    const dx = Math.round(d.x), dy = Math.round(d.y);
+    out.push({ w: 4, pts: [[st.x, st.y], [st.x + (dx - d.size / 2 - st.x) * 0.5, st.y + (dy - st.y) * 0.6 + 6], [dx - d.size / 2 - 2, dy]] });
+    out.push({ w: 2, pts: [[st.x, st.y], [st.x - 60, st.y + 14], [st.x - 150, st.y + 6], [st.x - 260, st.y + 30]] });
+  } else if (st.kind === 'village') {
+    out.push({ w: 3, pts: [[st.x - 50, st.y - 6], [st.x - 15, st.y + 2], [st.x + 20, st.y - 4], [st.x + 55, st.y + 6]] });
+  }
+  return out;
+}
+
+// The lines a new track may join: roads for the farming village, else the settlement's own paths
+// and its centre; and every track already trodden.
+export function network(world, state, skip = null) {
+  const st = state.settlements[0], lines = [];
+  if (state.start === 'farm' && st.kind === 'village') for (const r of world.roads) lines.push({ pts: r.pts, id: null });
+  else {
+    for (const p of settlementPaths(world, st)) lines.push({ pts: p.pts, id: null });
+    lines.push({ pts: [[st.x, st.y], [st.x + 0.01, st.y]], id: null });
+  }
+  for (const t of st.tracks || []) if (t !== skip) lines.push({ pts: t.pts, id: t.id });
+  return lines;
+}
+
+function nearestOn(lines, x, y) {
+  let best = { d: Infinity, x, y, id: null };
+  for (const L of lines) {
+    const p = L.pts;
+    for (let i = 0; i < p.length - 1; i++) {
+      const [ax, ay] = p[i], [bx, by] = p[i + 1], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2));
+      const qx = ax + t * dx, qy = ay + t * dy, d = Math.hypot(qx - x, qy - y);
+      if (d < best.d) best = { d, x: qx, y: qy, id: L.id };
+    }
+  }
+  return best;
+}
+
+// Tiles the world's own houses and windmill stand on (only the farming village shows them).
+const fixedCache = new WeakMap();
+function fixedBlocks(world) {
+  if (fixedCache.has(world)) return fixedCache.get(world);
+  const { N, TILE } = world, b = new Uint8Array(N * N);
+  const mark = (x, y, r) => {
+    for (let ty = Math.floor((y - r) / TILE); ty <= Math.floor((y + r) / TILE); ty++)
+      for (let tx = Math.floor((x - r) / TILE); tx <= Math.floor((x + r) / TILE); tx++)
+        if (tx >= 0 && ty >= 0 && tx < N && ty < N) b[ty * N + tx] = 1;
+  };
+  for (const o of world.objects) {
+    if (o.type === 'house' && !o.extra) mark(o.x, o.y, o.size / 2 - 1);
+    else if (o.type === 'windmill') mark(o.x, o.y, 14);
+  }
+  fixedCache.set(world, b);
+  return b;
+}
+
+// The tiles a work or a building stands on.
+export function footprint(world, thing) {
+  const N = world.N, t = thing.tile;
+  if (thing.type === 'wood') return [t];
+  if (thing.dep != null && thing.dep >= 0) return world.deposits[thing.dep].tiles;
+  if (thing.type === 'longhouse') return [t - 1, t, t + 1];
+  if (thing.type === 'granary') return [t];
+  return [t - 1, t, t + 1, t - N - 1, t - N, t - N + 1];
+}
+
+const hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+
+const DIRS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+
+// Lay a track for a work or building `thing` on the settlement. Returns the track, or null.
+export function layTrack(world, state, thing) {
+  const st = state.settlements[0];
+  if (!st || st.kind === 'band') return null;
+  st.tracks = st.tracks || [];
+  const old = st.tracks.find(t => t.from === thing.tile);
+  if (old) return old;
+  const { N, TILE } = world, farm = state.start === 'farm';
+  const own = new Set(footprint(world, thing));
+  const fields = new Set(st.fields);
+  const cost = new Float32Array(N * N);
+  const fixed = farm ? fixedBlocks(world) : null;
+  const others = new Set();
+  for (const w of st.works || []) if (w !== thing) for (const j of footprint(world, w)) others.add(j);
+  for (const b of st.buildings || []) if (b !== thing) for (const j of footprint(world, b)) others.add(j);
+  const cx = st.x / TILE, cy = st.y / TILE;
+  for (let i = 0; i < N * N; i++) {
+    const tx = i % N, ty = Math.floor(i / N);
+    let c;
+    if (own.has(i)) c = 1;
+    else if (world.tiles[i] === WATER || tx === 0 || ty === 0 || tx === N - 1 || ty === N - 1) c = 0;
+    else if (fixed && fixed[i]) c = 0;
+    else if (others.has(i)) c = (world.depositAt[i] >= 0 && !st.buildings.some(b => b.tile === i)) ? 4 : 0;
+    else {
+      c = world.tiles[i] === FOREST ? 2.5 : 1;
+      if (fields.has(i)) c = 12;
+      if (world.depositAt[i] >= 0) c = Math.max(c, 3);
+      if (!farm && Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy) < YARD_T - 1) c += 2;
+    }
+    cost[i] = c;
+  }
+  // goals: tiles whose centre lies close to the network
+  const lines = network(world, state);
+  const goal = new Uint8Array(N * N), reach = 0.72 * TILE;
+  for (const L of lines) {
+    const p = L.pts;
+    for (let k = 0; k < p.length - 1; k++) {
+      const [ax, ay] = p[k], [bx, by] = p[k + 1];
+      const x0 = Math.max(0, Math.floor((Math.min(ax, bx) - reach) / TILE)), x1 = Math.min(N - 1, Math.floor((Math.max(ax, bx) + reach) / TILE));
+      const y0 = Math.max(0, Math.floor((Math.min(ay, by) - reach) / TILE)), y1 = Math.min(N - 1, Math.floor((Math.max(ay, by) + reach) / TILE));
+      const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;
+      for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+        const px = (tx + 0.5) * TILE, py = (ty + 0.5) * TILE;
+        const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+        if (Math.hypot(ax + t * dx - px, ay + t * dy - py) <= reach && cost[ty * N + tx] > 0) goal[ty * N + tx] = 1;
+      }
+    }
+  }
+  const start = thing.tile;
+  const sx = (start % N + 0.5) * TILE, sy = (Math.floor(start / N) + (thing.type && footprint(world, thing).length === 6 ? 0.95 : 0.6)) * TILE;
+  let path = null;
+  if (goal[start]) path = [start];
+  else {
+    // Dijkstra over (tile, heading) with a small charge for turning, so the way runs straight-ish
+    const S = N * N * 9, dist = new Float64Array(S).fill(Infinity), prev = new Int32Array(S).fill(-1);
+    const heap = [];
+    const push = (d, s) => { heap.push([d, s]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] < d || (heap[p][0] === d && heap[p][1] <= s)) break; heap[i] = heap[p]; i = p; } heap[i] = [d, s]; };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; const lt = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]); if (l < heap.length && lt(heap[l], m === i ? last : heap[m])) m = l; if (r < heap.length && lt(heap[r], m === i ? last : heap[m])) m = r; if (m === i) break; heap[i] = heap[m]; i = m; } heap[i] = last; } return top; };
+    const s0 = start * 9 + 8;
+    dist[s0] = 0; push(0, s0);
+    let end = -1;
+    while (heap.length) {
+      const [d, s] = pop();
+      if (d > dist[s]) continue;
+      const tile = Math.floor(s / 9), hd = s % 9;
+      if (goal[tile]) { end = s; break; }
+      const tx = tile % N, ty = Math.floor(tile / N);
+      for (let k = 0; k < 8; k++) {
+        const [ox, oy] = DIRS[k], nx = tx + ox, ny = ty + oy;
+        if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue;
+        const j = ny * N + nx, c = cost[j];
+        if (!c) continue;
+        if (ox && oy && (!cost[ty * N + nx] || !cost[ny * N + tx] || fields.has(ty * N + nx) || fields.has(ny * N + tx))) continue; // no squeezing past corners or field edges
+        let turn = 0;
+        if (hd < 8) { const dd = Math.abs(k - hd) % 8; turn = Math.min(dd, 8 - dd); }
+        const nd = d + (ox && oy ? Math.SQRT2 : 1) * (c + cost[tile]) / 2 + turn * turn * 0.35;
+        const ns = j * 9 + k;
+        if (nd < dist[ns]) { dist[ns] = nd; prev[ns] = s; push(nd, ns); }
+      }
+    }
+    if (end < 0) return null;
+    path = [];
+    for (let s = end; s >= 0; s = prev[s]) path.push(Math.floor(s / 9));
+    path.reverse();
+  }
+  const last = path[path.length - 1];
+  const lx = (last % N + 0.5) * TILE, ly = (Math.floor(last / N) + 0.5) * TILE;
+  const meet = nearestOn(lines, lx, ly);
+  // tile centres, nudged a little off the grid, then rounded off twice
+  let pts = [[sx, sy]];
+  for (let k = 1; k < path.length; k++) {
+    const t = path[k];
+    pts.push([(t % N + 0.5 + (hash(t, 1) - 0.5) * 0.45) * TILE, (Math.floor(t / N) + 0.5 + (hash(t, 2) - 0.5) * 0.45) * TILE]);
+  }
+  pts.push([meet.x, meet.y]);
+  for (let it = 0; it < 3; it++) {
+    const out = [pts[0]];
+    for (let k = 0; k < pts.length - 1; k++) {
+      const [ax, ay] = pts[k], [bx, by] = pts[k + 1];
+      if (k > 0) out.push([ax * 0.75 + bx * 0.25, ay * 0.75 + by * 0.25]);
+      if (k < pts.length - 2) out.push([ax * 0.25 + bx * 0.75, ay * 0.25 + by * 0.75]);
+    }
+    out.push(pts[pts.length - 1]);
+    pts = out;
+  }
+  // drop points closer than 3 px
+  const thin = [pts[0]];
+  for (let k = 1; k < pts.length - 1; k++) if (Math.hypot(pts[k][0] - thin[thin.length - 1][0], pts[k][1] - thin[thin.length - 1][1]) >= 3) thin.push(pts[k]);
+  thin.push(pts[pts.length - 1]);
+  const isWork = !!thing.crew || thing.type === 'wood' || thing.dep != null;
+  st.nextTrack = (st.nextTrack || 0) + 1;
+  const track = { id: st.nextTrack, from: thing.tile, to: meet.id, w: isWork ? 3 : 4, pts: thin.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]) };
+  st.tracks.push(track);
+  return track;
+}
+
+// Tracks whose work or building is gone, and that nothing else joins, are let go.
+export function pruneTracks(st) {
+  if (!st.tracks || !st.tracks.length) return;
+  const have = new Set([...(st.works || []).map(w => w.tile), ...(st.buildings || []).map(b => b.tile)]);
+  let keep = st.tracks.slice(), changed = true;
+  while (changed) {
+    changed = false;
+    const joined = new Set(keep.map(t => t.to));
+    const next = keep.filter(t => have.has(t.from) || joined.has(t.id));
+    if (next.length !== keep.length) { keep = next; changed = true; }
+  }
+  if (keep.length !== st.tracks.length) st.tracks = keep;
+}
+
+// The tiles a set of tracks runs over.
+const tileCache = new WeakMap();
+export function trackTiles(world, st) {
+  const tr = st.tracks || [];
+  const key = tr.map(t => t.id).join(',');
+  const c = tileCache.get(st);
+  if (c && c.key === key) return c.set;
+  const { N, TILE } = world, set = new Set();
+  for (const t of tr) {
+    const p = t.pts;
+    for (let k = 0; k < p.length - 1; k++) {
+      const [ax, ay] = p[k], [bx, by] = p[k + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
+      for (let i = 0; i <= n; i++) {
+        const tx = Math.floor((ax + (bx - ax) * i / n) / TILE), ty = Math.floor((ay + (by - ay) * i / n) / TILE);
+        if (tx >= 0 && ty >= 0 && tx < N && ty < N) set.add(ty * N + tx);
+      }
+    }
+  }
+  tileCache.set(st, { key, set });
+  return set;
+}
+
+// How far a point lies from the nearest track, less the track's half width.
+export function distToTracks(st, x, y) {
+  let best = Infinity;
+  for (const t of st.tracks || []) {
+    const q = nearestOn([{ pts: t.pts }], x, y);
+    best = Math.min(best, q.d - t.w / 2);
+  }
+  return best;
+}
+export { nearestOn };
