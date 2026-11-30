@@ -159,7 +159,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   let doors = [];
 
   // --- the mesh: one instanced quad per figure or sheep, its cell picked per instance ---
-  const [cw, ch] = FOLK_CELL, MAX = CAP + SHEEP;
+  const [cw, ch] = FOLK_CELL, MAX = CAP + SHEEP + 90; // room besides for those walking home when their work ends
   const geo = new THREE.PlaneGeometry(cw, ch).translate(0, ch / 2 - 1, 0); // feet at the origin
   const cell = new Float32Array(MAX * 2);
   const cellAttr = new THREE.InstancedBufferAttribute(cell, 2);
@@ -293,11 +293,13 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         add(b.type, b.hands, i => { const s = spotNear(bx + [-8, 8, -2, 13, -13][i % 5], by + (i > 2 ? 4 : 0), 5, 14); return s && { pose: WORKSHOPS[b.type], x: s[0], y: s[1], face: b.type === 'weaver' ? 1 : s[0] > bx ? -1 : 1 }; });
       }
       // fishing: one rows the boat, the rest mend gear on the shore by the dock
+      // (the rest out along the dock at the nets and the catch, then a few at the dock's foot)
       if (st.dockHands > 0 && dockObj && boatObj) {
-        const shoreX = dockObj.x - dockObj.size / 2 + 6;
+        const x0 = dockObj.x - dockObj.size / 2, along = Math.floor((dockObj.size - 14) / 7);
         add('fish', st.dockHands, i => {
           if (i === 0) return { pose: 'row', x: boatObj.x - 2, y: boatObj.y + 3, boat: true };
-          const s = spotNear(shoreX - 8 - i * 6, dockObj.y + 4 + (i % 2) * 8, 5, 24, i);
+          if (i <= along) return { pose: i % 3 === 2 ? 'hammer' : 'reap', x: x0 + 8 + (i - 1) * 7, y: dockObj.y + (i % 2 ? 1 : 4), face: i % 2 ? 1 : -1 };
+          const s = spotNear(x0 - 8, dockObj.y + 6, 6, 22, i);
           return s && { pose: 'reap', x: s[0], y: s[1], face: 1 };
         });
       }
