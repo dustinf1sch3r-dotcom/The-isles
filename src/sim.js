@@ -21,18 +21,20 @@ const NEED = [0.5, 0.8, 1, 1, 0.8];
 const LABOUR = [0, 0.3, 1, 1, 0.3];
 const BAND_YEARS = [5, 10, 25, 20];
 const DEATH_YEAR = [0.07, 0.01, 0.01, 0.025, 0.11];
-const SEED_PER_FIELD = 3;
-const FIELD_YIELD = 24;
-const SOW_HANDS = 2, TEND_HANDS = 0.5, REAP_HANDS = 2;
-const BAND_BIRTHS = 0.95; // wanderers space their children further apart
+// Fields are plots of about a dozen tiles; these figures are per tile of ploughland.
+const SEED_PER_FIELD = 0.25;
+const FIELD_YIELD = 2;
+const SOW_HANDS = 0.17, TEND_HANDS = 0.04, REAP_HANDS = 0.17;
+export const PLOT_TILES = 12;
+const BAND_BIRTHS = 0.87; // wanderers space their children further apart
 const BAND_FOOD = [0.7, 1.0, 1.15, 0.5];
 const BAND_K = 80;
 const FISH = [1.0, 1.5, 1.0, 0.35];
 const FORAGE = [0.35, 1.0, 1.2, 0.15];
 const KEEP = { grain: 0.97, fish: 0.25, meat: 0.35, milk: 0.1, wild: 0.3 };
-const FIELD_RADIUS = 26; // tiles from the village centre
+const FIELD_RADIUS = 24; // tiles from the village centre
 export const YARD = 6; // tiles round a hamlet's centre kept for huts
-const BIRTH_SEASON = 0.08; // per woman 15-39 per season, when well fed
+const BIRTH_SEASON = 0.087; // per woman 15-39 per season, when well fed
 
 // --- seeded chance kept in state ---
 function rand(s) {
@@ -56,10 +58,45 @@ export const folkOf = st => st.bands.reduce((a, b) => a + b, 0);
 export const needOf = st => st.bands.reduce((a, n, i) => a + n * NEED[i], 0);
 export const storeTotal = st => GOODS.reduce((a, g) => a + st.store[g], 0);
 
-// Starting fields: small patches of the nearest farmable tiles outside the houses.
+// The lie of the nearest road at a point, as an angle; plots run their strips along it.
+function roadAngle(world, x, y) {
+  let best = Infinity, ang = 0;
+  for (const r of world.roads) for (let i = 0; i < r.pts.length - 1; i++) {
+    const [ax, ay] = r.pts[i], [bx, by] = r.pts[i + 1];
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2));
+    const d = Math.hypot(ax + t * dx - x, ay + t * dy - y);
+    if (d < best) { best = d; ang = Math.atan2(dy, dx); }
+  }
+  return Math.round(((ang % Math.PI) + Math.PI) % Math.PI * 1000) / 1000;
+}
+
+// Lay a plot from a tile: flood out over open tiles, keeping it compact and long along the road.
+export function layPlot(world, tile, ok, size = PLOT_TILES) {
+  const { N, TILE } = world;
+  if (!ok(tile)) return null;
+  const sx = tile % N + 0.5, sy = Math.floor(tile / N) + 0.5;
+  const ang = roadAngle(world, sx * TILE, sy * TILE), ca = Math.cos(ang), sa = Math.sin(ang);
+  const cost = j => { const dx = j % N + 0.5 - sx, dy = Math.floor(j / N) + 0.5 - sy; const u = dx * ca + dy * sa, v = -dx * sa + dy * ca; return (u / 2.2) ** 2 + (v / 1.4) ** 2 + j * 1e-7; };
+  const tiles = [tile], inPlot = new Set(tiles);
+  while (tiles.length < size) {
+    let best = -1, bc = Infinity;
+    for (const t of tiles) for (const k of [t - 1, t + 1, t - N, t + N]) {
+      if (inPlot.has(k) || k < 0 || k >= N * N || (Math.abs(k - t) === 1 && Math.floor(k / N) !== Math.floor(t / N)) || !ok(k)) continue;
+      const c = cost(k) - 0.9 * [k - 1, k + 1, k - N, k + N].filter(z => inPlot.has(z)).length; // keep it compact
+      if (c < bc) { bc = c; best = k; }
+    }
+    if (best < 0 || bc > 7) break;
+    tiles.push(best); inPlot.add(best);
+  }
+  if (tiles.length < 3) return null;
+  return { id: tile, ang, tiles: tiles.sort((a, b) => a - b) };
+}
+
+// Starting plots: a ring of ploughland on the village outskirts, clear of the houses.
 export function startFields(world, count = 6) {
   const { N, TILE, farmable } = world;
-  const vx = world.village.x / TILE, vy = world.village.y / TILE, minD = world.plaza.r / TILE + 4;
+  const vx = world.village.x / TILE, vy = world.village.y / TILE, minD = world.village.r / TILE * 0.9;
   const cand = [];
   for (let i = 0; i < N * N; i++) {
     if (!farmable[i]) continue;
@@ -67,19 +104,17 @@ export function startFields(world, count = 6) {
     if (d >= minD) cand.push([d, i]);
   }
   cand.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  // the nearest spot where a whole 3x2 (or 2x3) block can be broken; then fill any shortfall nearby
-  const out = [];
-  const block = (i, w, h) => {
-    const sx = i % N, sy = Math.floor(i / N), t = [];
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const j = (sy + y) * N + sx + x; if (!farmable[j]) return null; t.push(j); }
-    return t;
-  };
+  const taken = new Set(), plots = [];
+  const ok = j => farmable[j] && !taken.has(j) && Math.hypot(j % N + 0.5 - vx, Math.floor(j / N) + 0.5 - vy) >= minD - 1;
   for (const [, i] of cand) {
-    const t = block(i, 3, 2) || block(i, 2, 3);
-    if (t) { out.push(...t.slice(0, count)); break; }
+    if (plots.length >= count) break;
+    if (taken.has(i) || plots.some(p => p.tiles.some(t => Math.hypot(t % N - i % N, Math.floor(t / N) - Math.floor(i / N)) < 2))) continue;
+    const p = layPlot(world, i, ok);
+    if (!p || p.tiles.length < 9) continue;
+    p.tiles.forEach(t => taken.add(t));
+    plots.push(p);
   }
-  for (const [, i] of cand) { if (out.length >= count) break; if (!out.includes(i)) out.push(i); }
-  return out.sort((a, b) => a - b);
+  return plots;
 }
 
 export function canFarm(state, world, tile) {
@@ -139,7 +174,7 @@ function placeAt(st, world, x, y) {
 
 export function newSim(seed, world, start = 'farm') {
   const base = {
-    x: 0, y: 0, woods: 0, pasture: 0, fields: [], sown: 0, weather: 1,
+    x: 0, y: 0, woods: 0, pasture: 0, fields: [], plots: [], sown: 0, weather: 1,
     last: { births: 0, deaths: { age: 0, childbirth: 0, sickness: 0, hunger: 0 }, harvest: 0, fed: 1 },
     year: blankYear(), lastYear: null, history: [],
   };
@@ -158,7 +193,8 @@ export function newSim(seed, world, start = 'farm') {
   } else {
     st = { ...base, kind: 'village', name: 'The village', bands: [9, 14, 25, 14, 8],
       store: { grain: 180, fish: 0, meat: 0, milk: 0, wild: 0 }, herd: 30, dockHands: world.dock ? 12 : 0,
-      houses: world.objects.filter(o => o.type === 'house').length, fields: startFields(world) };
+      houses: world.objects.filter(o => o.type === 'house' && !o.extra).length };
+    st.plots = startFields(world); st.fields = st.plots.flatMap(p => p.tiles);
     placeAt(st, world, world.village.x, world.village.y);
   }
   return { v: 1, seed, start, rng: (seed * 2654435761 + 777) >>> 0, year: 1, season: 0, ration: 2, settlements: [st], chronicle: [] };
@@ -170,6 +206,7 @@ export function upgrade(state) {
   for (const st of state.settlements) {
     st.kind = st.kind || 'village';
     if (st.dockHands == null) st.dockHands = st.dock ? 12 : 0;
+    if (!st.plots) st.plots = (st.fields || []).map(t => ({ id: t, ang: 0, tiles: [t] })); // older saves: a plot for each tile
   }
   return state;
 }
@@ -189,7 +226,7 @@ export function settle(state, world) {
   st.dockHands = q.coast ? 6 : 0;
   st.houses = 60; st.herd = 8;
   st.store.grain += 40;
-  st.fields = [];
+  st.fields = []; st.plots = [];
   st.settled = { year: state.year, season: state.season };
   placeAt(st, world, q.x, q.y);
   say(state, `${SEASONS[state.season]}, year ${state.year}. The band put up walls of wattle and swore to stay. Seed of the wild grass was gathered for sowing.`);
@@ -240,9 +277,10 @@ function stepSettlement(state, st) {
     const bySeed = Math.floor(st.store.grain / SEED_PER_FIELD);
     const byHands = Math.floor(hands / SOW_HANDS);
     st.sown = Math.min(st.fields.length, bySeed, byHands);
+    if (st.sown < st.fields.length && st.sown > st.fields.length - 1) st.sown = st.fields.length;
     st.store.grain -= st.sown * SEED_PER_FIELD;
     take(st.sown * SOW_HANDS);
-    if (st.sown < st.fields.length) say(s, `${when}. Only ${st.sown} of ${st.fields.length} fields could be sown.`);
+    if (st.sown < st.fields.length) say(s, `${when}. Only ${Math.round(st.sown / st.fields.length * 10)} parts in ten of the fields could be sown.`);
   } else if (season === 1) take(st.sown * TEND_HANDS);
   else if (season === 2) {
     const want = st.sown * REAP_HANDS;
@@ -322,7 +360,7 @@ function stepSettlement(state, st) {
   }
   // Outbreaks of sickness, likelier when crowded or hungry.
   const crowd = Math.max(0, folk / Math.max(20, st.houses * 4.5) - 0.6);
-  if (rand(s) < 0.025 + crowd * 0.15 + (1 - fed) * 0.2 + (2 - s.ration) * 0.01) {
+  if (rand(s) < 0.025 + crowd * 0.08 + (1 - fed) * 0.2 + (2 - s.ration) * 0.01) {
     const k = 0.02 + rand(s) * 0.04;
     let dead = 0;
     for (let i = 0; i < 5; i++) { const d = binom(s, b[i], k * (i === 0 || i === 4 ? 1.8 : 1)); b[i] -= d; dead += d; }
@@ -351,13 +389,19 @@ function stepSettlement(state, st) {
 // Fields: add or remove one. Returns true if changed.
 export function toggleField(state, world, tile) {
   const st = state.settlements[0];
-  const i = st.fields.indexOf(tile);
-  if (i >= 0) { st.fields.splice(i, 1); return true; }
-  if (!canFarm(state, world, tile)) return false;
-  st.fields.push(tile);
+  const p = st.plots.find(q => q.tiles.includes(tile));
+  if (p) {
+    st.plots.splice(st.plots.indexOf(p), 1);
+    const gone = new Set(p.tiles);
+    st.fields = st.fields.filter(t => !gone.has(t));
+    return true;
+  }
+  const have = new Set(st.fields);
+  const q = layPlot(world, tile, j => !have.has(j) && canFarm(state, world, j));
+  if (!q) return false;
+  st.plots.push(q); st.fields.push(...q.tiles);
   return true;
 }
-
 // A wandering season: move to the best ground, then hunt, gather and fish there.
 function bandSeason(s, st, hands, when) {
   const sites = st.sites;

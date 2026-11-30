@@ -113,7 +113,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     // Tap in Fields mode adds a field; a drag does not.
     const spot = await f.page.evaluate(() => {
       const I = window.__isles, v = I.village(), T = I.tile, fl = new Set(I.sim().settlements[0].fields);
-      for (let r = 4; r < 20; r++) for (let a = 0; a < 32; a++) {
+      for (let r = 13; r < 30; r++) for (let a = 0; a < 32; a++) {
         const tx = Math.floor(v.x / T + r * Math.cos(a / 5.1)), ty = Math.floor(v.y / T + r * Math.sin(a / 5.1));
         if (I.canFarm(tx, ty) && !fl.has(ty * I.n + tx)) return { tx, ty, T };
       }
@@ -123,16 +123,21 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     else {
       await f.page.evaluate(s => { window.__isles.setFieldsMode(true); window.__isles.set((s.tx + 0.5) * s.T, (s.ty + 0.5) * s.T, 2); }, spot);
       const box = await f.page.evaluate(() => { const r = document.querySelector('#view').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
-      const count = () => f.page.evaluate(() => window.__isles.sim().settlements[0].fields.length);
-      const n0 = await count();
-      await f.page.mouse.move(box.x, box.y); await f.page.mouse.down(); await f.page.mouse.move(box.x + 2, box.y + 1); await f.page.mouse.up();
-      const n1 = await count();
+      const count = () => f.page.evaluate(() => { const st = window.__isles.sim().settlements[0]; return [st.plots.length, st.fields.length]; });
+      const tapAt = async () => { await f.page.mouse.move(box.x, box.y); await f.page.mouse.down(); await f.page.mouse.move(box.x + 2, box.y + 1); await f.page.mouse.up(); };
+      const [p0, t0] = await count();
+      await tapAt();
+      const [p1, t1] = await count();
       await f.page.mouse.move(box.x, box.y); await f.page.mouse.down(); await f.page.mouse.move(box.x + 40, box.y + 30, { steps: 5 }); await f.page.mouse.up();
-      const n2 = await count();
-      console.log('fields tap', n0, '->', n1, 'drag ->', n2);
-      if (n1 !== n0 + 1) fail('tap in Fields mode did not add a field');
-      if (n2 !== n1) fail('drag in Fields mode changed the fields');
-      await f.page.evaluate(s => { window.__isles.toggleField(s.tx, s.ty); window.__isles.setFieldsMode(false); }, spot);
+      const [p2, t2] = await count();
+      await f.page.evaluate(s => window.__isles.set((s.tx + 0.5) * s.T, (s.ty + 0.5) * s.T, 2), spot);
+      await tapAt();
+      const [p3, t3] = await count();
+      console.log('plots tap', p0, '->', p1, `(+${t1 - t0} tiles)`, 'drag ->', p2, 'tap again ->', p3);
+      if (p1 !== p0 + 1 || t1 - t0 < 6) fail('tap in Fields mode did not lay a plot of 6 or more tiles');
+      if (p2 !== p1 || t2 !== t1) fail('drag in Fields mode changed the fields');
+      if (p3 !== p0 || t3 !== t0) fail('second tap did not take the plot away');
+      await f.page.evaluate(() => window.__isles.setFieldsMode(false));
     }
 
     // Ledger after ten years.
@@ -157,15 +162,15 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     for (const name of ['winter', 'spring', 'summer', 'autumn']) {
       await f.page.evaluate(() => {
         const I = window.__isles; I.step(1);
-        const st = I.sim().settlements[0], T = I.tile, N = I.n, i = st.fields[0];
-        I.set((i % N + 1.5) * T, (Math.floor(i / N) + 1) * T, 4);
+        const st = I.sim().settlements[0], T = I.tile, N = I.n, t = st.plots[0].tiles;
+        I.set(t.reduce((a, i) => a + i % N + 0.5, 0) / t.length * T, t.reduce((a, i) => a + Math.floor(i / N) + 0.5, 0) / t.length * T, 3);
       });
       await f.page.waitForTimeout(150);
       await f.page.screenshot({ path: path.join(out, `n-field-${name}.png`), clip: { x: 0, y: 250, width: 390, height: 340 } });
     }
     await f.ctx.close();
 
-    // A grown village: fields added as stores run low, for eighty years.
+    // A grown village: plots added as stores run low, for a hundred years.
     const g = await open(browser, base + '?start=farm', phone);
     await g.page.evaluate(() => localStorage.clear());
     await g.page.reload();
@@ -177,12 +182,11 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       cand.sort((a, b) => a[0] - b[0]);
       const h0 = I.shownHouses();
       let k = 0;
-      for (let q = 0; q < 320; q++) {
+      for (let q = 0; q < 400; q++) {
         const st = I.sim().settlements[0];
         const need = st.bands[0] * 0.5 + st.bands[1] * 0.8 + st.bands[2] + st.bands[3] + st.bands[4] * 0.8;
-        if (st.store.grain < need * 4) {
-          while (k < cand.length && st.fields.includes(cand[k][2] * I.n + cand[k][1])) k++;
-          if (k < cand.length) I.toggleField(cand[k][1], cand[k][2]);
+        if (st.sown >= st.fields.length && st.store.grain < need * 4) {
+          for (; k < cand.length; k++) if (!st.fields.includes(cand[k][2] * I.n + cand[k][1]) && I.toggleField(cand[k][1], cand[k][2])) break;
         }
         I.step(1);
       }

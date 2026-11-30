@@ -49,7 +49,7 @@ let choosing = false;
 if (!sim) { sim = newSim(seed, world, urlStart || 'farm'); choosing = !urlStart; }
 
 // Fields overlay, redrawn only when the season or the fields change.
-const fieldCanvas = drawFields(world, sim.settlements[0].fields, sim.season);
+const fieldCanvas = drawFields(world, sim.settlements[0].plots, sim.season);
 const fieldTex = toTexture(fieldCanvas);
 const fieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldTex));
 fieldMesh.position.set(SIZE / 2, SIZE / 2, 0);
@@ -61,7 +61,7 @@ function refreshFields() {
   if (key === fieldKey) return;
   fieldKey = key;
   const terr = st.kind === 'band' ? { x: world.village.x, y: world.village.y, r: (TERRITORY_R + 1.5) * world.TILE } : null;
-  drawFields(world, st.fields, sim.season, fieldCanvas, terr);
+  drawFields(world, st.plots, sim.season, fieldCanvas, terr);
   fieldTex.needsUpdate = true;
 }
 

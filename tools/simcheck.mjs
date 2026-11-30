@@ -7,16 +7,13 @@ let bad = 0;
 const fail = m => { bad++; console.log('FAIL', m); };
 const pad = (v, n = 6) => String(v).padStart(n);
 
+// Lay a new plot at the nearest open ground that will take one.
 function addFieldNear(state, world) {
   const st = state.settlements[0], N = world.N;
-  const vx = st.x / world.TILE, vy = st.y / world.TILE;
-  let best = -1, bd = Infinity;
-  for (let i = 0; i < N * N; i++) {
-    if (st.fields.includes(i) || !canFarm(state, world, i)) continue;
-    const d = Math.hypot(i % N - vx, Math.floor(i / N) - vy);
-    if (d < bd) { bd = d; best = i; }
-  }
-  if (best >= 0) toggleField(state, world, best);
+  const vx = st.x / world.TILE, vy = st.y / world.TILE, have = new Set(st.fields), cand = [];
+  for (let i = 0; i < N * N; i++) if (!have.has(i) && canFarm(state, world, i)) cand.push([Math.hypot(i % N - vx, Math.floor(i / N) - vy), i]);
+  cand.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (const [, i] of cand) if (toggleField(state, world, i)) return;
 }
 
 function run(seed, years, mode, start = 'farm', settleAt = -1) {
@@ -37,7 +34,7 @@ function run(seed, years, mode, start = 'farm', settleAt = -1) {
         if (st.sites.some(z => z !== st.sites[st.site] && z.rich > 0 && z.rich < 1 && z.stays)) regrow = true;
         continue;
       }
-      if (mode === "add" && st.store.grain < needOf(st) * 4) addFieldNear(s, world);
+      if (mode === "add" && st.sown >= st.fields.length && st.store.grain < needOf(st) * 6) addFieldNear(s, world);
       step(s);
       hunger += st.last.deaths.hunger;
     }
@@ -77,7 +74,7 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
   let total = 0;
   for (let t = 0; t < 10; t++) {
     const c = JSON.parse(JSON.stringify(s)), cs = c.settlements[0];
-    cs.store.grain = cs.fields.length * 3; cs.store.fish = cs.store.meat = cs.store.milk = cs.store.wild = 0;
+    cs.store.grain = cs.fields.length * 0.25; cs.store.fish = cs.store.meat = cs.store.milk = cs.store.wild = 0;
     c.rng = (c.rng + t * 7919) >>> 0;
     step(c); cs.weather = 0.45; for (let k = 0; k < 7; k++) { step(c); if (c.season === 1) cs.weather = 0.45; total += cs.last.deaths.hunger; }
   }

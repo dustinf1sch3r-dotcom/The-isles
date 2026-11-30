@@ -244,61 +244,82 @@ export function drawBoat() {
   return c;
 }
 
-// Fields as a see-through overlay the size of the map. Touching field tiles make one plot:
-// furrows run one way across the whole plot, a hedge runs only round its outside.
-const FIELD_COLS = [
-  { a: '#6a5036', b: '#5c452e', row: '#4c3925', fleck: '#7d8a4a', edge: '#4f5a30' }, // spring: dark earth, first green
-  { a: '#6f8a3c', b: '#678236', row: '#526b2c', fleck: '#88a34e', edge: '#46592a' }, // summer: green corn
-  { a: '#c8a34c', b: '#bf9944', row: '#a17e36', fleck: '#8d6a2a', edge: '#5f6a34' }, // autumn: ripe gold, stooks
-  { a: '#a08a66', b: '#97815e', row: '#85704f', fleck: '#b9a37c', edge: '#6a6a46' }, // winter: stubble
+// Fields as a see-through overlay the size of the map. Each plot is drawn as one piece of
+// ploughland: long strips of slightly different tones running along the nearest road, a ragged
+// hedgerow round the outside, a strip of grass between neighbours, now and then a bush in the hedge.
+const FIELD_PAL = [
+  { t: ['#7d6b4a', '#756344', '#84714f'], row: '#6a5a3e', fleck: '#879058' },             // spring: dark earth, first green
+  { t: ['#7c8949', '#748247', '#838e4f'], row: '#69763f', fleck: '#8e9a58' },             // summer: green corn
+  { t: ['#b39a58', '#a98f50', '#b9a161'], row: '#97814a', fleck: '#8a7140', hi: '#c8b06c' }, // autumn: ripe, with stooks
+  { t: ['#9c8d6d', '#948566', '#a49576'], row: '#887a5a', fleck: '#b2a484' },             // winter: stubble
 ];
-export function drawFields(world, fields, season, c0, territory) {
+const HEDGE = ['#5c6a3a', '#54623a', '#66733f'].map(hex);
+const BUSH = ['#3f4f2c', '#4b5c32', '#6c7c46'].map(hex);
+const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+
+export function drawFields(world, plots, season, c0, territory) {
   const c = c0 || canvas(SIZE, SIZE)[0];
   const g = c.getContext('2d');
   g.clearRect(0, 0, SIZE, SIZE);
   if (territory) drawTerritory(g, world, territory.x, territory.y, territory.r);
-  const set = new Set(fields), col = FIELD_COLS[season];
-  // plots: connected groups of field tiles; each gets a furrow direction
-  const plot = new Map();
-  for (const i of fields) {
-    if (plot.has(i)) continue;
-    const q = [i], members = [];
-    plot.set(i, -1);
-    while (q.length) { const j = q.pop(); members.push(j); for (const k of [j - 1, j + 1, j - N, j + N]) if (set.has(k) && !plot.has(k) && (Math.abs(k - j) === N || Math.floor(k / N) === Math.floor(j / N))) { plot.set(k, -1); q.push(k); } }
-    const xs = members.map(m => m % N), ys = members.map(m => Math.floor(m / N));
-    const across = (Math.max(...xs) - Math.min(...xs)) >= (Math.max(...ys) - Math.min(...ys)) ? 1 : 0;
-    const key = Math.min(...members);
-    for (const m of members) plot.set(m, { across, key });
-  }
-  for (const i of fields) {
-    const tx = i % N, ty = Math.floor(i / N), X = tx * TILE, Y = ty * TILE, p = plot.get(i);
-    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
-      const u = p.across ? Y + y : X + x;  // across the furrows
-      const v = p.across ? X + x : Y + y;  // along them
-      const strip = Math.floor(u / 4);
-      let fill = (strip + p.key) % 3 === 0 ? col.b : col.a;
-      if (u % 4 === 3) fill = col.row;
-      const h = ((v * 31 + u * 17 + p.key) * 2654435761) >>> 24;
-      if (u % 4 === 1 && h < (season === 1 ? 70 : season === 0 ? 26 : 14)) fill = season === 2 ? col.row : col.fleck;
-      g.fillStyle = fill; g.fillRect(X + x, Y + y, 1, 1);
-    }
-    if (season === 2) {
-      // stooks of sheaves standing in rows
-      for (let k = 0; k < 3; k++) {
-        const h = ((i * 97 + k * 59) * 2654435761) >>> 0;
-        if (h % 3 === 0) continue;
-        const sx = X + 2 + (h >>> 8) % 11, sy = Y + 2 + (h >>> 16) % 11;
-        g.fillStyle = 'rgba(60,40,15,0.35)'; g.fillRect(sx + 1, sy + 1, 2, 2);
-        g.fillStyle = col.fleck; g.fillRect(sx, sy, 2, 2);
-        g.fillStyle = '#e2c46c'; g.fillRect(sx, sy, 1, 1);
+  if (!plots.length) return c;
+  const img = g.getImageData(0, 0, SIZE, SIZE), d = img.data;
+  const pal = FIELD_PAL[season], tones = pal.t.map(hex), row = hex(pal.row), fleck = hex(pal.fleck);
+  const set = (x, y, col, a = 255) => { const i = (y * SIZE + x) * 4; d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a; };
+  const bushes = [];
+  for (const p of plots) {
+    const own = new Set(p.tiles), ca = Math.cos(p.ang), sa = Math.sin(p.ang);
+    const shift = Math.round((hash(p.id, 7) - 0.5) * 14);       // each plot a shade apart
+    const ph = hash(p.id, 3) * 6.28;
+    const wob = t => 2.2 + 0.9 * Math.sin(t * 0.37 + ph) + 0.6 * Math.sin(t * 1.13 + ph * 2); // ragged edge
+    for (const tile of p.tiles) {
+      const tx = tile % N, ty = Math.floor(tile / N), X = tx * TILE, Y = ty * TILE;
+      const open = { l: !own.has(tile - 1) || tx === 0, r: !own.has(tile + 1) || tx === N - 1, u: !own.has(tile - N), dn: !own.has(tile + N) };
+      for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+        const px = X + x, py = Y + y;
+        // how far inside the plot's outer edge this pixel lies, against a wobbling margin
+        let inX = Infinity, inY = Infinity;
+        if (open.l) inX = Math.min(inX, x + 0.5 - wob(py));
+        if (open.r) inX = Math.min(inX, TILE - x - 0.5 - wob(py + 40));
+        if (open.u) inY = Math.min(inY, y + 0.5 - wob(px + 80));
+        if (open.dn) inY = Math.min(inY, TILE - y - 0.5 - wob(px + 120));
+        let inside = Math.min(inX, inY);
+        if (inX < 3 && inY < 3) inside = 3 - Math.hypot(3 - Math.max(inX, -3), 3 - Math.max(inY, -3)); // round the corners
+        if (inside < 0) continue;
+        if (inside < 1.4) { // hedgerow
+          const hcol = HEDGE[Math.floor(hash(px, py) * 3)];
+          set(px, py, hcol, 235);
+          if (hash(px, py, p.id) < 0.006) bushes.push([px, py]);
+          continue;
+        }
+        const v = -px * sa + py * ca, u = px * ca + py * sa;   // across and along the strips
+        const strip = Math.floor(v / 6), within = v - strip * 6;
+        let col = tones[Math.floor(hash(strip, p.id) * 3)];
+        col = col.map(q => q + shift);
+        if (within < 1) col = row.map(q => q + shift);
+        else if (season === 1 && Math.floor(within) % 2 === 0) col = col.map(q => q - 6);
+        const n = hash(px, py, 5);
+        if (season === 0 && Math.floor(within) === 3 && n < 0.18) col = fleck;
+        if (season === 3 && n < 0.07) col = fleck;
+        if (season === 1 && n < 0.05) col = fleck;
+        if (n < 0.08 && season !== 3) col = col.map(q => q + (n < 0.04 ? 5 : -5));
+        set(px, py, col);
+        // stooks standing in the middle of a strip, spaced along it
+        if (season === 2 && Math.floor(within) === 3 && Math.floor(u) % 11 === 0 && hash(strip, Math.floor(u / 11), p.id) < 0.45) {
+          set(px, py, hex(pal.hi));
+          if (px + 1 < SIZE) set(px + 1, py, fleck);
+          if (py + 1 < SIZE) set(px, py + 1, fleck);
+        }
       }
     }
-    g.fillStyle = col.edge;
-    if (!set.has(i - N)) g.fillRect(X, Y, TILE, 1);
-    if (!set.has(i + N)) g.fillRect(X, Y + TILE - 1, TILE, 1);
-    if (tx === 0 || !set.has(i - 1)) g.fillRect(X, Y, 1, TILE);
-    if (tx === N - 1 || !set.has(i + 1)) g.fillRect(X + TILE - 1, Y, 1, TILE);
   }
+  // a few bushes and small trees along the hedges
+  for (const [bx, by] of bushes) for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) {
+    const r = Math.hypot(x, y);
+    if (r > 2.3 || bx + x < 0 || by + y < 0 || bx + x >= SIZE || by + y >= SIZE) continue;
+    set(bx + x, by + y, r > 1.6 ? BUSH[0] : (x + y < 0 ? BUSH[2] : BUSH[1]));
+  }
+  g.putImageData(img, 0, 0);
   return c;
 }
 
