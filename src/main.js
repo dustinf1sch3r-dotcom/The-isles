@@ -2,9 +2,10 @@
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture } from './art.js';
-import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, toggleWork as simToggleWork, siteAt, leftWords } from './sim.js';
+import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, siteAt, leftWords } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
+import { settlementPaths, footprint, nearestOn } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
 const seed = Math.max(0, parseInt(params.get('seed') || '1', 10) || 1);
@@ -140,8 +141,9 @@ function pool(name, cv, cap, order = 3) {
   mesh.renderOrder = order; mesh.frustumCulled = false; scene.add(mesh);
   pools[name] = { mesh, cap };
 }
-[0, 1, 2].forEach(v => pool('hut' + v, drawHut(v), 30));
-[0, 1, 2].forEach(v => pool('house' + v, drawHouse(...HOUSE_SIZES[v], v), 30));
+const MAX_HOMES = 45;
+[0, 1, 2].forEach(v => pool('hut' + v, drawHut(v), MAX_HOMES));
+[0, 1, 2].forEach(v => pool('house' + v, drawHouse(...HOUSE_SIZES[v], v), MAX_HOMES));
 pool('tent0', drawTent(0), 10); pool('tent1', drawTent(1), 10);
 pool('rack', drawRack(false), 6, 2); pool('meatrack', drawRack(true), 4, 2);
 pool('net', drawNet(), 4, 1); pool('hide', drawHide(), 6, 1);
@@ -178,7 +180,7 @@ function shoreNear(x, y, dy) {
   return { x, y: yy };
 }
 
-let props = [], lookKey = '', shownHouses = -1;
+let props = [], lookKey = '', shownHouses = -1, houseKey = '';
 function layout(st) {
   const out = [];
   const add = (name, x, y, rot = 0) => out.push({ name, x, y, rot });
@@ -190,36 +192,74 @@ function layout(st) {
     more.forEach((p, i) => add(i === 0 ? 'meatrack' : 'hide', p.x, p.y, i === 0 ? 0 : p.k * 0.7));
     return { out, tents: spots };
   }
-  const fishers = st.kind === 'hamlet';
-  const huts = spiral(st.x, st.y, 30, fishers ? 15 : 17, (YARD - 0.6) * world.TILE, [], 8);
-  huts.forEach((p, i) => add((fishers ? 'hut' : 'house') + (p.k % 3), p.x, p.y, ((p.k * 7) % 5 - 2) * 0.07 + (fishers ? 0 : (p.k % 4 === 0 ? Math.PI / 2 : 0))));
+  const fishers = st.kind === 'hamlet', T = world.TILE, gap = fishers ? 15 : 17;
+  // Homes stand clear of the paths and tracks, the fields, and the works.
+  const lines = settlementPaths(world, st).concat(st.tracks || []);
+  const taken = new Set(st.fields);
+  for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
+  const clear = (x, y) => lines.every(L => nearestOn([L], x, y).d > L.w / 2 + 8) &&
+    [[-6, -6], [6, -6], [-6, 6], [6, 6]].every(([a, b]) => !taken.has(Math.floor((y + b) / T) * world.N + Math.floor((x + a) / T)));
+  // the first few round the yard, as the folk first built them
+  const ring = spiral(st.x, st.y, 30, gap, (YARD - 0.6) * T, [], 8);
+  const huts = ring.filter(p => clear(p.x, p.y)).slice(0, fishers ? 14 : 10);
+  huts.forEach(p => { p.rot = ((p.k * 7) % 5 - 2) * 0.07 + (fishers ? 0 : (p.k % 4 === 0 ? Math.PI / 2 : 0)); });
+  // then rows along both sides of each path and track, nearest the centre first
+  const cand = [];
+  lines.forEach((L, li) => {
+    let carry = 0;
+    for (let i = 0; i < L.pts.length - 1; i++) {
+      const [ax, ay] = L.pts[i], [bx, by] = L.pts[i + 1], len = Math.hypot(bx - ax, by - ay);
+      if (len < 0.01) continue;
+      const nx = -(by - ay) / len, ny = (bx - ax) / len;
+      let ang = Math.atan2(by - ay, bx - ax);
+      if (ang > Math.PI / 2) ang -= Math.PI; else if (ang <= -Math.PI / 2) ang += Math.PI;
+      for (let d = carry; d < len; d += gap) {
+        const x0 = ax + (bx - ax) * d / len, y0 = ay + (by - ay) * d / len;
+        for (const side of [1, -1]) {
+          const off = L.w / 2 + 9 + ((li * 7 + i * 3 + Math.round(d)) % 3);
+          const x = Math.round(x0 + nx * off * side), y = Math.round(y0 + ny * off * side);
+          cand.push({ x, y, k: li * 1000 + i * 31 + Math.round(d), ang, dc: Math.hypot(x - st.x, y - st.y) });
+        }
+      }
+      carry = (carry - len) % gap; if (carry < 0) carry += gap;
+    }
+  });
+  cand.sort((a, b) => a.dc - b.dc || a.k - b.k);
+  for (const p of cand) {
+    if (huts.length >= MAX_HOMES) break;
+    if (p.dc < 10 || !dry(p.x, p.y, 8) || nearDock(p.x, p.y) || isForest(p.x, p.y) || !clear(p.x, p.y)) continue;
+    if (huts.some(o => Math.hypot(o.x - p.x, o.y - p.y) < gap)) continue;
+    p.rot = p.ang * (fishers ? 0.35 : 1) + ((p.k * 7) % 5 - 2) * 0.04;
+    huts.push(p);
+  }
+  huts.forEach(p => add((fishers ? 'hut' : 'house') + (p.k % 3), p.x, p.y, p.rot));
   if (fishers) {
-    const yard = spiral(st.x, st.y, 5, 14, (YARD + 1) * world.TILE, huts, 30);
+    const yard = spiral(st.x, st.y, 5, 14, (YARD + 1) * world.TILE, ring.concat(huts), 30).filter(p => clear(p.x, p.y));
     yard.forEach((p, i) => add(i < 3 ? 'rack' : 'net', p.x, p.y, i < 3 ? 0 : p.k * 0.5));
     for (const dy of [-26, 30]) { const b = shoreNear(dock.x - 40, dock.y, dy); add('boat', b.x, b.y, dy < 0 ? -0.12 : 0.15); }
   }
   return { out, huts };
 }
 
+const trackKey = st => (st.tracks || []).map(t => t.id).join(',');
+let groundKey = '';
 function refreshLook() {
-  const st = sim.settlements[0], farm = isFarm();
-  const look = `${sim.start}:${st.kind}:${Math.round(st.x)}:${Math.round(st.y)}`;
+  const st = sim.settlements[0], farm = isFarm(), band = st.kind === 'band';
+  const where = `${sim.start}:${st.kind}:${Math.round(st.x)}:${Math.round(st.y)}`;
+  const gk = where + '|' + (band ? '' : trackKey(st));
+  const look = gk + '|' + (farm || band ? '' : st.fields.length + ':' + [...(st.works || []), ...(st.buildings || [])].map(w => w.tile).join(','));
   if (look === lookKey) return false;
-  lookKey = look; shownHouses = -1;
-  // the ground: the town's roads and plaza only for the farming start
-  const paths = [];
-  if (st.kind === 'hamlet') {
-    paths.push({ w: 4, pts: [[st.x, st.y], [st.x + (dock.x - dock.size / 2 - st.x) * 0.5, st.y + (dock.y - st.y) * 0.6 + 6], [dock.x - dock.size / 2 - 2, dock.y]] });
-    paths.push({ w: 2, pts: [[st.x, st.y], [st.x - 60, st.y + 14], [st.x - 150, st.y + 6], [st.x - 260, st.y + 30]] });
-  } else if (st.kind === 'village' && !farm) {
-    paths.push({ w: 3, pts: [[st.x - 50, st.y - 6], [st.x - 15, st.y + 2], [st.x + 20, st.y - 4], [st.x + 55, st.y + 6]] });
+  lookKey = look; shownHouses = -1; houseKey = '';
+  if (gk !== groundKey) {
+    groundKey = gk;
+    // the ground: the town's roads and plaza only for the farming start; tracks to the works for all but the band
+    const paths = farm ? [] : settlementPaths(world, st);
+    const old = ground.material.map;
+    ground.material.map = toTexture(drawGround(world, { town: farm, paths, tracks: band ? [] : st.tracks || [] }));
+    ground.material.needsUpdate = true;
+    if (old) old.dispose();
   }
-  const old = ground.material.map;
-  ground.material.map = toTexture(drawGround(world, { town: farm, paths }));
-  ground.material.needsUpdate = true;
-  if (old) old.dispose();
   if (millMeshes) for (const m of millMeshes) m.visible = farm;
-  const band = st.kind === 'band';
   if (dockMesh) dockMesh.visible = !band;
   hearth.visible = flame.visible = band;
   for (const m of smokes) m.visible = band;
@@ -241,10 +281,16 @@ function refreshTrees() {
     }
   }
   const felled = st.kind === 'band' ? {} : (st.felled || {});
+  // and on the tracks: each track with its bounding box, to test only the trees near it
+  const tracks = st.kind === 'band' ? [] : (st.tracks || []).map(t => {
+    const xs = t.pts.map(p => p[0]), ys = t.pts.map(p => p[1]);
+    return { L: [t], w: t.w, x0: Math.min(...xs) - 8, x1: Math.max(...xs) + 8, y0: Math.min(...ys) - 8, y1: Math.max(...ys) + 8 };
+  });
+  const onTrack = o => tracks.some(t => o.x > t.x0 && o.x < t.x1 && o.y > t.y0 && o.y < t.y1 && nearestOn(t.L, o.x, o.y).d < t.w / 2 + 4);
   const touched = new Set();
   for (const o of trees) {
     const tile = Math.floor(o.y / T) * N + Math.floor(o.x / T);
-    const f = o.onDeposit || tile in felled || things.some(h => Math.abs(h.x - o.x) < h.w && Math.abs(h.y - o.y) < h.h);
+    const f = o.onDeposit || tile in felled || things.some(h => Math.abs(h.x - o.x) < h.w && Math.abs(h.y - o.y) < h.h) || onTrack(o);
     o.mesh.setMatrixAt(o.index, f ? HIDDEN : o.matrix); touched.add(o.mesh);
   }
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
@@ -255,17 +301,33 @@ function refreshHouses() {
   const st = sim.settlements[0], farm = isFarm();
   // the map shows the houses the folk have built (a farmstead's barns and byres count in with them)
   const n = farm ? Math.min(houseRank.length, Math.round(st.houses * 3)) : st.kind === 'band' ? Math.max(3, Math.round(st.bands.reduce((a, b) => a + b, 0) / 5)) : Math.max(2, st.houses);
-  if (n === shownHouses) return;
-  shownHouses = n;
+  const hk = n + '|' + (farm ? trackKey(st) + ':' + st.fields.length + ':' + (st.works || []).length + ':' + (st.buildings || []).length : '');
+  if (hk === houseKey) return;
+  houseKey = hk; shownHouses = n;
   const touched = new Set();
-  houseRank.forEach((o, k) => { o.mesh.setMatrixAt(o.index, farm && k < n ? o.matrix : HIDDEN); touched.add(o.mesh); });
+  // a farm's new homes go in the empty slots nearest the plaza that no track, field, work or building has taken
+  let rank = houseRank;
+  if (farm) {
+    const T = world.TILE, taken = new Set(st.fields);
+    for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
+    const lines = (st.tracks || []).map(t => ({ L: [t], w: t.w }));
+    rank = houseRank.filter(o => {
+      if (!o.extra) return true;
+      const r = o.size / 2 + 2;
+      if (lines.some(t => nearestOn(t.L, o.x, o.y).d < t.w / 2 + r)) return false;
+      for (let y = o.y - r; y <= o.y + r; y += r) for (let x = o.x - r; x <= o.x + r; x += r) if (taken.has(Math.floor(y / T) * world.N + Math.floor(x / T))) return false;
+      return true;
+    });
+  }
+  const show = new Set(farm ? rank.slice(0, n) : []);
+  houseRank.forEach(o => { o.mesh.setMatrixAt(o.index, show.has(o) ? o.matrix : HIDDEN); touched.add(o.mesh); });
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
   const used = {};
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
   let homes = 0;
-  if (props) for (const p of props.out.slice().sort((a, b) => a.y - b.y)) {
-    const home = /^(hut|house|tent)/.test(p.name);
-    if (home && ++homes > Math.min(n, st.kind === 'band' ? 8 : 30)) continue;
+  // the homes nearest the centre first (in the order laid out), drawn top to bottom
+  const cap = Math.min(n, st.kind === 'band' ? 8 : MAX_HOMES);
+  if (props) for (const p of props.out.filter(p => !/^(hut|house|tent)/.test(p.name) || ++homes <= cap).sort((a, b) => a.y - b.y)) {
     const pl = pools[p.name]; used[p.name] = used[p.name] || 0;
     if (used[p.name] >= pl.cap) continue;
     Q.setFromAxisAngle(Z, -p.rot); M.compose(new THREE.Vector3(p.x, wy(p.y), 0), Q, S1);
@@ -391,8 +453,8 @@ const up = e => {
   if (wasTap && !choosing) {
     const x = cam.cx + (tap.x - W / 2) / cam.scale, y = cam.cy + (tap.y - H / 2) / cam.scale;
     const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
-    if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty);
-    else if (ui.worksOpen && ui.works) toggleWorkAt(ui.works, tx, ty);
+    if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty, true);
+    else if (ui.worksOpen && ui.works) toggleWorkAt(ui.works, tx, ty, true);
     else tellAbout(tx, ty);
   }
   tap = null;
@@ -410,16 +472,25 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 const ui = { speed: 1, worksOpen: false, works: null };
 const PERIOD = 6;
 let acc = 0;
-function toggleFieldAt(tx, ty) {
+// A refused tap says why, in the banner.
+const WORK_NAME = { field: 'No field', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary',
+  longhouse: 'No longhouse', tannery: 'No tannery', weaver: 'No weaving shed', smithy: 'No smithy' };
+function refuse(type, why) { bars.banner(WORK_NAME[type] || 'Not here', why); }
+function toggleFieldAt(tx, ty, say = false) {
   if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
-  const ok = simToggle(sim, world, ty * world.N + tx);
-  if (ok) { refreshFields(); saveSim(); }
+  const tile = ty * world.N + tx;
+  const ok = simToggle(sim, world, tile);
+  if (ok) { refreshFields(); saveSim(); refresh(); }
+  else if (say) refuse('field', whyNotFarm(sim, world, tile) || 'No room for a field there.');
   return ok;
 }
-function toggleWorkAt(type, tx, ty) {
+function toggleWorkAt(type, tx, ty, say = false) {
   if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
-  const ok = simToggleWork(sim, world, type, ty * world.N + tx);
+  const tile = ty * world.N + tx;
+  const standing = siteAt(sim.settlements[0], world, tile);
+  const ok = simToggleWork(sim, world, type, tile);
   if (ok) { refreshWorks(); refreshFields(); saveSim(); refresh(); }
+  else if (say) refuse(type, standing ? 'It is raised. It stands.' : whyNotWork(sim, world, type, tile) || 'Not here.');
   return ok;
 }
 // A tap on the land, not setting anything: say what is there.
@@ -476,6 +547,7 @@ window.__isles = {
   setFieldsMode: v => { ui.worksOpen = !!v; ui.works = v ? 'field' : null; refresh(); },
   setWorksMode: type => { ui.worksOpen = !!type; ui.works = type || null; refresh(); },
   toggleField: (tx, ty) => toggleFieldAt(tx, ty),
+  whyNotWork: (type, tx, ty) => whyNotWork(sim, world, type, ty * world.N + tx),
   canFarm: (tx, ty) => canFarm(sim, world, ty * world.N + tx),
   toggleWork: (type, tx, ty) => toggleWorkAt(type, tx, ty),
   canWork: (type, tx, ty) => simCanWork(sim, world, type, ty * world.N + tx),

@@ -1,6 +1,7 @@
 // Runs the settlement headless and checks it behaves. Usage: node tools/simcheck.mjs
 // Exits non-zero if a target or the determinism checks fail.
 import { generateWorld } from '../src/world.js';
+import { network, nearestOn, trackTiles } from '../src/tracks.js';
 import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, toggleWork, bestCampTile, MAX_CAMPS } from '../src/sim.js';
 
 let bad = 0;
@@ -37,7 +38,7 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
   if (mode === 'none') st.fields.length = 0;
   if (mode === 'nocamp') st.works.length = 0;
   const folk = [folkOf(st)];
-  let cladOk = 0, cladMin = 1, woodCold = 0, woodColdYears = 0;
+  let cuHeld = 0, cladOk = 0, cladMin = 1, woodCold = 0, woodColdYears = 0;
   let hunger = 0, hungryYears = 0, dip = false, regrow = false, cold = 0, coldYears = 0, minWood = Infinity, maxFelled = 0, regrown = 0;
   const houses0 = st.houses;
   const adds = mode === 'add' || mode === 'all';
@@ -75,10 +76,11 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
     if (cold > c0) coldYears++;
     if (woodCold > w0) woodColdYears++;
     if (st.clad != null) { if (st.clad >= 0.7) cladOk++; cladMin = Math.min(cladMin, st.clad); }
+    if (st.store && st.store.coppertools >= 1) cuHeld++;
     folk.push(folkOf(st));
   }
   return { folk, s, hunger, hungryYears, dip, regrow, sites: st.visited ? new Set(st.visited).size : 0, fields: st.fields.length,
-    cold, coldYears, woodCold, woodColdYears, cladOk, cladMin, minWood, houses0, houses: st.houses, maxFelled, regrown, st };
+    cuHeld, cold, coldYears, woodCold, woodColdYears, cladOk, cladMin, minWood, houses0, houses: st.houses, maxFelled, regrown, st };
 }
 
 const row = (seed, r, marks) => console.log(pad(seed, 4), marks.map(y => pad(r.folk[y])).join(''), pad(Math.min(...r.folk)), pad(Math.max(...r.folk)), pad(r.fields), pad(r.hunger), pad(r.hungryYears), pad(r.sites));
@@ -134,13 +136,13 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
 // Workshops: clothing, tools and copper, against the same without the tannery and weaving shed, and without any workshop.
 {
   console.log('\nWorkshops, 100 years: all three, smithy only (no tannery or weaving shed), none');
-  console.log('seed', pad('y100'), pad('clad70'), pad('cladmn'), pad('cold'), pad('cuTool'), '|', pad('y100'), pad('clad70'), pad('cold'), '|', pad('y100'), pad('cold'));
+  console.log('seed', pad('y100'), pad('clad70'), pad('cladmn'), pad('cold'), pad('cuTool'), pad('cuYrs'), '|', pad('y100'), pad('clad70'), pad('cold'), '|', pad('y100'), pad('cold'));
   let fa = 0, fn = 0, ca = 0, cb = 0, cu = 0, cuSeeds = 0;
   for (let seed = 1; seed <= 5; seed++) {
     const a = run(seed, 100, 'all'), b = run(seed, 100, 'nocloth'), n = run(seed, 100, 'noshops');
     const mined = a.st.works.some(w => w.type === 'mine');
     const made = !!a.st.told.cutools;
-    console.log(pad(seed, 4), pad(a.folk[100]), pad(a.cladOk), pad(a.cladMin.toFixed(2)), pad(a.cold), pad(made ? 'yes' : mined ? 'no' : '-'), '|', pad(b.folk[100]), pad(b.cladOk), pad(b.cold), '|', pad(n.folk[100]), pad(n.cold));
+    console.log(pad(seed, 4), pad(a.folk[100]), pad(a.cladOk), pad(a.cladMin.toFixed(2)), pad(a.cold), pad(made ? 'yes' : mined ? 'no' : '-'), pad(mined ? a.cuHeld : '-'), '|', pad(b.folk[100]), pad(b.cladOk), pad(b.cold), '|', pad(n.folk[100]), pad(n.cold));
     fa += a.folk.slice(50).reduce((x, y) => x + y, 0) / 51; fn += n.folk.slice(50).reduce((x, y) => x + y, 0) / 51;
     ca += a.cold; cb += b.cold;
     if (mined) { cuSeeds++; if (made) cu++; }
@@ -168,6 +170,32 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
   }
   console.log(`\nBad year on empty stores: ${(total / 10).toFixed(1)} hunger deaths on average`);
   if (total / 10 < 3) fail('bad year too gentle');
+}
+
+// Tracks: a quarry and a camp each get a way trodden to the roads, over land, never over a field.
+{
+  console.log('\nTracks to the works, farm start');
+  for (let seed = 1; seed <= 5; seed++) {
+    const world = generateWorld(seed), s = newSim(seed, world), st = s.settlements[0], N = world.N, T = world.TILE;
+    addWorkNear(s, world, 'quarry');
+    for (let k = 0; k < 6; k++) addFieldNear(s, world);
+    const things = [st.works.find(w => w.type === 'wood'), st.works.find(w => w.type === 'quarry')];
+    const lines = [];
+    for (const w of things) {
+      if (!w) { fail(`tracks seed ${seed}: work missing`); continue; }
+      const t = st.tracks.find(q => q.from === w.tile);
+      if (!t) { fail(`tracks seed ${seed}: no track to the ${w.type}`); continue; }
+      const end = t.pts[t.pts.length - 1], net = network(world, s, t), q = nearestOn(net, end[0], end[1]);
+      let wet = 0;
+      for (const [x, y] of t.pts) if (world.tiles[Math.floor(y / T) * N + Math.floor(x / T)] === 1) wet++;
+      lines.push(`${w.type} ${t.pts.length} pts, ends ${(q.d / T).toFixed(2)} tiles from the way`);
+      if (q.d > T) fail(`tracks seed ${seed}: ${w.type} track ends ${q.d.toFixed(1)} px from the network`);
+      if (wet) fail(`tracks seed ${seed}: ${w.type} track crosses water`);
+    }
+    const on = trackTiles(world, st), bad = st.fields.filter(f => on.has(f));
+    if (bad.length) fail(`tracks seed ${seed}: ${bad.length} field tiles on a track`);
+    console.log(pad(seed, 4), lines.join('; '), `; fields on tracks ${bad.length}`);
+  }
 }
 
 // Determinism and save/resume.

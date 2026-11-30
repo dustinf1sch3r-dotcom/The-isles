@@ -32,6 +32,7 @@ const WATER_C = hex('#3d6c9c'), WATER_LIGHT = hex('#5584b2'), WATER_DARK = hex('
 const ROAD = hex('#c9b98a'), TRACK = hex('#a8915f'), TRACK_EDGE = hex('#7a6a42'), PLAZA = hex('#d3c49a');
 
 // opts.town: the farming village's roads, plaza and well. opts.paths: footpaths [{pts, w}] drawn instead.
+// opts.tracks: ways trodden to the works [{pts, w}], drawn over either.
 export function drawGround(world, opts = { town: true, paths: [] }) {
   const [c, g] = canvas(SIZE, SIZE);
   const rng = makeRng(world.seed * 7 + 3);
@@ -86,12 +87,21 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     mg.strokeStyle = style; mg.lineWidth = w; mg.beginPath();
     pts.forEach((p, i) => i ? mg.lineTo(p[0], p[1]) : mg.moveTo(p[0], p[1])); mg.stroke();
   };
+  // Tracks to the works: the same pale dirt, a little fainter, with a few worn spots.
+  const trodden = () => {
+    if (!opts.tracks || !opts.tracks.length) return;
+    layer(mg => {
+      for (const r of opts.tracks) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
+      for (const r of opts.tracks) stroke(mg, r.pts, Math.max(1, r.w - 1.5), 'rgb(0,255,0)');
+    }, (r, gg, b, a) => gg > 128 ? [ROAD, 0.5] : [ROAD, 0.2]);
+  };
   // Pale roads and paths, with the plaza.
   if (!opts.town) {
     if (opts.paths && opts.paths.length) layer(mg => {
       for (const r of opts.paths) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
       for (const r of opts.paths) stroke(mg, r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
     }, (r, gg) => gg > 128 ? [ROAD, 0.55] : [ROAD, 0.25]);
+    trodden();
     return c;
   }
   layer(mg => {
@@ -110,6 +120,7 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
     for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.pts, r.w - 1, 'rgb(0,255,0)');
   }, (r, gg) => gg > 128 ? [TRACK, 0.85] : [TRACK_EDGE, 0.7]);
+  trodden();
   return c;
 }
 
