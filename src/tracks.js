@@ -31,6 +31,22 @@ export function network(world, state, skip = null) {
   return lines;
 }
 
+// The nearest road, path or track to a point: how far, and which way it runs there (radians, world y down).
+export function wayNear(world, state, x, y) {
+  let best = { d: Infinity, ang: 0 };
+  for (const L of network(world, state)) {
+    const p = L.pts;
+    for (let i = 0; i < p.length - 1; i++) {
+      const [ax, ay] = p[i], [bx, by] = p[i + 1], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+      if (l2 < 1) continue;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2));
+      const d = Math.hypot(ax + t * dx - x, ay + t * dy - y);
+      if (d < best.d) best = { d, ang: Math.atan2(dy, dx) };
+    }
+  }
+  return best;
+}
+
 function nearestOn(lines, x, y) {
   let best = { d: Infinity, x, y, id: null };
   for (const L of lines) {
@@ -202,7 +218,7 @@ export function pruneTracks(st) {
   while (changed) {
     changed = false;
     const joined = new Set(keep.map(t => t.to));
-    const next = keep.filter(t => have.has(t.from) || joined.has(t.id));
+    const next = keep.filter(t => t.lane || have.has(t.from) || joined.has(t.id));
     if (next.length !== keep.length) { keep = next; changed = true; }
   }
   if (keep.length !== st.tracks.length) st.tracks = keep;

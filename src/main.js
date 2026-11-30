@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture } from './art.js';
-import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, siteAt, leftWords, ironMineAllowed } from './sim.js';
+import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed } from './sim.js';
 import { makeUI } from './ui.js';
 import { settlementPaths, footprint, nearestOn } from './tracks.js';
 
@@ -89,34 +89,6 @@ function refreshWorks() {
   refreshTrees();
 }
 
-// Where the chosen building or camp will go: a soft tint on each tile a tap may set it on.
-const FIT_PX = 4, FIT_TYPES = ['granary', 'longhouse', 'tannery', 'weaver', 'smithy', 'wood'];
-const fitCanvas = document.createElement('canvas');
-fitCanvas.width = fitCanvas.height = world.N * FIT_PX;
-const fitTex = toTexture(fitCanvas);
-const fitMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fitTex));
-fitMesh.position.set(SIZE / 2, SIZE / 2, 0);
-fitMesh.renderOrder = 0.7;
-fitMesh.visible = false;
-scene.add(fitMesh);
-let fitKey = '';
-function refreshFit() {
-  const type = ui.worksOpen && FIT_TYPES.includes(ui.works) ? ui.works : null;
-  const st = sim.settlements[0];
-  const key = type ? [type, worksKey, houseKey, st.fields.length, st.buildings.length].join('|') : '';
-  if (key === fitKey) return;
-  fitKey = key;
-  fitMesh.visible = !!type;
-  if (!type) return;
-  const g = fitCanvas.getContext('2d'), N = world.N, T = world.TILE;
-  g.clearRect(0, 0, fitCanvas.width, fitCanvas.height);
-  g.fillStyle = 'rgba(250, 236, 190, 0.42)';
-  const cx = Math.floor(st.x / T), cy = Math.floor(st.y / T), R = 42;
-  for (let ty = Math.max(0, cy - R); ty < Math.min(N, cy + R); ty++) for (let tx = Math.max(0, cx - R); tx < Math.min(N, cx + R); tx++)
-    if (!whyNotWork(sim, world, type, ty * N + tx)) g.fillRect(tx * FIT_PX + 1, ty * FIT_PX + 1, FIT_PX - 1, FIT_PX - 1);
-  fitTex.needsUpdate = true;
-}
-
 // One instanced mesh per sprite picture; instances sorted top to bottom so lower ones draw over.
 function addLayer(canvas, items, order, off = [1, -1]) {
   if (!items.length) return null;
@@ -176,6 +148,9 @@ pool('tent0', drawTent(0), 10); pool('tent1', drawTent(1), 10);
 pool('rack', drawRack(false), 6, 2); pool('meatrack', drawRack(true), 4, 2);
 pool('net', drawNet(), 4, 1); pool('hide', drawHide(), 6, 1);
 pool('boat', drawBoat(), 4, 2);
+// the farming village's new cottages, raised along its ways as it grows
+const GROW_CAP = 40;
+for (let v = 0; v < 5; v++) for (let t = 0; t < 3; t++) pool('grow' + v + '_' + t, drawHouse(...HOUSE_SIZES[v], t), GROW_CAP);
 const hearth = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), material(toTexture(drawHearth())));
 hearth.renderOrder = 3; scene.add(hearth);
 const flame = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), material(toTexture(drawFlame())));
@@ -301,6 +276,7 @@ function refreshLook() {
 function refreshTrees() {
   const st = sim.settlements[0], T = world.TILE, N = world.N;
   const things = props ? props.out.map(h => ({ x: h.x, y: h.y, w: 13, h: 13 })) : [];
+  if (isFarm()) for (const h of st.homes || []) things.push({ x: h.x, y: h.y, w: 12, h: 12 });
   if (st.kind !== 'band') {
     for (const w of st.works || []) things.push({ x: (w.tile % N + 0.5) * T, y: (Math.floor(w.tile / N) + 0.5) * T, w: w.type === 'wood' ? 18 : 14, h: 14 });
     for (const b of st.buildings || []) {
@@ -329,18 +305,19 @@ function refreshHouses() {
   refreshLook();
   const st = sim.settlements[0], farm = isFarm();
   // the map shows the houses the folk have built (a farmstead's barns and byres count in with them)
-  const n = farm ? Math.min(houseRank.length, Math.round(st.houses * 3)) : st.kind === 'band' ? Math.max(3, Math.round(st.bands.reduce((a, b) => a + b, 0) / 5)) : Math.max(2, st.houses);
-  const hk = n + '|' + (farm ? trackKey(st) + ':' + st.fields.length + ':' + (st.works || []).length + ':' + (st.buildings || []).length : '');
+  const n = farm ? Math.round(st.houses * 3) : st.kind === 'band' ? Math.max(3, Math.round(st.bands.reduce((a, b) => a + b, 0) / 5)) : Math.max(2, st.houses);
+  const hk = n + '|' + (farm ? trackKey(st) + ':' + (st.homes || []).length + ':' + st.fields.length + ':' + (st.works || []).length + ':' + (st.buildings || []).length : '');
   if (hk === houseKey) return;
   houseKey = hk; shownHouses = n;
   const touched = new Set();
   // a farm's new homes go in the empty slots nearest the plaza that no track, field, work or building has taken
   let rank = houseRank;
   if (farm) {
+    rank = houseRank.slice(0, FARM_CORE);
     const T = world.TILE, taken = new Set(st.fields);
     for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
     const lines = (st.tracks || []).map(t => ({ L: [t], w: t.w }));
-    rank = houseRank.filter(o => {
+    rank = rank.filter(o => {
       // a cottage a track touches makes way; spare slots keep a margin from tracks
       // a cottage also makes way for a field, work or building set on its empty slot
       const r = o.extra ? o.size / 2 + 2 : o.size / 2;
@@ -349,7 +326,7 @@ function refreshHouses() {
       return true;
     });
   }
-  const show = new Set(farm ? rank.slice(0, n) : []);
+  const show = new Set(farm ? rank.slice(0, Math.min(n, FARM_CORE)) : []);
   // tell placement which house slots stand shown (by their rank from the plaza, as world.homeCover counts them)
   world.shownHomes = new Set(); houseRank.forEach((o, k) => { if (show.has(o)) world.shownHomes.add(k); });
   houseRank.forEach(o => { o.mesh.setMatrixAt(o.index, show.has(o) ? o.matrix : HIDDEN); touched.add(o.mesh); });
@@ -365,6 +342,14 @@ function refreshHouses() {
     Q.setFromAxisAngle(Z, -p.rot); M.compose(new THREE.Vector3(p.x, wy(p.y), 0), Q, S1);
     pl.mesh.setMatrixAt(used[p.name]++, M);
   }
+  // the new cottages beyond the first village, in the order they were raised
+  if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE)).sort((a, b) => a.y - b.y)) {
+    const name = 'grow' + h.v + '_' + h.t, pl = pools[name]; used[name] = used[name] || 0;
+    if (!pl || used[name] >= pl.cap) continue;
+    Q.setFromAxisAngle(Z, -h.rot); M.compose(new THREE.Vector3(h.x, wy(h.y), 0), Q, S1);
+    pl.mesh.setMatrixAt(used[name]++, M);
+  }
+  if (farm) refreshTrees();
   for (const [name, pl] of Object.entries(pools)) { for (let i = used[name] || 0; i < pl.cap; i++) pl.mesh.setMatrixAt(i, HIDDEN); pl.mesh.instanceMatrix.needsUpdate = true; }
 }
 for (let v = 0; v < 4; v++) addLayer(drawTree(v), objs.filter(o => o.type === 'tree' && o.variant === v), 4);
@@ -508,25 +493,32 @@ const WORK_NAME = { field: 'No field', wood: 'No camp', quarry: 'No quarry', cla
 function refuse(type, why) { bars.banner(WORK_NAME[type] || 'Not here', why); }
 function toggleFieldAt(tx, ty, say = false) {
   if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
-  const tile = ty * world.N + tx;
+  let tile = ty * world.N + tx;
+  // the folk lay the field near the tap, beside fields already ploughed where they can
+  const j = pickField(sim, world, tile);
+  if (j >= 0) tile = j;
   const ok = simToggle(sim, world, tile);
   if (ok) { refreshFields(); saveSim(); refresh(); }
   else if (say) refuse('field', whyNotFarm(sim, world, tile) || 'No room for a field there.');
   return ok;
 }
-function toggleWorkAt(type, tx, ty, say = false) {
+const BUILDS = ['granary', 'longhouse', 'tannery', 'weaver', 'smithy'];
+function toggleWorkAt(type, tx, ty, say = false, exact = false) {
   if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
   const tile = ty * world.N + tx;
+  // a tap on a work of the same kind takes it away (if not yet raised); a tap on anything else means "near here"
   let standing = siteAt(sim.settlements[0], world, tile);
+  if (standing && standing.type !== type && type !== 'bloomery') standing = null;
   // a tap that falls a little short of open ground is moved to the nearest spot that will take it
   let at = tile;
-  if (!standing && whyNotWork(sim, world, type, tile)) {
-    const j = nearestSpot(sim, world, type, tile, 1);
-    if (j >= 0) at = j;
+  // the village picks where a building goes, near the tap; other works take the tap or the tile beside it
+  if (!standing && !exact && (BUILDS.includes(type) || type === 'wood' || whyNotWork(sim, world, type, tile))) {
+    const j = pickSite(sim, world, type, tile);
+    if (j >= 0 || siteAt(sim.settlements[0], world, tile)) at = j;
   }
   const ok = simToggleWork(sim, world, type, at);
   if (ok) { refreshWorks(); refreshFields(); saveSim(); refresh(); }
-  else if (say) refuse(type, standing && type !== 'bloomery' ? 'It is raised. It stands.' : whyNotWork(sim, world, type, tile) || 'Not here.');
+  else if (say) refuse(type, standing && type !== 'bloomery' ? 'It is raised. It stands.' : at < 0 && BUILDS.includes(type) && !/one already|first/.test(whyNotWork(sim, world, type, tile) || '') ? 'No room near there.' : whyNotWork(sim, world, type, tile) || 'Not here.');
   return ok;
 }
 // A tap on the land, not setting anything: say what is there.
@@ -555,7 +547,7 @@ function runSeasons(n) {
   for (let k = 0; k < n; k++) step(sim, world);
   saveSim(); refresh();
 }
-function refresh() { refreshFields(); refreshHouses(); refreshWorks(); refreshFit(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); }
+function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); }
 function begin(start) {
   sim = newSim(seed, world, start); choosing = false; ui.speed = 1; ui.worksOpen = false; ui.works = null; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
@@ -588,7 +580,9 @@ window.__isles = {
   toggleField: (tx, ty) => toggleFieldAt(tx, ty),
   whyNotWork: (type, tx, ty) => whyNotWork(sim, world, type, ty * world.N + tx),
   canFarm: (tx, ty) => canFarm(sim, world, ty * world.N + tx),
-  toggleWork: (type, tx, ty) => toggleWorkAt(type, tx, ty),
+  // set a work exactly on a tile (tests), or as a tap does, the village picking the spot near it
+  toggleWork: (type, tx, ty) => toggleWorkAt(type, tx, ty, false, true),
+  tapWork: (type, tx, ty) => toggleWorkAt(type, tx, ty),
   canWork: (type, tx, ty) => simCanWork(sim, world, type, ty * world.N + tx),
   deposits: () => world.deposits.map(d => ({ kind: d.kind, tiles: [...d.tiles], x: d.x, y: d.y, size: d.size, amount: d.amount })),
   tellAbout: (tx, ty) => tellAbout(tx, ty),
