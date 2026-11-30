@@ -1,10 +1,11 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
-import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture } from './art.js';
+import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, MILL_H, MILL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture } from './art.js';
 import { newSim, step, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, siteAt, leftWords, ironMineAllowed } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
+import { makeSeasons } from './seasons.js';
 import { settlementPaths, footprint, nearestOn } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
@@ -24,11 +25,14 @@ camera.position.z = 50;
 // World y runs down in the data; three.js y runs up.
 const wy = y => SIZE - y;
 
-function material(tex) {
-  return new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
+// the year's colours and snow, shared by the map's materials (kind null: fire and smoke, left alone)
+const seasons = makeSeasons(THREE);
+function material(tex, kind = 'thing') {
+  const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
+  return kind ? seasons.patch(m, kind) : m;
 }
 
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshBasicMaterial({ depthTest: false }));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), seasons.patch(new THREE.MeshBasicMaterial({ depthTest: false }), 'ground'));
 ground.position.set(SIZE / 2, SIZE / 2, 0);
 ground.renderOrder = 0;
 scene.add(ground);
@@ -53,14 +57,29 @@ if (!sim) { sim = newSim(seed, world, urlStart || 'farm'); choosing = !urlStart;
 // Fields overlay, redrawn only when the season or the fields change.
 const fieldCanvas = drawFields(world, sim.settlements[0].plots, sim.season);
 const fieldTex = toTexture(fieldCanvas);
-const fieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldTex));
+const fieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldTex, 'ground'));
 fieldMesh.position.set(SIZE / 2, SIZE / 2, 0);
 fieldMesh.renderOrder = 0.5;
 scene.add(fieldMesh);
-let fieldKey = '';
+// the fields as they were, laid over the new look and fading out, so a change comes on slowly
+const fieldWas = document.createElement('canvas');
+fieldWas.width = fieldCanvas.width; fieldWas.height = fieldCanvas.height;
+const fieldWasTex = toTexture(fieldWas);
+const fieldWasMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldWasTex, 'ground'));
+fieldWasMesh.position.set(SIZE / 2, SIZE / 2, 0);
+fieldWasMesh.renderOrder = 0.55;
+fieldWasMesh.visible = false;
+scene.add(fieldWasMesh);
+const FIELD_FADE = 2.5; // seconds
+let fieldKey = '', fieldFadeAt = -1e9;
 function refreshFields() {
   const st = sim.settlements[0], key = sim.season + ':' + st.kind + ':' + st.fields.join(',');
   if (key === fieldKey) return;
+  if (fieldKey) {
+    const g = fieldWas.getContext('2d');
+    g.clearRect(0, 0, fieldWas.width, fieldWas.height); g.drawImage(fieldCanvas, 0, 0);
+    fieldWasTex.needsUpdate = true; fieldFadeAt = performance.now() / 1000;
+  }
   fieldKey = key;
   const terr = st.kind === 'band' ? { x: world.village.x, y: world.village.y, r: (TERRITORY_R + 1.5) * world.TILE } : null;
   drawFields(world, st.plots, sim.season, fieldCanvas, terr);
@@ -151,10 +170,10 @@ pool('net', drawNet(), 4, 1); pool('hide', drawHide(), 6, 1);
 pool('boat', drawBoat(), 4, 2);
 const hearth = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), material(toTexture(drawHearth())));
 hearth.renderOrder = 3; scene.add(hearth);
-const flame = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), material(toTexture(drawFlame())));
+const flame = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), material(toTexture(drawFlame()), null));
 flame.renderOrder = 4; scene.add(flame);
 const smokeTex = toTexture(drawSmoke());
-const smokes = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), material(smokeTex.clone())); m.material.map = smokeTex; m.renderOrder = 7; scene.add(m); return m; });
+const smokes = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), material(smokeTex.clone(), null)); m.material.map = smokeTex; m.renderOrder = 7; scene.add(m); return m; });
 
 const isWater = (x, y) => { const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE); return tx < 0 || ty < 0 || tx >= world.N || ty >= world.N || world.tiles[ty * world.N + tx] === WATER; };
 const isForest = (x, y) => world.tiles[Math.floor(y / world.TILE) * world.N + Math.floor(x / world.TILE)] === 2;
@@ -182,6 +201,7 @@ function shoreNear(x, y, dy) {
 }
 
 let props = [], lookKey = '', shownHouses = -1, houseKey = '';
+let shownHomes = []; // the huts and tents standing now, where the little folk go in and out
 function layout(st) {
   const out = [];
   const add = (name, x, y, rot = 0) => out.push({ name, x, y, rot });
@@ -327,31 +347,34 @@ function refreshHouses() {
   const used = {};
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
   let homes = 0;
+  shownHomes = [];
   // the homes nearest the centre first (in the order laid out), drawn top to bottom
   const cap = Math.min(n, st.kind === 'band' ? 8 : MAX_HOMES);
   if (props) for (const p of props.out.filter(p => !/^(hut|house|tent)/.test(p.name) || ++homes <= cap).sort((a, b) => a.y - b.y)) {
     const pl = pools[p.name]; used[p.name] = used[p.name] || 0;
     if (used[p.name] >= pl.cap) continue;
+    if (/^(hut|house|tent)/.test(p.name)) shownHomes.push({ x: p.x, y: p.y });
     Q.setFromAxisAngle(Z, -p.rot); M.compose(new THREE.Vector3(p.x, wy(p.y), 0), Q, S1);
     pl.mesh.setMatrixAt(used[p.name]++, M);
   }
   for (const [name, pl] of Object.entries(pools)) { for (let i = used[name] || 0; i < pl.cap; i++) pl.mesh.setMatrixAt(i, HIDDEN); pl.mesh.instanceMatrix.needsUpdate = true; }
 }
-for (let v = 0; v < 4; v++) addLayer(drawTree(v), objs.filter(o => o.type === 'tree' && o.variant === v), 4);
+for (let v = 0; v < 4; v++) { const m = addLayer(drawTree(v), objs.filter(o => o.type === 'tree' && o.variant === v), 4); if (m) seasons.patch(m.material, 'tree'); }
 const trees = byType('tree');
 
 const mill = byType('windmill')[0];
 let sails = null, millMeshes = null;
 if (mill) {
-  millMeshes = [addLayer(drawWindmillBody(), [mill], 5)];
-  sails = new THREE.Mesh(new THREE.PlaneGeometry(44, 44), material(toTexture(drawSails())));
-  sails.position.set(mill.x, wy(mill.y), 0);
+  // the mill stands up from its foot at (x, y); the sails turn on the cap, facing us
+  millMeshes = [addLayer(drawWindmillBody(), [{ ...mill, y: mill.y - MILL_H / 2 + 6 }], 5)];
+  sails = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), material(toTexture(drawSails())));
+  sails.position.set(mill.x + 1, wy(mill.y + 6 - MILL_H + MILL_HUB), 0);
   sails.renderOrder = 6;
   scene.add(sails);
   millMeshes.push(sails);
 }
 
-const folk = makeFolk(THREE, scene, world);
+const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes });
 
 // --- Camera: centre (cx, cy) in data coords, scale = screen (CSS) px per art px ---
 const cam = { cx: world.village.x, cy: world.village.y, scale: 1 };
@@ -570,6 +593,8 @@ window.__isles = {
   dock: () => ({ ...world.dock }),
   mill: () => (mill ? { x: mill.x, y: mill.y } : null),
   folk: p => folk.stats(p),
+  peekYear: p => { yearPeek = p; },
+  homes: () => shownHomes.map(h => ({ ...h })),
   // the smith's steps, forced on: copper and iron tools counted as made, and the bloomery raised if ordered
   unlockIron: (raise) => {
     const st = sim.settlements[0];
@@ -581,6 +606,7 @@ window.__isles = {
 
 // --- Loop ---
 const clock = new THREE.Clock();
+let yearPeek = null; // for the checks: hold the year at a set point
 let lastT = 0;
 function frame() {
   const t = clock.getElapsedTime();
@@ -590,6 +616,11 @@ function frame() {
     if (acc >= PERIOD) { acc -= PERIOD; runSeasons(1); }
   }
   if (sails) sails.rotation.z = -t * 0.5;
+  // the year drifts on through the season, not all at once at its turn
+  seasons.set(yearPeek ?? sim.season + (choosing ? 0 : Math.min(1, acc / PERIOD)));
+  const fade = (performance.now() / 1000 - fieldFadeAt) / FIELD_FADE;
+  fieldWasMesh.visible = fade < 1;
+  if (fade < 1) fieldWasMesh.material.opacity = 1 - fade * fade * (3 - 2 * fade);
   const hamlet = sim.settlements[0].kind === 'hamlet';
   for (const b of boats) {
     b.m.visible = (b.k === 0 && sim.settlements[0].kind !== 'band') || hamlet;
