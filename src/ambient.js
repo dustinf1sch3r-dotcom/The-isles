@@ -1,0 +1,176 @@
+// Ambient life, visual only: chimney smoke, birds overhead, glints and swell on the water.
+import { HOUSE_SIZES, SIZE } from './world.js';
+import { toTexture } from './art.js';
+import { makeRng } from './rand.js';
+
+function cv(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); draw(g); return c;
+}
+const px = (g, col, x, y, w = 1, h = 1) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+
+export function makeAmbient(THREE, scene, world, wy, material) {
+  // one instanced sprite batch with a per-instance opacity (kept in the matrix's z scale: the planes are flat, z is unused)
+  function batch(canvas, cap, order) {
+    const geo = new THREE.PlaneGeometry(canvas.width, canvas.height);
+    const mat = material(toTexture(canvas), null);
+    mat.onBeforeCompile = s => {
+      s.vertexShader = 'varying float vAlpha;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlpha = instanceMatrix[2][2];');
+      s.fragmentShader = 'varying float vAlpha;\n' + s.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a *= vAlpha;');
+    };
+    mat.customProgramCacheKey = () => 'ambient-alpha';
+    const mesh = new THREE.InstancedMesh(geo, mat, cap);
+    mesh.renderOrder = order; mesh.frustumCulled = false; mesh.count = 0;
+    scene.add(mesh);
+    const e = mesh.instanceMatrix.array;
+    let n = 0;
+    return {
+      mesh,
+      begin() { n = 0; },
+      // place instance at (x,y) art px, y down, with scale and alpha (matrix written in place)
+      put(x, y, a, s = 1, sx = s) {
+        if (n >= cap || a <= 0.01) return;
+        const o = n * 16;
+        e[o] = sx; e[o + 1] = 0; e[o + 2] = 0; e[o + 3] = 0;
+        e[o + 4] = 0; e[o + 5] = s; e[o + 6] = 0; e[o + 7] = 0;
+        e[o + 8] = 0; e[o + 9] = 0; e[o + 10] = a; e[o + 11] = 0;
+        e[o + 12] = x; e[o + 13] = wy(y); e[o + 14] = 0; e[o + 15] = 1;
+        n++;
+      },
+      end() { mesh.count = n; mesh.instanceMatrix.needsUpdate = true; },
+    };
+  }
+  const rnd = makeRng((world.seed || 1) * 7919 + 13);
+
+  // --- smoke ---
+  // soft round puffs: pale buff on top, a greyer underside so they read on snow as on grass
+  const puffBig = batch(cv(5, 5, g => {
+    px(g, 'rgba(160,153,138,0.75)', 1, 1, 3, 4); px(g, 'rgba(160,153,138,0.75)', 0, 2, 5, 2);
+    px(g, 'rgba(217,210,194,0.95)', 1, 0, 3, 3); px(g, 'rgba(217,210,194,0.95)', 0, 1, 4, 2);
+    px(g, 'rgba(236,231,219,1)', 1, 1, 2, 1);
+  }), 200, 7);
+  const puffSmall = batch(cv(3, 3, g => {
+    px(g, 'rgba(150,143,129,0.7)', 0, 1, 3, 2); px(g, 'rgba(150,143,129,0.7)', 1, 2);
+    px(g, 'rgba(189,181,165,0.95)', 1, 0, 1, 2); px(g, 'rgba(189,181,165,0.95)', 0, 1, 2, 1);
+  }), 200, 7);
+  const chim = HOUSE_SIZES.map(([L, D]) => {
+    const W = L + 3, H = D + 5, cx = Math.round(L * 0.68), cy = Math.floor(D / 2) - 3;
+    return [cx + 0.5 - W / 2 + 1, cy + 0.5 - H / 2 + 1];
+  });
+
+  // --- birds ---
+  const wingUp = cv(5, 3, g => { px(g, '#3a3a34', 0, 0); px(g, '#3a3a34', 4, 0); px(g, '#3a3a34', 1, 1); px(g, '#3a3a34', 3, 1); px(g, '#3a3a34', 2, 2); });
+  const wingDown = cv(5, 3, g => { px(g, '#3a3a34', 0, 2); px(g, '#3a3a34', 4, 2); px(g, '#3a3a34', 1, 1); px(g, '#3a3a34', 3, 1); px(g, '#3a3a34', 2, 1); });
+  const birdB = [batch(wingUp, 16, 8), batch(wingDown, 16, 8)];
+  const shadB = [batch(wingUp, 16, 6.5), batch(wingDown, 16, 6.5)];
+  const flocks = [0, 1].map(k => {
+    const ang = rnd() * Math.PI * 2, n = 4 + Math.floor(rnd() * 3);
+    const birds = [];
+    for (let i = 0; i < n; i++) {
+      const side = i % 2 ? 1 : -1, rank = Math.ceil(i / 2);
+      birds.push({ bx: -rank * 9 + rnd() * 3, by: side * rank * 7 + rnd() * 3, ph: rnd() * 6, fr: 5 + rnd() * 2 });
+    }
+    return { x: rnd() * SIZE, y: rnd() * SIZE, vx: Math.cos(ang) * 12, vy: Math.sin(ang) * 12, ang, birds, k };
+  });
+
+  // --- water ---
+  const N = world.N, T = world.TILE, tiles = world.tiles;
+  const isW = (tx, ty) => tx >= 0 && ty >= 0 && tx < N && ty < N && tiles[ty * N + tx] === 1;
+  const water = [], coast = [];
+  for (let ty = 0; ty < N; ty++) for (let tx = 0; tx < N; tx++) {
+    if (!isW(tx, ty)) continue;
+    water.push(ty * N + tx);
+    let near = false;
+    for (let dy = -3; dy <= 3 && !near; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const x = tx + dx, y = ty + dy;
+      if (x >= 0 && y >= 0 && x < N && y < N && tiles[y * N + x] !== 1) { near = true; break; }
+    }
+    if (near) coast.push({ j: ty * N + tx, tx, ty });
+  }
+  const glintTex = [
+    cv(2, 1, g => px(g, '#7fa3c4', 0, 0, 2, 1)), cv(3, 1, g => px(g, '#7fa3c4', 0, 0, 3, 1)),
+    cv(2, 1, g => px(g, '#a9c3d8', 0, 0, 2, 1)), cv(3, 1, g => { px(g, '#7fa3c4', 0, 0, 3, 1); px(g, '#a9c3d8', 1, 0); }),
+  ];
+  const glintB = glintTex.map(c => batch(c, 120, 0.8));
+  const glints = [];
+  if (water.length) for (let i = 0; i < 250; i++) {
+    const useCoast = coast.length && rnd() < 0.65;
+    const j = useCoast ? coast[Math.floor(rnd() * coast.length)].j : water[Math.floor(rnd() * water.length)];
+    glints.push({ x: (j % N) * T + Math.floor(rnd() * T), y: Math.floor(j / N) * T + Math.floor(rnd() * T), ph: rnd() * 10, per: 3 + rnd() * 4, k: i % 4 });
+  }
+  const swellB = [4, 5, 6].map(L => batch(cv(L, 1, g => px(g, 'rgba(200,216,226,0.8)', 0, 0, L, 1)), 30, 0.8));
+  const swells = [];
+  for (let i = 0; i < 60 && coast.length; i++) {
+    const c = coast[Math.floor(rnd() * coast.length)];
+    // shore direction: towards the nearest land neighbour; swell runs along it
+    let lx = 0, ly = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && !isW(c.tx + dx, c.ty + dy) && c.tx + dx >= 0 && c.ty + dy >= 0 && c.tx + dx < N && c.ty + dy < N) { lx += dx; ly += dy; }
+    if (!lx && !ly) continue;
+    // horizontal swell for a shore above/below, vertical-ish slide otherwise (lines stay level for crispness)
+    const along = Math.abs(ly) >= Math.abs(lx) ? [1, 0] : [0, 1];
+    swells.push({ x: c.tx * T + rnd() * T, y: c.ty * T + rnd() * T, ax: along[0], ay: along[1], ph: rnd() * 10, per: 5 + rnd() * 4, k: i % 3, dir: rnd() < 0.5 ? -1 : 1 });
+  }
+
+  function visible(cam, x, y, m) {
+    const hw = innerWidth / cam.scale / 2 + m, hh = innerHeight / cam.scale / 2 + m;
+    return Math.abs(x - cam.cx) < hw && Math.abs(y - cam.cy) < hh;
+  }
+
+  return {
+    update(t, dt, cam, houses, snow) {
+      const R = Math.round;
+      // smoke
+      puffBig.begin(); puffSmall.begin();
+      const every = 3, keep = snow > 0.3 ? 2 : 1;
+      for (let i = 0; i < houses.length; i++) {
+        if ((i * 7 + 1) % every >= keep) continue;
+        const h = houses[i];
+        if (!visible(cam, h.x, h.y, 40)) continue;
+        const [dx, dy] = chim[h.variant] || chim[0];
+        const c = Math.cos(h.rot), s = Math.sin(h.rot);
+        const sx = h.x + dx * c - dy * s, sy = h.y + dx * s + dy * c;
+        for (let p = 0; p < 4; p++) {
+          const f = (t / 3.2 + p / 4 + i * 0.137) % 1;
+          const x = sx + f * 9 + Math.sin(t * 1.1 + p * 1.7 + i) * 1.2 * f;
+          const y = sy - f * 18;
+          const a = Math.min(1, f * 5) * Math.pow(1 - f, 0.7);
+          if (p % 2) puffSmall.put(R(x), R(y), a, 1 + f * 0.5);
+          else puffBig.put(R(x), R(y), a, 0.8 + f * 0.6);
+        }
+      }
+      puffBig.end(); puffSmall.end();
+      // birds
+      for (const b of birdB) b.begin(); for (const b of shadB) b.begin();
+      for (const fl of flocks) {
+        fl.x = (fl.x + fl.vx * dt + SIZE + 200) % (SIZE + 200);
+        fl.y = (fl.y + fl.vy * dt + SIZE + 200) % (SIZE + 200);
+        const c = Math.cos(fl.ang), s = Math.sin(fl.ang);
+        for (const b of fl.birds) {
+          const wob = Math.sin(t * 0.4 + b.ph) * 2;
+          const x = fl.x - 100 + b.bx * c - (b.by + wob) * s, y = fl.y - 100 + b.bx * s + (b.by + wob) * c;
+          const fr = Math.sin(t * b.fr + b.ph) > 0 ? 0 : 1;
+          birdB[fr].put(R(x), R(y), 0.85);
+          shadB[fr].put(R(x + 10), R(y + 14), 0.2);
+        }
+      }
+      for (const b of birdB) b.end(); for (const b of shadB) b.end();
+      // glints
+      for (const b of glintB) b.begin();
+      for (const g of glints) {
+        if (!visible(cam, g.x, g.y, 8)) continue;
+        const f = ((t + g.ph) / g.per) % 1;
+        const a = f < 0.4 ? Math.sin(f / 0.4 * Math.PI) * 0.95 : 0;
+        glintB[g.k].put(g.x, g.y, a * (1 - snow * 0.3));
+      }
+      for (const b of glintB) b.end();
+      for (const b of swellB) b.begin();
+      for (const w of swells) {
+        if (!visible(cam, w.x, w.y, 12)) continue;
+        const f = ((t + w.ph) / w.per) % 1;
+        const o = (f - 0.5) * 6 * w.dir;
+        swellB[w.k].put(R(w.x + w.ax * o), R(w.y + w.ay * o), Math.sin(f * Math.PI) * 0.55, 1, 1);
+      }
+      for (const b of swellB) b.end();
+    },
+  };
+}
