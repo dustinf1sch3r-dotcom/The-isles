@@ -626,6 +626,71 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await gv.page.waitForTimeout(300);
     await gv.page.screenshot({ path: path.join(out, 'w2-village-grown.png') });
     await gv.ctx.close();
+    // (v) the folk at work, close up on a phone
+    const fv = await open(browser, base + '?start=farm', phone, { hasTouch: true, deviceScaleFactor: 2 });
+    await fv.page.evaluate(() => localStorage.clear());
+    await fv.page.reload();
+    await fv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    const fset = await fv.page.evaluate(() => {
+      const I = window.__isles, T = I.tile, st = I.sim().settlements[0], d = I.deposits(), got = {};
+      I.setSpeed(0);
+      for (const [type, kind] of [['quarry', 'stone'], ['claypit', 'clay']]) {
+        const c = d.filter(q => q.kind === kind).map(q => q.tiles.find(t => I.canWork(type, t % I.n, Math.floor(t / I.n)))).filter(t => t != null)
+          .sort((a, b) => Math.hypot(a % I.n - st.x / T, Math.floor(a / I.n) - st.y / T) - Math.hypot(b % I.n - st.x / T, Math.floor(b / I.n) - st.y / T));
+        if (c.length && I.toggleWork(type, c[0] % I.n, Math.floor(c[0] / I.n))) got[type] = c[0];
+      }
+      st.store.stone += 60; st.store.wood += 120;
+      for (const type of ['tannery', 'weaver']) {
+        let done = false;
+        for (let r = 4; r < 14 && !done; r++) for (let a = 0; a < 40 && !done; a++) {
+          const tx = Math.round(st.x / T + r * Math.cos(a / 6.3)), ty = Math.round(st.y / T + r * Math.sin(a / 6.3));
+          if (I.canWork(type, tx, ty) && I.toggleWork(type, tx, ty)) { got[type] = ty * I.n + tx; done = true; }
+        }
+      }
+      I.step(16);
+      I.sim().settlements[0].store.grain += 400; // well fed, so hands go to the works
+      while (I.sim().season !== 2) I.step(1);
+      const s2 = I.sim().settlements[0];
+      return { got, works: s2.works.map(w => [w.type, Math.round(w.hands)]), shops: s2.buildings.map(b => [b.type, b.built, Math.round(b.hands || 0)]), sown: s2.sown, clad: s2.clad };
+    });
+    console.log('folk setup', JSON.stringify(fset));
+    const folkAt = async (name, x, y, scale) => {
+      await fv.page.evaluate(([x, y, s]) => window.__isles.set(x, y, s), [x, y, scale]);
+      await fv.page.waitForTimeout(300);
+      await fv.page.screenshot({ path: path.join(out, name + '.png') });
+      return fv.page.evaluate(() => window.__isles.folk());
+    };
+    const vv = await fv.page.evaluate(() => window.__isles.village());
+    const f1 = await folkAt('v1-folk-autumn', vv.x, vv.y + 40, 3);
+    console.log('folk autumn', JSON.stringify(f1));
+    if (!f1.shown || f1.count < 5 || !f1.byJob.field) fail('folk not shown at work in autumn: ' + JSON.stringify(f1));
+    const fp = await fv.page.evaluate(() => { const a = window.__isles.folk().at.find(f => f[0] === 'field'); return [a[1], a[2]]; });
+    await folkAt('v1c-folk-field', fp[0], fp[1], 3);
+    if (fset.got.quarry != null) { const q = fset.got.quarry; await folkAt('v1d-folk-quarry', (q % 96 + 0.5) * 16, (Math.floor(q / 96) + 0.5) * 16, 3); }
+    if (fset.got.tannery != null) {
+      const t = fset.got.tannery;
+      await folkAt('v1b-folk-works', (t % 96 + 0.5) * 16, Math.floor(t / 96) * 16, 4);
+    }
+    await fv.page.evaluate(() => { const I = window.__isles; I.step(1); });
+    const f2 = await folkAt('v2-folk-winter', vv.x, vv.y + 40, 3);
+    console.log('folk winter', JSON.stringify(f2));
+    if (!f2.shown || f2.byJob.field) fail('winter folk wrong: ' + JSON.stringify(f2));
+    const dk = await fv.page.evaluate(() => window.__isles.dock());
+    await folkAt('v5-folk-dock', dk.x + 10, dk.y, 3);
+    const f4 = await folkAt('v4-folk-zoomed-out', vv.x, vv.y, 1);
+    if (f4.shown) fail('folk shown zoomed out');
+    await fv.ctx.close();
+    const fb = await open(browser, base + '?start=band', phone, { deviceScaleFactor: 2 });
+    await fb.page.evaluate(() => localStorage.clear());
+    await fb.page.reload();
+    await fb.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    await fb.page.evaluate(() => { const I = window.__isles; I.setSpeed(0); I.step(3); const st = I.sim().settlements[0]; I.set(st.x, st.y, 3); });
+    await fb.page.waitForTimeout(2500);
+    await fb.page.screenshot({ path: path.join(out, 'v3-folk-band.png') });
+    const f3 = await fb.page.evaluate(() => window.__isles.folk());
+    console.log('folk band', JSON.stringify(f3));
+    if (!f3.shown || !f3.byJob.hunt || !f3.byJob.hearth) fail('band folk wrong: ' + JSON.stringify(f3));
+    await fb.ctx.close();
   } catch (err) {
     fail('script: ' + err.message);
   }
