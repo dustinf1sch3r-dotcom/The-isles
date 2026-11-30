@@ -2,7 +2,8 @@
 // Exits non-zero if a target or the determinism checks fail.
 import { generateWorld } from '../src/world.js';
 import { network, nearestOn, trackTiles } from '../src/tracks.js';
-import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, toggleWork, bestCampTile, MAX_CAMPS } from '../src/sim.js';
+import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, toggleWork, bestCampTile, MAX_CAMPS,
+  bloomeryAllowed, hasBloomery, ironMineAllowed } from '../src/sim.js';
 
 let bad = 0;
 const fail = m => { bad++; console.log('FAIL', m); };
@@ -27,7 +28,8 @@ function addWorkNear(state, world, type) {
 }
 
 // mode: 'start' as begun; 'none' no fields; 'add' fields and woodcutters' camps as needed;
-// 'all' like 'add' plus a quarry, a clay pit, a copper mine, a granary and the workshops; 'nocloth' like 'all' with no tannery
+// 'all' like 'add' plus a quarry, a clay pit, a copper mine, a granary and the workshops, and in time a bloomery,
+// a bog pit and an iron mine; 'nocloth' like 'all' with no tannery
 // or weaving shed; 'noshops' like 'all' with no workshops at all; 'nocamp' the woodcutters' camp taken away.
 function run(seed, years, mode0, start = 'farm', settleAt = -1) {
   const mode = mode0 === 'nocloth' || mode0 === 'noshops' ? 'all' : mode0;
@@ -38,6 +40,7 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
   if (mode === 'none') st.fields.length = 0;
   if (mode === 'nocamp') st.works.length = 0;
   const folk = [folkOf(st)];
+  const iron = { bloomery: null, first: null, mineOpen: null, feHeld: 0, early: 0 };
   let cuHeld = 0, cladOk = 0, cladMin = 1, woodCold = 0, woodColdYears = 0;
   let hunger = 0, hungryYears = 0, dip = false, regrow = false, cold = 0, coldYears = 0, minWood = Infinity, maxFelled = 0, regrown = 0;
   const houses0 = st.houses;
@@ -54,6 +57,13 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
         if (st.store.stone >= 30 && !st.buildings.some(b => b.type === 'granary')) addWorkNear(s, world, 'granary');
         if (mode0 !== 'noshops' && !st.works.some(w => w.type === 'mine' && !w.spent)) addWorkNear(s, world, 'mine');
         for (const t of shops) if (y >= 5 && !st.buildings.some(b => b.type === t)) addWorkNear(s, world, t);
+        // the smith's steps: a bloomery once allowed, a bog pit once it stands, an iron mine once unlocked
+        const sm = st.buildings.find(b => b.type === 'smithy' && b.built);
+        if (sm && !sm.bloom && bloomeryAllowed(st)) toggleWork(s, world, 'bloomery', sm.tile);
+        if (hasBloomery(st) && !st.works.some(w => w.type === 'bogpit' && !w.spent)) addWorkNear(s, world, 'bogpit');
+        if (!st.works.some(w => w.type === 'ironmine' && !w.spent)) {
+          if (addWorkNear(s, world, 'ironmine') && !ironMineAllowed(st)) iron.early++;
+        }
       }
     }
     for (let q = 0; q < 4; q++) {
@@ -77,10 +87,15 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
     if (woodCold > w0) woodColdYears++;
     if (st.clad != null) { if (st.clad >= 0.7) cladOk++; cladMin = Math.min(cladMin, st.clad); }
     if (st.store && st.store.coppertools >= 1) cuHeld++;
+    if (st.store && st.store.irontools >= 1) iron.feHeld++;
+    const sm = (st.buildings || []).find(b => b.type === 'smithy');
+    if (iron.bloomery == null && sm && sm.bloom && sm.bloom.built) iron.bloomery = s.year - 1;
+    if (iron.first == null && st.told && st.told.bloom) iron.first = s.year - 1;
+    if (iron.mineOpen == null && st.made && ironMineAllowed(st)) iron.mineOpen = s.year - 1;
     folk.push(folkOf(st));
   }
   return { folk, s, hunger, hungryYears, dip, regrow, sites: st.visited ? new Set(st.visited).size : 0, fields: st.fields.length,
-    cuHeld, cold, coldYears, woodCold, woodColdYears, cladOk, cladMin, minWood, houses0, houses: st.houses, maxFelled, regrown, st };
+    cuHeld, cold, coldYears, woodCold, woodColdYears, cladOk, cladMin, minWood, houses0, houses: st.houses, maxFelled, regrown, st, iron, world };
 }
 
 const row = (seed, r, marks) => console.log(pad(seed, 4), marks.map(y => pad(r.folk[y])).join(''), pad(Math.min(...r.folk)), pad(Math.max(...r.folk)), pad(r.fields), pad(r.hunger), pad(r.hungryYears), pad(r.sites));
@@ -153,6 +168,25 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
   if (fa < fn) fail('folk fewer with workshops than without');
   if (!(cb > ca)) fail('cold deaths not higher without tannery and weaver');
   if (cu < cuSeeds) fail('copper tools not made on every seed with a mine');
+}
+
+// Iron: the bloomery, bog iron, then the iron mine.
+{
+  console.log('\nIron, 100 years with all works: year the bloomery was raised, first iron, iron mine unlocked; years with iron tools, with copper tools');
+  console.log('seed', pad('bog@'), pad('bloom'), pad('iron'), pad('mineOK'), pad('feYrs'), pad('cuYrs'), pad('cuMade'), pad('feMade'), pad('y100'));
+  let reach = 0, madeIron = 0;
+  for (let seed = 1; seed <= 10; seed++) {
+    const r = run(seed, 100, 'all'), w = r.world, st = r.st, N = w.N;
+    const bogD = Math.min(...w.deposits.filter(d => d.kind === 'bogiron').map(d => Math.min(...d.tiles.map(t => Math.hypot(t % N + 0.5 - st.x / w.TILE, Math.floor(t / N) + 0.5 - st.y / w.TILE)))));
+    const inReach = bogD <= 40 && !!st.told.cutools;
+    if (inReach) { reach++; if (r.iron.first != null) madeIron++; }
+    const m = st.made || { cu: 0, fe: 0 };
+    console.log(pad(seed, 4), pad(isFinite(bogD) ? Math.round(bogD) : '-'), pad(r.iron.bloomery ?? '-'), pad(r.iron.first ?? '-'), pad(r.iron.mineOpen ?? '-'), pad(r.iron.feHeld), pad(r.cuHeld), pad(Math.round(m.cu)), pad(Math.round(m.fe)), pad(r.folk[100]));
+    if (r.iron.early) fail(`iron seed ${seed}: an iron mine set before twenty iron tools`);
+    if (r.iron.first != null && !(r.iron.bloomery <= r.iron.first)) fail(`iron seed ${seed}: iron before the bloomery`);
+  }
+  console.log(`iron made within 100 years on ${madeIron} of ${reach} seeds with bog iron in reach and copper tools made`);
+  if (madeIron < Math.ceil(reach * 0.6)) fail('iron made on too few seeds');
 }
 
 // A bad year with low stores brings hunger deaths.

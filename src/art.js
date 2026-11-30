@@ -559,6 +559,56 @@ export function drawWorks(world, st, year, c0) {
           boulder(Math.round(bx), Math.round(by), r, pal, t * 7 + q, stain);
         }
       }
+    } else if (dep.kind === 'ironrock') {
+      // brown rock streaked and stained with rust
+      const IRON_ROCK = ['#4c403a', '#6e5e54', '#8a7868', '#a39282'].map(hex);
+      const RUSTS = ['#6e3a26', '#84482e', '#98603e'].map(hex);
+      patch(dep.tiles, salt, (px, py, e) => {
+        const n2 = hash(px, py, salt + 3);
+        put(px, py, e > 0.72 ? hex('#8e7a66') : hex('#7d7260'), Math.min(0.7, 0.25 + (e - 0.42) * 1.3));
+        if (lowNoise(px, py, 4, salt + 7) > 0.7 && e > 0.55) put(px, py, RUSTS[1], 0.25);
+        if (n2 < 0.03 && e > 0.5) { put(px, py, hash(px, py, salt + 4) < 0.5 ? RUSTS[2] : hex('#a8a08e')); put(px + 1, py + 1, hex('#4e3a2c'), 0.6); }
+      });
+      const stain = (x, y, col) => {
+        // streaks running down the faces, broken by the noise
+        const v = (x * 0.45 + y * 0.2 + lowNoise(x, y, 4, salt + 5) * 5) / 2.6, f = v - Math.floor(v);
+        if (f < 0.18 && lowNoise(x, y, 3, salt + 8) > 0.5) return f < 0.09 ? RUSTS[0] : col === IRON_ROCK[3] || col === IRON_ROCK[2] ? RUSTS[2] : RUSTS[1];
+        return col;
+      };
+      for (const t of dep.tiles) {
+        const k = 2 + Math.floor(hash(t, salt) * 3);
+        for (let q = 0; q < k; q++) {
+          const bx = (t % N) * TILE + 2 + hash(t, q, salt + 1) * 12, by = Math.floor(t / N) * TILE + 2 + hash(t, q, salt + 2) * 12;
+          boulder(Math.round(bx), Math.round(by), 1.8 + hash(t, q, salt + 4) * 3.2, IRON_ROCK, t * 7 + q, stain);
+        }
+      }
+    } else if (dep.kind === 'bogiron') {
+      // soft wet ground stained ochre and rust, dark peaty pools with a rusty film at their edges, a few reeds
+      const mud = ['#857150', '#8f774c', '#7b6646'].map(hex), rust = ['#94603a', '#a06a3e'].map(hex);
+      const peat = hex('#3c3a2c'), peatEdge = hex('#5a4a32'), film = hex('#9a6436'), sheen = hex('#6f7a70');
+      const pool = (px, py) => lowNoise(px, py, 7, salt + 2) * 0.8 + lowNoise(px, py, 3, salt + 3) * 0.2;
+      patch(dep.tiles, salt, (px, py, e) => {
+        const m = lowNoise(px, py, 6, salt + 1) * 0.7 + lowNoise(px, py, 2.5, salt + 4) * 0.3;
+        let col = mud[m < 0.4 ? 2 : m < 0.6 ? 0 : 1], a = Math.min(0.85, 0.28 + (e - 0.42) * 1.5);
+        const r2 = lowNoise(px, py, 4, salt + 6);
+        if (r2 > 0.62) col = rust[r2 > 0.72 ? 1 : 0];
+        else if (hash(px, py, salt + 9) < 0.04) col = col.map(q => q - 12);
+        const w = pool(px, py);
+        if (e > 0.62 && w > 0.66) {
+          // still, dark water; a glint of sky on the far side, a rusty skin at the rim
+          col = w < 0.685 ? film : w < 0.7 ? peatEdge : peat;
+          if (w >= 0.7 && pool(px + 1, py + 1) < 0.7 && pool(px - 1, py - 1) >= 0.7 && hash(px, py, salt + 14) < 0.45) col = sheen;
+          a = 0.95;
+        }
+        put(px, py, col, a);
+      });
+      // reed tufts on the drier edges
+      for (const t of dep.tiles) for (let q = 0; q < 2; q++) {
+        if (hash(t, q, salt + 11) < 0.45) continue;
+        const rx = (t % N) * TILE + 2 + Math.floor(hash(t, q, salt + 12) * 12), ry = Math.floor(t / N) * TILE + 4 + Math.floor(hash(t, q, salt + 13) * 10);
+        if (isWater(rx, ry) || pool(rx, ry) > 0.62) continue;
+        reeds(put, rx, ry, t * 3 + q);
+      }
     } else if (dep.kind === 'clay') {
       const earth = ['#94694a', '#a17d52', '#8a6046'].map(hex), wet = hex('#6e4d36'), wet2 = hex('#5d412e');
       patch(dep.tiles, salt, (px, py, e) => {
@@ -581,6 +631,8 @@ export function drawWorks(world, st, year, c0) {
     if (w.type === 'quarry') quarry(put, cx, cy, w.taken, salt);
     else if (w.type === 'claypit') clayPit(put, cx, cy, 1 - left, salt);
     else if (w.type === 'mine') mine(put, cx, cy, 1 - left, salt);
+    else if (w.type === 'ironmine') mine(put, cx, cy, 1 - left, salt, true);
+    else if (w.type === 'bogpit') bogPit(put, cx, cy, 1 - left, salt);
   });
 
   // Felled woods: stumps and chips, then saplings, then the trees come back.
@@ -613,7 +665,7 @@ export function drawWorks(world, st, year, c0) {
     // a workshop's yard is its tile and the tiles beside and above it
     else if (b.type === 'tannery') tannery(put, cx, cy - 8, b);
     else if (b.type === 'weaver') weavingShed(put, cx, cy - 8, b);
-    else if (b.type === 'smithy') smithy(put, cx, cy - 8, b);
+    else if (b.type === 'smithy') { smithy(put, cx, cy - 8, b); if (b.built && b.bloom) bloomery(put, cx - 12, cy - 6, b.bloom); }
   }
   g.putImageData(img, 0, 0);
   return c;
@@ -675,16 +727,17 @@ function clayPit(put, cx, cy, worn, salt) {
   }
 }
 
-// A copper mine: a dark adit in the rock under a timber frame, and a greenish spoil heap below.
-function mine(put, cx, cy, worn, salt) {
+// A mine: a dark adit in the rock under a timber frame, and a spoil heap below, greenish for copper, rust-red for iron.
+function mine(put, cx, cy, worn, salt, iron) {
   const hr = 2.5 + worn * 3;
   const sx = cx + 3, sy = cy + 7;
   for (let y = -7; y <= 7; y++) for (let x = -8; x <= 8; x++) {
     const dd = Math.hypot(x / 1.4, y);
     if (Math.hypot((x - 1) / 1.4, y - 1) < hr) put(sx + x, sy + y, [30, 30, 24], 0.3);
     if (dd >= hr) continue;
-    let col = hex(x + y < -1 ? '#a6a397' : dd > hr - 1 && x + y > 0 ? '#5e5d55' : '#87857a');
-    if (hash(sx + x, sy + y, salt) < 0.14) col = hex('#5f9a86');
+    let col = iron ? hex(x + y < -1 ? '#a87a5e' : dd > hr - 1 && x + y > 0 ? '#5e3e2e' : '#86604a')
+      : hex(x + y < -1 ? '#a6a397' : dd > hr - 1 && x + y > 0 ? '#5e5d55' : '#87857a');
+    if (hash(sx + x, sy + y, salt) < 0.14) col = hex(iron ? '#9a4424' : '#5f9a86');
     put(sx + x, sy + y, col);
   }
   // the adit: a dark mouth, deeper in the middle
@@ -695,6 +748,48 @@ function mine(put, cx, cy, worn, salt) {
   // timber frame: two posts and a lintel
   for (let y = -3; y <= 3; y++) { put(cx - 5, cy + y, hex('#5b3e24')); put(cx + 5, cy + y, hex('#5b3e24')); put(cx + 6, cy + y, [30, 24, 16], 0.35); }
   for (let x = -6; x <= 6; x++) { put(cx + x, cy - 4, hex(x < 0 ? '#9a7248' : '#7d5a36')); put(cx + x, cy - 3, hex('#4a321e')); }
+}
+
+// A tuft of reeds: a few thin stalks fanning out, dark at the foot, pale at the tips.
+function reeds(put, x, y, salt) {
+  const n = 2 + Math.floor(hash(salt, 1) * 3);
+  for (let k = 0; k < n; k++) {
+    const dx = (k - (n - 1) / 2) * 2, h = 3 + Math.floor(hash(salt, k, 2) * 3), lean = Math.sign(dx);
+    put(x + Math.round(dx) + 1, y + 1, [30, 30, 18], 0.25);
+    for (let i = 0; i < h; i++) {
+      const xx = x + Math.round(dx * (0.4 + 0.6 * i / h)) + (i === h - 1 ? lean : 0);
+      put(xx, y - i, hex(i === 0 ? '#4e5430' : i === h - 1 ? '#b0a86a' : '#6f7a40'), i === h - 1 ? 0.85 : 1);
+    }
+  }
+}
+
+// A bog pit: a hollow dug in the peat, brown water standing in it, rusty lumps heaped to dry, reeds about the edge.
+function bogPit(put, cx, cy, worn, salt) {
+  const r = 3.5 + 4.5 * Math.sqrt(worn);
+  const ph = hash(salt, 51) * 6.28;
+  const R = a => r * (1 + 0.2 * Math.sin(2 * a + ph) + 0.1 * Math.sin(3 * a + ph * 1.3));
+  const S = Math.ceil(r * 1.4) + 2;
+  for (let y = -S; y <= S; y++) for (let x = -S; x <= S; x++) {
+    const a = Math.atan2(y, x), f = Math.hypot(x, y) / R(a);
+    if (f >= 1.15) continue;
+    if (f >= 1) { put(cx + x, cy + y, hex('#5a4630'), 0.7); continue; }
+    // cut peat sides: dark on the far side, a lighter cut face toward the light
+    let col = f > 0.75 ? (x + y < 0 ? hex('#2a2018') : hex('#6a5034')) : hex(f > 0.5 ? '#3e3022' : '#33291e');
+    if (f < 0.62 && y > -r * 0.25) col = hash(cx + x, cy + y, 53) < 0.1 || (y < 1 && f < 0.3) ? hex('#7c6a4a') : hex('#4e3e26');
+    put(cx + x, cy + y, col);
+  }
+  // the heap of bog ore: a low mound of knobbly rust-brown lumps, lit on top, growing as more is dug
+  const hx = cx + Math.round(r) + 3, hy = cy + 3, hr = 2.2 + worn * 2.2;
+  for (let y = -5; y <= 5; y++) for (let x = -6; x <= 6; x++) {
+    const d = Math.hypot(x / 1.35, y);
+    if (Math.hypot((x - 1) / 1.35, y - 1) < hr) put(hx + x, hy + y, [34, 24, 14], 0.3);
+    if (d >= hr) continue;
+    const l = -(x / 1.35 + y) / hr + (hash(hx + x, hy + y, salt + 61) - 0.5) * 0.9;
+    put(hx + x, hy + y, hex(l > 0.6 ? '#c27a44' : l > 0.1 ? '#a0592c' : l > -0.4 ? '#7e4422' : '#5a3018'));
+  }
+  // a few reeds left standing at the rim
+  reeds(put, cx - Math.round(r) - 2, cy + 2, salt + 1);
+  reeds(put, cx + 2, cy - Math.round(r) - 1, salt + 2);
 }
 
 // A cut stump: pale wood in a ring of bark, greying as the years pass.
@@ -945,6 +1040,54 @@ function weavingShed(put, cx, cy, b) {
     const l = -(x / 3.6 + y / 2.6) + (hash(wx + x, wy + y, 83) - 0.5) * 0.5;
     put(wx + x, wy + y, hex(d > 0.8 && x + y > 0 ? '#b5aa8a' : l > 0.4 ? '#f2ecd8' : l > -0.4 ? '#e2d9bd' : '#cdc2a2'));
   }
+}
+
+// The bloomery by the smithy: a squat shaft furnace of clay on a footing of stones, its throat glowing,
+// a bellows at its foot and a heap of dark slag. Before it is raised: its stones laid in a ring, clay heaped by them.
+function bloomery(put, cx, cy, b) {
+  if (!b.built) {
+    for (let a = 0; a < 16; a++) { const x = Math.round(cx + Math.cos(a / 16 * 6.28) * 3.6), y = Math.round(cy + 2 + Math.sin(a / 16 * 6.28) * 3); if (hash(x, y, 101) < 0.8) put(x, y, hex(hash(x, y, 102) < 0.5 ? '#9c998e' : '#827f75')); }
+    if (b.paid) for (let x = 0; x < 4; x++) { put(cx - 1 + x, cy + 8, hex('#a87a4e')); put(cx + x, cy + 9, hex('#8a5e3c')); put(cx + x, cy + 10, SHADE, 0.3); }
+    if (b.progress > 0) for (let x = -2; x <= 2; x++) put(cx + x, cy + 2, hex('#9a6a44'));
+    return;
+  }
+  // slag heap: glassy black lumps with a grey sheen, out to the side
+  const gx = cx - 3, gy = cy + 9;
+  for (let y = -3; y <= 3; y++) for (let x = -4; x <= 4; x++) {
+    const d = Math.hypot(x / 3.8, y / 2.4);
+    if (Math.hypot((x - 1) / 3.8, (y - 1) / 2.4) < 1) put(gx + x, gy + y, SHADE, 0.3);
+    if (d >= 1) continue;
+    const l = -(x / 3.8 + y / 2.4) + (hash(gx + x, gy + y, 103) - 0.5) * 0.6;
+    put(gx + x, gy + y, hex(l > 0.6 ? '#7a746a' : l > 0 ? '#4a4540' : hash(gx + x, gy + y, 104) < 0.15 ? '#6a3a22' : '#2e2a26'));
+  }
+  // the furnace: a round shaft, wider at the foot, the lit side to the upper left
+  for (let y = 0; y < 12; y++) for (let x = -6; x <= 6; x++) put(cx + x + 2, cy - 5 + y + 2, SHADE, Math.abs(x) < 5 - y * 0.15 ? 0.3 : 0);
+  for (let y = 0; y < 10; y++) {
+    const half = y < 8 ? 2.4 + Math.sqrt(y) * 1.05 : 5.4, yy = cy - 5 + y;
+    for (let x = -Math.ceil(half); x <= Math.ceil(half); x++) {
+      if (Math.abs(x) > half + 0.3) continue;
+      const l = -x / half - (y < 2 ? 0.25 : 0);
+      let col = hex(l > 0.5 ? '#a88a64' : l > -0.05 ? '#937452' : l > -0.6 ? '#7a5d42' : '#5a4330');
+      if (y >= 8) col = hex(hash(cx + x, yy, 105) < 0.5 ? '#8f8b80' : '#6e6b62'); // footing stones
+      else if (y % 3 === 2) col = col.map(q => q - 14); // the courses of daubed clay
+      else if (hash(cx + x, yy, 106) < 0.08) col = col.map(q => q + (l > 0 ? 10 : -10));
+      if (y < 8 && Math.abs(x) > half - 0.7) col = col.map(q => q - 16);
+      put(cx + x, yy, col);
+    }
+  }
+  // the throat at the top, dark with a red glow, and a wisp of heat-haze smoke
+  for (let x = -3; x <= 3; x++) put(cx + x, cy - 6, hex(Math.abs(x) === 3 ? '#6a4c32' : Math.abs(x) === 2 ? '#8a6a48' : '#2a1a12'));
+  put(cx - 1, cy - 5, hex('#3a1c10')); put(cx, cy - 5, hex('#c8582a')); put(cx + 1, cy - 5, hex('#7a3418')); put(cx, cy - 6, hex('#e08a3a'));
+  for (let y = -6; y <= 0; y++) for (let x = -2; x <= 3; x++) {
+    const d = Math.hypot(x - 0.5 - (y + 6) * 0.25, y + 3) / 2.6;
+    if (d < 1) put(cx + x, cy - 9 + y, hex('#cfcabe'), 0.4 - d * 0.3);
+  }
+  // the tapping arch at the foot, glowing, and the bellows of hide beside it
+  put(cx, cy + 3, hex('#3a1c10')); put(cx + 1, cy + 3, hex('#3a1c10')); put(cx, cy + 4, hex('#d0702e')); put(cx + 1, cy + 4, hex('#a8481e'));
+  put(cx, cy + 5, hex('#e08a3a'), 0.5);
+  const bx = cx - 9, by = cy + 2;
+  for (const [x, y, c] of [[0, 0, '#8a6a44'], [1, 0, '#a8865a'], [2, 0, '#8a6a44'], [0, 1, '#6b5034'], [1, 1, '#8a6a44'], [2, 1, '#6b5034'], [3, 0, '#4a321e'], [4, 1, '#4a321e']]) put(bx + x, by + y, hex(c));
+  put(bx + 1, by + 2, SHADE, 0.35); put(bx + 2, by + 2, SHADE, 0.35);
 }
 
 // The smithy: a squat stone hut under a dark turf roof, the forge chimney with a glow in its throat,
