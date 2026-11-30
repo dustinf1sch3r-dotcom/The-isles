@@ -16,6 +16,8 @@
 //
 // All chance comes from a mulberry32 counter kept in state.rng, so a saved game resumes the same way.
 
+import { layTrack, pruneTracks, trackTiles } from './tracks.js';
+
 export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
 export const RATIONS = ['Lean', 'Careful', 'Full'];
 export const RATION_SHARE = [0.75, 0.9, 1.0];
@@ -39,7 +41,7 @@ const HOME_WOOL = 4, HOME_HIDES = 2, HOME_RATE = 0.03, HOME_TOOLS = 0.55;
 export const CREW = 6;
 export const MAX_CAMPS = 4;
 export const CAMP_REACH = 5; // tiles of forest a woodcutters' camp works
-const WORK_RATE = { wood: 1.3, quarry: 0.9, claypit: 1.0, mine: 0.35 };
+const WORK_RATE = { wood: 1.3, quarry: 0.9, claypit: 1.0, mine: 0.7 };
 const WORK_SEASON = { wood: [1.0, 0.6, 1.0, 1.5], quarry: [1, 1, 1, 0.3], claypit: [1, 1, 1, 0.3], mine: [1, 1, 1, 0.3] };
 const WOOD_PER_TILE = 80;
 // Wood burned per head each season: cooking fires all year, and warmth in the cold months.
@@ -181,14 +183,21 @@ export function startFields(world, count = 6) {
   return plots;
 }
 
-export function canFarm(state, world, tile) {
+export function canFarm(state, world, tile) { return !whyNotFarm(state, world, tile); }
+// Why a field may not be laid on a tile, in a few words; null if it may.
+export function whyNotFarm(state, world, tile) {
   const st = state.settlements[0], N = world.N;
-  if (st.kind === 'band' || !world.farmable[tile]) return false;
+  if (st.kind === 'band') return 'The band has no fields.';
+  if (world.tiles[tile] === 1) return 'Not on water.';
   const d = Math.hypot(tile % N + 0.5 - st.x / world.TILE, Math.floor(tile / N) + 0.5 - st.y / world.TILE);
   // a hamlet or a new village keeps its yard clear for huts
-  if (state.start !== 'farm' && d < YARD) return false;
-  if (siteAt(st, world, tile)) return false;
-  return d <= FIELD_RADIUS;
+  if (state.start !== 'farm' && d < YARD) return 'Too near the huts.';
+  if (siteAt(st, world, tile)) return 'Something stands there.';
+  if (d > FIELD_RADIUS) return 'Too far from home.';
+  // no ploughing over a trodden track
+  if (trackTiles(world, st).has(tile)) return 'A track runs there.';
+  if (!world.farmable[tile]) return world.tiles[tile] === 2 ? 'Woods stand there.' : world.depositAt[tile] >= 0 ? 'Rock and clay, no soil.' : 'No room to plough there.';
+  return null;
 }
 
 // --- Works and buildings ---
@@ -221,38 +230,55 @@ function campReach(world, tile) {
 const standing = (st, j) => !(j in st.felled);
 export const isStanding = standing;
 
-export function canWork(state, world, type, tile) {
+export function canWork(state, world, type, tile) { return !whyNotWork(state, world, type, tile); }
+// Why a work or building may not be set on a tile, in a few words; null if it may.
+export function whyNotWork(state, world, type, tile) {
   const st = state.settlements[0], N = world.N;
-  if (!st || st.kind === 'band' || tile < 0 || tile >= N * N) return false;
-  if (world.tiles[tile] === 1) return false;
+  if (!st || st.kind === 'band') return 'The band builds nothing.';
+  if (tile < 0 || tile >= N * N) return 'Off the land.';
+  if (world.tiles[tile] === 1) return 'Not on water.';
   const d = tdist(world, tile, st.x, st.y);
+  const fieldAt = j => st.fields.includes(j);
   if (BUILD_TYPES.includes(type)) {
-    if (!world.farmable[tile] || d > FIELD_RADIUS || st.fields.includes(tile) || siteAt(st, world, tile)) return false;
-    if (state.start !== 'farm' && d < 2) return false;
-    if (type !== 'longhouse' && st.buildings.some(b => b.type === type)) return false;
+    if (d > FIELD_RADIUS) return 'Too far from home.';
+    if (fieldAt(tile)) return 'Fields lie there.';
+    if (siteAt(st, world, tile)) return 'Something stands there.';
+    if (state.start !== 'farm' && d < YARD) return 'Too near the huts.';
+    if (type !== 'longhouse' && st.buildings.some(b => b.type === type)) return 'There is one already.';
+    if (!world.farmable[tile]) return world.tiles[tile] === 2 ? 'Woods stand there.' : 'No open ground there.';
     if (WORKSHOPS.includes(type)) { // a yard of three tiles by two, all open ground
       for (const j of [tile - 1, tile + 1, tile - N - 1, tile - N, tile - N + 1, tile]) {
-        if (j < 0 || !world.farmable[j] || st.fields.includes(j) || (world.depositAt && world.depositAt[j] >= 0) || (j !== tile && siteAt(st, world, j))) return false;
+        if (j < 0) return 'No room there.';
+        if (fieldAt(j)) return 'Fields lie there.';
+        if (j !== tile && siteAt(st, world, j)) return 'Something stands there.';
+        if (!world.farmable[j] || (world.depositAt && world.depositAt[j] >= 0)) return 'Not room enough there.';
       }
-      if (type === 'tannery' && !nearWater(world, tile, TANNERY_WATER)) return false;
+      if (type === 'tannery' && !nearWater(world, tile, TANNERY_WATER)) return 'A tannery needs water close by.';
     }
     if (type === 'longhouse') { // a long building needs the tiles either side clear too
-      for (const j of [tile - 1, tile + 1]) if (!world.farmable[j] || st.fields.includes(j) || siteAt(st, world, j)) return false;
+      for (const j of [tile - 1, tile + 1]) {
+        if (fieldAt(j)) return 'Fields lie there.';
+        if (!world.farmable[j] || siteAt(st, world, j)) return 'Not room enough there.';
+      }
     }
-    return true;
+    return null;
   }
   if (type === 'wood') {
-    if (d > FIELD_RADIUS || (state.start !== 'farm' && d < YARD) || st.fields.includes(tile) || siteAt(st, world, tile)) return false;
-    if (world.depositAt[tile] >= 0) return false;
-    if (!(world.tiles[tile] === 2 || world.farmable[tile])) return false;
-    if (st.works.filter(w => w.type === 'wood').length >= MAX_CAMPS) return false;
-    if (st.works.some(w => w.type === 'wood' && Math.hypot(w.tile % N - tile % N, Math.floor(w.tile / N) - Math.floor(tile / N)) < 4)) return false;
-    return campReach(world, tile).filter(j => standing(st, j)).length >= 8;
+    if (d > FIELD_RADIUS) return 'Too far from home.';
+    if (state.start !== 'farm' && d < YARD) return 'Too near the huts.';
+    if (fieldAt(tile)) return 'Fields lie there.';
+    if (siteAt(st, world, tile)) return 'A camp stands near.';
+    if (world.depositAt[tile] >= 0) return 'Bare rock, no woods.';
+    if (!(world.tiles[tile] === 2 || world.farmable[tile])) return 'A road runs there.';
+    if (st.works.filter(w => w.type === 'wood').length >= MAX_CAMPS) return 'Camps enough already.';
+    if (st.works.some(w => w.type === 'wood' && Math.hypot(w.tile % N - tile % N, Math.floor(w.tile / N) - Math.floor(tile / N)) < 4)) return 'A camp stands near.';
+    return campReach(world, tile).filter(j => standing(st, j)).length >= 8 ? null : 'No woods near enough.';
   }
   const kind = WORK_DEPOSIT[type], dep = world.depositAt[tile];
-  if (!kind || dep < 0 || world.deposits[dep].kind !== kind) return false;
-  if (st.works.some(w => w.dep === dep)) return false;
-  return d <= WORK_MAX;
+  if (!kind) return 'Not here.';
+  if (dep < 0 || world.deposits[dep].kind !== kind) return `No ${kind} here.`;
+  if (st.works.some(w => w.dep === dep)) return 'There is one already.';
+  return d <= WORK_MAX ? null : 'Too far from home.';
 }
 
 export function nearWater(world, tile, r) {
@@ -264,12 +290,14 @@ export function nearWater(world, tile, r) {
   return false;
 }
 
-function placeWork(st, world, type, tile) {
+function placeWork(state, world, type, tile) {
+  const st = state.settlements[0];
   const w = { type, tile, crew: CREW, taken: 0, hands: 0 };
   if (type === 'wood') { w.reach = campReach(world, tile); w.cut = 0; }
   else { w.dep = world.depositAt[tile]; w.amount = world.deposits[w.dep].amount; w.tile = tile; }
   w.far = tdist(world, tile, st.x, st.y) > WORK_FAR;
   st.works.push(w);
+  layTrack(world, state, w);
   return w;
 }
 
@@ -282,11 +310,12 @@ export function toggleWork(state, world, type, tile) {
     if (st.works.includes(here)) st.works.splice(st.works.indexOf(here), 1);
     else if (!here.built) st.buildings.splice(st.buildings.indexOf(here), 1); // a raised building stays
     else return false;
+    pruneTracks(st);
     return true;
   }
   if (!canWork(state, world, type, tile)) return false;
-  if (BUILD_TYPES.includes(type)) st.buildings.push({ type, tile, built: false, progress: 0, paid: false });
-  else placeWork(st, world, type, tile);
+  if (BUILD_TYPES.includes(type)) { const b = { type, tile, built: false, progress: 0, paid: false }; st.buildings.push(b); layTrack(world, state, b); }
+  else placeWork(state, world, type, tile);
   return true;
 }
 
@@ -305,7 +334,7 @@ export function bestCampTile(state, world) {
 }
 export function placeStartCamp(state, world) {
   const best = bestCampTile(state, world);
-  if (best >= 0) placeWork(state.settlements[0], world, 'wood', best);
+  if (best >= 0) placeWork(state, world, 'wood', best);
   return best;
 }
 
@@ -373,7 +402,7 @@ export function newSim(seed, world, start = 'farm') {
     x: 0, y: 0, woods: 0, pasture: 0, fields: [], plots: [], sown: 0, weather: 1,
     last: { births: 0, deaths: { age: 0, childbirth: 0, sickness: 0, hunger: 0, cold: 0 }, harvest: 0, fed: 1 },
     year: blankYear(), lastYear: null, history: [],
-    works: [], buildings: [], felled: {}, pots: 0, told: {}, clad: 1, worn: [1, 1, 1, 1], tooled: 1, copperShare: 0,
+    works: [], buildings: [], tracks: [], felled: {}, pots: 0, told: {}, clad: 1, worn: [1, 1, 1, 1], tooled: 1, copperShare: 0,
   };
   const mats = (wood, hides, wool, clothing, tools) => ({ wood, stone: 0, clay: 0, copper: 0, hides, wool,
     leather: 0, cloth: 0, clothing, tools, coppertools: 0, charcoal: 0, copperbar: 0 });
@@ -420,6 +449,12 @@ export function upgrade(state, world) {
     if (st.woods0 == null) st.woods0 = st.woods;
     for (const d of [st.last.deaths, st.year && st.year.deaths, st.lastYear && st.lastYear.deaths]) if (d && d.cold == null) d.cold = 0;
     if (fresh && world && st.kind !== 'band') placeStartCamp(state, world);
+    // saves from before the tracks: tread one to each work and building
+    if (!st.tracks) st.tracks = [];
+    if (world && st.kind !== 'band' && state.settlements[0] === st) {
+      for (const w of st.works) if (!st.tracks.some(t => t.from === w.tile)) layTrack(world, state, w);
+      for (const b of st.buildings) if (!st.tracks.some(t => t.from === b.tile)) layTrack(world, state, b);
+    }
   }
   return state;
 }
@@ -442,7 +477,7 @@ export function settle(state, world) {
   st.fields = []; st.plots = [];
   st.settled = { year: state.year, season: state.season };
   placeAt(st, world, q.x, q.y);
-  st.felled = {}; st.works = []; st.buildings = [];
+  st.felled = {}; st.works = []; st.buildings = []; st.tracks = [];
   placeStartCamp(state, world);
   say(state, `${SEASONS[state.season]}, year ${state.year}. The band put up walls of wattle and swore to stay. Seed of the wild grass was gathered for sowing.`);
   return true;
@@ -481,6 +516,7 @@ function stepSettlement(state, st, world) {
     // felled woods grow back: stumps, then saplings, then trees after forty years
     for (const k in st.felled) if (s.year - st.felled[k] >= 40) delete st.felled[k];
     if (world && st.kind !== 'band') st.woods = standingWoods(st, world);
+    if (st.kind !== 'band') pruneTracks(st);
   }
 
   // Hands to work.
@@ -548,8 +584,21 @@ function stepSettlement(state, st, world) {
   const hungry = storeTotal(st) < needOf(st) && st.last.fed < 0.98;
   if (hungry && st.works.length) { if (!st.told.hungry) { st.told.hungry = 1; say(s, `${when}. Hands were sent from the works to find food.`); } }
   else st.told.hungry = 0;
+  // Big works: paid for when the store holds enough, raised in spring or summer by eight hands,
+  // who are found before any hands go to the works and workshops.
+  for (const bd of st.buildings) {
+    bd.raised = 0;
+    if (bd.built) continue;
+    const cost = BUILD_COST[bd.type];
+    if (!bd.paid && Object.keys(cost).every(k => st.store[k] >= cost[k])) { for (const k in cost) st.store[k] -= cost[k]; bd.paid = true; st.year.builtWood = (st.year.builtWood || 0) + (cost.wood || 0); }
+    if (!bd.paid || season > 1 || hungry) continue;
+    const got = take(BUILD_HANDS) / BUILD_HANDS;
+    bd.progress += got; bd.raised = got;
+    if (bd.progress >= 0.999) { bd.built = true; bd.progress = 1; say(s, `${when}. The ${SHOP_WORDS[bd.type] || bd.type} is raised.`); }
+  }
+
   // A work rests when the store already holds plenty of what it brings in, so hands go to the workshops.
-  const plenty = { wood: folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]) * 3 + 120, quarry: 150, claypit: 60, mine: 40 };
+  const plenty = { wood: folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]) * 3 + 120, quarry: 150, claypit: 60, mine: 60 };
   for (const w of st.works) {
     w.hands = 0; w.resting = 0;
     if (hungry) continue;
@@ -578,24 +627,17 @@ function stepSettlement(state, st, world) {
     if (kind === 'copper' && got > 0 && !st.told.copper) { st.told.copper = 1; say(s, `${when}. Green stone was broken from the hill: copper.`); }
   }
 
-  // Big works: paid for when the store holds enough, raised in spring or summer by eight hands.
-  for (const bd of st.buildings) {
-    if (bd.built) continue;
-    const cost = BUILD_COST[bd.type];
-    if (!bd.paid && Object.keys(cost).every(k => st.store[k] >= cost[k])) { for (const k in cost) st.store[k] -= cost[k]; bd.paid = true; st.year.builtWood = (st.year.builtWood || 0) + (cost.wood || 0); }
-    if (!bd.paid || season > 1 || hungry) continue;
-    bd.progress += take(BUILD_HANDS) / BUILD_HANDS;
-    if (bd.progress >= 0.999) { bd.built = true; bd.progress = 1; say(s, `${when}. The ${SHOP_WORDS[bd.type] || bd.type} is raised.`); }
-  }
-
   // Workshops: crews from the hands left over, grown hands for the tannery and the smithy;
   // the weaving shed takes children and elders first.
   let yoLeft = Math.min(youngOld, hands);
   const fuelKeep = folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]); // a year of firewood is kept back
-  for (const bd of st.buildings) {
-    if (!WORKSHOPS.includes(bd.type)) continue;
-    bd.hands = 0;
+  // smithy first, then the weaving shed, then the tannery; the last two rest when two years of clothing are in hand
+  const clothFull = st.store.leather + st.store.cloth + st.store.clothing > folk * CLOTH_WEAR * 4 * 2;
+  const SHOP_ORDER = ['smithy', 'weaver', 'tannery'];
+  for (const bd of st.buildings.filter(q => WORKSHOPS.includes(q.type)).sort((a, b) => SHOP_ORDER.indexOf(a.type) - SHOP_ORDER.indexOf(b.type))) {
+    bd.hands = 0; bd.resting = 0;
     if (!bd.built || hungry) continue;
+    if (bd.type !== 'smithy' && clothFull) { bd.resting = 1; continue; }
     const sf = SHOP_SEASON[bd.type][season], spare = () => Math.max(0, st.store.wood - fuelKeep);
     // only as many hands as there is work for; the rest go foraging
     const work = bd.type === 'tannery' ? st.store.hides / 2 : bd.type === 'weaver' ? st.store.wool / 3

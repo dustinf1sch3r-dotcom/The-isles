@@ -117,8 +117,13 @@ export function makeUI(view, on) {
       .concat(band ? [] : [['Pots and jars', Math.floor(st.pots || 0)], ['Houses', st.houses]]));
     if (!band) {
       const rows = (st.works || []).map(w => [WORK_LONG[w.type], (w.hands >= 0.5 ? `${Math.round(w.hands)} hand${Math.round(w.hands) === 1 ? "" : "s"}` : w.resting ? "enough in store" : "idle") + (w.type === 'wood' ? '' : `, ${leftWords(w).toLowerCase()}`)]);
-      for (const b of st.buildings || []) rows.push([WORK_LONG[b.type], !b.built ? (b.paid ? 'being raised' : 'wants ' + costWords(b.type))
-        : WORKSHOPS.includes(b.type) ? (b.hands >= 0.5 ? `${Math.round(b.hands)} hand${Math.round(b.hands) === 1 ? '' : 's'}` : 'idle') : 'raised']);
+      const unbuilt = b => {
+        if (!b.paid) { const short = Object.entries(BUILD_COST[b.type]).filter(([k, n]) => (st.store[k] || 0) < n).map(([k]) => k); return short.length ? 'waiting for ' + short.join(' and ') : 'wants ' + costWords(b.type); }
+        if (b.raised > 0) return 'being raised';
+        return (state.season + 3) % 4 > 1 ? 'waits for spring' : 'waiting for hands';
+      };
+      for (const b of st.buildings || []) rows.push([WORK_LONG[b.type], !b.built ? unbuilt(b)
+        : WORKSHOPS.includes(b.type) ? (b.hands >= 0.5 ? `${Math.round(b.hands)} hand${Math.round(b.hands) === 1 ? '' : 's'}` : b.resting ? 'enough in store' : 'idle') : 'raised']);
       if (!rows.length) rows.push(['None set', '']);
       table('Works', rows);
     }
