@@ -98,16 +98,16 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
   // Pale roads and paths, with the plaza.
   if (!opts.town) {
     if (opts.paths && opts.paths.length) layer(mg => {
-      for (const r of opts.paths) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
-      for (const r of opts.paths) stroke(mg, r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
+      for (const r of opts.paths) stroke(mg, r.shown || r.pts, r.w + 2, 'rgb(255,0,0)');
+      for (const r of opts.paths) stroke(mg, r.shown || r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
     }, (r, gg) => gg > 128 ? [ROAD, 0.55] : [ROAD, 0.25]);
     trodden();
     return c;
   }
   layer(mg => {
-    for (const r of world.roads) if (r.kind !== 'track') stroke(mg, r.pts, r.w + 3, 'rgb(255,0,0)');
+    for (const r of world.roads) if (r.kind !== 'track') stroke(mg, r.shown || r.pts, r.w + 3, 'rgb(255,0,0)');
     mg.fillStyle = 'rgb(255,0,0)'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r + 3, 0, 7); mg.fill();
-    for (const r of world.roads) if (r.kind !== 'track') stroke(mg, r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
+    for (const r of world.roads) if (r.kind !== 'track') stroke(mg, r.shown || r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
     mg.fillStyle = 'rgb(0,255,0)'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r, 0, 7); mg.fill();
   }, (r, gg, b, a) => gg > 128 ? [ROAD, 0.72] : [ROAD, 0.36]);
   // The plaza: paler, with a well in the middle.
@@ -117,8 +117,8 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
   g.fillStyle = '#8b8577'; g.fillRect(wx - 3, wy - 3, 6, 6); g.fillStyle = '#2f4a66'; g.fillRect(wx - 2, wy - 2, 4, 4);
   // The darker track with a visible edge.
   layer(mg => {
-    for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
-    for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.pts, r.w - 1, 'rgb(0,255,0)');
+    for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.shown || r.pts, r.w + 2, 'rgb(255,0,0)');
+    for (const r of world.roads) if (r.kind === 'track') stroke(mg, r.shown || r.pts, r.w - 1, 'rgb(0,255,0)');
   }, (r, gg) => gg > 128 ? [TRACK, 0.85] : [TRACK_EDGE, 0.7]);
   trodden();
   return c;

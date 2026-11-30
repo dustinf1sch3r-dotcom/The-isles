@@ -317,55 +317,29 @@ export function generateWorld(seed) {
   }
   const { deposits, depositAt, mix } = placeDeposits(seed, { tiles, roads, objects, plaza, farmable, vtx, vty, roadDist });
   for (const d of deposits) for (const j of d.tiles) { buildable[j] = 0; bare[j] = 0; ploughFarm[j] = 0; ploughBare[j] = 0; }
-  keepRoadsAshore({ roads, objects, grids: [farmable, buildable, bare, ploughFarm, ploughBare], coastX, cx, cy, deposits });
+  keepRoadsAshore({ roads, coastX });
 
   return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, buildable, bare, ploughFarm, ploughBare, homeCover, houseCount: houseOrder.length, deposits, depositAt, mix, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
 }
 
-// No road runs into the sea. A main road that meets the shore turns and follows the coast, a couple of
-// tiles inland, to the map's edge (one each way; a third just stops short of the water). Done after
-// everything else is placed, with no rng, so the land, houses and deposits stay as they were (the road
-// only turns where no house, mill or deposit is in its way); the trees and open ground on it are cleared.
-function keepRoadsAshore({ roads, objects, grids, coastX, cx, cy, deposits }) {
+// No road runs into the sea. A main road that meets the shore is drawn stopping a couple of tiles short
+// of the water, and any road point that strays onto the water is drawn pulled back onto the land. Only the
+// drawn line (`shown`) changes: `pts`, which placement, tracks and the sim use, stays exactly as it was.
+function keepRoadsAshore({ roads, coastX }) {
   const shore = y => coastX[Math.max(0, Math.min(N - 1, Math.floor(y / TILE)))] * TILE;
   const inland = (y, m) => Math.min(shore(y - 12), shore(y), shore(y + 12)) - m;
-  const used = new Set(), added = [];
   for (const r of roads) {
-    if (r.kind !== 'road' || !r.sea) continue;
-    let i = r.pts.findIndex(p => p[0] > inland(p[1], 40));
-    if (i < 0) continue;
-    i = Math.max(1, i);
-    const pts = r.pts.slice(0, i), last = pts[pts.length - 1];
-    let dir = Math.sign(last[1] - cy) || 1;
-    if (used.has(dir)) dir = -dir;
-    if (!used.has(dir)) {
-      // bend round toward the shore, then run along it, unless a house, the mill, the dock or a deposit is in the way
-      const tail = [last];
-      for (let y = last[1] + dir * 40; y > -24 && y < SIZE + 24; y += dir * 40) tail.push([Math.min(inland(y, 28), last[0] + Math.abs(y - last[1])), y]);
-      const T = { pts: tail }, pad = r.w / 2 + 3;
-      const clear = objects.every(o => (o.type !== 'house' && o.type !== 'windmill' && o.type !== 'dock' && o.type !== 'boat') || distToRoad(T, o.x, o.y).d > pad + (o.type === 'dock' ? 34 : o.type === 'windmill' ? 22 : o.size / 2)) &&
-        deposits.every(d => d.tiles.every(j => distToRoad(T, (j % N + 0.5) * TILE, (Math.floor(j / N) + 0.5) * TILE).d > pad + TILE * 0.71));
-      if (clear) {
-        used.add(dir);
-        r.tail = pts.length - 1; // where it turns along the shore
-        pts.push(...tail.slice(1));
-        added.push(r);
-      }
+    let pts = r.pts.map(p => [p[0], p[1]]);
+    if (r.kind === 'road' && r.sea) {
+      const i = pts.findIndex(p => p[0] > inland(p[1], 40));
+      if (i >= 0) pts = pts.slice(0, Math.max(2, i));
     }
-    r.pts = pts;
+    for (let k = 0; k < pts.length - (r.kind === 'path' ? 1 : 0); k++) {
+      const p = pts[k];
+      if (p[1] >= 0 && p[1] < SIZE && p[0] > inland(p[1], 10)) p[0] = inland(p[1], 10);
+    }
+    r.shown = pts;
   }
-  // any other point that strays onto the water is pulled back onto the land (the dock path keeps its end at the shore)
-  for (const r of roads) for (let k = 0; k < r.pts.length - (r.kind === 'path' ? 1 : 0); k++) {
-    const p = r.pts[k];
-    if (p[1] >= 0 && p[1] < SIZE && p[0] > inland(p[1], 10)) p[0] = inland(p[1], 10);
-  }
-  if (!added.length) return;
-  const near = (x, y, pad) => added.some(r => distToRoad(r, x, y).d < r.w / 2 + pad);
-  for (let k = objects.length - 1; k >= 0; k--) {
-    const o = objects[k];
-    if (o.type === 'tree' && near(o.x, o.y, 5)) objects.splice(k, 1);
-  }
-  for (let ty = 0; ty < N; ty++) for (let tx = 0; tx < N; tx++) if (near((tx + 0.5) * TILE, (ty + 0.5) * TILE, 6 + TILE * 0.71)) for (const g of grids) g[ty * N + tx] = 0;
 }
 
 // Stone, clay, copper and iron in the ground. A separate rng stream, run after everything else,

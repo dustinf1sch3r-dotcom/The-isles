@@ -61,8 +61,9 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   const blocked = (x, y) => x < 0 || y < 0 || x >= SIZE || y >= SIZE || block[cellOf(x, y)] === 1;
   for (const r of world.roads) {
     if (r.kind === 'track') continue;
-    for (let i = 1; i < r.pts.length; i++) {
-      const [ax, ay] = r.pts[i - 1], [bx, by] = r.pts[i], n = Math.ceil(Math.hypot(bx - ax, by - ay) / 2), w = r.w / 2;
+    const P = r.shown || r.pts;
+    for (let i = 1; i < P.length; i++) {
+      const [ax, ay] = P[i - 1], [bx, by] = P[i], n = Math.ceil(Math.hypot(bx - ax, by - ay) / 2), w = r.w / 2;
       for (let j = 0; j <= n; j++) {
         const x = ax + (bx - ax) * j / n, y = ay + (by - ay) * j / n;
         for (let oy = -w; oy <= w; oy += 2) for (let ox = -w; ox <= w; ox += 2) { const X = x + ox, Y = y + oy; if (X >= 0 && Y >= 0 && X < SIZE && Y < SIZE) road[cellOf(X, Y)] = 1; }
@@ -413,9 +414,20 @@ export function makeFolk(THREE, scene, world, opts = {}) {
 
   // a wandering spot k for figure f: dry ground near the centre
   const wp = [0, 0];
+  // (each spot is kept once found, so a change in the houses about cannot shift a walker in mid-step)
   function wanderPoint(f, k) {
     const w = f.wander;
     if (k < 0) { wp[0] = w.sx ?? w.cx; wp[1] = w.sy ?? w.cy; return wp; }
+    const memo = w.memo || (w.memo = new Map());
+    const got = memo.get(k);
+    if (got) { wp[0] = got[0]; wp[1] = got[1]; return wp; }
+    pickWander(f, k);
+    memo.set(k, [wp[0], wp[1]]);
+    if (memo.size > 4) for (const key of memo.keys()) if (key < k - 2) memo.delete(key);
+    return wp;
+  }
+  function pickWander(f, k) {
+    const w = f.wander;
     for (let q = 0; q < 6; q++) {
       const far = w.far ? (k % 2 ? 0.25 : 1) : 1;
       const a = hash(f.id, k, 31 + q) * 6.28, r = (0.3 + 0.7 * hash(f.id, k, 47 + q)) * w.r * far;
@@ -482,7 +494,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         const b = wanderPoint(f, kk);
         const bx = b[0], by = b[1], sp = f.wander.slow ? AMBLE * 0.6 : f.wander.far ? WALK : AMBLE;
         // never across the water: where the straight way would wet their feet, they go round by the middle
-        const cx = f.wander.cx, cy = f.wander.cy, round = !clearLine(ax, ay, bx, by) && clearLine(ax, ay, cx, cy);
+        const cx = f.wander.cx, cy = f.wander.cy, round = f.wander.rk === kk ? f.wander.rr : (f.wander.rk = kk, f.wander.rr = !clearLine(ax, ay, bx, by) && clearLine(ax, ay, cx, cy));
         const L1 = round ? Math.hypot(cx - ax, cy - ay) : 0, L = L1 + Math.hypot(bx - (round ? cx : ax), by - (round ? cy : ay));
         const d = within * Math.max(sp, L / (P * 0.8)); // a long way is walked briskly, so no one is cut short at the turn
         if (round && d < L1) { const u = L1 ? d / L1 : 1; x = ax + (cx - ax) * u; y = ay + (cy - ay) * u; face = cx >= ax ? 1 : -1; }
