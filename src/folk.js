@@ -1,9 +1,9 @@
 // Little folk at work, seen only close up. Purely for show: the settlement is counted in the sim;
-// these figures follow its share of hands (about five folk to a figure) to the fields, works and shops.
+// these figures follow its share of hands (about one hand to a figure) to the fields, works and shops.
 import { drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_COLS, FOLK_ROWS, toTexture } from './art.js';
 import { SIZE, WATER, FOREST } from './world.js';
 
-const CAP = 60, SHEEP = 16, PER = 2;
+const CAP = 110, SHEEP = 16, PER = 1;
 const SHOW0 = 1.6, SHOW1 = 2.2; // camera scale: none below, all by
 const WALK = 12, AMBLE = 5; // art px a second
 const POSE = Object.fromEntries(FOLK_POSES.map((p, i) => [p, i * 2]));
@@ -85,6 +85,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     const walk = t - lastChange > 3 && lastChange > -1e8;
     lastChange = t;
     const town = sim.start === 'farm' && st.kind === 'village';
+    const HOME = town ? world.village.r * 0.6 : st.kind === 'band' ? 30 : 50;
     const jobs = []; // [name, hands, place(i, n) -> fig fields]
     const add = (name, hands, place) => { if (hands > 0.01) jobs.push({ name, hands, place }); };
 
@@ -162,10 +163,19 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         }
         if (best) add('herd', st.herd / 12, () => ({ pose: 'idle', x: best[0], y: best[1], wander: { cx: best[0], cy: best[1], r: 16 }, sheep: 3 }));
       }
-      add('idle', (st.bands[1] + st.bands[4] > 20 ? 6 : st.bands[1] + st.bands[4] > 8 ? 4 : 3) * PER, i => { const a = i * 2.39996, s = spotNear(hx + Math.cos(a) * 30, hy + Math.sin(a) * 30, 6, 30, i) || [hx, hy]; return { pose: i % 2 ? 'idle' : 'child', x: s[0], y: s[1], wander: { cx: hx, cy: hy, r: 50 } }; });
+      // the folk about the houses: children at play, elders, mothers with babes, a few going to and fro
+      const about = (st.bands[1] + st.bands[4]) * 0.8 + st.bands[0] * 0.2 + (st.bands[2] + st.bands[3]) * (winter ? 0.2 : 0.1);
+      const R = town ? world.village.r * 0.55 : 60;
+      add('idle', Math.max(4, about), i => {
+        const a = i * 2.39996 + hash(i, 21) * 0.5, r = R * Math.sqrt(0.08 + 0.92 * hash(i, 22));
+        const s = spotNear(hx + Math.cos(a) * r, hy + Math.sin(a) * r, 6, 24, i);
+        if (!s || tileAt(s[0], s[1]) === FOREST) return null;
+        const stroll = i % 4 === 3;
+        return { pose: i % 3 === 1 ? 'child' : 'idle', x: s[0], y: s[1], wander: stroll ? { cx: hx, cy: hy, r: R } : { cx: s[0], cy: s[1], r: 14 } };
+      });
     }
 
-    // a figure for about two hands, at least one for any work, no more than CAP in all
+    // a figure for about one hand, at least one for any work, no more than CAP in all
     let want = jobs.map(j => Math.max(1, Math.round(j.hands / PER)));
     const total = want.reduce((a, b) => a + b, 0);
     if (total > CAP) want = want.map(n => Math.max(1, Math.floor(n * CAP / total)));
@@ -180,8 +190,15 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         f.rate = f.pose === 'row' ? 1.3 : f.pose === 'loom' ? 1.6 : 2 + hash(id, 4) * 1.2;
         f.ph = hash(id, 6) * 10;
         f.face = f.face || (hash(id, 7) < 0.5 ? -1 : 1);
-        const go = walk && !f.boat && j.name !== 'hearth';
-        if (go) { const r = route(hx + (hash(id, 8) - 0.5) * 16, hy + (hash(id, 10) - 0.5) * 10, f.x, f.y, town); const jx = (hash(id, 13) - 0.5) * 8, jy = (hash(id, 14) - 0.5) * 8;
+        const go = walk && !f.boat && j.name !== 'hearth' && j.name !== 'idle';
+        // each leaves from a door of its own, somewhere about the houses
+        let sx = hx, sy = hy;
+        if (go) for (let q = 0; q < 8; q++) {
+          const a = hash(id, 8, q) * 6.283, r = HOME * Math.sqrt(hash(id, 10, q));
+          const x = hx + Math.cos(a) * r, y = hy + Math.sin(a) * r;
+          if (dry(x, y) && tileAt(x, y) !== FOREST) { sx = x; sy = y; break; }
+        }
+        if (go) { const r = route(sx, sy, f.x, f.y, town); const jx = (hash(id, 13) - 0.5) * 8, jy = (hash(id, 14) - 0.5) * 8;
           for (let q = 1; q < r.path.length - 1; q++) { r.path[q] = [r.path[q][0] + jx, r.path[q][1] + jy]; }
           f.path = r.path; f.len = r.len; f.t0 = t + hash(id, 11) * 5; }
         else { f.path = null; f.len = 0; f.t0 = t; }
@@ -264,7 +281,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   }
 
   function stats() {
-    return { shown: shown && mesh.visible, count: figs.filter(f => f.job !== 'sheep').length, byJob: { ...byJob }, at: figs.filter(f => f.job !== 'sheep').map((f, i) => [f.job, Math.round(M[f.id * 16 + 12]), Math.round(SIZE - M[f.id * 16 + 13])]) };
+    return { shown: shown && mesh.visible, count: figs.filter(f => f.job !== 'sheep').length, byJob: { ...byJob }, at: figs.filter(f => f.job !== 'sheep').map(f => [f.job, Math.round(f.x), Math.round(f.y)]) };
   }
   return { update, stats, mesh };
 }
