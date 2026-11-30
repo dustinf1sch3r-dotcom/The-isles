@@ -451,3 +451,364 @@ export function drawTerritory(g, world, cx, cy, r) {
     g.fillStyle = 'rgba(92,62,34,0.5)'; g.fillRect(x, y, 2, 2);
   }
 }
+
+// --- Works on the land: deposits, quarries, pits, mines, woodcutters' camps, felled woods, big buildings ---
+// All drawn into one see-through overlay the size of the map, redrawn only when something changes.
+
+// Smooth low noise from the seeded hash, for ragged edges and stains.
+function lowNoise(x, y, cell, salt) {
+  const fx = x / cell, fy = y / cell, i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
+  const s = t => t * t * (3 - 2 * t), a = hash(i, j, salt), b = hash(i + 1, j, salt), c = hash(i, j + 1, salt), d = hash(i + 1, j + 1, salt);
+  const su = s(u), sv = s(v);
+  return a + (b - a) * su + (c - a) * sv + (a - b - c + d) * su * sv;
+}
+
+export function drawWorks(world, st, year, c0) {
+  const c = c0 || canvas(SIZE, SIZE)[0];
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, SIZE, SIZE);
+  const img = g.getImageData(0, 0, SIZE, SIZE), d = img.data;
+  // paint over what is already there, with alpha
+  const put = (x, y, col, a = 1) => {
+    x = Math.round(x); y = Math.round(y);
+    if (x < 0 || y < 0 || x >= SIZE || y >= SIZE || a <= 0) return;
+    const i = (y * SIZE + x) * 4, da = d[i + 3] / 255, oa = a + da * (1 - a);
+    for (let k = 0; k < 3; k++) d[i + k] = Math.round((col[k] * a + d[i + k] * da * (1 - a)) / (oa || 1));
+    d[i + 3] = Math.round(oa * 255);
+  };
+  const isWater = (x, y) => { const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE); return tx < 0 || ty < 0 || tx >= N || ty >= N || world.tiles[ty * N + tx] === WATER; };
+  // how much of the ground about a pixel belongs to a set of tiles (0..1, smooth across tile edges)
+  const coverage = (own, px, py) => {
+    const fx = px / TILE - 0.5, fy = py / TILE - 0.5, i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
+    const m = (a, b) => (a >= 0 && b >= 0 && a < N && b < N && own.has(b * N + a)) ? 1 : 0;
+    return m(i, j) * (1 - u) * (1 - v) + m(i + 1, j) * u * (1 - v) + m(i, j + 1) * (1 - u) * v + m(i + 1, j + 1) * u * v;
+  };
+  const patch = (tiles, salt, fn) => {
+    const own = new Set(tiles);
+    const xs = tiles.map(t => t % N), ys = tiles.map(t => Math.floor(t / N));
+    const x0 = (Math.min(...xs) - 1) * TILE, x1 = (Math.max(...xs) + 2) * TILE, y0 = (Math.min(...ys) - 1) * TILE, y1 = (Math.max(...ys) + 2) * TILE;
+    for (let py = Math.max(0, y0); py < Math.min(SIZE, y1); py++) for (let px = Math.max(0, x0); px < Math.min(SIZE, x1); px++) {
+      if (isWater(px, py)) continue;
+      const e = coverage(own, px + 0.5, py + 0.5) + (lowNoise(px, py, 5, salt) - 0.5) * 0.55 + (hash(px, py, salt) - 0.5) * 0.08;
+      if (e > 0.42) fn(px, py, e);
+    }
+  };
+
+  // A rough boulder: lit from the upper left, dark on the far side, with a cast shadow.
+  const boulder = (cx, cy, r, pal, salt, stain) => {
+    const ph = hash(salt, 1) * 6.28, ph2 = hash(salt, 2) * 6.28;
+    const R = a => r * (1 + 0.16 * Math.sin(3 * a + ph) + 0.09 * Math.sin(5 * a + ph2));
+    const S = Math.ceil(r * 1.4) + 2;
+    for (let y = -S; y <= S; y++) for (let x = -S; x <= S; x++) {
+      const dx = x - 1.3, dy = y - 1.1, a = Math.atan2(dy, dx);
+      if (Math.hypot(dx, dy) < R(a)) put(cx + x, cy + y, [32, 34, 26], 0.3);
+    }
+    for (let y = -S; y <= S; y++) for (let x = -S; x <= S; x++) {
+      const a = Math.atan2(y, x), dist = Math.hypot(x, y), rr = R(a);
+      if (dist >= rr) continue;
+      const l = -(x + y) / (rr * 1.4) + (hash(cx + x, cy + y, salt) - 0.5) * 0.25;
+      let col = l > 0.45 ? pal[3] : l > 0.05 ? pal[2] : l > -0.45 ? pal[1] : pal[0];
+      if (dist > rr - 1 && x + y > -1) col = pal[0].map(q => q - 14);
+      if (stain) col = stain(cx + x, cy + y, col);
+      put(cx + x, cy + y, col);
+    }
+    if (r > 3 && hash(salt, 9) < 0.5) { // a crack
+      let x = Math.round(-r * 0.3), y = Math.round(-r * 0.5);
+      for (let k = 0; k < r; k++) { put(cx + x, cy + y, pal[0]); x += hash(salt, k) < 0.5 ? 1 : 0; y += 1; }
+    }
+  };
+  const STONE = ['#5d6168', '#868b91', '#a4a9ad', '#c3c6c5'].map(hex);
+  const COPPER_ROCK = ['#57554f', '#7b7a72', '#96958b', '#b0aea2'].map(hex);
+  const VERD = ['#5b8576', '#6f9787', '#8aac9a'].map(hex), RUST = hex('#9a5a2e');
+
+  const workOn = dep => (st && st.works || []).find(w => w.dep === dep);
+  (world.deposits || []).forEach((dep, n) => {
+    const salt = 100 + n * 17;
+    if (dep.kind === 'stone' || dep.kind === 'copper') {
+      const cu = dep.kind === 'copper';
+      const thin = cu ? hex('#7d7a64') : hex('#8a8c78'), grit = cu ? hex('#8f8a76') : hex('#a2a292');
+      patch(dep.tiles, salt, (px, py, e) => {
+        const n2 = hash(px, py, salt + 3);
+        put(px, py, e > 0.72 ? grit : thin, Math.min(0.75, 0.25 + (e - 0.42) * 1.3));
+        if (n2 < 0.035 && e > 0.5) { put(px, py, cu && n2 < 0.008 ? VERD[0] : hex('#b2b1a6')); put(px + 1, py + 1, hex('#5c5d55'), 0.6); }
+      });
+      const pal = cu ? COPPER_ROCK : STONE;
+      const stain = cu ? (x, y, col) => {
+        const v = lowNoise(x, y, 3.2, salt + 5);
+        if (v > 0.66) return VERD[v > 0.76 ? 2 : 1];
+        if (v > 0.6) return VERD[0];
+        if (hash(x, y, salt + 6) < 0.05) return RUST;
+        return col;
+      } : null;
+      for (const t of dep.tiles) {
+        const k = (cu ? 3 : 2) + Math.floor(hash(t, salt) * 3);
+        for (let q = 0; q < k; q++) {
+          const bx = (t % N) * TILE + 2 + hash(t, q, salt + 1) * 12, by = Math.floor(t / N) * TILE + 2 + hash(t, q, salt + 2) * 12;
+          const r = 1.6 + hash(t, q, salt + 4) * (cu ? 2.6 : 3.4);
+          boulder(Math.round(bx), Math.round(by), r, pal, t * 7 + q, stain);
+        }
+      }
+    } else if (dep.kind === 'clay') {
+      const earth = ['#94694a', '#a17d52', '#8a6046'].map(hex), wet = hex('#6e4d36'), wet2 = hex('#5d412e');
+      patch(dep.tiles, salt, (px, py, e) => {
+        const m = lowNoise(px, py, 6, salt + 1) * 0.7 + lowNoise(px, py, 2.5, salt + 4) * 0.3;
+        let col = earth[m < 0.4 ? 2 : m < 0.6 ? 0 : 1];
+        // wet streaks, wandering and broken, where water seeps down the bank
+        const v = (px * 0.35 + py + lowNoise(px, py, 9, salt + 2) * 14) / 7;
+        const f = v - Math.floor(v);
+        if (f < 0.18 && lowNoise(px, py, 5, salt + 3) > 0.45) col = f < 0.08 ? wet2 : wet;
+        else if (hash(px, py, salt + 9) < 0.04) col = col.map(q => q + 14);
+        // wetter toward the water
+        if (isWater(px + 3, py) || isWater(px, py + 3) || isWater(px, py - 3)) col = col.map(q => q - 14);
+        put(px, py, col, Math.min(0.9, 0.3 + (e - 0.42) * 1.6));
+      });
+    }
+    const w = workOn(n);
+    if (!w) return;
+    const cx = (w.tile % N) * TILE + 8, cy = Math.floor(w.tile / N) * TILE + 8;
+    const left = 1 - w.taken / w.amount;
+    if (w.type === 'quarry') quarry(put, cx, cy, w.taken, salt);
+    else if (w.type === 'claypit') clayPit(put, cx, cy, 1 - left, salt);
+    else if (w.type === 'mine') mine(put, cx, cy, 1 - left, salt);
+  });
+
+  // Felled woods: stumps and chips, then saplings, then the trees come back.
+  if (st && st.felled) {
+    const stumps = [], young = [];
+    for (const k in st.felled) (year - st.felled[k] < 15 ? stumps : young).push(+k);
+    const clearing = hex('#66703f'), scrub = hex('#58693a');
+    if (stumps.length) patch(stumps, 7, (px, py, e) => put(px, py, clearing, Math.min(0.7, (e - 0.42) * 1.8)));
+    if (young.length) patch(young, 8, (px, py, e) => put(px, py, scrub, Math.min(0.5, (e - 0.42) * 1.4)));
+    for (const k in st.felled) {
+      const t = +k, age = year - st.felled[k], X = (t % N) * TILE, Y = Math.floor(t / N) * TILE;
+      if (age < 15) {
+        const n = 2 + Math.floor(hash(t, 3) * 3);
+        for (let q = 0; q < n; q++) stump(put, X + 2 + Math.floor(hash(t, q, 11) * 12), Y + 2 + Math.floor(hash(t, q, 12) * 12), age, t + q);
+        for (let q = 0; q < 10; q++) if (age < 6 || q < 3) put(X + Math.floor(hash(t, q, 13) * 16), Y + Math.floor(hash(t, q, 14) * 16), hex(age < 6 ? '#d2bb8c' : '#a89670'), 0.9);
+      } else {
+        const grow = Math.min(1, (age - 15) / 25);
+        const n = 3 + Math.floor(hash(t, 4) * 3);
+        for (let q = 0; q < n; q++) sapling(put, X + 2 + Math.floor(hash(t, q, 15) * 12), Y + 2 + Math.floor(hash(t, q, 16) * 12), 1.3 + grow * 2.2 + hash(t, q, 17) * 0.8, t * 5 + q);
+      }
+    }
+  }
+
+  // Woodcutters' camps and the big buildings.
+  for (const w of (st && st.works) || []) if (w.type === 'wood') camp(put, (w.tile % N) * TILE + 8, Math.floor(w.tile / N) * TILE + 8, w.tile);
+  for (const b of (st && st.buildings) || []) {
+    const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8;
+    if (b.type === 'granary') granary(put, cx, cy, b);
+    else longhouse(put, cx, cy, b);
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+// A quarry: a pale stepped pit cut into the rock, wider as more is taken, with dressed blocks stacked by it.
+function quarry(put, cx, cy, taken, salt) {
+  const r = 5 + 11 * Math.sqrt(Math.min(1, taken / 900));
+  const steps = r > 9 ? 2 : 1;
+  const ph = hash(salt, 21) * 6.28;
+  const R = a => r * (1 + 0.14 * Math.sin(2 * a + ph) + 0.08 * Math.sin(5 * a + ph * 2));
+  const lvl = (x, y) => { const a = Math.atan2(y, x), f = Math.hypot(x, y) / R(a); return f >= 1 ? -1 : Math.min(steps, Math.floor((1 - f) * (steps + 0.6))); };
+  const S = Math.ceil(r * 1.3) + 2;
+  const TOP = ['#a7a597', '#bdb9aa', '#cbc7b8', '#d6d2c3'].map(hex), FACE_D = hex('#6f6c62'), FACE_L = hex('#e4e0d2'), RIM = hex('#7d7a6c');
+  for (let y = -S; y <= S; y++) for (let x = -S; x <= S; x++) {
+    const L = lvl(x, y);
+    if (L < 0) { if (lvl(x - 1, y) >= 0 || lvl(x, y - 1) >= 0 || lvl(x + 1, y) >= 0 || lvl(x, y + 1) >= 0) put(cx + x, cy + y, RIM, 0.85); continue; }
+    let col = TOP[Math.min(3, L)];
+    // the cut face where the next step drops away: shaded on the north-west side of the pit, lit on the south-east
+    const deeper = lvl(x + 1, y + 1) > L || lvl(x - 1, y - 1) > L || lvl(x + 1, y) > L || lvl(x, y + 1) > L || lvl(x - 1, y) > L || lvl(x, y - 1) > L;
+    const outer = L === 0 && (lvl(x + 1, y + 1) < 0 || lvl(x - 1, y - 1) < 0 || lvl(x, y - 1) < 0 || lvl(x - 1, y) < 0);
+    if (deeper) col = (x + y < 0) ? FACE_D : FACE_L;
+    else if (outer) col = (x + y < 0) ? FACE_D.map(q => q + 20) : TOP[0];
+    else if (hash(cx + x, cy + y, 31) < 0.08) col = col.map(q => q - 16);
+    put(cx + x, cy + y, col);
+  }
+  // dressed blocks stacked beside the pit
+  const bx = Math.round(cx + r * 0.9 + 3), by = Math.round(cy + r * 0.3);
+  const block = (x, y) => {
+    for (let q = 0; q < 5; q++) put(x + q + 1, y + 4, [30, 30, 24], 0.3);
+    for (let yy = 0; yy < 4; yy++) for (let xx = 0; xx < 5; xx++) put(x + xx, y + yy, yy === 3 || xx === 4 ? hex('#8f8a7a') : yy === 0 ? hex('#e2dccb') : hex('#cfc9b7'));
+  };
+  if (taken > 20) { block(bx, by); block(bx + 5, by + 1); }
+  if (taken > 120) block(bx + 2, by - 3);
+  if (taken > 400) block(bx - 1, by + 5);
+}
+
+// A clay pit: a dug hollow, darker inside, with water standing in the bottom and a heap of spoil.
+function clayPit(put, cx, cy, worn, salt) {
+  const r = 3.5 + 5 * Math.sqrt(worn);
+  const ph = hash(salt, 41) * 6.28;
+  const R = a => r * (1 + 0.18 * Math.sin(2 * a + ph) + 0.1 * Math.sin(3 * a + ph * 1.7));
+  const S = Math.ceil(r * 1.4) + 2;
+  // spoil heap first, up and to the left of the hollow
+  const hx = cx - Math.round(r) - 3, hy = cy - 3, hr = 2.5 + worn * 2;
+  for (let y = -6; y <= 6; y++) for (let x = -6; x <= 6; x++) {
+    const dd = Math.hypot(x / 1.3, y);
+    if (Math.hypot((x - 1) / 1.3, y - 1) < hr) put(hx + x, hy + y, [40, 28, 16], 0.3);
+    if (dd < hr) put(hx + x, hy + y, hex(x + y < -1 ? '#bf9264' : dd > hr - 1 && x + y > 0 ? '#7a5234' : '#a47650'));
+  }
+  for (let y = -S; y <= S; y++) for (let x = -S; x <= S; x++) {
+    const a = Math.atan2(y, x), f = Math.hypot(x, y) / R(a);
+    if (f >= 1.12) continue;
+    if (f >= 1) { put(cx + x, cy + y, hex('#a87a4e'), 0.8); continue; }
+    let col = f > 0.8 ? (x + y < 0 ? hex('#4c3220') : hex('#8a5e3c')) : hex(f > 0.55 ? '#6a4630' : '#5a3a26');
+    // standing water in the lowest part
+    if (f < 0.55 && y > -r * 0.2) col = hash(cx + x, cy + y, 43) < 0.12 || (y < 0 && f < 0.3) ? hex('#87a6b6') : hex('#4d6d84');
+    put(cx + x, cy + y, col);
+  }
+}
+
+// A copper mine: a dark adit in the rock under a timber frame, and a greenish spoil heap below.
+function mine(put, cx, cy, worn, salt) {
+  const hr = 2.5 + worn * 3;
+  const sx = cx + 3, sy = cy + 7;
+  for (let y = -7; y <= 7; y++) for (let x = -8; x <= 8; x++) {
+    const dd = Math.hypot(x / 1.4, y);
+    if (Math.hypot((x - 1) / 1.4, y - 1) < hr) put(sx + x, sy + y, [30, 30, 24], 0.3);
+    if (dd >= hr) continue;
+    let col = hex(x + y < -1 ? '#a6a397' : dd > hr - 1 && x + y > 0 ? '#5e5d55' : '#87857a');
+    if (hash(sx + x, sy + y, salt) < 0.14) col = hex('#5f9a86');
+    put(sx + x, sy + y, col);
+  }
+  // the adit: a dark mouth, deeper in the middle
+  for (let y = -3; y <= 3; y++) for (let x = -4; x <= 4; x++) {
+    const f = Math.hypot(x / 4.2, (y + 0.5) / 3.6);
+    if (f < 1) put(cx + x, cy + y, hex(f < 0.6 ? '#120e0a' : '#2a221a'));
+  }
+  // timber frame: two posts and a lintel
+  for (let y = -3; y <= 3; y++) { put(cx - 5, cy + y, hex('#5b3e24')); put(cx + 5, cy + y, hex('#5b3e24')); put(cx + 6, cy + y, [30, 24, 16], 0.35); }
+  for (let x = -6; x <= 6; x++) { put(cx + x, cy - 4, hex(x < 0 ? '#9a7248' : '#7d5a36')); put(cx + x, cy - 3, hex('#4a321e')); }
+}
+
+// A cut stump: pale wood in a ring of bark, greying as the years pass.
+function stump(put, x, y, age, salt) {
+  const top = hex(age < 6 ? '#d4b47c' : age < 11 ? '#b39a6c' : '#8d7d5e'), bark = hex('#5c4028');
+  put(x + 1, y + 2, [25, 30, 15], 0.4); put(x + 2, y + 1, [25, 30, 15], 0.4); put(x + 2, y + 2, [25, 30, 15], 0.4);
+  put(x - 1, y, bark); put(x + 1, y, bark); put(x, y - 1, bark); put(x, y + 1, bark);
+  put(x, y, top);
+  if (hash(salt, 2) < 0.5) { put(x - 1, y - 1, bark, 0.6); put(x + 1, y + 1, bark); }
+}
+
+// A young tree: a small round bush of light green.
+function sapling(put, x, y, r, salt) {
+  const S = Math.ceil(r) + 1;
+  for (let yy = -S; yy <= S + 1; yy++) for (let xx = -S; xx <= S + 1; xx++) if (Math.hypot(xx - 1, yy - 1) < r) put(x + xx, y + yy, [20, 30, 15], 0.35);
+  for (let yy = -S; yy <= S; yy++) for (let xx = -S; xx <= S; xx++) {
+    const dd = Math.hypot(xx, yy);
+    if (dd >= r) continue;
+    const l = -(xx + yy) / r + (hash(x + xx, y + yy, salt) - 0.5) * 0.4;
+    put(x + xx, y + yy, hex(dd > r - 0.9 ? '#46613a' : l > 0.5 ? '#a3bb66' : l > -0.2 ? '#86a352' : '#6a8743'));
+  }
+}
+
+// A woodcutters' camp: a low bark-roofed hut, a stack of cut logs showing their ends, a chopping block and a sawhorse.
+function camp(put, cx, cy, salt) {
+  const shade = [30, 25, 15];
+  // ground beaten bare, strewn with chips
+  for (let y = -9; y <= 9; y++) for (let x = -12; x <= 12; x++) {
+    const f = Math.hypot(x / 12, y / 9) + (lowNoise(cx + x, cy + y, 3, 61) - 0.5) * 0.35;
+    if (f < 1) put(cx + x, cy + y, hex('#8f8457'), Math.min(0.6, (1 - f) * 1.4));
+    if (f < 0.9 && hash(cx + x, cy + y, 62) < 0.06) put(cx + x, cy + y, hex('#d2bd8e'));
+  }
+  // the hut, up and to the left
+  const hx = cx - 11, hy = cy - 8, L = 10, D = 7, mid = 3;
+  for (let y = 0; y < D + 2; y++) for (let x = 0; x < L + 1; x++) put(hx + x + 2, hy + y + 1, shade, 0.3);
+  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
+    if ((x === 0 || x === L - 1) && (y === 0 || y === D - 1)) continue;
+    let col = hex(y < mid ? '#7d6548' : '#5e4a33');
+    if (y === mid - 1) col = hex('#93795a');
+    if (y === mid) col = hex('#40311f');
+    if (y === D - 1 || x === 0 || x === L - 1) col = hex('#3a2c1c');
+    else if ((x * 5 + y * 3) % 7 === 0) col = col.map(q => q + 12);
+    put(hx + x, hy + y, col);
+  }
+  for (let x = 1; x < L - 1; x++) { put(hx + x, hy + D, hex('#b9a47a')); }
+  put(hx + 4, hy + D, hex('#3e2a18'));
+  // the woodpile: logs stacked along their length, the cut ends showing pale on the near side
+  const px = cx + 1, py = cy - 6;
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 12; x++) put(px + x + 1, py + y + 1, shade, 0.28);
+  for (let row = 0; row < 3; row++) {
+    const y = py + row * 2, len = row === 0 ? 9 : 11, x0 = px + (row === 0 ? 1 : 0);
+    for (let x = 0; x < len; x++) {
+      put(x0 + x, y, hex(x % 5 === 2 ? '#6e5032' : '#7d5c3a'));            // bark, lit on top
+      put(x0 + x, y + 1, hex(hash(salt, row, x) < 0.3 ? '#4a321e' : '#5e432a'));
+    }
+    // the ends of the logs at the right of the stack
+    put(x0 + len, y, hex(hash(salt, row) < 0.5 ? '#d6b67c' : '#c6a36a')); put(x0 + len, y + 1, hex('#a8874f'));
+    put(x0 + len + 1, y + 1, shade, 0.4);
+  }
+  for (let x = 0; x < 11; x++) put(px + x, py + 6, hex('#3e2a18'), 0.8);
+  // a split log lying by the pile
+  for (let x = 0; x < 7; x++) { put(px + x, py + 9, hex(x === 0 ? '#c8a66e' : '#6e4e30')); put(px + x + 1, py + 10, shade, 0.3); }
+  // chopping block with an axe in it
+  const bx = cx - 3, by = cy + 4;
+  for (const [x, y] of [[1, 2], [2, 1], [2, 2]]) put(bx + x, by + y, shade, 0.4);
+  put(bx - 1, by, hex('#5c4028')); put(bx + 1, by, hex('#5c4028')); put(bx, by - 1, hex('#5c4028')); put(bx, by + 1, hex('#5c4028'));
+  put(bx, by, hex('#c9a978')); put(bx - 1, by - 1, hex('#7a5634')); put(bx - 2, by - 2, hex('#7a5634')); put(bx - 2, by - 1, hex('#9aa0a2'));
+  // sawhorse: two crossed legs and a bar
+  const sx = cx + 7, sy = cy + 4;
+  for (let k = -2; k <= 2; k++) { put(sx + k, sy + k, hex('#5b3e24')); put(sx + k, sy - k, hex('#5b3e24')); put(sx + 6 + k, sy + k, hex('#5b3e24'), 0.9); put(sx + 6 + k, sy - k, hex('#5b3e24'), 0.9); }
+  for (let x = 0; x <= 6; x++) put(sx + x, sy, hex('#8b6a42'));
+}
+
+// The granary: stone walls under a straw roof, standing clear of the ground on staddle stones.
+function granary(put, cx, cy, b) {
+  const L = 13, D = 9, x0 = cx - 6, y0 = cy - 6, shade = [30, 25, 15];
+  if (!b.built) {
+    // stones laid out where it will stand, and the staddles set
+    for (let x = 0; x < L; x++) for (const y of [0, D + 1]) if (hash(x, y, cx) < 0.85) put(x0 + x, y0 + y, hex(hash(x, y, cy) < 0.5 ? '#9c998e' : '#827f75'));
+    for (let y = 0; y <= D + 1; y++) for (const x of [0, L - 1]) if (hash(x, y, cy) < 0.85) put(x0 + x, y0 + y, hex(hash(x, y, cx) < 0.5 ? '#9c998e' : '#827f75'));
+    if (b.paid) for (const [x, y] of [[2, 2], [L - 3, 2], [2, D - 1], [L - 3, D - 1], [6, 5]]) { put(x0 + x, y0 + y, hex('#a9a69b')); put(x0 + x + 1, y0 + y + 1, shade, 0.4); }
+    if (b.progress > 0) for (let x = 0; x < L; x += 3) put(x0 + x, y0 + D + 3, hex('#c7a65c'));
+    return;
+  }
+  for (let y = 0; y < D + 5; y++) for (let x = 0; x < L; x++) put(x0 + x + 2, y0 + y + 2, shade, 0.32);
+  const mid = 4;
+  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
+    let col = hex(y < mid ? '#cdae66' : '#a8873f');
+    if (y === mid - 1) col = hex('#e0c47e');
+    if (y === mid) col = hex('#7a6230');
+    if (y === 0) col = hex('#bfa05a');
+    if (y === D - 1) col = hex('#6c5628');
+    if (x === 0 || x === L - 1) col = col.map(q => q - 26);
+    else if ((x * 3 + y * 5) % 4 === 0 && y !== mid && y !== mid - 1) col = col.map(q => q + (y < mid ? 10 : -10));
+    put(x0 + x, y0 + y, col);
+  }
+  // stone wall below the eaves, then a dark gap and the staddle stones it stands on
+  for (let x = 0; x < L; x++) { put(x0 + x, y0 + D, hex((x + 1) % 4 === 0 ? '#6e6b62' : '#a7a397')); put(x0 + x, y0 + D + 1, hex(x % 4 === 2 ? '#6e6b62' : '#8f8b80')); }
+  put(x0 + 6, y0 + D, hex('#4a3420')); put(x0 + 6, y0 + D + 1, hex('#3a2818'));
+  for (let x = 0; x < L; x++) put(x0 + x, y0 + D + 2, [20, 16, 10], 0.55);
+  for (const x of [1, 6, 11]) { put(x0 + x, y0 + D + 2, hex('#9c998e')); put(x0 + x + 1, y0 + D + 2, hex('#7e7b72')); put(x0 + x, y0 + D + 3, hex('#7e7b72')); }
+}
+
+// The longhouse: a long, low hall under a straw roof with rounded ends.
+function longhouse(put, cx, cy, b) {
+  const L = 38, D = 11, x0 = cx - 19, y0 = cy - 7, shade = [30, 25, 15];
+  const inside = (x, y) => { const ex = Math.max(0, Math.abs(x + 0.5 - L / 2) - (L / 2 - 4)); return Math.hypot(ex / 4, (y + 0.5 - D / 2) / (D / 2)) < 1; };
+  if (!b.built) {
+    // the timber frame: posts down both sides, tie beams across, a ridge pole once raising has begun
+    for (let x = 1; x < L - 1; x += 4) { for (const y of [1, D - 1]) { put(x0 + x, y0 + y, hex('#4a321e')); put(x0 + x + 1, y0 + y + 1, shade, 0.4); } }
+    if (b.paid) for (let x = 1; x < L - 1; x += 4) for (let y = 2; y < D - 1; y++) put(x0 + x, y0 + y, hex(y === Math.floor(D / 2) ? '#5b3e24' : '#8b6a42'));
+    if (b.progress > 0 || b.paid) for (let x = 1; x < L - 1; x++) put(x0 + x, y0 + Math.floor(D / 2), hex('#6b4a2b'));
+    for (let x = 0; x < L; x++) for (const y of [0, D]) if (hash(x, y, cx) < 0.25) put(x0 + x, y0 + y, hex('#8f8457'));
+    return;
+  }
+  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) if (inside(x, y)) put(x0 + x + 2, y0 + y + 3, shade, 0.32);
+  const mid = Math.floor(D / 2);
+  for (let y = 0; y < D; y++) for (let x = 0; x < L; x++) {
+    if (!inside(x, y)) continue;
+    const edge = !inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1);
+    let col = hex(y < mid ? '#cdae66' : '#a8873f');
+    if (y === mid - 1) col = hex('#e0c47e');
+    if (y === mid) col = hex('#7a6230');
+    if (edge) col = hex(y < mid ? '#9a7d3c' : '#5f4c24');
+    else if ((x * 3 + y * 7) % 5 === 0 && y !== mid && y !== mid - 1) col = col.map(q => q + (y < mid ? 11 : -11));
+    put(x0 + x, y0 + y, col);
+  }
+  // wall below the eaves, with a door and two smoke holes on the ridge
+  for (let x = 4; x < L - 4; x++) { put(x0 + x, y0 + D, hex('#cdb98e')); put(x0 + x, y0 + D + 1, hex('#a8936a')); }
+  put(x0 + 18, y0 + D, hex('#4a321e')); put(x0 + 19, y0 + D, hex('#4a321e')); put(x0 + 18, y0 + D + 1, hex('#3a2818')); put(x0 + 19, y0 + D + 1, hex('#3a2818'));
+  for (const x of [11, 27]) { put(x0 + x, y0 + mid - 1, hex('#3a2a18')); put(x0 + x + 1, y0 + mid - 1, hex('#3a2a18')); }
+}
