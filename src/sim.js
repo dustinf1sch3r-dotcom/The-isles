@@ -44,6 +44,9 @@ const CLOTH_WEAR = 0.025, TOOL_WEAR = 0.1;
 const FORAGE_HIDES = 0.05;
 const HOME_WOOL = 4, HOME_HIDES = 2, HOME_RATE = 0.03, HOME_TOOLS = 0.55;
 export const CREW = 6;
+// Mines are narrow: a few hands dig all the ore the smith can use.
+const MINE_CREW = { mine: 3, bogpit: 3, ironmine: 3 };
+const crewOf = w => Math.min(w.crew, MINE_CREW[w.type] || CREW);
 export const MAX_CAMPS = 4;
 export const CAMP_REACH = 5; // tiles of forest a woodcutters' camp works
 const WORK_RATE = { wood: 1.3, quarry: 0.9, claypit: 1.0, mine: 0.7, bogpit: 0.5, ironmine: 0.6 };
@@ -341,7 +344,7 @@ export function nearWater(world, tile, r) {
 
 function placeWork(state, world, type, tile) {
   const st = state.settlements[0];
-  const w = { type, tile, crew: CREW, taken: 0, hands: 0 };
+  const w = { type, tile, crew: MINE_CREW[type] || CREW, taken: 0, hands: 0 };
   if (type === 'wood') { w.reach = campReach(world, tile); w.cut = 0; }
   else { w.dep = world.depositAt[tile]; w.amount = world.deposits[w.dep].amount; w.tile = tile; }
   w.far = tdist(world, tile, st.x, st.y) > WORK_FAR;
@@ -590,7 +593,7 @@ function stepSettlement(state, st, world) {
 
   if (st.kind === 'band') {
     const got = bandSeason(s, st, hands, when);
-    st.store.hides += got * 0.08;
+    st.store.hides += got * 0.065;
     // a band gathers its own firewood as it goes
     st.store.wood = Math.min(10, st.store.wood + folk * FUEL[season] * 1.1);
     // hides sewn into clothing at the fire, as wanted
@@ -665,39 +668,8 @@ function stepSettlement(state, st, world) {
     if (bd.progress >= 0.999) { bd.built = true; bd.progress = 1; say(s, `${when}. The ${SHOP_WORDS[bd.type] || bd.type} is raised.`); }
   }
 
-  // A work rests when the store already holds plenty of what it brings in, so hands go to the workshops.
-  const plenty = { wood: folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]) * 3 + 120, quarry: 150, claypit: 60, mine: 60, bogpit: 60, ironmine: 60 };
-  for (const w of st.works) {
-    w.hands = 0; w.resting = 0;
-    if (hungry) continue;
-    if (st.store[WORK_STORE[w.type]] >= plenty[w.type]) { w.resting = 1; continue; }
-    if (w.type === 'wood') {
-      const up = w.reach.filter(j => standing(st, j));
-      if (!up.length) { if (!w.cleared) { w.cleared = 1; say(s, `${when}. The woods by the camp are cleared.`); } continue; }
-      w.cleared = 0;
-      const h = take(w.crew);
-      w.hands = h;
-      const got = h * WORK_RATE.wood * (0.85 + 0.15 * ((world && world.mix && world.mix.wood) || 1)) * WORK_SEASON.wood[season] * Math.min(1, up.length / 20) * (w.far ? 0.7 : 1) * toolX;
-      st.store.wood += got; w.taken += got; w.cut += got;
-      let k = 0;
-      while (w.cut >= WOOD_PER_TILE && k < up.length) { w.cut -= WOOD_PER_TILE; st.felled[up[k++]] = s.year; }
-      continue;
-    }
-    const left = w.amount - w.taken;
-    if (left <= 0.01) { if (!w.spent) { w.spent = 1; say(s, `${when}. The ${WORK_WORDS[w.type]} is worked out.`); } continue; }
-    const h = take(w.crew);
-    w.hands = h;
-    const wear = w.type === 'quarry' ? 1 : Math.sqrt(left / w.amount);
-    const ore = w.type === 'mine' || w.type === 'bogpit' || w.type === 'ironmine';
-    const got = Math.min(left, h * WORK_RATE[w.type] * WORK_SEASON[w.type][season] * wear * (w.far ? 0.7 : 1) * (ore ? 1 : toolX));
-    w.taken += got;
-    const kind = WORK_STORE[w.type];
-    st.store[kind] += got;
-    if (kind === 'copper' && got > 0 && !st.told.copper) { st.told.copper = 1; say(s, `${when}. Green stone was broken from the hill: copper.`); }
-    if (kind === 'ironore' && got > 0 && !st.told.ironore) { st.told.ironore = 1; say(s, `${when}. Rusty lumps were dug from the bog: iron ore.`); }
-  }
-
-  // Workshops: crews from the hands left over, grown hands for the tannery and the smithy;
+  // Workshops come before the gathering works, so raw goods in store are worked up first;
+  // each takes only as many hands as it has work for. Crews: grown hands for the tannery and the smithy;
   // the weaving shed takes children and elders first.
   let yoLeft = Math.min(youngOld, hands);
   const fuelKeep = folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]); // a year of firewood is kept back
@@ -766,6 +738,38 @@ function stepSettlement(state, st, world) {
       }
     }
   }
+  // A work rests when the store already holds plenty of what it brings in, so hands go to the workshops.
+  const plenty = { wood: folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]) * 3 + 120, quarry: 150, claypit: 60, mine: 60, bogpit: 60, ironmine: 60 };
+  for (const w of st.works) {
+    w.hands = 0; w.resting = 0;
+    if (hungry) continue;
+    if (st.store[WORK_STORE[w.type]] >= plenty[w.type]) { w.resting = 1; continue; }
+    if (w.type === 'wood') {
+      const up = w.reach.filter(j => standing(st, j));
+      if (!up.length) { if (!w.cleared) { w.cleared = 1; say(s, `${when}. The woods by the camp are cleared.`); } continue; }
+      w.cleared = 0;
+      const h = take(crewOf(w));
+      w.hands = h;
+      const got = h * WORK_RATE.wood * (0.85 + 0.15 * ((world && world.mix && world.mix.wood) || 1)) * WORK_SEASON.wood[season] * Math.min(1, up.length / 20) * (w.far ? 0.7 : 1) * toolX;
+      st.store.wood += got; w.taken += got; w.cut += got;
+      let k = 0;
+      while (w.cut >= WOOD_PER_TILE && k < up.length) { w.cut -= WOOD_PER_TILE; st.felled[up[k++]] = s.year; }
+      continue;
+    }
+    const left = w.amount - w.taken;
+    if (left <= 0.01) { if (!w.spent) { w.spent = 1; say(s, `${when}. The ${WORK_WORDS[w.type]} is worked out.`); } continue; }
+    const h = take(crewOf(w));
+    w.hands = h;
+    const wear = w.type === 'quarry' ? 1 : Math.sqrt(left / w.amount);
+    const ore = w.type === 'mine' || w.type === 'bogpit' || w.type === 'ironmine';
+    const got = Math.min(left, h * WORK_RATE[w.type] * WORK_SEASON[w.type][season] * wear * (w.far ? 0.7 : 1) * (ore ? 1 : toolX));
+    w.taken += got;
+    const kind = WORK_STORE[w.type];
+    st.store[kind] += got;
+    if (kind === 'copper' && got > 0 && !st.told.copper) { st.told.copper = 1; say(s, `${when}. Green stone was broken from the hill: copper.`); }
+    if (kind === 'ironore' && got > 0 && !st.told.ironore) { st.told.ironore = 1; say(s, `${when}. Rusty lumps were dug from the bog: iron ore.`); }
+  }
+
   // Clothing, as much as is wanted for a year's wear: cloth first, then leather.
   // What the weaving shed and tannery cannot meet, households make by hand, wasting much of the wool and hides.
   {
