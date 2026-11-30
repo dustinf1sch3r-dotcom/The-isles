@@ -216,7 +216,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     const st = sim.settlements[0], season = sim.season, winter = season === 3;
     // where everyone stands now, so no one jumps when the season turns
     const keep = havePos && lastChange > -1e8;
-    const old = keep ? figs.map((f, i) => ({ job: f.job, x: posX[i], y: posY[i], inside: M[i * 16] === 0, used: !!(f.gone && t >= f.t0 + f.len / WALK) })) : [];
+    const old = keep ? figs.map((f, i) => ({ job: f.job, x: posX[i], y: posY[i], inside: M[i * 16] === 0, home: !!(f.gone && t >= f.t0 + f.len / WALK), used: false })) : [];
     // the same hand at the same work as last season carries on as it was
     const prev = new Map();
     if (keep) figs.forEach((f, i) => { if (f.key && !f.gone) prev.set(f.key, { f, o: old[i] }); });
@@ -360,7 +360,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     });
 
     function door(k) {
-      if (doors.length) return doors[Math.floor(hash(k, 8) * doors.length)];
+      // (each a step apart from the others there, so a crowd at one door is still so many folk)
+      if (doors.length) { const d = doors[Math.floor(hash(k, 8) * doors.length)]; return [d[0] + (hash(k, 61) - 0.5) * 12, d[1] + hash(k, 62) * 5]; }
       for (let q = 0; q < 8; q++) {
         const a = hash(k, 8, q) * 6.283, r = HOME * Math.sqrt(hash(k, 10, q));
         const x = hx + Math.cos(a) * r, y = hy + Math.sin(a) * r;
@@ -389,13 +390,14 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         const jx = (hash(f.id, 13) - 0.5) * 6, jy = (hash(f.id, 14) - 0.5) * 6;
         for (let q = 1; q < r.path.length - 1; q++) r.path[q] = [r.path[q][0] + jx, r.path[q][1] + jy];
         f.path = r.path; f.len = r.len; f.t0 = t + (o ? hash(f.id, 11) * 0.6 : hash(f.id, 11) * 3);
-        f.fromDoor = !o || o.inside; // indoors until they step out
+        f.fromDoor = !o; // standing at the door until they step out
       }
-      // those with nothing to do this season walk home and go indoors
+      // those with nothing to do this season walk home and stand about the door
       for (const o of old) {
-        if (o.used || o.inside || figs.length >= MAX) continue; // those indoors simply stay in
-        const [dx, dy] = door(figs.length + 7);
-        const r = route(o.x, o.y, dx, dy);
+        if (o.used || figs.length >= MAX) continue;
+        // those already standing at a door stay where they are; the rest walk home
+        const [dx, dy] = o.home ? [o.x, o.y] : door(figs.length + 7);
+        const r = o.home ? { path: [[o.x, o.y]], len: 0 } : route(o.x, o.y, dx, dy);
         figs.push({ job: o.job, id: 2000 + figs.length, pose: o.job === 'sheep' ? 'sheep' : 'walk', x: dx, y: dy, path: r.path, len: r.len, t0: t, gone: true, key: 'gone:' + figs.length,
           row: Math.floor(hash(figs.length, 9) * 5) + (winter ? 5 : 0) + (ragged ? 10 : 0), rate: 2, ph: 0, face: 1 });
       }
@@ -481,9 +483,9 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       if (f.path && e < f.len / WALK) {
         // on the way from where they stood; before setting off, they stand still
         along(f.path, Math.max(0, e) * WALK, false); x = A[0]; y = A[1];
-        if (e > 0) { face = A[2]; moving = true; } else if (f.fromDoor) indoors = true;
+        if (e > 0) { face = A[2]; moving = true; } else if (f.fromDoor) indoors = true; // standing at the door, about to set off
       } else if (f.loop && t >= f.loopT0) {
-        // the day's round: at the work, the walk home, indoors a while, the walk back
+        // the day's round: at the work, the walk home, a while about the door, the walk back
         const Lt = f.loop.len / WALK, C = AT_WORK + 2 * Lt + AT_HOME, tau = (t - f.loopT0) % C;
         if (tau < AT_WORK) { /* at work */ }
         else if (tau < AT_WORK + Lt) { along(f.loop.path, (tau - AT_WORK) * WALK, true); x = A[0]; y = A[1]; face = A[2]; moving = true; }
@@ -510,7 +512,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       else if (f.pose === 'walk') col = POSE.idle;
       if (f.boat) { y -= Math.sin(t * 1.3) * 0.6; }
       posX[i] = x; posY[i] = y;
-      if (indoors || (f.gone && t >= f.t0 + f.len / WALK)) { const o = i * 16; M[o] = 0; M[o + 5] = 0; continue; } // gone indoors
+      // no one ever goes out of sight: those at home stand about their door until there is work again
+      if ((indoors || (f.gone && t >= f.t0 + f.len / WALK)) && f.pose !== 'sheep') col = POSE.idle;
       place(i, x, y, face, col, f.row);
     }
     mesh.count = n; havePos = true;
