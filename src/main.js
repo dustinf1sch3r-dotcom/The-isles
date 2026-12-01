@@ -1,12 +1,13 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
 import { generateWorld, SIZE, N, TILE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
-import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
+import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, drawGhost, toTexture, sizeOf, TREE_SUBS } from './art.js';
 import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
+import { placeOn, refusal, preview, STRIPS } from './place.js';
 import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
@@ -20,6 +21,12 @@ renderer.setClearColor(0xe9ddc1);
 view.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
+// the ghost of a thing about to be placed (see updateGhost)
+const ghost = { key: '', mesh: null, marks: [], timer: 0, at: null, last: null };
+const ghostTip = document.createElement('div');
+ghostTip.className = 'ghosttip';
+view.appendChild(ghostTip);
+
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -100, 100);
 camera.position.z = 50;
 
@@ -637,6 +644,7 @@ function applyCamera() {
   camera.left = -hw; camera.right = hw; camera.top = hh; camera.bottom = -hh;
   camera.position.x = cam.cx; camera.position.y = wy(cam.cy);
   camera.updateProjectionMatrix();
+  if (ghost.at) updateGhost();
 }
 
 function resize() {
@@ -730,6 +738,7 @@ const up = e => {
   }
   tap = null;
   setCursor();
+  updateGhost();
 };
 el.addEventListener('pointerup', up);
 el.addEventListener('pointercancel', up);
@@ -866,59 +875,104 @@ function markCottages(list) {
   });
 }
 
-function toggleFieldAt(tx, ty, say = false) {
-  if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
-  const tile0 = ty * world.N + tx;
-  // the folk lay the field near the tap, beside fields already ploughed where they can
-  const apply = s => { const j = pickField(s, world, tile0); return simToggle(s, world, j >= 0 ? j : tile0); };
-  const done = () => { refreshFields(); saveSim(); refresh(); };
-  const ok = say ? withCottages(apply, SAY_WHAT.field, done, 'field') : (apply(sim) && (done(), true));
-  if (!ok && say) refuse('field', whyNotFarm(sim, world, tile0) || 'No room for a field there.');
-  return ok;
-}
-function toggleCoppiceAt(tx, ty, say = false) {
-  if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
-  const tile0 = ty * world.N + tx;
-  const apply = s => { const j = pickCoppice(s, world, tile0); return j >= 0 && toggleCoppice(s, world, j); };
-  const done = () => { refreshFields(); refreshWorks(); saveSim(); refresh(); };
-  const ok = say ? withCottages(apply, SAY_WHAT.coppice, done, 'coppice') : (apply(sim) && (done(), true));
-  if (!ok && say) refuse('coppice', whyNotCoppice(sim, world, tile0) || 'No room for a coppice there.');
-  return ok;
-}
-function togglePastureAt(tx, ty, say = false) {
-  if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
-  const tile0 = ty * world.N + tx;
-  const apply = s => { const j = pickPasture(s, world, tile0); return j >= 0 && togglePasture(s, world, j); };
-  const done = () => { refreshFields(); refreshWorks(); saveSim(); refresh(); };
-  const ok = say ? withCottages(apply, SAY_WHAT.pasture, done, 'pasture') : (apply(sim) && (done(), true));
-  if (!ok && say) refuse('pasture', whyNotPasture(sim, world, tile0) || 'No room for a pasture there.');
-  return ok;
-}
-const BUILDS = ['granary', 'longhouse', 'mill', 'bakehouse', 'tannery', 'weaver', 'smithy'];
-function toggleWorkAt(type, tx, ty, say = false, exact = false) {
+// Setting a field, coppice, pasture, work or building near a tap: the same rules as the ghost (src/place.js).
+function placeAt(mode, tx, ty, say = false, exact = false) {
   if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
   const tile = ty * world.N + tx;
-  // a tap on a work of the same kind takes it away (if not yet raised); a tap on anything else means "near here"
-  let standing = siteAt(sim.settlements[0], world, tile);
-  if (standing && standing.type !== type && type !== 'bloomery') standing = null;
-  // a tap that falls a little short of open ground is moved to the nearest spot that will take it
-  // the village picks where a building goes, near the tap; other works take the tap or the tile beside it
-  const siteFor = s => {
-    if (!standing && !exact && (BUILDS.includes(type) || type === 'wood' || whyNotWork(s, world, type, tile))) {
-      const j = pickSite(s, world, type, tile);
-      if (j >= 0 || siteAt(s.settlements[0], world, tile)) return j;
-    }
-    return tile;
-  };
-  const at = siteFor(sim);
-  const apply = s => simToggleWork(s, world, type, siteFor(s));
+  const standing = !STRIPS.includes(mode) && siteAt(sim.settlements[0], world, tile);
+  const apply = s => placeOn(s, world, mode, tile, exact);
   const done = () => { refreshWorks(); refreshFields(); saveSim(); refresh(); };
   delete sim.why;
-  const ok = say && !standing ? withCottages(apply, SAY_WHAT[type] || 'this', done, type) : (apply(sim) && (done(), true));
+  const ok = say && !(standing && (standing.type === mode || mode === 'bloomery')) ? withCottages(apply, SAY_WHAT[mode] || 'this', done, mode) : (apply(sim) && (done(), true));
   const why = sim.why; delete sim.why;
-  if (!ok && say) refuse(type, why && at >= 0 ? why : standing && type !== 'bloomery' ? 'It is raised. It stands.' : at < 0 && BUILDS.includes(type) && !/one already|first/.test(whyNotWork(sim, world, type, tile) || '') ? 'No room near there.' : whyNotWork(sim, world, type, tile) || 'Not here.');
+  if (!ok && say) refuse(mode, refusal(sim, world, mode, tile, why));
   return ok;
 }
+const toggleFieldAt = (tx, ty, say) => placeAt('field', tx, ty, say);
+const toggleCoppiceAt = (tx, ty, say) => placeAt('coppice', tx, ty, say);
+const togglePastureAt = (tx, ty, say) => placeAt('pasture', tx, ty, say);
+const toggleWorkAt = (type, tx, ty, say, exact) => placeAt(type, tx, ty, say, exact);
+// --- The ghost: before a click, what it would lay and where (src/place.js preview), drawn see-through ---
+// Laid: the real art at about half strength over a pale glow, and the new track. Refused: a red mark on the
+// tile under the cursor and the reason beside it. Cottages that would come down, or a work a click would
+// take away, get the red marks.
+function markMeshes(list, tex = markTex) {
+  return list.map(c => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(c.w + 6, c.h + 6), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+    m.position.set(c.x, wy(c.y), 0); m.rotation.z = -(c.rot || 0); m.renderOrder = 30; scene.add(m); return m;
+  });
+}
+function clearGhost() {
+  clearTimeout(ghost.timer);
+  if (ghost.mesh) { scene.remove(ghost.mesh); ghost.mesh.geometry.dispose(); ghost.mesh.material.map.dispose(); ghost.mesh.material.dispose(); ghost.mesh = null; }
+  for (const m of ghost.marks) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
+  ghost.marks = []; ghost.key = ''; ghost.last = null;
+  ghostTip.style.display = 'none';
+}
+// the tile under a point on the screen, or -1
+function tileUnder(sx, sy) {
+  const x = cam.cx + (sx - W / 2) / cam.scale, y = cam.cy + (sy - H / 2) / cam.scale;
+  const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
+  return tx < 0 || ty < 0 || tx >= world.N || ty >= world.N ? -1 : ty * world.N + tx;
+}
+// Show the ghost for the cursor, now or soon. Called as the mouse moves, the view moves, or the village changes.
+function updateGhost(soon = true) {
+  const mode = ui.worksOpen && ui.works;
+  if (!mode || choosing || ui.menu || !ghost.at || bars.asking() || pointers.size || sim.settlements[0].kind === 'band') { clearGhost(); return; }
+  const tile = tileUnder(ghost.at[0], ghost.at[1]);
+  if (tile < 0) { clearGhost(); return; }
+  const key = mode + ':' + tile + ':' + sim.year + ':' + sim.season + ':' + worksKey + ':' + fieldKey;
+  if (key === ghost.key) { placeTip(); return; }
+  clearTimeout(ghost.timer);
+  const run = () => showGhost(mode, tile, key);
+  if (soon) ghost.timer = setTimeout(run, 30); else run();
+}
+function showGhost(mode, tile, key) {
+  clearGhost();
+  ghost.key = key;
+  const p = preview(sim, world, mode, tile, cottagesOf);
+  ghost.last = p;
+  const T = world.TILE, tx = tile % world.N, ty = Math.floor(tile / world.N);
+  let tip = '';
+  if (!p.ok) {
+    ghost.marks = markMeshes([{ x: (tx + 0.5) * T, y: (ty + 0.5) * T, w: T - 6, h: T - 6 }], refuseTex);
+    tip = p.why;
+  } else if (p.take) {
+    const red = [];
+    for (const b of p.drop.buildings) { const bx = boxOf(world, b); red.push({ x: bx.x, y: bx.y, w: bx.hx * 2, h: bx.hy * 2, rot: bx.rot }); }
+    for (const w of p.drop.works) for (const j of footprint(world, w)) red.push({ x: (j % world.N + 0.5) * T, y: (Math.floor(j / world.N) + 0.5) * T, w: T - 6, h: T - 6 });
+    for (const k of ['fields', 'coppice', 'pasture']) for (const q of p.drop[k]) for (const j of q.tiles) red.push({ x: (j % world.N + 0.5) * T, y: (Math.floor(j / world.N) + 0.5) * T, w: T - 6, h: T - 6 });
+    ghost.marks = markMeshes(red);
+    tip = 'A click takes it away.';
+  } else {
+    const g = drawGhost(world, p.add);
+    if (g) {
+      const mat = new THREE.MeshBasicMaterial({ map: toTexture(g.canvas), transparent: true, opacity: 0.75, depthTest: false, depthWrite: false });
+      ghost.mesh = new THREE.Mesh(new THREE.PlaneGeometry(g.w, g.h), mat);
+      ghost.mesh.position.set(g.x + g.w / 2, wy(g.y + g.h / 2), 0);
+      ghost.mesh.renderOrder = 29; scene.add(ghost.mesh);
+    }
+    if (p.gone.length) { ghost.marks = markMeshes(p.gone); tip = `Pulls down ${p.gone.length === 1 ? 'a cottage' : p.gone.length + ' cottages'}.`; }
+  }
+  ghostTip.textContent = tip;
+  ghostTip.classList.toggle('no', !p.ok);
+  ghostTip.style.display = tip ? 'block' : 'none';
+  placeTip();
+}
+function placeTip() {
+  if (!ghost.at || ghostTip.style.display === 'none') return;
+  ghostTip.style.left = Math.min(W - 230, ghost.at[0] + 16) + 'px';
+  ghostTip.style.top = Math.min(H - 40, ghost.at[1] + 18) + 'px';
+}
+// the mark for a refused spot: the same red, crossed
+const refuseTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d');
+  g.fillStyle = 'rgba(140,25,15,0.4)'; g.fillRect(0, 0, 16, 16); g.fillStyle = 'rgb(220,45,28)';
+  g.fillRect(0, 0, 16, 2); g.fillRect(0, 14, 16, 2); g.fillRect(0, 0, 2, 16); g.fillRect(14, 0, 2, 16);
+  for (let i = 3; i < 13; i++) { g.fillRect(i, i, 1, 1); g.fillRect(15 - i, i, 1, 1); }
+  const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; return t; })();
+el.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.pointerType === 'pen') { ghost.at = local(e); updateGhost(); } });
+el.addEventListener('pointerleave', () => { ghost.at = null; clearGhost(); });
+
 // A tap on the land, not setting anything: say what is there.
 function tellAbout(tx, ty) {
   if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return null;
@@ -974,7 +1028,7 @@ function runSeasons(n, onClock = false) {
   }
   refresh();
 }
-function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); setCursor(); }
+function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); setCursor(); updateGhost(); }
 function begin(start) {
   sim = newSim(seed, world, start); choosing = false; ui.speed = 1; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
@@ -1027,6 +1081,12 @@ window.__isles = {
   // as a player's tap does, asking first if cottages would be pulled down; answer(true|false) to the question
   tapAsk: (type, tx, ty) => (type === 'field' ? toggleFieldAt(tx, ty, true) : toggleWorkAt(type, tx, ty, true)),
   asking: () => bars.asking(),
+  // the ghost under the cursor (src/place.js preview), and where a tile's middle is on the screen
+  ghost: () => ghost.last && { ok: ghost.last.ok, why: ghost.last.why, take: ghost.last.take, gone: ghost.last.gone.length, shown: !!ghost.mesh, tip: ghostTip.style.display === 'none' ? '' : ghostTip.textContent,
+    add: Object.fromEntries(Object.entries(ghost.last.add).map(([k, v]) => [k, v.map(o => o.type ? o.type + ':' + o.tile + (o.rot ? '@' + o.rot.toFixed(2) : '') : o.tiles ? o.tiles.length + ' tiles' : 'track')])) },
+  previewAt: (mode, tx, ty) => { const p = preview(sim, world, mode, ty * world.N + tx, cottagesOf); return { ok: p.ok, take: p.take, gone: p.gone.length }; },
+  tileOnScreen: (tx, ty) => { const r = view.getBoundingClientRect(); return [r.left + W / 2 + ((tx + 0.5) * world.TILE - cam.cx) * cam.scale, r.top + H / 2 + ((ty + 0.5) * world.TILE - cam.cy) * cam.scale]; },
+  look: (cx, cy, scale) => { cam.cx = cx; cam.cy = cy; cam.scale = scale; applyCamera(); },
   roadsOverCottages: () => { const cs = cottagesOf(sim); return [roadsOver(cs, new Map()).length, roadsOver(cs, fixRoads().bent).length, fixRoads().blocked.size]; },
   // footpaths that run over a cottage other than their own, and cottages left with no way at all
   footOver: () => {
@@ -1085,6 +1145,8 @@ function frame() {
     for (const m of mills) if (turning.has(m.sails)) m.sails.set(m.sails.a - dt * 0.5);
   }
   for (const m of marks) m.material.opacity = 0.6 + 0.4 * Math.sin(t * 5); // the marked cottages pulse
+  for (const m of ghost.marks) m.material.opacity = 0.65 + 0.3 * Math.sin(t * 5);
+  if (ghost.mesh) ghost.mesh.material.opacity = 0.68 + 0.12 * Math.sin(t * 3);
   // the year drifts on through the season, not all at once at its turn
   seasons.set(yearPeek ?? sim.season + (choosing ? 0 : Math.min(1, acc / PERIOD)));
   const fade = (performance.now() / 1000 - fieldFadeAt) / FIELD_FADE;
