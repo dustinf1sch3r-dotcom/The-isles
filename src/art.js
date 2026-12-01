@@ -89,7 +89,7 @@ export function coastField(world) {
     return b + (nz(px, py, 9) - 0.5) * 0.5 + (nz(px + 500, py, 4) - 0.5) * 0.22;
   };
 }
-function paintTerrain(g, world, rng) {
+function paintTerrain(g, world, rng, iso = false) {
   const { tiles, shade } = world, T = TILE;
   const nz = smallNoise(world.seed * 31 + 5);
   const cl = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -174,6 +174,25 @@ function paintTerrain(g, world, rng) {
   const RICH = hex('#71913f'), DUN = hex('#aca170'), HEATH = hex('#8f7f6a'), FEN = hex('#6c7c5e'), REED = hex('#52603f');
   const ROCK = ['#5f5e57', '#77766d', '#8d8b80', '#a3a195', '#b8b6aa'].map(hex);
   for (const col of [REED, ...ROCK]) pack(col);
+  // Iso: the water lies a little below the grass, so where land is to the north or west of it (the far side,
+  // seen from the south-east) a thin earthen bank shows: a dark lip at the top, earth, then damp earth at the foot.
+  const wFine = (fx, fy) => {
+    if (fx < 0) fx = 0; if (fy < 0) fy = 0;
+    const x0 = X0[fx], u = XU[fx], y0 = X0[fy], vv = XU[fy], j = y0 * G + x0;
+    return Wg[j] * (1 - u) * (1 - vv) + Wg[j + 1] * u * (1 - vv) + Wg[j + G] * (1 - u) * vv + Wg[j + G + 1] * u * vv;
+  };
+  const BANK = [hex('#5a4630'), hex('#8a7048'), hex('#9a8055'), hex('#7a6342'), hex('#5f5038')].map(c => (pack(c), c));
+  const isoBank = (fx, fy, th) => {
+    const BW = 5;   // fine px: 2.5 world px of bank
+    for (let s = 1; s <= BW; s++) {
+      if (wFine(fx - s, fy) <= 0.5 || wFine(fx, fy - s) <= 0.5) {
+        if (s === 1) return BANK[0];
+        if (s === BW) return th < 0.5 ? BANK[4] : null;
+        return s === 2 ? BANK[th < 0.7 ? 2 : 1] : s === 3 ? BANK[1] : BANK[th < 0.5 ? 3 : 1];
+      }
+    }
+    return null;
+  };
   const blend = (a, b, t) => { const c = [a[0] + (b[0] - a[0]) * t | 0, a[1] + (b[1] - a[1]) * t | 0, a[2] + (b[2] - a[2]) * t | 0]; return pack(c); };
   for (let fy = 0; fy < W; fy++) {
     const y0 = X0[fy], vv = XU[fy], row = y0 * G, b4 = (fy & 3) * 4;
@@ -183,11 +202,13 @@ function paintTerrain(g, world, rng) {
     const a00 = (1 - u) * (1 - vv), a10 = u * (1 - vv), a01 = (1 - u) * vv, a11 = u * vv;
     const i = (fy * W + fx) * 4, th = BAYER[b4 + (fx & 3)];
     const w = Wg[j00] * a00 + Wg[j10] * a10 + Wg[j01] * a01 + Wg[j11] * a11;
+    if (w > 0.5 && iso) { const bc = isoBank(fx, fy, th); if (bc) { set(i, bc); continue; } }
     if (w > 0.5) {
       // water: shallow and lighter near the shore, deeper and darker out to sea, banded with a dither
       const dd = Dg[j00] * a00 + Dg[j10] * a10 + Dg[j01] * a01 + Dg[j11] * a11;
-      const k = cl(dd * 1.15 + th * 1.0 - 0.5, 0, WL) | 0;
+      const k = cl(dd * 1.15 + th * 1.0 - 0.5 + (iso ? 0.9 : 0), 0, WL) | 0;
       let col = WATER_T[k];
+      if (iso) { if (w < 0.6 && th < 0.5) col = FOAM_D; set(i, col); continue; }   // sunk a little: a thin wash where it laps
       if (w < 0.56) col = th < 0.6 ? FOAM : FOAM_D;            // a broken line of foam where it laps
       else if (w < 0.64 && th < 0.35) col = FOAM_D;
       set(i, col); continue;
@@ -245,7 +266,7 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
   const [c, g] = canvas(SIZE, SIZE);
 
   // the terrain is painted once per map and kept; later redraws (new tracks) only copy it
-  if (!world._terrain) { const [tc, tg] = canvas(SIZE, SIZE); paintTerrain(tg, world, makeRng(world.seed * 7 + 3)); world._terrain = tc; }
+  if (!world._terrain) { const [tc, tg] = canvas(SIZE, SIZE); paintTerrain(tg, world, makeRng(world.seed * 7 + 3), !!opts.iso); world._terrain = tc; }
   // the village's back lanes and the footpaths to its cottages are laid in with the roads, one dirt, so they
   // run into each other cleanly where they meet
   const minor = (opts.tracks || []).filter(r => r.lane).concat(opts.foot || []);
@@ -691,7 +712,10 @@ const HEDGE = ['#5c6a3a', '#54623a', '#66733f', '#75823f', '#46542f'].map(hex); 
 const BUSH = ['#3f4f2c', '#4b5c32', '#6c7c46', '#7c8a4c'].map(hex);            // rim, body, lit, top light
 const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
-export function drawFields(world, plots, season, c0, territory, coppices, pastures) {
+// opts.iso: for the isometric view, the crop rows run straight along a tile axis (every 2 world px, so they
+// stay clean lines on the diamond) and are shaded as ridges lit from the screen's left (world west and south).
+export function drawFields(world, plots, season, c0, territory, coppices, pastures, opts = {}) {
+  const iso = !!opts.iso;
   const c = c0 || canvas(SIZE, SIZE)[0];
   const g = c.getContext('2d');
   g.clearRect(0, 0, SIZE, SIZE);
@@ -711,6 +735,7 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
     for (let k = 0; k < wobT.length; k++) { const t = (k + 0.5) / R; wobT[k] = 2.1 + 0.8 * Math.sin(t * 0.21 + ph) + 0.45 * Math.sin(t * 0.53 + ph * 2); }
     const lowLit = ca - sa > 0;   // which side of a ridge faces the upper left
     const reapedP = hash(p.id, 9) * 0.3 + 0.3;
+    const alongX = Math.abs(ca) >= Math.abs(sa);   // iso: rows along tile x (else along tile y)
     for (const tile of p.tiles) {
       const tx = tile % N, ty = Math.floor(tile / N), X = tx * TILE, Y = ty * TILE;
       const oL = !own.has(tile - 1) || tx === 0, oR = !own.has(tile + 1) || tx === N - 1, oU = !own.has(tile - N), oD = !own.has(tile + N);
@@ -737,6 +762,9 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
             if (hash(Math.floor(wx / 4), Math.floor(wy / 4), p.id) < 0.05 && hash(FX, FY) < 0.02) bushes.push([FX, FY]);
             continue;
           }
+          if (iso) { isoCrop(d, i, p, alongX, wx, wy, FX, FY, season, tones, row, fleck, hi, shift, reapedP, inside, stooks);
+            if (inside < 2.3 && ((inX <= inY && sx > 0) || (inY < inX && sy > 0) || (inX < 2 && sx > 0) || (inY < 2 && sy > 0))) shade(i, inside < 1.8 ? 0.76 : 0.87);
+            continue; }
           const v = -wx * sa + wy * ca, u = wx * ca + wy * sa;   // across and along the strips
           const strip = Math.floor(v / 6), wf = Math.floor((v - strip * 6) * R); // fine pixel across the strip, 0..11
           const vf = Math.floor(v * R), uf = Math.floor(u * R);
@@ -812,6 +840,48 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
   if (pastures) for (const pa of pastures) drawPasture(d, W, pa, season);
   g.putImageData(img, 0, 0);
   return c;
+}
+
+// One fine pixel of crop in the iso view. Rows every 2 world px (4 fine) along one tile axis; across a row:
+// trough, the face turned from the light, the crest, the face turned to it. The light comes from the screen's
+// left, which is world -x (west) and +y (south): rows along x show their +y face lit, rows along y their -x face.
+function isoCrop(d, i, p, alongX, wx, wy, FX, FY, season, tones, row, fleck, hi, shift, reapedP, inside, stooks) {
+  const R = RES, v = alongX ? wy : wx, u = alongX ? wx : wy;
+  const vf = Math.floor(v * R), uf = Math.floor(u * R);
+  const ph = ((vf % 4) + 4) % 4;
+  // role: 0 lit face, 1 crest, 2 shaded face, 3 trough
+  const k = alongX ? [3, 2, 1, 0][ph] : [3, 0, 1, 2][ph];
+  const strip = Math.floor(v / 6);
+  const base = tones[Math.floor(hash(strip, p.id) * 3)];
+  let r = base[0] + shift, gg = base[1] + shift, b = base[2] + shift;
+  const n = hash(FX, FY, 5), add = (a, c2, e) => { r += a; gg += c2; b += e; }, to = (c2, s = shift) => { r = c2[0] + s; gg = c2[1] + s; b = c2[2] + s; };
+  if (season === 0) {          // bare furrows, first green along the crests
+    if (k === 0) add(14, 12, 8); else if (k === 2) add(-10, -9, -7); else if (k === 3) to(row);
+    if (k === 1 && (uf % 3 === 0) && hash(uf, vf >> 2, p.id) < 0.7) to(hash(uf, vf, 2) < 0.35 ? hi : fleck, 0);
+    else if (n < 0.02) add(6, 5, 4);
+  } else if (season === 1) {   // green wheat standing in rows
+    const t = (hash(uf >> 1, vf >> 2, p.id) - 0.5) * 8;
+    if (k === 0) { add(12 + t, 12 + t, 6 + t); if (n < 0.06) to(hi, 0); }
+    else if (k === 1) add(4 + t * 0.5, 4 + t * 0.5, 2 + t * 0.5);
+    else if (k === 2) add(-12, -11, -7);
+    else to(row);
+  } else if (season === 2) {
+    if (hash(strip, p.id, 9) < reapedP) {   // reaped: stubble lines, stooks down the middle of the strip
+      to(STUBBLE);
+      if (k === 2 || k === 3 || (k === 0 && hash(uf >> 1, vf, 4) < 0.3)) to(STUBBLE_D);
+      const vm = v - strip * 6;
+      if (vm >= 2.5 && vm < 3 && ((uf % (11 * R)) + 11 * R) % (11 * R) === 5 && inside > 2.6 && hash(strip, Math.floor(u / 11), p.id) < 0.7) stooks.set(p.id + ',' + strip + ',' + Math.floor(u / 11), [FX, FY]);
+    } else if (k === 0) { if (hash(uf, vf, p.id) < 0.4) to(hi, 0); else add(8, 7, 3); }   // ripe heads catching the light
+    else if (k === 1) add(2, 2, 1);
+    else if (k === 2) add(-16, -15, -9);
+    else to(row);
+  } else {                     // winter: stubble ends in rows, bare earth showing through
+    if (lowNoise(wx, wy, 3.5, p.id + 21) + (hash(FX >> 1, FY >> 1, 23) - 0.5) * 0.12 < 0.3) { to(hi); if (n < 0.15) add(-6, -6, -5); }
+    else if (k === 3) to(row);
+    else if (k === 0 && hash(uf >> 1, vf >> 2, p.id) < 0.55) to(fleck, 0);
+    else if (k === 2) add(-7, -7, -6);
+  }
+  d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = 255;
 }
 
 // Coppice: low stools of hazel and willow in loose rows along the plot's lie, each tile at its own growth.
