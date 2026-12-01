@@ -51,7 +51,7 @@ const BREAD_WHY = {
   mills: ['The mill is grinding all it can.', 'Another mill would grind more.'],
   ovens: ['The ovens are baking all they can.', 'Another bakehouse would bake more.'],
   hands: ['Too few hands were free for the mill and the ovens.', 'Give the millers and bakers a place higher on the board.'],
-  wood: ['Too little wood for the ovens.', 'The hearths come first: the ovens bake only from wood above two seasons of firewood.'],
+  wood: ['Too little wood for the ovens.', 'The hearths come first: the ovens bake only from wood beyond this season\'s firewood and the next.'],
   grain: ['The millers and bakers were set to work before the harvest came in.', 'The new grain went to the pot.'],
 };
 function breadOf(st) {

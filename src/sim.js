@@ -1153,6 +1153,9 @@ export function step(state, world) {
   return out;
 }
 
+// firewood the ovens leave for the hearths: this season's and the next's
+const ovenKeep = (folk, season) => folk * (FUEL[season] + FUEL[(season + 1) % 4]);
+
 // Bread for the ledger: what the mills and ovens could do, what they did, and what held bread back each season.
 // The grain boiled whole (pot) is laid at the door of whichever came up shortest: mills or ovens (working full), hands
 // (too few given), wood for the ovens, or grain (the crews set small at the season's start, before the harvest was in).
@@ -1239,8 +1242,10 @@ function stepSettlement(state, st, world) {
   const mills = (st.windmill || 0) + st.buildings.filter(b => b.type === 'mill' && b.built).length;
   const ovens = (st.oldOven || 0) + st.buildings.filter(b => b.type === 'bakehouse' && b.built).length;
   // (no more than the ovens have wood for: the hearths come before the ovens)
-  const ovenWood = () => Math.max(0, st.store.wood - folk * FUEL[season] * 2) / OVEN_WOOD;
-  const grainNow = st.store.grain, woodNow = ovenWood(), hungerNow = needOf(st) * RATION_SHARE[s.ration] - ['milk', 'fish', 'meat', 'wild'].reduce((a, g) => a + st.store[g], 0);
+  const ovenWood = () => Math.max(0, st.store.wood - ovenKeep(folk, season)) / OVEN_WOOD;
+  // in the harvest season, where a mill stands, the crews count the grain being reaped (most of what the sown fields promise);
+  // the hand querns don't: their few hands are wanted elsewhere at harvest
+  const grainNow = st.store.grain + (season === 2 && mills ? st.sown * FIELD_YIELD * st.weather * 0.8 : 0), woodNow = ovenWood(), hungerNow = needOf(st) * RATION_SHARE[s.ration] - ['milk', 'fish', 'meat', 'wild'].reduce((a, g) => a + st.store[g], 0);
   const breadWant = Math.max(0, Math.min(grainNow, woodNow, hungerNow));
   breadSet = woodNow <= grainNow && woodNow < hungerNow ? 'wood' : grainNow < hungerNow ? 'grain' : 'need'; // what the crews were sized by
   // with no mill, two grind by hand querns at half the pace; with no bakehouse, one bakes at a hearth oven
@@ -1635,7 +1640,7 @@ function stepSettlement(state, st, world) {
   const want = Math.max(0, need * share - eaten);
   const grainFree = Math.max(0, st.store.grain - seedBack);
   // bread first, as much as the millers, the bakers and the ovens' wood allow; the rest boiled whole, worth less
-  const woodCan = Math.max(0, st.store.wood - folk * FUEL[season] * 2) / OVEN_WOOD; // the hearths come before the ovens
+  const woodCan = Math.max(0, st.store.wood - ovenKeep(folk, season)) / OVEN_WOOD; // the hearths come before the ovens
   let bread = Math.min(want, grainFree, millSite ? millSite.h * millRate : 0, bakeSite ? bakeSite.h * BAKE_RATE : 0, woodCan);
   st.store.wood -= bread * OVEN_WOOD;
   const pot = Math.min((want - bread) / POTTAGE, grainFree - bread);
