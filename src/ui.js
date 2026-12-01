@@ -28,12 +28,12 @@ const TRADE_CSS = `
 `;
 
 const GOOD_NAMES = { grain: 'Grain', fish: 'Fish', meat: 'Meat', milk: 'Milk', wild: 'Wild food' };
-const MAT_NAMES = [['wood', 'Wood'], ['stone', 'Stone'], ['clay', 'Clay'], ['copper', 'Copper ore'], ['hides', 'Hides'], ['wool', 'Wool'],
+const MAT_NAMES = [['wood', 'Wood'], ['peat', 'Peat'], ['stone', 'Stone'], ['clay', 'Clay'], ['copper', 'Copper ore'], ['hides', 'Hides'], ['wool', 'Wool'],
   ['leather', 'Leather'], ['cloth', 'Cloth'], ['clothing', 'Clothing'], ['tools', 'Tools'], ['coppertools', 'Copper tools'], ['charcoal', 'Charcoal'], ['copperbar', 'Copper'],
   ['ironore', 'Iron ore'], ['ironbar', 'Iron'], ['irontools', 'Iron tools']];
-export const WORK_NAMES = { field: 'Field', coppice: 'Coppice', pasture: 'Pasture', wood: 'Woodcutters', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse', mill: 'Mill', bakehouse: 'Bakehouse',
+export const WORK_NAMES = { field: 'Field', coppice: 'Coppice', pasture: 'Pasture', wood: 'Woodcutters', peatbank: 'Peat bank', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse', mill: 'Mill', bakehouse: 'Bakehouse',
   tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine' };
-const WORK_LONG = { wood: "Woodcutters' camp", quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse', mill: 'Mill', bakehouse: 'Bakehouse',
+const WORK_LONG = { wood: "Woodcutters' camp", peatbank: 'Peat bank', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse', mill: 'Mill', bakehouse: 'Bakehouse',
   tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine' };
 // choices that show only once the smith has come so far
 const LATER = { bloomery: st => bloomeryAllowed(st), bogpit: st => bloomeryAllowed(st) || hasBloomery(st), ironmine: st => ironMineAllowed(st) };
@@ -45,6 +45,7 @@ const HINTS = {
   pasture: 'Click open grass to hedge a pasture. Lambs from the herd stock it; it keeps a flock of about eight for wool, hides and meat. Click a pasture to give it up.',
   coppice: 'Click open grass to plant a coppice of hazel and willow. Tended, it bears poles in 8 years and every 10 after. Click a coppice to grub it up.',
   wood: "Click the edge of a wood to set a woodcutters' camp; click a camp to close it.",
+  peatbank: 'Click peat ground to cut a peat bank; click a bank to close it.',
   quarry: 'Click grey rock to open a quarry; click a quarry to close it.',
   claypit: 'Click a clay bank by the water to dig a pit; click a pit to close it.',
   mine: 'Click green-stained rock to sink a mine; click a mine to close it.',
@@ -62,7 +63,7 @@ const HINTS = {
 // The Works tab: a line under each work, and a fuller word on hover with what it costs and roughly yields.
 const ABOUT = {
   field: 'Wheat for bread and pottage.', coppice: 'Hazel and willow, cut for poles.', pasture: 'A walled flock of sheep.',
-  wood: 'Fells the woods for timber and firing.', quarry: 'Cuts stone for building and tools.', claypit: 'Clay for pots, smithy and building.',
+  wood: 'Fells the woods for timber and firing.', peatbank: 'Turves cut and dried for the hearths.', quarry: 'Cuts stone for building and tools.', claypit: 'Clay for pots, smithy and building.',
   mine: 'Copper ore for the smith.', granary: 'Keeps grain dry and from the rats.', longhouse: 'A great hall that roofs many.',
   mill: 'Grinds grain to flour.', bakehouse: 'Bakes flour into bread.', tannery: 'Tans hides into leather.', weaver: 'Weaves wool into cloth.',
   smithy: 'Tools, charcoal and copper.', bloomery: 'Smelts iron from ore.', bogpit: 'Bog iron from wet ground.', ironmine: 'Iron ore from red rock.',
@@ -78,6 +79,7 @@ function yieldWords(st, k) {
     case 'coppice': return `About ${about(y.n)} wood a year${crew} once grown. First cut after ${COPPICE_FIRST} years, then a tenth of it each year.`;
     case 'pasture': return `Once full, about ${about(y.n)} wool and ${about(y.milk)} milk a year${crew}, and ${y.cull} beasts each autumn for hides and meat. Stocked from the herd.`;
     case 'wood': return `About ${about(y.n)} wood a year${crew}, while trees stand near. Felled woods grow back in about forty years.`;
+    case 'peatbank': return `About ${about(y.n)} turves of peat a year${crew}, cut in spring and summer. The hearths burn peat before wood. A bank lasts many lifetimes.`;
     case 'quarry': return `About ${about(y.n)} stone a year${crew}. Stone hardly ever runs out.`;
     case 'claypit': return `About ${about(y.n)} clay a year${crew}. The bank wears thin in time.`;
     case 'mine': return `About ${about(y.n)} copper ore a year${crew}. The vein thins as it is worked.`;
@@ -341,7 +343,7 @@ export function makeUI(view, on) {
     table('Stores', goods.map(g => [GOOD_NAMES[g], Math.round(st.store[g]), dif(g), g]).concat(band
       ? [['Camp grounds known', st.sites.length], ['Game here', ['Scarce', 'Thin', 'Fair', 'Good', 'Plenty'][Math.min(4, Math.floor(st.sites[st.site].rich * st.sites[st.site].val * 6))]]]
       : [['Beasts in the herd', Math.round(st.herd), dif('herd')]].concat(st.pastures?.length ? [['Beasts in the pastures', st.pastures.reduce((a, p) => a + p.flock, 0), dif('flock')]] : [], [['Fields', st.fields.length]])), !!chg);
-    table('Goods', MAT_NAMES.filter(([k]) => !band || ['wood', 'hides', 'clothing'].includes(k)).map(([k, name]) => [name, Math.floor(st.store[k] || 0), dif(k), k])
+    table('Goods', MAT_NAMES.filter(([k]) => band ? ['wood', 'hides', 'clothing'].includes(k) : k !== 'peat' || st.store.peat > 0 || st.works.some(w => w.type === 'peatbank')).map(([k, name]) => [name, Math.floor(st.store[k] || 0), dif(k), k])
       .concat(band ? [] : [['Pots and jars', Math.floor(st.pots || 0), dif('pots')], ['Houses', st.houses]]), !!chg);
     if (!band) {
       const rows = (st.works || []).map(w => [WORK_LONG[w.type], (w.hands >= 0.5 ? `${Math.round(w.hands)} hand${Math.round(w.hands) === 1 ? "" : "s"}` : w.resting ? "enough in store" : "idle") + (w.type === 'wood' ? '' : `, ${leftWords(w).toLowerCase()}`)]);
@@ -439,7 +441,7 @@ export function makeUI(view, on) {
     const sites = {};
     for (const w of st.works || []) sites[w.type] = (sites[w.type] || 0) + 1;
     const NAMES = { fields: 'Fields', mill: 'Millers', bake: 'Bakers', herd: 'Herd', flocks: 'Flocks', fish: 'Fishing', build: 'Building', smithy: 'Smithy', weaver: 'Weaving shed', tannery: 'Tannery',
-      wood: 'Woodcutters', coppice: 'Coppice', burners: 'Burners', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine', carry: 'Carriers' };
+      wood: 'Woodcutters', peatbank: 'Peat cutters', coppice: 'Coppice', burners: 'Burners', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine', carry: 'Carriers' };
     const TIPS = { carry: 'Carry goods on the trade runs. Taken as the runs ask; away the whole season.' };
     jsheet.append(h('h3', '', 'The board'));
     const grid = h('div', 'jobgrid');

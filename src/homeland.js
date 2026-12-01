@@ -12,7 +12,7 @@ export const SOIL = { FAIR: 0, GOOD: 1, THIN: 2, WET: 3 };
 export const SOIL_YIELD = [1, 1.25, 0.75, 0.5];  // field yield by soil (Dustin 2026-12-01); wet ground until drainage comes
 export const SOIL_WORDS = ['Fair soil', 'Good deep soil', 'Thin and stony', 'Wet ground'];
 export const WK = { LAND: 0, SEA: 1, LAKE: 2, RIVER: 3 };   // what kind of water a tile is
-const HOME_KINDS = new Set(['stone', 'clay', 'copper', 'bogiron', 'ironrock']);   // salt and peat are not in the game yet
+const HOME_KINDS = new Set(['stone', 'clay', 'copper', 'bogiron', 'ironrock', 'peat']);   // salt is not in the game yet
 const PER_KIND = 4;           // at most this many patches of one kind from the region
 const WOODS_MIN = 700;        // a marked start has at least this many wooded tiles
 const WOODS_NEAR = 120;       // and this many within 20 tiles of home
@@ -125,7 +125,7 @@ export function homeLand(g, siteIndex) {
     cand.push({ kind, tx, ty, d: Math.hypot(tx - centre.tx, ty - centre.ty) });
   }
   cand.sort((a, b) => a.d - b.d || a.tx - b.tx || a.ty - b.ty);
-  for (const c of cand) if (plan.filter(p => p.kind === c.kind).length < PER_KIND && !plan.some(p => Math.hypot(p.tx - c.tx, p.ty - c.ty) < 3)) plan.push({ kind: c.kind, tx: c.tx, ty: c.ty, r: Math.ceil(SCALE / 2) + 1 });
+  for (const c of cand) if (c.kind !== 'peat') if (plan.filter(p => p.kind === c.kind).length < PER_KIND && !plan.some(p => Math.hypot(p.tx - c.tx, p.ty - c.ty) < 3)) plan.push({ kind: c.kind, tx: c.tx, ty: c.ty, r: Math.ceil(SCALE / 2) + 1 });
 
   // The three marked starts always have wood, stone and clay, and copper at home when their first neighbour
   // has none (Dustin 2026-12-01): small stands and outcrops below the region map's scale.
@@ -163,6 +163,9 @@ export function homeLand(g, siteIndex) {
     const nb = start.neighbour >= 0 ? g.sites[start.neighbour] : null;
     if (!has('copper') && !(nb && nb.supply.copper > 0)) add('copper', best(i => land(i), i => high[i] + nH(i % N + 40, i / N) * 0.2 - dv(i) * 0.002, 20, 42));
   }
+
+  // Peat last (it came after the rest), so the other deposits stay where they were.
+  for (const c of cand) if (c.kind === 'peat' && plan.filter(p => p.kind === 'peat').length < PER_KIND && !plan.some(p => Math.hypot(p.tx - c.tx, p.ty - c.ty) < 3)) plan.push({ kind: c.kind, tx: c.tx, ty: c.ty, r: Math.ceil(SCALE / 2) + 1 });
 
   // Main roads head for the nearest villages on the same isle; the rest of the four go where the land is.
   const isle = g.isle[s.y * RW + s.x];

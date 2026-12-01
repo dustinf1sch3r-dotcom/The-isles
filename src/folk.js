@@ -27,7 +27,7 @@ const STATIONS = {
   tannery: [[-2, 9, 'scrapeBare', -1], [4, 4, 'reap', 1], [8, 9, 'scrapeBare', -1], [10, 1, 'reap', -1], [-13, 9, 'scrapeBare', 1]],
   smithy: [[-8, 8, 'hammerBare', 1], [-1, 5, 'scrapeBare', -1], [9, 0, 'hoe', -1], [5, 12, 'reap', -1], [-11, 3, 'idle', 1]],
 };
-const DIG = { quarry: 'pick', claypit: 'pick', mine: 'pick' };
+const DIG = { quarry: 'pick', claypit: 'pick', mine: 'pick', peatbank: 'hoe' };
 
 // A small fixed hash in [0, 1): jitter without Math.random.
 const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 1442695041) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };

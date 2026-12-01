@@ -398,7 +398,7 @@ function keepRoadsAshore({ roads, coastX }) {
 
 // Stone, clay, copper and iron in the ground. A separate rng stream, run after everything else,
 // so the map above stays exactly as it was for every seed; iron has a stream of its own after that.
-export const DEPOSIT_KINDS = ['stone', 'clay', 'copper', 'bogiron', 'ironrock'];
+export const DEPOSIT_KINDS = ['stone', 'clay', 'copper', 'bogiron', 'ironrock', 'peat'];
 function placeDeposits(seed, m) {
   const r = makeRng((seed ^ 0x5eed) + 0x51ed), r0 = r;
   const { tiles, objects, plaza, farmable, vtx, vty, roadDist } = m;
@@ -502,10 +502,10 @@ function placeDeposits(seed, m) {
 function planDeposits(m, { r, ri, mix, sized, open, taken, clear, deposits, shore, tiles }) {
   mix.iron = Math.round(ri.range(0.6, 1.4) * 100) / 100;
   const fits = (i, kind) => open[i] && !taken[i] && clear(i) && (kind === 'clay' ? tiles[i] === GRASS && !m.rock[i]
-    : kind === 'stone' || kind === 'bogiron' ? tiles[i] === GRASS : true);
-  const SIZE_OF = { stone: () => sized('stone', 4, 9), clay: () => sized('clay', 3, 7), copper: () => r.int(2, 4), bogiron: () => r.int(3, 6), ironrock: () => r.int(3, 5) };
+    : kind === 'stone' || kind === 'bogiron' || kind === 'peat' ? tiles[i] === GRASS : true);
+  const SIZE_OF = { stone: () => sized('stone', 4, 9), clay: () => sized('clay', 3, 7), copper: () => r.int(2, 4), bogiron: () => r.int(3, 6), ironrock: () => r.int(3, 5), peat: () => r.int(4, 8) };
   const AMOUNT = { stone: () => 4000 * mix.stone, clay: () => r.range(250, 500) * mix.clay, copper: () => r.range(150, 300) * Math.max(0.8, mix.copper) * 1.5,
-    bogiron: () => r.range(200, 400) * mix.iron, ironrock: () => r.range(500, 900) * mix.iron };
+    bogiron: () => r.range(200, 400) * mix.iron, ironrock: () => r.range(500, 900) * mix.iron, peat: () => r.range(3000, 5000) };
   for (const p of m.plan) {
     let start = -1, bd = 1e9;
     for (let rad = p.r; rad <= p.r + 4 && start < 0; rad += 2)
