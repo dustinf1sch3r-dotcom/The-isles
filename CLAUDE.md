@@ -42,6 +42,9 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
   context, so drawing code works in world pixels: `put(x, y, c)` fills a world pixel, `put(x, y, c, 0.5)` one fine pixel;
   in drawWorks `put.fine(fx, fy)` takes fine coordinates. Size meshes with `sizeOf(canvas)`, never `canvas.width`, and
   copy a scaled canvas with `drawImage(c, 0, 0, w, h)`.
+- `src/place.js` placing (no DOM): `placeOn` is the one path a click takes for fields, coppice, pasture, works and buildings;
+  `preview` runs it on a copy and returns what would be laid (`add`, buildings with `rot`, new tracks), taken away (`drop`),
+  refused (`why`) and the cottages pulled down (`gone`). The flat view's ghost and the iso view both draw from it.
 - `src/ui.js` start screen, top bar (speeds, Menu), the side panel (Works and Ledger tabs), the Esc menu, banners, player wording.
   Works tab: a line under each work (ABOUT) and a hover box with cost and rough yearly yield (`yieldWords`, from `yearYield(st, type)` in sim.js,
   which reads the sim's own rates). Ledger: Stores and Goods show 'Last year', the change over the last full year, from `lastYear.change`
@@ -140,6 +143,10 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Buildings (Dustin 2026-12-01): a building goes on the tapped tile when that tile is free, turned to its nearest way; else the
   nearest free tile. Room is checked for the building as turned (`buildingBox`/`boxesMeet` in tracks.js, `roomFor` in sim.js):
   3 px clear of other buildings, clear of planted ground, roads, tracks and paths.
+- Ghost preview (Dustin 2026-12-01): while placing, the cursor shows what a click would lay, where the village would put it
+  (nudged, turned to its way) and its new track: the real art, paled, with a soft glow (`drawGhost` in art.js). Refused:
+  a red crossed mark on the tile and the reason by the cursor. Cottages a click would pull down get the red marks
+  ('Pulls down a cottage.'); over a work a click would take away, red marks and 'A click takes it away.'
 - Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in. Tool poses only at the workplace
   (sown tiles, on/next to the deposit, the wood edge, workshop stations); about the houses folk stand, talk and play. Folk never
   stand or walk on a house or building (turned boxes block the walk grid). Pastured sheep keep a fixed spot a step inside the wall
