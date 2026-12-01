@@ -1,6 +1,7 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
+import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
 import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears } from './sim.js';
 import { makeUI } from './ui.js';
@@ -11,7 +12,21 @@ import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.j
 
 const params = new URLSearchParams(location.search);
 const seed = Math.max(0, parseInt(params.get('seed') || '1', 10) || 1);
-const world = generateWorld(seed);
+const SAVE = 'isles2.sim';
+const STARTS = ['farm', 'fish', 'band'];
+const urlStart = STARTS.includes(params.get('start')) ? params.get('start') : null;
+// Which map: a site on the region map (?site=N, or the running game's), else the old seeded map for saves made
+// before the region map. A new game with no site named starts on the region's farm start (or the start asked for).
+function peekSave() { try { const d = JSON.parse(localStorage.getItem(SAVE) || 'null'); return d && d.v === 1 && d.seed === seed && d.settlements ? d : null; } catch (e) { return null; } }
+let site = params.has('site') ? Math.max(0, parseInt(params.get('site'), 10) || 0) : null;
+{
+  const d = peekSave();
+  if (site == null && d) site = d.site ?? null;
+  else if (site == null) site = (regionOf(seed).starts.find(q => q.start === (urlStart || 'farm')) || { site: 0 }).site;
+}
+const region = site == null ? null : regionOf(seed);
+if (region && site >= region.sites.length) site = 0;
+const world = region ? generateWorld(seed, homeLand(region, site)) : generateWorld(seed);
 
 const view = document.getElementById('view');
 const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
@@ -39,21 +54,15 @@ ground.renderOrder = 0;
 scene.add(ground);
 
 // --- The settlement: saved after each season under its own key ---
-const SAVE = 'isles2.sim';
 function loadSim() {
-  try {
-    const d = JSON.parse(localStorage.getItem(SAVE) || 'null');
-    if (d && d.v === 1 && d.seed === seed && d.settlements) return upgrade(d, world);
-  } catch (e) { /* no save */ }
-  return null;
+  const d = peekSave();
+  return d && (d.site ?? null) === site ? upgrade(d, world) : null;
 }
-const STARTS = ['farm', 'fish', 'band'];
-const urlStart = STARTS.includes(params.get('start')) ? params.get('start') : null;
 function saveSim() { try { localStorage.setItem(SAVE, JSON.stringify(sim)); } catch (e) { /* storage off */ } }
 let sim = loadSim();
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
-if (!sim) { sim = newSim(seed, world, urlStart || 'farm'); choosing = !urlStart; }
+if (!sim) { sim = newSim(seed, world, urlStart || 'farm'); sim.site = site; choosing = !urlStart; }
 
 // Fields overlay, redrawn only when the season or the fields change.
 const fieldCanvas = drawFields(world, sim.settlements[0].plots, sim.season, null, null, sim.settlements[0].coppices, sim.settlements[0].pastures);
@@ -776,7 +785,7 @@ function loadSlot(n) {
   const d = readSlot(n);
   if (!d) return false;
   try { localStorage.setItem(SAVE, JSON.stringify(d.sim)); } catch (e) { return false; }
-  location.search = '?seed=' + d.sim.seed;
+  location.search = '?seed=' + d.sim.seed + (d.sim.site != null ? '&site=' + d.sim.site : '');
   return true;
 }
 // great events stop the clock, if the player wishes it
@@ -948,7 +957,7 @@ function runSeasons(n, onClock = false) {
 }
 function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); setCursor(); }
 function begin(start) {
-  sim = newSim(seed, world, start); choosing = false; ui.speed = 1; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
+  sim = newSim(seed, world, start); sim.site = site; choosing = false; ui.speed = 1; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
 }
 const bars = makeUI(view, {

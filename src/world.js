@@ -41,7 +41,9 @@ function wobble(rng, ax, ay, bx, by, step, amp) {
   return pts;
 }
 
-export function generateWorld(seed) {
+// `land` (from homeland.js) gives the ground read off a region site; without it the old seeded map is made,
+// exactly as before (old saves load on it).
+export function generateWorld(seed, land = null) {
   const rng = makeRng(seed);
   const tiles = new Uint8Array(N * N);
   const shade = new Uint8Array(N * N);
@@ -54,13 +56,19 @@ export function generateWorld(seed) {
     if (rng.chance(0.35)) jag = rng.int(-1, 1);
     coastX.push(Math.round(base + 4 * Math.sin(y / 11 + ph1) + 2.5 * Math.sin(y / 5 + ph2) + jag));
   }
-  const isWaterTile = (tx, ty) => tx >= coastX[Math.max(0, Math.min(N - 1, ty))];
+  const isWaterTile = land ? (tx, ty) => tx >= 0 && ty >= 0 && tx < N && ty < N && land.tiles[ty * N + tx] === WATER
+    : (tx, ty) => tx >= coastX[Math.max(0, Math.min(N - 1, ty))];
+  // what stops a main road: the sea and lakes; rivers are forded
+  const stopsRoad = land ? (tx, ty) => isWaterTile(tx, ty) && land.wkind[ty * N + tx] !== 3 : isWaterTile;
+  const rock = land ? land.rock : new Uint8Array(N * N);
+  if (land) coastX.fill(N + 8);   // no single coast line on these maps
 
   const grassNoise = valueNoise(rng, 3.2), grassNoise2 = valueNoise(rng, 9);
   const forestNoise = valueNoise(rng, 9), forestNoise2 = valueNoise(rng, 3.5);
 
   // Village centre: west of the coast, away from map edges.
-  const vty = rng.range(0.4, 0.6) * N, vtx = coastX[Math.round(vty)] - rng.range(13, 17);
+  let vty = rng.range(0.4, 0.6) * N, vtx = coastX[Math.round(Math.min(N - 1, vty))] - rng.range(13, 17);
+  if (land) { vtx = land.centre.tx + 0.5; vty = land.centre.ty + 0.5; }
   const cx = vtx * TILE, cy = vty * TILE;
   const villageR = 10 * TILE;
 
@@ -68,6 +76,7 @@ export function generateWorld(seed) {
     const i = ty * N + tx;
     const g = grassNoise(tx, ty) * 0.7 + grassNoise2(tx, ty) * 0.3 + rng.range(-0.08, 0.08);
     shade[i] = Math.max(0, Math.min(3, Math.floor(g * 4)));
+    if (land) { tiles[i] = land.tiles[i]; continue; }
     if (isWaterTile(tx, ty)) { tiles[i] = WATER; continue; }
     const dv = Math.hypot(tx - vtx, ty - vty);
     const f = forestNoise(tx, ty) * 0.75 + forestNoise2(tx, ty) * 0.25 + (dv < 14 ? -0.5 : 0) - (dv < 22 ? 0.12 : 0);
@@ -82,26 +91,30 @@ export function generateWorld(seed) {
     for (;;) {
       const nx = x + dx * 8, ny = y + dy * 8;
       if (nx < -24 || ny < -24 || nx > SIZE + 24 || ny > SIZE + 24) return [nx, ny, false];
-      if (nx >= 0 && ny >= 0 && nx < SIZE && ny < SIZE && isWaterTile(Math.floor(nx / TILE), Math.floor(ny / TILE))) return [x, y, true];
+      if (nx >= 0 && ny >= 0 && nx < SIZE && ny < SIZE && stopsRoad(Math.floor(nx / TILE), Math.floor(ny / TILE))) return [x, y, true];
       x = nx; y = ny;
     }
   };
   const a0 = rng.range(0, Math.PI);
-  const mainAngles = [a0, a0 + Math.PI + rng.range(-0.35, 0.35), a0 + Math.PI / 2 + rng.range(-0.3, 0.3), a0 - Math.PI / 2 + rng.range(-0.3, 0.3)];
+  let mainAngles = [a0, a0 + Math.PI + rng.range(-0.35, 0.35), a0 + Math.PI / 2 + rng.range(-0.3, 0.3), a0 - Math.PI / 2 + rng.range(-0.3, 0.3)];
+  if (land) mainAngles = roadAngles(land, rng, cx, cy, stopsRoad);
   for (const a of mainAngles) {
     const [ex, ey, sea] = toEdge(a);
     roads.push({ kind: 'road', w: 9, pts: wobble(rng, cx, cy, ex, ey, 90, 22), sea });
   }
 
-  // Dock: due east from the village to the shore.
+  // Dock: due east from the village to the shore (on a region site: the nearest shore with open water east or west).
   const dockTy = Math.max(4, Math.min(N - 5, Math.round(vty + rng.range(-8, 8))));
-  const shoreX = coastX[dockTy] * TILE;
-  const dockY = dockTy * TILE + TILE / 2;
-  roads.push({ kind: 'path', w: 4, pts: wobble(rng, cx, cy, shoreX - 2, dockY, 60, 10) });
+  let shoreX = coastX[dockTy] * TILE, dockY = dockTy * TILE + TILE / 2, dir = 1;
   const objects = [];
-  const dockLen = 56;
-  objects.push({ type: 'dock', x: shoreX - 6 + dockLen / 2, y: dockY, rot: 0, size: dockLen, variant: 0 });
-  objects.push({ type: 'boat', x: shoreX + dockLen - 18, y: dockY + 13, rot: rng.range(-0.15, 0.15), size: 1, variant: 0 });
+  const hasDock = !land || !!land.dock;
+  if (land && land.dock) { dir = land.dock.dir; shoreX = (land.dock.tx + (dir > 0 ? 1 : 0)) * TILE; dockY = land.dock.ty * TILE + TILE / 2; }
+  if (hasDock) {
+    roads.push({ kind: 'path', w: 4, pts: wobble(rng, cx, cy, shoreX - 2 * dir, dockY, 60, 10) });
+    const dockLen = 56;
+    objects.push({ type: 'dock', x: shoreX + dir * (-6 + dockLen / 2), y: dockY, rot: 0, size: dockLen, variant: 0, dir });
+    objects.push({ type: 'boat', x: shoreX + dir * (dockLen - 18), y: dockY + 13, rot: rng.range(-0.15, 0.15), size: 1, variant: 0, dir });
+  }
 
   const onLand = (x, y) => x > 8 && y > 8 && x < SIZE - 8 && y < SIZE - 8 && !isWaterTile(Math.floor(x / TILE), Math.floor(y / TILE));
   const roadDist = (x, y) => {
@@ -115,7 +128,8 @@ export function generateWorld(seed) {
   for (let k = 0, tries = 0; k < 6 && tries < 200; tries++) {
     const a = rng.range(0, 6.28), r = rng.range(22, 38) * TILE;
     const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
-    if (!onLand(x, y) || x > (coastX[Math.floor(y / TILE)] - 3) * TILE) continue;
+    if (!onLand(x, y) || (land ? [[-3, 0], [3, 0], [0, -3], [0, 3]].some(([a, b]) => isWaterTile(Math.floor(x / TILE) + a, Math.floor(y / TILE) + b) || rock[Math.floor(y / TILE) * N + Math.floor(x / TILE)])
+      : x > (coastX[Math.floor(y / TILE)] - 3) * TILE)) continue;
     if (farms.some(f => Math.hypot(f[0] - x, f[1] - y) < 12 * TILE)) continue;
     const rd = roadDist(x, y);
     if (rd.d < 30) continue;
@@ -193,7 +207,7 @@ export function generateWorld(seed) {
   }
 
   // Trees: thick in forest tiles, scattered singly elsewhere; never on roads, houses or water.
-  const treeOK = (x, y, rad) => onLand(x, y) && roadDist(x, y).d > rad &&
+  const treeOK = (x, y, rad) => onLand(x, y) && !rock[Math.floor(y / TILE) * N + Math.floor(x / TILE)] && roadDist(x, y).d > rad &&
     Math.hypot(x - cx, y - cy) > plazaR + 8 &&
     !houses.some(h => Math.hypot(h.x - x, h.y - y) < h.rad + rad) &&
     !objects.some(o => o.type === 'windmill' && Math.hypot(o.x - x, o.y - y) < 26);
@@ -250,7 +264,7 @@ export function generateWorld(seed) {
   const farmable = new Uint8Array(N * N);
   for (let ty = 1; ty < N - 1; ty++) for (let tx = 1; tx < N - 1; tx++) {
     const i = ty * N + tx;
-    if (tiles[i] !== GRASS || blocked[i]) continue;
+    if (tiles[i] !== GRASS || blocked[i] || rock[i]) continue;
     if (isWaterTile(tx + 1, ty) || isWaterTile(tx - 1, ty)) continue;
     if (roadDist((tx + 0.5) * TILE, (ty + 0.5) * TILE).d < 6 + TILE * 0.71) continue;
     farmable[i] = 1;
@@ -273,7 +287,7 @@ export function generateWorld(seed) {
   const ploughFarm = new Uint8Array(N * N), ploughBare = new Uint8Array(N * N);
   for (let ty = 1; ty < N - 1; ty++) for (let tx = 1; tx < N - 1; tx++) {
     const i = ty * N + tx;
-    if (tiles[i] !== GRASS || isWaterTile(tx + 1, ty) || isWaterTile(tx - 1, ty)) continue;
+    if (tiles[i] !== GRASS || rock[i] || isWaterTile(tx + 1, ty) || isWaterTile(tx - 1, ty)) continue;
     if (!blockedBare[i]) ploughBare[i] = 1;
     if (!blockedHomes[i] && roadDist((tx + 0.5) * TILE, (ty + 0.5) * TILE).d >= 6 + TILE * 0.71) ploughFarm[i] = 1;
   }
@@ -312,19 +326,51 @@ export function generateWorld(seed) {
     for (let ty = Math.floor((o.y - r) / TILE); ty <= Math.floor((o.y + r) / TILE); ty++)
       for (let tx = Math.floor((o.x - r) / TILE); tx <= Math.floor((o.x + r) / TILE); tx++)
         if (tx >= 0 && ty >= 0 && tx < N && ty < N) bare[ty * N + tx] = 2; }
-  for (let i = 0; i < N * N; i++) bare[i] = tiles[i] === GRASS && bare[i] !== 2 ? 1 : 0;
+  for (let i = 0; i < N * N; i++) bare[i] = tiles[i] === GRASS && bare[i] !== 2 && !rock[i] ? 1 : 0;
   const buildable = new Uint8Array(N * N);
   for (let ty = 1; ty < N - 1; ty++) for (let tx = 1; tx < N - 1; tx++) {
     const i = ty * N + tx;
-    if (tiles[i] !== GRASS || solid[i]) continue;
+    if (tiles[i] !== GRASS || solid[i] || rock[i]) continue;
     if (roadDist((tx + 0.5) * TILE, (ty + 0.5) * TILE).d < TILE * 0.5) continue;
     buildable[i] = 1;
   }
-  const { deposits, depositAt, mix } = placeDeposits(seed, { tiles, roads, objects, plaza, farmable, vtx, vty, roadDist });
+  const { deposits, depositAt, mix } = placeDeposits(seed, { tiles, roads, objects, plaza, farmable, vtx, vty, roadDist, plan: land && land.plan, rock });
   for (const d of deposits) for (const j of d.tiles) { buildable[j] = 0; bare[j] = 0; ploughFarm[j] = 0; ploughBare[j] = 0; }
-  keepRoadsAshore({ roads, coastX });
+  if (land) keepRoadsOffWater(roads, stopsRoad); else keepRoadsAshore({ roads, coastX });
 
-  return { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, buildable, bare, ploughFarm, ploughBare, homeCover, homeSlots, houseCount: houseOrder.length, deposits, depositAt, mix, village: { x: cx, y: cy, r: villageR }, dock: { x: shoreX, y: dockY } };
+  const out = { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, buildable, bare, ploughFarm, ploughBare, homeCover, homeSlots, houseCount: houseOrder.length, deposits, depositAt, mix, village: { x: cx, y: cy, r: villageR }, dock: hasDock ? { x: shoreX, y: dockY, dir } : null };
+  if (land) Object.assign(out, { soil: land.soil, rock, moor: land.moor, wkind: land.wkind, site: land.site, regionSeed: land.regionSeed });
+  return out;
+}
+
+// Main roads on a region site: towards the nearest villages first, then into the widest gaps, three or four in all,
+// each long enough to be worth a road (a road that would meet the sea or a lake at once is turned).
+function roadAngles(land, rng, cx, cy, stops) {
+  const run = a => { let k = 0; for (; k < 60; k++) { const x = cx + Math.cos(a) * k * 8, y = cy + Math.sin(a) * k * 8;
+    if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return 99; if (stops(Math.floor(x / TILE), Math.floor(y / TILE))) break; } return k; };
+  const angs = land.towards.map(q => q.ang).filter(a => run(a) >= 12);
+  const gap = (a) => angs.length ? Math.min(...angs.map(b => Math.abs(((a - b + 3 * Math.PI) % (2 * Math.PI)) - Math.PI))) : Math.PI;
+  while (angs.length < 4) {
+    let best = null, bs = -1;
+    for (let k = 0; k < 24; k++) { const a = k / 24 * 2 * Math.PI + rng.range(-0.1, 0.1), g = gap(a), r = run(a);
+      const sc = (r >= 12 ? 1 : 0.2) * g * Math.min(1, r / 30); if (sc > bs) { bs = sc; best = a; } }
+    if (angs.length >= 3 && (bs < 0.9)) break;
+    angs.push(best);
+  }
+  return angs;
+}
+
+// On a region site: a road that meets the sea or a lake stops a little short of it; fords over rivers stay.
+function keepRoadsOffWater(roads, stops) {
+  const wet = p => stops(Math.floor(p[0] / TILE), Math.floor(p[1] / TILE));
+  for (const r of roads) {
+    let pts = r.pts.map(p => [p[0], p[1]]);
+    if (r.kind === 'road') {
+      const i = pts.findIndex((p, k) => k > 0 && (wet(p) || wet([p[0] + 16, p[1]]) || wet([p[0] - 16, p[1]]) || wet([p[0], p[1] + 16]) || wet([p[0], p[1] - 16])));
+      if (i >= 0) pts = pts.slice(0, Math.max(2, i));
+    }
+    r.shown = pts;
+  }
 }
 
 // No road runs into the sea. A main road that meets the shore is drawn stopping a couple of tiles short
@@ -413,6 +459,7 @@ function placeDeposits(seed, m) {
   };
   const t = k => (mix[k] - 0.4) / 1.1; // 0..1
   const sized = (k, lo, hi) => Math.max(lo, Math.min(hi, Math.round(lo + t(k) * (hi - lo) + r.range(-1.2, 1.2))));
+  if (m.plan) return planDeposits(m, { r, ri, mix, sized, open, taken, clear, deposits, shore, tiles });
   // Stone: one outcrop always within reach of the village, the rest further out.
   const nStone = Math.max(2, Math.min(7, Math.round(2 + t('stone') * 5 + r.range(-0.6, 0.6))));
   for (let k = 0; k < nStone; k++) {
@@ -445,6 +492,43 @@ function placeDeposits(seed, m) {
     const d = grow('ironrock', ri.int(3, 5), 18, 45, ri);
     if (d) d.amount = Math.round(ri.range(500, 900) * mix.iron);
   }
+  return finishDeposits(deposits, farmable, objects, mix);
+}
+
+// Deposits where the region map puts them: a patch grown round each planned spot.
+function planDeposits(m, { r, ri, mix, sized, open, taken, clear, deposits, shore, tiles }) {
+  mix.iron = Math.round(ri.range(0.6, 1.4) * 100) / 100;
+  const fits = (i, kind) => open[i] && !taken[i] && clear(i) && (kind === 'clay' ? tiles[i] === GRASS && !m.rock[i]
+    : kind === 'stone' || kind === 'bogiron' ? tiles[i] === GRASS : true);
+  const SIZE_OF = { stone: () => sized('stone', 4, 9), clay: () => sized('clay', 3, 7), copper: () => r.int(2, 4), bogiron: () => r.int(3, 6), ironrock: () => r.int(3, 5) };
+  const AMOUNT = { stone: () => 4000 * mix.stone, clay: () => r.range(250, 500) * mix.clay, copper: () => r.range(150, 300) * Math.max(0.8, mix.copper) * 1.5,
+    bogiron: () => r.range(200, 400) * mix.iron, ironrock: () => r.range(500, 900) * mix.iron };
+  for (const p of m.plan) {
+    let start = -1, bd = 1e9;
+    for (let rad = p.r; rad <= p.r + 4 && start < 0; rad += 2)
+      for (let ty = p.ty - rad; ty <= p.ty + rad; ty++) for (let tx = p.tx - rad; tx <= p.tx + rad; tx++) {
+        if (tx < 2 || ty < 2 || tx >= N - 2 || ty >= N - 2) continue;
+        const i = ty * N + tx, d = Math.hypot(tx - p.tx, ty - p.ty) + r() * 0.5;
+        if (d <= rad && d < bd && fits(i, p.kind)) { bd = d; start = i; }
+      }
+    if (start < 0) continue;
+    const size = SIZE_OF[p.kind](), got = [start], own = new Set(got);
+    for (let k = 0; k < 60 && got.length < size; k++) {
+      const from = got[Math.floor(r() * got.length)];
+      const nb = [from - 1, from + 1, from - N, from + N].filter(j => j >= 0 && j < N * N && Math.abs(j % N - from % N) <= 1 && !own.has(j) && fits(j, p.kind));
+      if (!nb.length) continue;
+      const j = nb[Math.floor(r() * nb.length)]; got.push(j); own.add(j);
+    }
+    if (got.length < 2) continue;
+    got.sort((a, b) => a - b);
+    for (const j of got) taken[j] = 1;
+    const x = got.reduce((a, j) => a + j % N + 0.5, 0) / got.length * TILE, y = got.reduce((a, j) => a + Math.floor(j / N) + 0.5, 0) / got.length * TILE;
+    deposits.push({ kind: p.kind, tiles: got, x: Math.round(x), y: Math.round(y), size: got.length, amount: Math.round(AMOUNT[p.kind]()) });
+  }
+  return finishDeposits(deposits, m.farmable, m.objects, mix);
+}
+
+function finishDeposits(deposits, farmable, objects, mix) {
   const depositAt = new Int16Array(N * N).fill(-1);
   deposits.forEach((d, n) => { for (const j of d.tiles) { depositAt[j] = n; farmable[j] = 0; } });
   // trees standing on a deposit are left out (stone and clay are open ground)

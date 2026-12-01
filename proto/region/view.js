@@ -1,6 +1,6 @@
 // Draws the region map prototype. Test page for looking at, not for play.
-import { generateRegion, W, H, T, DEPOSIT_KINDS } from './gen.js';
-import { profileSites, siteLine, KIND_WORDS, GOOD_WORDS } from './sites.js';
+import { generateRegion, W, H, T, DEPOSIT_KINDS } from '../../src/region/gen.js';
+import { profileSites, siteLine, KIND_WORDS, GOOD_WORDS } from '../../src/region/sites.js';
 
 const P = 3; // art pixels per tile in the drawn map
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');

@@ -120,6 +120,12 @@ export const toolFactor = st => 0.85 + 0.15 * (st.tooled ?? 1) + 0.25 * (st.copp
 // Roughly what one work or building brings in over a year with its usual crew, from the rates above, for the
 // Works tab. Weather, felling, the store resting and thinning deposits all shift the real figure.
 const seasonSum = a => a.reduce((x, y) => x + y, 0);
+// How well the fields' ground bears, on a region map (good deep soil +25%, thin -25%, wet -50%); 1 on the old map.
+export function soilFactor(st, world) {
+  if (!world || !world.soil || !st.fields.length) return 1;
+  let t = 0; for (const f of st.fields) t += SOIL_YIELD[world.soil[f]];
+  return t / st.fields.length;
+}
 export function yearYield(st, type) {
   const tx = toolFactor(st);
   const work = k => ({ crew: baseCrew(st, k), good: WORK_STORE[k], n: baseCrew(st, k) * WORK_RATE[k] * seasonSum(WORK_SEASON[k]) * (k === 'wood' || k === 'quarry' || k === 'claypit' ? tx : 1) });
@@ -209,6 +215,7 @@ const DEATH_YEAR = [0.07, 0.01, 0.01, 0.025, 0.11];
 // Fields are plots of about a dozen tiles; these figures are per tile of ploughland.
 const SEED_PER_FIELD = 0.25;
 const FIELD_YIELD = 2;
+const SOIL_YIELD = [1, 1.25, 0.75, 0.5];   // fair, good deep, thin and stony, wet ground (homeland.js SOIL)
 const SOW_HANDS = 0.17, TEND_HANDS = 0.04, REAP_HANDS = 0.17;
 export const PLOT_TILES = 12;
 const BAND_BIRTHS = 0.6; // wanderers space their children further apart
@@ -348,6 +355,7 @@ export function whyNotFarm(state, world, tile) {
   const st = state.settlements[0], N = world.N;
   if (st.kind === 'band') return 'The band has no fields.';
   if (world.tiles[tile] === 1) return 'Not on water.';
+  if (world.rock && world.rock[tile]) return 'Bare crag, no soil.';
   const d = Math.hypot(tile % N + 0.5 - st.x / world.TILE, Math.floor(tile / N) + 0.5 - st.y / world.TILE);
   // a hamlet or a new village keeps its yard clear for huts
   if (state.start !== 'farm' && d < YARD) return 'Too near the huts.';
@@ -1646,7 +1654,7 @@ function stepSettlement(state, st, world) {
 
   // Harvest.
   if (season === 2 && st.sown) {
-    const h = Math.round(st.sown * FIELD_YIELD * st.weather * reapCover * toolX * (0.9 + rand(s) * 0.2));
+    const h = Math.round(st.sown * FIELD_YIELD * soilFactor(st, world) * st.weather * reapCover * toolX * (0.9 + rand(s) * 0.2));
     st.store.grain += h;
     st.last.harvest = h; st.year.harvest += h;
     say(s, `${when}. The harvest is in: ${h} measures of grain.`);

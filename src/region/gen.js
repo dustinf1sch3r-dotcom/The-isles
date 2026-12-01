@@ -2,7 +2,7 @@
 // Order: height, sea level, sea lochs, fill pits (keep a few lakes), rain, warmth, rivers,
 // soil, terrain and woods, regions, deposits, settlement sites.
 // Only the seeded RNG from src/rand.js is used, never Math.random.
-import { makeRng, valueNoise } from '../../src/rand.js';
+import { makeRng, valueNoise } from '../rand.js';
 
 export const W = 300, H = 300;
 export const DEPOSIT_KINDS = [null, 'stone', 'copper', 'ironrock', 'bogiron', 'clay', 'salt', 'peat'];

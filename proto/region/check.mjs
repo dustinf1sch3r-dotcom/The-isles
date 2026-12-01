@@ -1,6 +1,6 @@
 // node proto/region/check.mjs : checks the region generator over seeds 1..8.
-import { generateRegion, components, DEPOSIT_KINDS, W, H } from './gen.js';
-import { profileSites, NB_ROAD, NB_SEA } from './sites.js';
+import { generateRegion, components, DEPOSIT_KINDS, W, H } from '../../src/region/gen.js';
+import { profileSites, NB_ROAD, NB_SEA } from '../../src/region/sites.js';
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
 let fails = 0;
