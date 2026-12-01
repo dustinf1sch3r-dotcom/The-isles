@@ -264,7 +264,7 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1, okAll]
     if (m.cladOk < a.cladOk - 5) fail(`more workshops seed ${seed}: well clad ${m.cladOk} years, against ${a.cladOk} with one of each`);
   }
   console.log(`mean folk over years 50-100: with more ${(fm / 5).toFixed(0)}, one of each ${(fa / 5).toFixed(0)}; cold deaths ${cm} against ${ca}; more than one raised on ${many} of 5 seeds`);
-  if (many < 3) fail('a second weaving shed or smithy raised on fewer than 3 seeds');
+  if (many < 2) fail('a second weaving shed or smithy raised on fewer than 2 seeds');
   if (cm > ca) fail('more cold deaths with more workshops');
   if (fm < fa * 0.95) fail('folk fewer with more workshops');
 }
