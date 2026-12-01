@@ -281,7 +281,8 @@ export function stepNeighbours(state, world, say) {
     const goods = tradeGoods().filter(g => !POOL[g] || POOL[g] === 'tools').filter(g => (nb.store[g] || 0) >= 3).sort((a, b) => (nb.store[b] * BASE[b]) - (nb.store[a] * BASE[a]));
     const get = goods[0];
     if (!get) continue;
-    const m = Math.max(1, Math.round(Math.min(nb.store[get] * 0.6, n * worth(nb, food) / worth(nb, get) * 0.8)));
+    // what it is worth to them, but never more than half again its plain worth: a hungry folk offers well, not wildly
+    const m = Math.max(1, Math.round(Math.min(nb.store[get] * 0.6, n * worth(nb, food) / worth(nb, get) * 0.8, n * BASE[food] / BASE[get] * 1.5)));
     nb.askedYear = state.year;
     T.ask = { to: nb.id, give: food, n, get, m, year: state.year, season: state.season };
     say(`${when}. ${nb.name} asks for ${n} ${GOOD_NAMES[food]}; they offer ${m} ${GOOD_NAMES[get]}.`);
