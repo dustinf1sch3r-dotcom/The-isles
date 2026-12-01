@@ -386,6 +386,7 @@ function fixRoads() {
 // Drawn only; nothing in the game stands on them.
 const footHash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 // Once worn, a path is kept (st.foot, saved with the game) and never moves; a new cottage's path joins those already there.
+const houseFace = new Map(); // iso: cottage key -> its turn, front toward its way
 function footpaths(st, cottages, bent) {
   const shownKeys = new Set(cottages.map(c => c.key));
   const kept = (st.foot || []).filter(f => shownKeys.has(f.k)), have = new Map(kept.map(f => [f.k, f]));
@@ -402,6 +403,19 @@ function footpaths(st, cottages, bent) {
   // plaza rim, as a way too
   const rim = []; for (let k = 0; k <= 64; k++) rim.push([P.x + Math.cos(k / 64 * Math.PI * 2) * (P.r - 2), P.y + Math.sin(k / 64 * Math.PI * 2) * (P.r - 2)]);
   ways.push({ pts: rim, w: 4 });
+  // iso: each cottage turns square to the grid with its front (the door's wall) toward the nearest way, and its
+  // path is laid from that door; the turn kept is the one nearest its own, or that turned right round
+  if (ISO) {
+    const nearWay = c => { let b = null, bd = Infinity; for (const L of ways) for (const p of L.pts) { const d = Math.hypot(p[0] - c.x, p[1] - c.y) - L.w / 2; if (d < bd) { bd = d; b = p; } } return b; };
+    cottages = cottages.map(c => {
+      const r0 = snapTurn(c.rot), q = nearWay(c);
+      const facing = r => q ? -Math.sin(r) * (q[0] - c.x) + Math.cos(r) * (q[1] - c.y) : 0;
+      const rot = facing(r0 + Math.PI) > facing(r0) + 0.5 ? r0 + Math.PI : r0;
+      houseFace.set(c.key, rot);
+      return { ...c, rot };
+    });
+  }
+  const doorAt = c => [c.x - Math.sin(c.rot) * c.h / 2, c.y + Math.cos(c.rot) * c.h / 2];
   const edgeGap = c => { let g = Infinity; for (const L of ways) for (const p of L.pts) g = Math.min(g, Math.hypot(p[0] - c.x, p[1] - c.y) - L.w / 2); return g; };
   const curve = (c, q, bend) => {
     const dx = q[0] - c.x, dy = q[1] - c.y, L = Math.hypot(dx, dy) || 1;
@@ -413,11 +427,19 @@ function footpaths(st, cottages, bent) {
   let unlinked = 0;
   for (const { c, g } of list) {
     const old = have.get(c.key);
-    if (old) { out.push({ pts: old.pts, w: 3.5 }); continue; } // worn already: it stays as it is
+    // worn already: it stays as it is (iso: once laid from the door; an older path is laid again from the door)
+    if (old && (!ISO || old.d)) { out.push({ pts: old.pts, w: 3.5 }); continue; }
+    if (old) kept.splice(kept.indexOf(old), 1);
     if (g <= c.h / 2 + 2) continue; // its front stands on the way
     // every point of every way within reach, nearest first, that stands clear of the other cottages
     const cand = [];
-    for (const L of ways) for (const p of L.pts) { const d = Math.hypot(p[0] - c.x, p[1] - c.y); if (d < 160) cand.push([d, p]); }
+    // iso: from a step out of the front door, to a point of a way in front of the house
+    const door = ISO ? doorAt(c) : null, nx = -Math.sin(c.rot), ny = Math.cos(c.rot);
+    const from = ISO ? { x: door[0] + nx * 3, y: door[1] + ny * 3 } : c;
+    for (const L of ways) for (const p of L.pts) {
+      const d = Math.hypot(p[0] - from.x, p[1] - from.y);
+      if (d < 160 && (!ISO || (p[0] - door[0]) * nx + (p[1] - door[1]) * ny > -1)) cand.push([d, p]);
+    }
     cand.sort((a, b) => a[0] - b[0]);
     const k = footHash(Math.round(c.x), Math.round(c.y));
     let best = null;
@@ -427,7 +449,7 @@ function footpaths(st, cottages, bent) {
       for (const [d, q] of cand.slice(0, 400)) {
         if (!clear(q[0], q[1])) continue;
         for (const bend of [(k - 0.5) * Math.min(10, d * 0.25), 0, (0.5 - k) * Math.min(10, d * 0.25) + Math.sign(0.5 - k) * 6]) {
-          const pts = curve(c, q, bend);
+          const pts = ISO ? [[c.x, c.y], door, ...curve(from, q, bend)] : curve(c, q, bend);
           if (resample(pts).every(p => offCottage(c, p[0], p[1]) < 0.5 || clear(p[0], p[1]))) { best = pts; break; }
         }
         if (best) break;
@@ -437,7 +459,7 @@ function footpaths(st, cottages, bent) {
     if (!best) { unlinked++; continue; }
     out.push({ pts: best, w: 3.5 });
     const keptPts = best.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
-    kept.push({ k: c.key, pts: keptPts }); added = true;
+    kept.push(ISO ? { k: c.key, pts: keptPts, d: 1 } : { k: c.key, pts: keptPts }); added = true;
     // later cottages may join it, away from its own doorstep
     ways.push({ pts: resample(best, 3).filter(p => offCottage(c, p[0], p[1]) > 3), w: 3.5 });
   }
@@ -555,7 +577,7 @@ function refreshHouses() {
   houseRank.forEach(o => { o.mesh.setMatrixAt(o.index, show.has(o) ? o.matrix : HIDDEN); touched.add(o.mesh); });
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
   ambientHouses.length = 0;
-  for (const o of show) ambientHouses.push({ x: o.x, y: o.y, rot: o.rot, variant: o.variant });
+  for (const o of show) ambientHouses.push({ x: o.x, y: o.y, rot: houseFace.get('c' + houseRank.indexOf(o)) ?? o.rot, variant: o.variant });
   const used = {};
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1), SF = new THREE.Vector3(-1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
   let homes = 0;
@@ -579,7 +601,7 @@ function refreshHouses() {
     Q.setFromAxisAngle(Z, -h.rot); M.compose(new THREE.Vector3(h.x, wy(h.y), 0), Q, S1);
     pl.mesh.setMatrixAt(used[name]++, M);
     shownHomes.push({ x: h.x, y: h.y, size: HOUSE_SIZES[h.v][0] });
-    ambientHouses.push({ x: h.x, y: h.y, rot: h.rot, variant: h.v });
+    ambientHouses.push({ x: h.x, y: h.y, rot: houseFace.get('g' + h.x + ',' + h.y) ?? h.rot, variant: h.v });
   }
   if (farm) refreshTrees();
   if (blocks) {
@@ -587,9 +609,9 @@ function refreshHouses() {
     const list = [];
     // a door where each cottage's footpath leaves it (the first point of the path outside its walls)
     const doorOf = key => { const f = lastFoot.find(p => p.k === key); return f && f.pts.length > 1 ? f.pts[1] : null; };
-    for (const o of show) { const [L, D] = HOUSE_SIZES[o.variant] || [o.size, Math.round(o.size * 0.75)]; list.push({ x: o.x, y: o.y, rot: snapTurn(o.rot), door: doorOf('c' + houseRank.indexOf(o)), kind: cottageKind(L, D, o.tint, THATCHED(o.variant)) }); }
+    for (const o of show) { const [L, D] = HOUSE_SIZES[o.variant] || [o.size, Math.round(o.size * 0.75)]; list.push({ x: o.x, y: o.y, rot: houseFace.get('c' + houseRank.indexOf(o)) ?? snapTurn(o.rot), door: doorOf('c' + houseRank.indexOf(o)), kind: cottageKind(L, D, o.tint, THATCHED(o.variant)) }); }
     list.push(...propBlocks);
-    if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) list.push({ x: h.x, y: h.y, rot: snapTurn(h.rot), door: doorOf('g' + h.x + ',' + h.y), kind: cottageKind(...HOUSE_SIZES[h.v], h.t, THATCHED(h.v)) });
+    if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) list.push({ x: h.x, y: h.y, rot: houseFace.get('g' + h.x + ',' + h.y) ?? snapTurn(h.rot), door: doorOf('g' + h.x + ',' + h.y), kind: cottageKind(...HOUSE_SIZES[h.v], h.t, THATCHED(h.v)) });
     if (farm) list.push(...millBlocks);
     homeBlocks = list;
     blocks.set([...homeBlocks, ...workBlocks]);
