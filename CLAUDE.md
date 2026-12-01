@@ -202,14 +202,16 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   rivers crossed only where flow <= FORD_FLOW (a named ford, e.g. Hartford); the highest point over PASS_H is a named pass.
   DAY_TILES 10 a day; by road up to ROAD_DAYS 14; by boat (30 sea tiles a day, open sea double, +1 day, putting out within 10 tiles)
   up to SEA_DAYS 5 where quicker than the road (`roadOnly` keeps the road for a home without boats). Crags and big rivers within
-  2 tiles of a village are passable (its own path out). `neighbourFor` picks by days, only within NEAR_DAYS 9; `ang` points along the route, so the home road leaves the way the track goes. In trade.js
+  2 tiles of a village are passable (its own path out). Ways join (Dustin 2026-12-01): villages are routed from the middle of the land
+  outward, nearest first, and ground an earlier track or sea lane already uses costs TRODDEN 0.35, so ways share tracks instead of
+  running side by side; a way's days still come from the ground itself. `neighbourFor` picks by days, only within NEAR_DAYS 9; `ang` points along the route, so the home road leaves the way the track goes. In trade.js
   (`daysOf`, `tripsOf`, `wayWords`): a carrier makes floor(CARRY_DAYS 20 / (2 x days)) trips a season (1-6, boats 1-4); a way of
   more than 10 days takes two seasons (goods back next season, carriers held: `T.pending`, `T.held`); perishables keep 0.95^days
   each way; a pass shuts the way in winter, a ford in spring; each year with a run wears the track (`nb.used`), a quarter
   faster after 15 ('worn into a road'). The region start screen draws every way (bold for first neighbours and the picked
   village), ford stones and pass notches; the Trade tab and the waymark give the days and what lies on the way.
   Trade worth (Dustin 2026-12-01): `suggestRun` asks for what we are short of (shareOf < 1) when the neighbour has any of it, and
-  simcheck's trading player sets a run only for a good it is short of (trade then adds ~6% folk over the starts).
+  simcheck's trading player sets a run only for a good it is short of (trade then adds ~8% folk over the starts).
 
 ## Art and text
 

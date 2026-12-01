@@ -13,6 +13,7 @@ export const STEEP = 0.1;          // slope above this is crag, never walked (th
 export const FORD_FLOW = 450;      // rivers draining more than this have no ford (about 4x RIVER_FLOW): the way goes upstream
 export const FORD_COST = 2;        // a crossing adds this
 export const PASS_H = 0.3;         // ground above this height on a road is a pass (the moor and high ground band)
+export const TRODDEN = 0.35;        // ground an earlier track already treads costs this share: later ways join and share it
 export const DAY_TILES = 10;       // plain tiles walked in a day
 export const ROAD_DAYS = 14;       // the furthest a village is reached by road (over 10 days a run takes two seasons)
 export const NEAR_DAYS = 9;        // a first neighbour is chosen from those this near (by road or boat)
@@ -143,14 +144,30 @@ export function waysOf(g) {
 
   // Roads: one search per village over the land.
   const roadLimit = (ROAD_DAYS + 0.5) * DAY_TILES;
-  for (let a = 0; a < S.length; a++) {
-    const home = at(S[a]), ends = new Set(S.map(at));
-    const cost = j => ends.has(j) ? Math.min(land[j], HIGH) : land[j];
+  // Villages are taken from the middle of the land outward, and each track laid makes its ground cheaper for the
+  // next, so ways join the tracks already there instead of running beside them.
+  const trod = new Uint8Array(N), ends = new Set(S.map(at));
+  const cost = j => (ends.has(j) ? Math.min(land[j], HIGH) : land[j]) * (trod[j] ? TRODDEN : 1);
+  const mx = S.reduce((t, s) => t + s.x, 0) / S.length, my = S.reduce((t, s) => t + s.y, 0) / S.length;
+  const order = S.map((s, i) => i).sort((p, q) => Math.hypot(S[p].x - mx, S[p].y - my) - Math.hypot(S[q].x - mx, S[q].y - my) || p - q);
+  const done = new Set();
+  for (const a of order) {
+    const home = at(S[a]);
+    done.add(a);
     search([home], cost, roadLimit, dist, prev, heap, ++stamp, mark, g.river);
-    for (let b = a + 1; b < S.length; b++) {
-      const t = at(S[b]);
-      if (mark[t] !== stamp || dist[t] > roadLimit) continue;
-      const path = trace(prev, t), c = dist[t];
+    // nearest first, so a far way can follow the near ones out
+    const targets = S.map((s, b) => b).filter(b => !done.has(b) && mark[at(S[b])] === stamp && dist[at(S[b])] <= roadLimit)
+      .sort((p, q) => dist[at(S[p])] - dist[at(S[q])]);
+    const paths = targets.map(b => [b, trace(prev, at(S[b])), dist[at(S[b])]]);
+    for (const [b, path] of paths) {
+      for (const i of path) trod[i] = 1;
+      // its days by the ground itself (the shared track only chose the line; wear speeds it later, in trade.js)
+      let c = 0;
+      for (let k = 1; k < path.length; k++) {
+        const i = path[k], q = path[k - 1], diag = i % W !== q % W && ((i / W) | 0) !== ((q / W) | 0);
+        c += (ends.has(i) ? Math.min(land[i], HIGH) : land[i]) * (diag ? Math.SQRT2 : 1) + (g.river[i] && !g.river[q] ? FORD_COST : 0);
+      }
+      if (c > roadLimit) continue;
       const fords = [];
       for (let k = 0; k < path.length; k++) {
         if (!g.river[path[k]] || (k > 0 && g.river[path[k - 1]])) continue;
@@ -179,22 +196,26 @@ export function waysOf(g) {
     }
     return out;
   };
-  const shores = S.map(s => s.sea !== false ? shoreOf(s) : []);
+  const shores = S.map(s => s.sea !== false ? shoreOf(s) : []), lane = new Uint8Array(N);   // lanes boats already keep to
   for (let a = 0; a < S.length; a++) {
     if (!shores[a].length) continue;
-    search(shores[a], sea, seaLimit, dist, prev, heap, ++stamp, mark, null);
+    search(shores[a], j => sea(j) * (lane[j] ? TRODDEN : 1), seaLimit, dist, prev, heap, ++stamp, mark, null);
     for (let b = a + 1; b < S.length; b++) {
       if (!shores[b].length) continue;
       let best = -1;
       for (const j of shores[b]) if (mark[j] === stamp && (best < 0 || dist[j] < dist[best])) best = j;
       if (best < 0 || dist[best] > seaLimit) continue;
-      const c = dist[best], path = trace(prev, best);
+      const path = trace(prev, best);
+      let c = 0;   // days by the sea itself, as for roads
+      for (let k = 1; k < path.length; k++) { const i = path[k], q = path[k - 1]; c += sea(i) * (i % W !== q % W && ((i / W) | 0) !== ((q / W) | 0) ? Math.SQRT2 : 1); }
+      if (c > seaLimit) continue;
       const pts = [[S[a].x, S[a].y], ...thin(path), [S[b].x, S[b].y]];
       const w = { a, b, by: 'sea', days: Math.max(1, Math.round(c / BOAT_TILES + LOAD_DAYS)), cost: Math.round(c * 10) / 10, pts, fords: [], pass: null };
       const road = byPair.get(key(a, b));
       if (road && road.days <= w.days) continue;   // boats only where they are quicker than the road
       if (road) roadOnly.set(key(a, b), road);
       if (road) ways[ways.indexOf(road)] = w; else ways.push(w);
+      for (const i of path) lane[i] = 1;
       byPair.set(key(a, b), w);
     }
   }
