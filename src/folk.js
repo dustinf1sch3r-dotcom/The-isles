@@ -1,6 +1,6 @@
 // Little folk at work, seen only close up. Purely for show: the settlement is counted in the sim;
 // these figures follow its share of hands (about one hand to a figure) to the fields, works and shops.
-import { drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_COLS, FOLK_ROWS, toTexture } from './art.js';
+import { drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_FRAMES, FOLK_COLS, FOLK_ROWS, FOLK_LOOKS, folkRow, toTexture } from './art.js';
 import { SIZE, WATER, FOREST } from './world.js';
 
 const CAP = 110, SHEEP = 16, PER = 1;
@@ -9,7 +9,10 @@ const WALK = 16, AMBLE = 5;
 // the round of a working day: hours at the work, then home a while, the walk both ways between (seconds)
 const AT_WORK = 24, AT_HOME = 7;
 const COMMUTE = new Set(['field', 'wood', 'quarry', 'claypit', 'mine', 'tannery', 'weaver', 'smithy', 'fish']); // art px a second
-const POSE = Object.fromEntries(FOLK_POSES.map((p, i) => [p, i * 2]));
+const POSE = Object.fromEntries(FOLK_POSES.map((p, i) => [p, i * FOLK_FRAMES]));
+// what each work wears: a straw hat in the fields, a leather apron at the forge and the tannery, a cap at the boats, a spear for the hunt
+const OUTFIT = { field: 1, smithy: 2, tannery: 2, fish: 3, hunt: 4 };
+const STEP = [1, 2, 3, 0]; // the walk: one foot out, passing, the other out, passing
 const WORKSHOPS = { tannery: 'scrape', weaver: 'loom', smithy: 'hammer' };
 const DIG = { quarry: 'pick', claypit: 'pick', mine: 'pick' };
 
@@ -216,7 +219,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     const st = sim.settlements[0], season = sim.season, winter = season === 3;
     // where everyone stands now, so no one jumps when the season turns
     const keep = havePos && lastChange > -1e8;
-    const old = keep ? figs.map((f, i) => ({ job: f.job, x: posX[i], y: posY[i], inside: M[i * 16] === 0, home: !!(f.gone && t >= f.t0 + f.len / WALK), used: false })) : [];
+    const old = keep ? figs.map((f, i) => ({ job: f.job, look: f.look, x: posX[i], y: posY[i], inside: M[i * 16] === 0, home: !!(f.gone && t >= f.t0 + f.len / WALK), used: false })) : [];
     // the same hand at the same work as last season carries on as it was
     const prev = new Map();
     if (keep) figs.forEach((f, i) => { if (f.key && !f.gone) prev.set(f.key, { f, o: old[i] }); });
@@ -342,20 +345,22 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         if (!f) continue;
         const id = figs.length;
         f.job = j.name; f.id = id;
-        f.row = (Math.floor(hash(id, 9, st.x | 0) * 5)) + (winter ? 5 : 0) + (ragged ? 10 : 0);
+        // grown folk at work; at home the elders too
+        f.look = Math.floor(hash(id, 9, st.x | 0) * (j.name === 'home' ? FOLK_LOOKS : FOLK_LOOKS - 1));
+        f.row = folkRow(f.look, OUTFIT[j.name] || 0, winter, ragged);
         f.rate = f.pose === 'row' ? 1.3 : f.pose === 'loom' ? 1.6 : 2 + hash(id, 4) * 1.2;
         f.ph = hash(id, 6) * 10;
         f.face = f.face || (hash(id, 7) < 0.5 ? -1 : 1);
         f.path = null; f.len = 0; f.t0 = t; f.key = j.name + ':' + i;
         const p = prev.get(f.key);
         if (p && !p.o.used && Math.abs(p.f.x - f.x) < 1 && Math.abs(p.f.y - f.y) < 1 && p.f.pose === f.pose) {
-          for (const k of ['id', 'ph', 'fromDoor', 'path', 'len', 't0', 'loop', 'loopT0', 'wander', 'row']) f[k] = p.f[k];
-          f.row = (f.row % 5) + (winter ? 5 : 0) + (ragged ? 10 : 0);
+          for (const k of ['id', 'ph', 'fromDoor', 'path', 'len', 't0', 'loop', 'loopT0', 'wander', 'look']) f[k] = p.f[k];
+          f.row = folkRow(f.look, OUTFIT[j.name] || 0, winter, ragged);
           f.carried = true; p.o.used = true;
         }
         figs.push(f);
         byJob[j.name] = (byJob[j.name] || 0) + 1;
-        if (f.sheep) for (let s = 0; s < f.sheep && sheep < SHEEP; s++, sheep++) figs.push({ job: 'sheep', key: 'sheep:' + sheep, id: 1000 + sheep, pose: 'sheep', ...(([x, y]) => ({ x, y }))(spotNear(f.x + (s - 1) * 7, f.y + 6, 4, 20, s) || [f.x, f.y]), row: 0, rate: 0.7, ph: hash(sheep, 12) * 10, face: 1, path: null, len: 0, t0: t, wander: { cx: f.wander.cx, cy: f.wander.cy, r: 22, slow: 1 } });
+        if (f.sheep) for (let s = 0; s < f.sheep && sheep < SHEEP; s++, sheep++) figs.push({ job: 'sheep', key: 'sheep:' + sheep, id: 1000 + sheep, pose: 'sheep', ...(([x, y]) => ({ x, y }))(spotNear(f.x + (s - 1) * 7, f.y + 6, 4, 20, s) || [f.x, f.y]), row: folkRow(0, 0, winter, false), rate: 0.7, ph: hash(sheep, 12) * 10, face: 1, path: null, len: 0, t0: t, wander: { cx: f.wander.cx, cy: f.wander.cy, r: 22, slow: 1 } });
       }
     });
 
@@ -399,7 +404,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         const [dx, dy] = o.home ? [o.x, o.y] : door(figs.length + 7);
         const r = o.home ? { path: [[o.x, o.y]], len: 0 } : route(o.x, o.y, dx, dy);
         figs.push({ job: o.job, id: 2000 + figs.length, pose: o.job === 'sheep' ? 'sheep' : 'walk', x: dx, y: dy, path: r.path, len: r.len, t0: t, gone: true, key: 'gone:' + figs.length,
-          row: Math.floor(hash(figs.length, 9) * 5) + (winter ? 5 : 0) + (ragged ? 10 : 0), rate: 2, ph: 0, face: 1 });
+          row: folkRow(o.look ?? Math.floor(hash(figs.length, 9) * (FOLK_LOOKS - 1)), OUTFIT[o.job] || 0, winter, ragged), look: o.look, rate: 2, ph: 0, face: 1 });
       }
     }
     // wanderers set off from where they arrive, each in its own time
@@ -507,8 +512,9 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       }
       // standing folk stand still; only work and walking move the limbs
       const still = f.pose === 'idle' || f.pose === 'child' || f.pose === 'walk';
-      let col = POSE[f.pose] + (still ? 0 : (Math.floor((t + f.ph) * f.rate) & 1));
-      if (moving) col = (f.pose === 'sheep' || f.pose === 'child' ? POSE[f.pose] : POSE.walk) + (Math.floor((t + f.ph) * 4) & 1);
+      // four frames to a stroke of work; a sheep grazes, head down and up, slowly
+      let col = POSE[f.pose] + (still ? 0 : f.pose === 'sheep' ? (Math.floor((t + f.ph) * 0.5) & 1) : (Math.floor((t + f.ph) * f.rate * 2) & 3));
+      if (moving) col = f.pose === 'sheep' ? POSE.sheep + 2 + (Math.floor((t + f.ph) * 4) & 1) : (f.pose === 'child' ? POSE.child : POSE.walk) + STEP[Math.floor((t + f.ph) * 8) & 3];
       else if (f.pose === 'walk') col = POSE.idle;
       if (f.boat) { y -= Math.sin(t * 1.3) * 0.6; }
       posX[i] = x; posY[i] = y;
