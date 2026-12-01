@@ -1,0 +1,563 @@
+// Buildings as small solid blocks for the isometric view: walls and pitched roofs as real faces, painted with
+// pixel art drawn in code (the same palettes as art.js), lit by a fixed light from the left, with a shadow cast
+// on the ground down and to the right. Positions are in data coords (x east, y south, in art px); heights in art px.
+// Every building goes into one merged mesh over one texture atlas, rebuilt when the buildings shown change.
+import { RES } from './art.js';
+
+const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+const sh = (col, d) => col.map(v => Math.max(0, Math.min(255, Math.round(v + d))));
+const mix = (a, b, t) => a.map((v, i) => Math.round(v * (1 - t) + b[i] * t));
+function hash(x, y, s = 0) { let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+
+// palettes from art.js: [base, light, dark, line]
+export const ROOF_TILE = [['#b5502e', '#cf7048', '#8e3c22', '#5e2a18'], ['#a8492c', '#c4673f', '#833720', '#56261a'], ['#bd5a34', '#d77d52', '#97432a', '#62301c']];
+export const ROOF_THATCH = [['#b49a5c', '#cdb677', '#8c7443', '#5c4a2a'], ['#a48e5a', '#bca772', '#7f6c44', '#54462c'], ['#9e8a5e', '#b5a073', '#786847', '#4f4430']];
+export const ROOF_TURF = ['#7d6f45', '#8f8152', '#5f5434', '#4a4128'];
+const WALL = hex('#ddcba1'), WALL_L = hex('#e6d6ae'), WALL_D = hex('#b49f74'), POST = hex('#6e5a3e'), POST_D = hex('#4e3e2a');
+const DOOR = hex('#5a3f26'), DOOR_D = hex('#3a2716'), GLASS = hex('#3a3026'), SILL = hex('#8a765a');
+const STONE = ['#6c6a62', '#7c7a71', '#8a877c', '#96928a'].map(hex), MORTAR = hex('#5a574f');
+const MOSS = hex('#6a6a3e');
+
+// The light: from the west, a little from the south, high. In three.js coords (x east, y north, z up).
+const LIGHT = (() => { const v = [-0.75, -0.3, 1], l = Math.hypot(...v); return v.map(a => a / l); })();
+const norm3 = v => { const l = Math.hypot(...v) || 1; return v.map(a => a / l); };
+const shadeOf = n => 0.66 + 0.4 * Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]);
+
+// ---- The atlas: each kind of building paints its faces into one big canvas, packed in shelves ----
+const ATLAS_W = 512;   // world px (x RES canvas px)
+function makeAtlas(THREE) {
+  const c = document.createElement('canvas');
+  c.width = ATLAS_W * RES; c.height = 2048;
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+  let sx = 0, sy = 0, rowH = 0;
+  const tex = new THREE.CanvasTexture(c);
+  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false;
+  tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false;
+  // a rect w x h world px; paint(f) fills it a fine pixel at a time with f(fx, fy, col)
+  function rect(w, h, paint) {
+    const W = Math.ceil(w * RES), H = Math.ceil(h * RES);
+    if (sx + W + 2 > c.width) { sx = 0; sy += rowH + 2; rowH = 0; }
+    if (sy + H + 2 > c.height) { // grow the canvas, keeping what is painted
+      const keep = g.getImageData(0, 0, c.width, c.height); c.height *= 2; g.putImageData(keep, 0, 0); g.imageSmoothingEnabled = false;
+    }
+    const x0 = sx, y0 = sy;
+    sx += W + 2; rowH = Math.max(rowH, H);
+    paint((fx, fy, col) => { g.fillStyle = Array.isArray(col) ? css(col) : col; g.fillRect(x0 + fx, y0 + fy, 1, 1); }, W, H);
+    tex.needsUpdate = true;
+    // uv corners (u0, v0) top-left, (u1, v1) bottom-right, read once the atlas size is final
+    return { x0, y0, W, H, uv: () => [x0 / c.width, y0 / c.height, (x0 + W) / c.width, (y0 + H) / c.height] };
+  }
+  return { rect, tex, canvas: c };
+}
+
+// ---- Painting the faces of a timber-framed cottage ----
+// a long wall: daub between posts, a sill beam, a door (front only) and small windows
+function paintLongWall(L, hW, front, salt, paintDoor = false) {
+  return (f, W, H) => {
+    // a door on both long walls (the cross passage), so whichever side faces the way has one
+    const door = front ? Math.floor(W * 0.38) : Math.floor(W * 0.62) - 5, dw = 5, dh = Math.min(H - 2, 10);
+    const wins = front ? [Math.floor(W * 0.16), Math.floor(W * 0.68)] : [Math.floor(W * 0.16), Math.floor(W * 0.74)];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let col = y < 2 ? WALL_D : y === 2 ? WALL_L : WALL;
+      if (hash(x, y, salt) < 0.1) col = sh(col, -9);
+      if (hash(x >> 2, y >> 2, salt + 1) < 0.08) col = sh(col, -6);
+      // posts at the corners and every ~6 px, a sill beam along the foot
+      const post = x < 2 || x >= W - 2 || (x % 12 === 0 && x > 4 && x < W - 4);
+      if (post) col = x % 2 ? POST_D : POST;
+      if (y >= H - 2) col = y === H - 1 ? POST_D : POST;
+      if (y === 0) col = sh(WALL_D, -30);                                 // the eave's shadow
+      if (paintDoor && x >= door && x < door + dw && y >= H - dh && y < H - 1) col = (x === door || x === door + dw - 1 || y === H - dh) ? DOOR_D : (x - door) % 2 ? DOOR : sh(DOOR, 8);
+      for (const wx of wins) if (x >= wx && x < wx + 4 && y >= 4 && y < 7) col = y === 6 ? SILL : GLASS;
+      f(x, y, col);
+    }
+  };
+}
+// a gable end: the wall, then the daubed triangle up to the ridge (timber edges along the rake)
+function paintGable(D, hW, rise, salt, thatch) {
+  return (f, W, H) => {
+    const wallTop = Math.round(rise * RES);            // rows above this belong to the triangle
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const half = W / 2, up = wallTop - y;          // up > 0: in the triangle
+      if (up > 0 && Math.abs(x + 0.5 - half) > half * (1 - up / wallTop)) { f(x, y, 'rgba(0,0,0,0)'); continue; }
+      let col = WALL;
+      if (hash(x, y, salt + 7) < 0.1) col = sh(col, -9);
+      if (x < 2 || x >= W - 2) col = x % 2 ? POST_D : POST;
+      if (y >= H - 2) col = y === H - 1 ? POST_D : POST;
+      if (up > 0 && Math.abs(x + 0.5 - half) > half * (1 - up / wallTop) - 1.5) col = thatch ? sh(WALL_D, -10) : POST;   // the rake
+      if (y === wallTop || y === wallTop + 1) col = thatch ? sh(WALL_D, -20) : POST;   // the tie beam
+      if (up > 3 && up < 6 && Math.abs(x + 0.5 - half) < 1.5) col = GLASS;              // a vent under the ridge
+      f(x, y, col);
+    }
+  };
+}
+// a roof slope, ridge at the top row, eave at the bottom: tiles in courses or combed thatch
+function paintRoof(pal, thatch, salt, lit) {
+  const [base, light, dark, line] = pal.map(hex);
+  return (f, W, H) => {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let col;
+      if (thatch) {
+        col = mix(base, light, 0.3);
+        col = sh(col, Math.round((hash(x, y >> 3, salt) - 0.5) * 22 + (hash(x, y, salt + 1) - 0.5) * 8));
+        const course = y % 5; if (course === 4) col = sh(col, -9); else if (course === 0) col = sh(col, 4);
+        if (hash(x >> 2, (y >> 2) + 30, salt) < 0.1 && hash(x, y + 60, salt) < 0.6) col = mix(col, MOSS, 0.5);
+        if (y < 3) col = y === 0 ? sh(line, 6) : mix(light, base, 0.3);                  // the bound ridge
+        if (y < 3 && (x + y) % 5 === 0) col = sh(line, 18);
+        if (y >= H - 2) col = y === H - 1 ? mix(dark, line, 0.6) : sh(dark, -4);         // the soft eave
+        if (x < 1 || x >= W - 1) col = sh(col, -16);
+      } else {
+        col = mix(base, light, 0.35);
+        const row = y >> 1, sub = y & 1;
+        col = sh(col, sub ? -20 : 8);
+        if ((x + (row % 2) * 2) % 4 === 3) col = sh(col, sub ? -6 : -18);
+        if (hash(x >> 2, y >> 2, salt) < 0.07 && hash(x, y + 50, salt) < 0.7) col = mix(col, MOSS, 0.7);
+        else if (hash(x >> 1, y, salt + 2) < 0.05) col = sh(col, -14);
+        if (y === 0) col = sh(line, -6); else if (y === 1) col = sh(light, 14);           // the ridge tile
+        if (y === H - 1) col = line;
+        if (x < 1 || x >= W - 1) col = sh(col, -22);
+      }
+      if (!lit) col = sh(col, -6);
+      f(x, y, col);
+    }
+  };
+}
+function paintStone(salt, pal = STONE, mortar = MORTAR) {
+  return (f, W, H) => {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const course = Math.floor(y / 3), off = course % 2 ? 2 : 0;
+      let col = pal[Math.floor(hash((x + off) >> 2, course, salt) * pal.length)];
+      if (y % 3 === 2 || (x + off) % 4 === 3) col = mortar;
+      f(x, y, col);
+    }
+  };
+}
+
+// horizontal boards (weatherboard on the post mill, plank sheds): boards 3 fine px deep, a dark gap under each
+function paintBoards(salt, pal = ['#a68c68', '#9a8060', '#b09670', '#a08664']) {
+  const BD = pal.map(hex), GAP = hex('#6e5a42');
+  return (f, W, H) => {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let col = y % 3 === 2 ? GAP : BD[Math.floor(hash(y / 3 | 0, x >> 3, salt) * BD.length)];
+      if (y % 3 === 0) col = sh(col, 10);
+      if (x % 16 === 15 && y % 3 !== 2) col = sh(col, -14);
+      f(x, y, col);
+    }
+  };
+}
+// upright planks with dark joints (tannery and weaving sheds)
+function paintPlanks(salt) {
+  const PL = ['#8a6a46', '#7d5f3e', '#94744e'].map(hex), JOINT = hex('#4a3620');
+  return (f, W, H) => {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let col = x % 4 === 3 ? JOINT : PL[Math.floor(hash(x >> 2, y >> 4, salt) * 3)];
+      if (hash(x, y, salt + 1) < 0.08) col = sh(col, -10);
+      if (y >= H - 2) col = sh(JOINT, 10);
+      f(x, y, col);
+    }
+  };
+}
+// daubed clay (ovens, furnaces): warm, mottled, a little soot toward the top
+function paintClay(salt, pal = ['#c98f52', '#b97d45', '#a66a38', '#8a5530']) {
+  const CL = pal.map(hex), SOOT = hex('#4a3a2e');
+  return (f, W, H) => {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let col = CL[Math.floor(hash(x >> 1, y >> 1, salt) * 2 + (y > H * 0.6 ? 1 : 0))];
+      if (hash(x, y, salt + 3) < 0.12) col = sh(col, -12);
+      if (y < H * 0.18 && hash(x, y, salt + 5) < 0.6) col = mix(col, SOOT, 0.5);
+      f(x, y, col);
+    }
+  };
+}
+function paintFlat(c) { const col = hex(c); return (f, W, H) => { for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) f(x, y, sh(col, (hash(x, y, 9) - 0.5) * 10)); }; }
+// timber for frames and beams
+const paintTimber = paintFlat('#7a5a36');
+
+// any wall paint, cut to a gable: clear above the rake
+function gabled(paint, rise) {
+  return (f, W, H) => paint((x, y, col) => {
+    const top = Math.round(rise * RES), up = top - y, half = W / 2;
+    f(x, y, up > 0 && Math.abs(x + 0.5 - half) > half * (1 - up / top) ? 'rgba(0,0,0,0)' : col);
+  }, W, H);
+}
+
+// ---- Geometry: faces pushed as quads/triangles with uvs into an atlas rect and a shade from their normal ----
+function builder() {
+  const pos = [], uv = [], col = [];
+  // pts: [x, y, z] in three coords; tuv: matching [u, v] in 0..1 of the rect
+  function face(pts, tuv, r, normal, tint = 1) {
+    const [u0, v0, u1, v1] = r.uv(), s = shadeOf(normal) * tint;
+    const tri = pts.length === 3 ? [[0, 1, 2]] : [[0, 1, 2], [0, 2, 3]];
+    for (const t of tri) for (const k of t) {
+      pos.push(...pts[k]);
+      uv.push(u0 + (u1 - u0) * tuv[k][0], v0 + (v1 - v0) * tuv[k][1]);
+      col.push(s, s, s);
+    }
+  }
+  return { face, pos, uv, col };
+}
+
+// A kind of building: its size and its painted faces. kind: { L, D, wall, rise, roof pal, thatch, stone }
+// a planked door with a dark frame and a latch
+function paintDoorCard(f, W, H) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let col = (x === 0 || x === W - 1 || y === 0) ? DOOR_D : x % 2 ? DOOR : sh(DOOR, 10);
+    if (y === Math.floor(H / 2) && x === W - 2) col = hex('#b0a080');
+    f(x, y, col);
+  }
+}
+export function makeBlocks(THREE, scene, wy, patch) {
+  const wyInv = Y => wy(0) - Y;   // three y back to data y (wy is SIZE - y)
+  const atlas = makeAtlas(THREE);
+  const kinds = new Map();
+  function kindOf(k) {
+    const key = JSON.stringify(k);
+    if (kinds.has(key)) return kinds.get(key);
+    const salt = kinds.size * 13 + 5, o = 1;               // o: the roof's overhang past the walls
+    const halfD = k.D / 2 + o, slope = Math.hypot(halfD, k.rise);
+    const wk = k.walls || (k.stone ? 'stone' : 'daub');
+    const walls = wk === 'stone' ? paintStone(salt) : wk === 'board' ? paintBoards(salt) : wk === 'plank' ? paintPlanks(salt) : wk === 'clay' ? paintClay(salt) : null;
+    const K = {
+      ...k, o, slope,
+      front: atlas.rect(k.L, k.wall, walls || paintLongWall(k.L, k.wall, true, salt)),
+      back: atlas.rect(k.L, k.wall, walls || paintLongWall(k.L, k.wall, false, salt + 3)),
+      gable: atlas.rect(k.D, k.wall + k.rise, wk !== 'daub' ? gabled(walls, k.rise) : paintGable(k.D, k.wall, k.rise, salt, k.thatch)),
+      roofA: atlas.rect(k.L + 2 * o, slope, paintRoof(k.pal, k.thatch, salt, true)),
+      roofB: atlas.rect(k.L + 2 * o, slope, paintRoof(k.pal, k.thatch, salt + 1, false)),
+      chim: k.chimney ? atlas.rect(2, 6, paintStone(salt + 4)) : null,
+    };
+    kinds.set(key, K);
+    return K;
+  }
+
+  const mat = new THREE.MeshBasicMaterial({ map: atlas.tex, vertexColors: true, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide });
+  patch(mat);
+  let mesh = null;
+  const shadowMat = new THREE.MeshBasicMaterial({ color: 0x1e190f, transparent: true, opacity: 0.22, depthWrite: false });
+  let shadow = null;
+
+  // one building: data centre (x, y), turned by rot (radians, as the sprites are), kind K
+  function addHouse(b, x, y, rot, K, shadows, door) {
+    const c = Math.cos(rot), s = Math.sin(rot);
+    // local (lx along the length, ly across, data y-down) -> three coords
+    const z0 = K.lift || 0;
+    const P = (lx, ly, z) => [x + c * lx - s * ly, wy(y + s * lx + c * ly), z + (z > 0.01 ? z0 : z0 * 0.999)];
+    const N3 = (lx, ly, z) => { const v = [c * lx - s * ly, -(s * lx + c * ly), z], l = Math.hypot(...v); return v.map(a => a / l); };
+    const hL = K.L / 2, hD = K.D / 2, h = K.wall, top = K.wall + K.rise, o = K.o;
+    // walls: front (+ly), back (-ly), the two gable ends
+    b.face([P(-hL, hD, h), P(hL, hD, h), P(hL, hD, 0), P(-hL, hD, 0)], [[0, 0], [1, 0], [1, 1], [0, 1]], K.front, N3(0, 1, 0));
+    b.face([P(hL, -hD, h), P(-hL, -hD, h), P(-hL, -hD, 0), P(hL, -hD, 0)], [[0, 0], [1, 0], [1, 1], [0, 1]], K.back, N3(0, -1, 0));
+    const ends = [[hL, 1], [-hL, -1]];
+    for (const [ex, sg] of ends) {
+      // the wall and the triangle to the ridge, as one textured face (corners outside the triangle are clear)
+      b.face([P(ex, sg * hD, top), P(ex, -sg * hD, top), P(ex, -sg * hD, 0), P(ex, sg * hD, 0)], [[0, 0], [1, 0], [1, 1], [0, 1]], K.gable, N3(sg, 0, 0));
+    }
+    // the roof: two slopes from the ridge (ly 0, z top) out past the eaves (ly +-(hD + o)), a little lower
+    const drop = K.rise * o / (hD), eaveZ = h - drop;
+    b.face([P(-hL - o, 0, top), P(hL + o, 0, top), P(hL + o, hD + o, eaveZ), P(-hL - o, hD + o, eaveZ)], [[0, 0], [1, 0], [1, 1], [0, 1]], K.roofA, N3(0, K.rise, hD));
+    b.face([P(hL + o, 0, top), P(-hL - o, 0, top), P(-hL - o, -hD - o, eaveZ), P(hL + o, -hD - o, eaveZ)], [[0, 0], [1, 0], [1, 1], [0, 1]], K.roofB, N3(0, -K.rise, hD));
+    // the door: where the way comes in (door: a data point on or past the wall), else the front's middle-left
+    if (!K.noDoor && K.wall >= 3) {
+      let lx = -hL * 0.25, ly = hD;
+      if (door) { const ddx = door[0] - x, ddy = door[1] - y; lx = c * ddx + s * ddy; ly = -s * ddx + c * ddy; }
+      const dh = Math.min(5, K.wall - 1.4), dw = 2.5, out = 0.12;
+      let it;
+      if (Math.abs(ly) / hD >= Math.abs(lx) / hL) {   // a long wall
+        const sg = ly >= 0 ? 1 : -1, ax = Math.max(-hL + 2, Math.min(hL - 2, lx)), q = P(ax, sg * (hD + out), 0);
+        it = { x: q[0], y: wyInv(q[1]), rot: sg > 0 ? rot : rot + Math.PI };
+      } else {                                           // a gable end
+        const sg = lx >= 0 ? 1 : -1, ay = Math.max(-hD + 1.8, Math.min(hD - 1.8, ly)), q = P(sg * (hL + out), ay, 0);
+        it = { x: q[0], y: wyInv(q[1]), rot: rot + sg * Math.PI / 2 };
+      }
+      addCard(b, { ...it, W: dw, H: dh, z0: z0, key: 'door', paint: paintDoorCard, shadow: false });
+    }
+    // a stone chimney through the back slope
+    if (K.chim) {
+      const cx = hL * 0.4, cy = -hD * 0.35, zt = top + 2.5, w = 1.2, zb = top - K.rise * 0.35 - 1;
+      for (const [ax, ay, nx, ny] of [[1, 0, 1, 0], [-1, 0, -1, 0], [0, 1, 0, 1], [0, -1, 0, -1]]) {
+        const ux = ay, uy = -ax;   // along the face
+        b.face([P(cx + ax * w + ux * w, cy + ay * w + uy * w, zt), P(cx + ax * w - ux * w, cy + ay * w - uy * w, zt),
+          P(cx + ax * w - ux * w, cy + ay * w - uy * w, zb), P(cx + ax * w + ux * w, cy + ay * w + uy * w, zb)], [[0, 0], [1, 0], [1, 1], [0, 1]], K.chim, N3(nx, ny, 0));
+      }
+      b.face([P(cx - w, cy - w, zt), P(cx + w, cy - w, zt), P(cx + w, cy + w, zt), P(cx - w, cy + w, zt)], [[0, 0], [1, 0], [1, 0.3], [0, 0.3]], K.chim, [0, 0, 1], 0.5);
+    }
+    // the shadow on the ground: the footprint and the roof's corners thrown along the light
+    const k = 1 / LIGHT[2], t = [];
+    const thrown = (lx, ly, z) => { const p = P(lx, ly, 0);  return [p[0] - LIGHT[0] * z * k, p[1] - LIGHT[1] * z * k]; };
+    for (const [lx, ly] of [[-hL - o, -hD - o], [hL + o, -hD - o], [hL + o, hD + o], [-hL - o, hD + o]]) { const p = P(lx, ly, 0); t.push([p[0], p[1]]); t.push(thrown(lx, ly, eaveZ + z0)); }
+    t.push(thrown(-hL - o, 0, top + z0), thrown(hL + o, 0, top + z0));
+    shadows.push(hull(t));
+  }
+
+  // shared material rects for the plain shapes
+  const MATS = {};
+  const matRect = m => MATS[m] || (MATS[m] = atlas.rect(48, 48, m === 'stone' ? paintStone(31) : m === 'board' ? paintBoards(32) : m === 'plank' ? paintPlanks(33)
+    : m === 'tower' ? paintStone(35, ['#c9b48e', '#bfa983', '#d3bf98', '#b8a27c'].map(hex), hex('#a08a66'))
+    : m === 'clay' ? paintClay(34) : m === 'timber' ? paintTimber : m === 'soot' ? paintFlat('#2e241c') : m === 'cloth' ? paintFlat('#ddd3bb') : paintFlat(m)));
+  const quadUV = (w, h) => [[0, 0], [Math.min(1, w / 48), 0], [Math.min(1, w / 48), Math.min(1, h / 48)], [0, Math.min(1, h / 48)]];
+  // a box: centre (x, y) turned by rot, L x D, from z0 up H; sides in mat, top in top (or mat)
+  function addBox(b, it, shadows) {
+    const { x, y, rot = 0, L, D, H, z0 = 0, mat = 'timber', top } = it, c = Math.cos(rot), s = Math.sin(rot);
+    const P = (lx, ly, z) => [x + c * lx - s * ly, wy(y + s * lx + c * ly), z];
+    const N3 = (lx, ly) => [c * lx - s * ly, -(s * lx + c * ly), 0];
+    const hL = L / 2, hD = D / 2, z1 = z0 + H, R = matRect(mat);
+    b.face([P(-hL, hD, z1), P(hL, hD, z1), P(hL, hD, z0), P(-hL, hD, z0)], quadUV(L, H), R, N3(0, 1));
+    b.face([P(hL, -hD, z1), P(-hL, -hD, z1), P(-hL, -hD, z0), P(hL, -hD, z0)], quadUV(L, H), R, N3(0, -1));
+    b.face([P(hL, hD, z1), P(hL, -hD, z1), P(hL, -hD, z0), P(hL, hD, z0)], quadUV(D, H), R, N3(1, 0));
+    b.face([P(-hL, -hD, z1), P(-hL, hD, z1), P(-hL, hD, z0), P(-hL, -hD, z0)], quadUV(D, H), R, N3(-1, 0));
+    b.face([P(-hL, -hD, z1), P(hL, -hD, z1), P(hL, hD, z1), P(-hL, hD, z1)], quadUV(L, D), matRect(top || mat), [0, 0, 1]);
+    if (shadows && it.shadow !== false) shadows.push(throwShadow([[-hL, -hD], [hL, -hD], [hL, hD], [-hL, hD]].map(([a, d]) => P(a, d, 0)), z1));
+  }
+  // a round tower or dome: n sides, radius r0 at z0 narrowing to r1 at z0 + H, optionally a cone cap (capH, capMat)
+  function addCone(b, it, shadows) {
+    const { x, y, r0, r1 = r0, H, z0 = 0, mat = 'clay', n = 10, capH = 0, capMat } = it, R = matRect(mat);
+    const at = (r, a, z) => [x + Math.cos(a) * r, wy(y + Math.sin(a) * r), z], z1 = z0 + H;
+    for (let i = 0; i < n; i++) {
+      const a0 = i / n * Math.PI * 2, a1 = (i + 1) / n * Math.PI * 2, am = (a0 + a1) / 2, w = 2 * Math.PI * r0 / n;
+      const nz = (r0 - r1) / H;
+      b.face([at(r1, a0, z1), at(r1, a1, z1), at(r0, a1, z0), at(r0, a0, z0)], [[i * w / 48 % 1, 0], [i * w / 48 % 1 + w / 48, 0], [i * w / 48 % 1 + w / 48, Math.min(1, H / 48)], [i * w / 48 % 1, Math.min(1, H / 48)]].map(([u, v]) => [Math.min(1, u), v]), R, norm3([Math.cos(am), -Math.sin(am), nz]));
+      if (capH) b.face([at(r1 + 0.6, a0, z1), at(r1 + 0.6, a1, z1), [x, wy(y), z1 + capH]], [[0, 1], [0.3, 1], [0.15, 0]], matRect(capMat || mat), norm3([Math.cos(am), -Math.sin(am), (r1 + 0.6) / capH]));
+      else b.face([at(r1, a0, z1), at(r1, a1, z1), [x, wy(y), z1]], [[0, 0], [0.2, 0], [0.1, 0.2]], R, [0, 0, 1]);
+    }
+    if (shadows) { const ring = []; for (let i = 0; i < 12; i++) ring.push(at(r0, i / 12 * Math.PI * 2, 0)); shadows.push(throwShadow(ring, z1 + capH * 0.6)); }
+  }
+  // a timber frame being raised: corner and wall posts, then the wall plate, then rafters to a ridge pole, by progress 0..1
+  function addFrame(b, it) {
+    const { x, y, rot = 0, L, D, H, progress = 0, rise = D * 0.5 } = it, c = Math.cos(rot), s = Math.sin(rot);
+    const box = (lx, ly, w, d, h, z0 = 0, r = rot) => addBox(b, { x: x + c * lx - s * ly, y: y + s * lx + c * ly, rot: r, L: w, D: d, H: h, z0, mat: 'timber', shadow: false });
+    const hL = L / 2, hD = D / 2, ph = Math.min(1, progress * 2);
+    const posts = [];
+    for (let lx = -hL; lx <= hL + 0.01; lx += Math.max(3, L / Math.round(L / 5))) posts.push([lx, -hD], [lx, hD]);
+    posts.forEach(([lx, ly], i) => { if (i / posts.length <= ph + 0.01) box(lx, ly, 0.8, 0.8, H * Math.min(1, ph * 1.5)); });
+    if (progress > 0.4) { box(0, -hD, L, 0.8, 0.8, H); box(0, hD, L, 0.8, 0.8, H); box(-hL, 0, 0.8, D, 0.8, H); box(hL, 0, 0.8, D, 0.8, H); }
+    if (progress > 0.6) {
+      const k = Math.min(1, (progress - 0.6) / 0.35), slope = Math.hypot(hD, rise), ang = Math.atan2(rise, hD);
+      for (let lx = -hL; lx <= -hL + L * k + 0.01; lx += 3) for (const sg of [1, -1]) {
+        // a rafter: a thin box tilted up to the ridge
+        const p0 = [lx, sg * hD, H], g0 = new THREE.BoxGeometry(0.7, slope, 0.7);
+        const m = new THREE.Matrix4().makeRotationX(sg * ang).premultiply(new THREE.Matrix4().makeRotationZ(-rot)).setPosition(x + c * lx - s * (sg * hD / 2), wy(y + s * lx + c * (sg * hD / 2)), H + rise / 2);
+        g0.applyMatrix4(m); pushGeo(b, g0);
+      }
+      if (progress > 0.8) box(0, 0, L, 0.8, 0.8, H + rise);
+    }
+  }
+  function pushGeo(b, g) {
+    const R = matRect('timber'), [u0, v0, u1, v1] = R.uv(), p = g.toNonIndexed(), P = p.attributes.position.array, Nn = p.attributes.normal.array;
+    for (let i = 0; i < P.length / 3; i++) { b.pos.push(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]); b.uv.push(u0 + (u1 - u0) * 0.1, v0 + (v1 - v0) * 0.1); const sv = shadeOf([Nn[i * 3], Nn[i * 3 + 1], Nn[i * 3 + 2]]); b.col.push(sv, sv, sv); }
+  }
+  // a card: an upright painted panel (sails, hide racks, fleece lines). Centre (x, y) on the ground, turned by rot,
+  // W wide along its turned x, H tall from z0; paint(f, Wpx, Hpx) as for the atlas (clear pixels see through).
+  // key names the painting so cards of one kind share it. Lit as a wall facing its turned +y (both sides drawn).
+  const CARDS = {};
+  function addCard(b, it, shadows) {
+    const { x, y, rot = 0, W, H, z0 = 0, key, paint } = it, c = Math.cos(rot), s = Math.sin(rot);
+    const R = CARDS[key] || (CARDS[key] = atlas.rect(W, H, paint));
+    const P = (lx, z) => [x + c * lx, wy(y + s * lx), z0 + z];
+    b.face([P(-W / 2, H), P(W / 2, H), P(W / 2, 0), P(-W / 2, 0)], [[0, 0], [1, 0], [1, 1], [0, 1]], R, [-s * 0.3, -c * 0.3, 0.95]);
+    if (shadows && it.shadow !== false) shadows.push(throwShadow([P(-W / 2, 0), P(W / 2, 0), P(W / 2, 0), P(-W / 2, 0)].map(p => [p[0], p[1], 0]), z0 + H * 0.8).map(q => q));
+  }
+  // the shadow of something standing on base (three coords, z 0) with its top at height z
+  function throwShadow(base, z) {
+    const k = z / LIGHT[2], t = [];
+    for (const p of base) { t.push([p[0], p[1]]); t.push([p[0] - LIGHT[0] * k, p[1] - LIGHT[1] * k]); }
+    return hull(t);
+  }
+
+  function hull(pts) {
+    pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lo = [], up = [];
+    for (const p of pts) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+    for (const p of pts.slice().reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+    return lo.slice(0, -1).concat(up.slice(0, -1));
+  }
+
+  // list: [{ x, y, rot, kind }] in data coords; rebuilds the meshes
+  function set(list) {
+    const b = builder(), shadows = [];
+    for (const it of list) {
+      if (it.shape === 'box') addBox(b, it, shadows);
+      else if (it.shape === 'cone') addCone(b, it, shadows);
+      else if (it.shape === 'frame') addFrame(b, it);
+      else if (it.shape === 'card') addCard(b, it, shadows);
+      else addHouse(b, it.x, it.y, it.rot, kindOf(it.kind), shadows, it.door);
+    }
+    if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); }
+    if (shadow) { scene.remove(shadow); shadow.geometry.dispose(); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+    mesh = new THREE.Mesh(g, mat); mesh.renderOrder = 3; mesh.frustumCulled = false; scene.add(mesh);
+    const sp = [];
+    for (const hl of shadows) for (let i = 1; i < hl.length - 1; i++) sp.push(hl[0][0], hl[0][1], 0.02, hl[i][0], hl[i][1], 0.02, hl[i + 1][0], hl[i + 1][1], 0.02);
+    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+    shadow = new THREE.Mesh(sg, shadowMat); shadow.renderOrder = 2.9; shadow.frustumCulled = false; scene.add(shadow);
+  }
+  return { set, kindOf };
+}
+
+// A turn snapped to the grid's two directions (and their reverses), as the isometric view shows buildings.
+export const snapTurn = r => Math.round(r / (Math.PI / 2)) * (Math.PI / 2);
+// The block kind for a cottage of HOUSE_SIZES [L, D], tint 0-2, thatched or tiled
+export function cottageKind(L, D, tint, thatch) {
+  return { L, D, wall: Math.round(D * 0.75), rise: Math.round(D * 0.5), pal: (thatch ? ROOF_THATCH : ROOF_TILE)[tint % 3], thatch, chimney: D >= 8 && !thatch };
+}
+export function hutKind(v) {
+  const L = v === 2 ? 13 : 11, D = v === 2 ? 9 : 8;
+  return { L, D, wall: 3, rise: Math.round(D * 0.6), pal: v === 1 ? ROOF_TURF : ROOF_THATCH[0], thatch: true, chimney: false };
+}
+
+// The bodies of the works' buildings as blocks, standing where drawWorks (art.js) paints them flat: each body's
+// footprint centre is worked out from its drawing (x0, y0, L, D about the yard's centre) and turned with the yard.
+// b: { type, tile, rot, built, paid, progress, bloom }. Not paid and not begun: nothing; begun or paid: a frame.
+// four lattice sails in an X, cloth on one side of each stock, a dark hub: painted on a card that stands on the mill's front
+function paintSails(f, W, H) {
+  const FRAME = hex('#5b4632'), FRAME_L = hex('#76604a'), CLOTH = hex('#e6dbbf'), CLOTH_D = hex('#cfc2a0');
+  const cx = W / 2, cy = H / 2;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) f(x, y, 'rgba(0,0,0,0)');
+  for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    for (let k = 1; k < W / 2 - 1; k++) {
+      const sx = Math.round(cx + dx * k), sy = Math.round(cy + dy * k);
+      f(sx, sy, FRAME); f(sx + 1, sy, FRAME_L);
+      if (k > 5) for (let w = 1; w <= 4; w++) {   // cloth to one side, turning the same way round
+        const px = sx + dy * w, py = sy - dx * w;
+        f(px, py, w === 4 || k % 4 === 0 ? FRAME : (w + k) % 2 ? CLOTH : CLOTH_D);
+        f(px + dx, py, w === 4 || k % 4 === 0 ? FRAME : CLOTH);
+      }
+    }
+  }
+  for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) if (x * x + y * y < 6) f(Math.round(cx + x), Math.round(cy + y), x + y < 0 ? FRAME_L : FRAME);
+}
+// ---- Yard props standing up: drying racks, the wool line, the loom (cards painted a fine pixel at a time) ----
+const CLEAR = 'rgba(0,0,0,0)';
+// a hide laced into a frame: the top pole, then the hide's rows [start, width] in world px from the left post
+function paintRack(rows, salt) {
+  const HAIR = hex('#dcc8a0'), HAIR2 = hex('#cbb085'), RAG = hex('#a88a5c'), LACE = hex('#4a3620');
+  return (f, W, H) => {
+    for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+      const x = fx / 2 - 0.5, y = fy / 2 - 1, r = rows[Math.floor(y)];
+      if (fy < 2) { f(fx, fy, fy === 0 ? hex('#8a6a46') : hex(fx % 6 ? '#6b4a2b' : '#5b3e24')); continue; }
+      if (!r || x < r[0] || x >= r[0] + r[1]) { f(fx, fy, CLEAR); continue; }
+      const edge = x < r[0] + 0.5 || x >= r[0] + r[1] - 0.5 || y >= rows.length - 0.5;
+      let col = edge ? ((fx + fy) % 3 === 0 ? LACE : RAG) : x + y * 2 < W / 2 ? HAIR : HAIR2;
+      if (!edge && hash(fx, fy, salt) < 0.12) col = sh(col, -12);
+      f(fx, fy, col);
+    }
+  };
+}
+// fleeces and a skein of yarn hung over a line between two posts (posts drawn as boxes)
+function paintWoolLine(f, W, H) {
+  const FL = hex('#e9e1c8'), FL2 = hex('#cbbf9e'), FL3 = hex('#f4eedc');
+  for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    let col = CLEAR;
+    if (fy === 0) col = hex('#7a5a36');
+    else if (fy < 6) {
+      for (const dx of [2, 10]) if (fx >= dx && fx < dx + 5 && !(fy === 5 && (fx === dx || fx === dx + 4))) {
+        const h = hash(fx, fy, 84); col = fy === 5 || fx === dx + 4 ? FL2 : h < 0.25 ? FL3 : h > 0.8 ? FL2 : FL;
+      }
+      if (fx >= 7 && fx < 10) col = (fx + fy) % 3 === 0 ? hex('#9a7d50') : hex('#b89a6a');
+    }
+    f(fx, fy, col);
+  }
+}
+// the loom: two uprights, a beam, the warp, and a band of checked cloth woven so far
+function paintLoom(f, W, H) {
+  const UPR = hex('#8b6a42'), UPRL = hex('#a8865a'), WARP = hex('#e6dcc0'), WARPD = hex('#bfb396');
+  const C1 = hex('#a0704c'), C2 = hex('#946446'), C3 = hex('#7e5438');
+  for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    let col = CLEAR;
+    if (fx < 2 || fx >= W - 2) col = fx % 2 ? UPR : UPRL;
+    else if (fy < 2) col = fy ? hex('#7a5a36') : UPRL;
+    else if (fy < 4) col = fx % 2 ? WARP : WARPD;
+    else if (fy === 4) col = hex('#c8b48c');
+    else if (fy < 7) col = ((fx >> 1) + (fy >> 1)) % 2 ? C1 : C2;
+    else if (fy === 7) col = C3;
+    else if (fy < H - 1 && fx % 2) col = WARPD;
+    f(fx, fy, col);
+  }
+}
+const MILL_ROOF = ['#7a6e60', '#8d8070', '#5e5448', '#4e4438'];
+export function bodiesOf(b, world) {
+  const N = world.N, T = world.TILE || 16, cx = (b.tile % N) * T + 8, cy = Math.floor(b.tile / N) * T + 8;
+  const a = snapTurn(b.rot || 0), c = Math.cos(a), s = Math.sin(a);
+  const shop = b.type === 'tannery' || b.type === 'weaver' || b.type === 'smithy';
+  const ox = cx, oy = shop ? cy - 8 : cy;
+  // a point given about (ox, oy) in the drawing, turned as the yard is
+  const at = (dx, dy) => [ox + c * dx - s * dy, oy + s * dx + c * dy];
+  const pal = ROOF_TILE[b.tile % 3], out = [];
+  const house = (dx, dy, kind) => { const [x, y] = at(dx, dy); out.push({ x, y, rot: a, kind: { pal, thatch: false, chimney: false, ...kind } }); };
+  const box = (dx, dy, it) => { const [x, y] = at(dx, dy); out.push({ shape: 'box', rot: a, ...it, x, y }); };
+  const frame = (dx, dy, L, D, H, rise) => {
+    if (!b.paid && !(b.progress > 0)) return;
+    const [x, y] = at(dx, dy); out.push({ shape: 'frame', x, y, rot: a, L, D, H, rise, progress: b.progress > 0 ? b.progress : 0.15 });
+  };
+  const S = { // per type: the body's centre (about ox, oy), size, wall and roof rise
+    granary: [0.5, -0.5, 13, 9, 4, 5], longhouse: [0, -0.5, 38, 11, 4, 7], mill: [0, 0, 10, 8, 9, 3], bakehouse: [-2.5, -0.5, 9, 7, 4, 4],
+    tannery: [-5.5, -4.5, 11, 7, 4, 4], weaver: [-2.5, -4.5, 13, 7, 4, 4], smithy: [-2, -4.5, 12, 7, 4, 4],
+  }[b.type];
+  if (!S) return out;
+  const [dx, dy, L, D, wall, rise] = S;
+  // an upright card on the ground at (dx, dy), W wide along the yard's x
+  const card = (dx, dy, it) => { const [x, y] = at(dx, dy); out.push({ shape: 'card', rot: a, z0: 0, ...it, x, y }); };
+  const cone = (dx, dy, it) => { const [x, y] = at(dx, dy); out.push({ shape: 'cone', n: 10, ...it, x, y }); };
+  if (!b.built) {
+    frame(dx, dy, L, D, b.type === 'mill' ? 12 : wall + (b.type === 'granary' ? 2 : 0), rise);
+    if (b.paid) { // the stack of squared timber or dressed stone beside the frame (as art.js raising lays it)
+      const stone = b.type === 'granary' || b.type === 'smithy';
+      const [X0, Y0, LL] = { granary: [-6, -6, 13], mill: [-5, -5, 10], bakehouse: [-7, -5, 9], longhouse: [-19, -7, 38],
+        tannery: [-11, -9, 11], weaver: [-9, -9, 13], smithy: [-8, -9, 12] }[b.type];
+      for (let k = 0; k < 3; k++) box(X0 + LL + 5, Y0 + 3.75 + k * 2, { L: 6, D: 1.5, H: stone ? 1.2 : 1.4, mat: stone ? 'stone' : 'timber', top: stone ? '#b4b0a4' : '#a8865a' });
+    }
+    return out;
+  }
+  if (b.type === 'tannery') { // two drying racks: posts as timber, the hide laced into a card between them
+    for (const [fx0, fy0, rows, salt] of [[-11, 2, [[1, 5], [0, 7], [0, 7], [1, 6], [0, 6], [2, 3]], 76], [-1, 3, [[0, 5], [0, 6], [1, 5], [1, 4]], 77]]) {
+      const w = Math.max(...rows.map(r => r[0] + r[1])) + 1, Hh = rows.length + 2, base = fy0 + Hh;
+      for (const px of [fx0 + 0.5, fx0 + w + 1.5]) box(px, base, { L: 0.8, D: 0.8, H: Hh + 0.5, mat: 'timber' });
+      card(fx0 + 1 + w / 2, base, { W: w + 1, H: Hh, key: 'rack' + salt, paint: paintRack(rows, salt) });
+    }
+  } else if (b.type === 'weaver') {
+    for (const px of [6.5, 13.5]) box(px, 7, { L: 0.8, D: 0.8, H: 4.3, mat: 'timber' });
+    card(10, 7, { W: 7, H: 4, key: 'woolline', paint: paintWoolLine });
+    card(-2.5, -0.4, { W: 7.5, H: 4, key: 'loom', paint: paintLoom });
+    cone(-7, 7, { r0: 3.2, r1: 1.2, H: 2.2, mat: '#ddd3b6' });
+  } else if (b.type === 'smithy') {
+    cone(8, -5, { r0: 4.2, r1: 1.4, H: 3.4, mat: '#3a3028', n: 12 });               // the charcoal clamp
+    box(-3, 7.5, { L: 2, D: 2, H: 2, mat: 'timber', top: '#b39a6c' });               // the anvil's block
+    box(-3.3, 7.2, { L: 4, D: 1.3, H: 1.2, z0: 2, mat: '#7a7872', top: '#a4a29c', shadow: false });
+    box(2.5, 8.5, { L: 2.8, D: 2.8, H: 1.8, mat: '#6b4a2b', top: '#34506a' });          // the quench tub
+    if (b.bloom && b.bloom.built) {
+      cone(-15, 11, { r0: 3.2, r1: 1, H: 2, mat: '#3e3a34' });                         // the slag heap
+      box(-19.2, 5.2, { L: 3.5, D: 2, H: 1.2, mat: '#8a6a44', top: '#a8865a' });       // the bellows
+    }
+  } else if (b.type === 'bakehouse') box(-10.5, 1, { L: 3.5, D: 7, H: 2, mat: 'timber', top: '#b39a6c' }); // the oven wood
+  if (b.type === 'granary') {
+    house(dx, dy, { L, D, wall, rise, walls: 'stone', lift: 2 });
+    for (const [sx, sy] of [[-5, -3], [5, -3], [-5, 3], [5, 3], [0, 0]]) box(dx + sx, dy + sy, { L: 1.6, D: 1.6, H: 2, mat: 'stone', shadow: false });
+  } else if (b.type === 'longhouse') house(dx, dy, { L, D, wall, rise });
+  else if (b.type === 'mill') {
+    // the post and its trestle, the weatherboarded body high on it with a small gable roof, the sails on its front
+    box(dx, dy, { L: 2, D: 2, H: 6, mat: 'timber' });
+    box(dx, dy, { L: 7, D: 1, H: 1.2, mat: 'timber', shadow: false }); box(dx, dy, { L: 1, D: 7, H: 1.2, mat: 'timber', shadow: false });
+    house(dx, dy, { L, D, wall, rise, walls: 'board', pal: ROOF_TILE[1], lift: 6 });
+    box(dx, dy - D / 2 - 3, { L: 1.2, D: 6, H: 1, z0: 3, mat: 'timber', shadow: false });       // the tail pole behind
+    const [x, y] = at(dx, dy + D / 2 + 0.9);
+    out.push({ shape: 'card', x, y, rot: a, W: 30, H: 30, z0: 6 + wall - 1 - 15, key: 'millsails', paint: paintSails });
+  } else if (b.type === 'bakehouse') {
+    house(dx, dy, { L, D, wall, rise });
+    box(dx + 2, dy, { L: 1.8, D: 1.8, H: wall + rise + 2.5, mat: 'stone' });
+    const [x, y] = at(5, 1);
+    out.push({ shape: 'cone', x, y, r0: 3.4, r1: 0.8, H: 5, mat: 'clay', n: 10 });
+  } else if (b.type === 'tannery' || b.type === 'weaver') house(dx, dy, { L, D, wall, rise, walls: 'plank' });
+  else if (b.type === 'smithy') {
+    house(dx, dy, { L, D, wall, rise, walls: 'stone' });
+    box(2, -7.5, { L: 2.6, D: 2.6, H: wall + rise + 3, mat: 'stone', top: 'soot' });
+    const fb = b.bloom;
+    if (fb && (fb.built || fb.progress > 0)) {
+      const [x, y] = at(-12, 4);
+      out.push({ shape: 'cone', x, y, r0: 4, r1: 2.5, H: fb.built ? 9 : 9 * Math.min(1, fb.progress), mat: 'clay', n: 10 });
+    }
+  }
+  return out;
+}

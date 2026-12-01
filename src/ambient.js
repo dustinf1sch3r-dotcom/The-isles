@@ -9,7 +9,9 @@ function cv(w, h, draw) {
 }
 const px = (g, col, x, y, w = 1, h = 1) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
 
-export function makeAmbient(THREE, scene, world, wy, material) {
+export function makeAmbient(THREE, scene, world, wy, material, opts = {}) {
+  // iso: smoke and birds stand up off the ground (cards square to the view, at a height); the rest lies on the ground
+  const ISO = !!opts.iso, IR = Math.SQRT1_2, IUP = 1 / Math.cos(Math.PI / 6);
   // one instanced sprite batch with a per-instance opacity (kept in the matrix's z scale: the planes are flat, z is unused)
   function batch(canvas, cap, order) {
     const geo = new THREE.PlaneGeometry(canvas.width, canvas.height);
@@ -28,9 +30,16 @@ export function makeAmbient(THREE, scene, world, wy, material) {
       mesh,
       begin() { n = 0; },
       // place instance at (x,y) art px, y down, with scale and alpha (matrix written in place)
-      put(x, y, a, s = 1, sx = s) {
+      put(x, y, a, s = 1, sx = s, z = null) {
         if (n >= cap || a <= 0.01) return;
         const o = n * 16;
+        if (z !== null) {
+          e[o] = sx * IR; e[o + 1] = sx * IR; e[o + 2] = 0; e[o + 3] = 0;
+          e[o + 4] = 0; e[o + 5] = 0; e[o + 6] = s * IUP; e[o + 7] = 0;
+          e[o + 8] = 0; e[o + 9] = 0; e[o + 10] = a; e[o + 11] = 0;
+          e[o + 12] = x; e[o + 13] = wy(y); e[o + 14] = z; e[o + 15] = 1;
+          n++; return;
+        }
         e[o] = sx; e[o + 1] = 0; e[o + 2] = 0; e[o + 3] = 0;
         e[o + 4] = 0; e[o + 5] = s; e[o + 6] = 0; e[o + 7] = 0;
         e[o + 8] = 0; e[o + 9] = 0; e[o + 10] = a; e[o + 11] = 0;
@@ -115,7 +124,7 @@ export function makeAmbient(THREE, scene, world, wy, material) {
   }
 
   function visible(cam, x, y, m) {
-    const hw = innerWidth / cam.scale / 2 + m, hh = innerHeight / cam.scale / 2 + m;
+    const hw = cam.hw + m, hh = cam.hh + m;
     return Math.abs(x - cam.cx) < hw && Math.abs(y - cam.cy) < hh;
   }
 
@@ -129,6 +138,20 @@ export function makeAmbient(THREE, scene, world, wy, material) {
         if ((i * 7 + 1) % every >= keep) continue;
         const h = houses[i];
         if (!visible(cam, h.x, h.y, 40)) continue;
+        if (ISO) {
+          // from the chimney of the house as it stands (blocks.js: tiled roofs have one; thatch smokes through its ridge)
+          const [L, D] = HOUSE_SIZES[h.variant] || HOUSE_SIZES[0], r = Math.round(h.rot / (Math.PI / 2)) * (Math.PI / 2);
+          const c = Math.cos(r), s = Math.sin(r), lx = L / 2 * 0.4, ly = h.variant <= 1 ? 0 : -D / 2 * 0.35;
+          const sx = h.x + lx * c - ly * s, sy = h.y + lx * s + ly * c, z0 = Math.round(D * 0.75) + Math.round(D * 0.5) + (h.variant <= 1 ? 0.5 : 2.5);
+          for (let p = 0; p < 4; p++) {
+            const f = (t / 3.2 + p / 4 + i * 0.137) % 1;
+            const x = sx + f * 7 + Math.sin(t * 1.1 + p * 1.7 + i) * 1.2 * f, y = sy - f * 3;
+            const a = Math.min(1, f * 5) * Math.pow(1 - f, 0.7);
+            if (p % 2) puffSmall.put(x, y, a, 1 + f * 0.5, 1 + f * 0.5, z0 + f * 16);
+            else puffBig.put(x, y, a, 0.8 + f * 0.6, 0.8 + f * 0.6, z0 + f * 16);
+          }
+          continue;
+        }
         const [dx, dy] = chim[h.variant] || chim[0];
         const c = Math.cos(h.rot), s = Math.sin(h.rot);
         const sx = h.x + dx * c - dy * s, sy = h.y + dx * s + dy * c;
@@ -152,6 +175,7 @@ export function makeAmbient(THREE, scene, world, wy, material) {
           const wob = Math.sin(t * 0.4 + b.ph) * 2;
           const x = fl.x - 100 + b.bx * c - (b.by + wob) * s, y = fl.y - 100 + b.bx * s + (b.by + wob) * c;
           const fr = Math.sin(t * b.fr + b.ph) > 0 ? 0 : 1;
+          if (ISO) { birdB[fr].put(x, y, 0.85, 1, 1, 70); shadB[fr].put(x + 40, y + 16, 0.2); continue; }
           birdB[fr].put(R(x), R(y), 0.85);
           shadB[fr].put(R(x + 10), R(y + 14), 0.2);
         }

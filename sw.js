@@ -1,9 +1,9 @@
 // Keeps The Isles playable offline: the game is a page and its scripts, cached on first visit and refreshed when online.
-const CACHE = 'the-isles-v30';
+const CACHE = 'the-isles-v31';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png',
   'lib/three.module.js', 'lib/three.core.js', 'src/rand.js', 'src/world.js', 'src/art.js', 'src/main.js',
   'src/sim.js', 'src/ui.js', 'src/tracks.js', 'src/ambient.js', 'src/folk.js', 'src/seasons.js', 'src/homeland.js', 'src/rough.js', 'src/trade.js',
-  'src/region/gen.js', 'src/region/sites.js', 'src/regionmap.js'];
+  'src/region/gen.js', 'src/region/sites.js', 'src/regionmap.js', 'src/blocks.js', 'src/isoart.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {

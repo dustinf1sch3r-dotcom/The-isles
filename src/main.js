@@ -10,6 +10,8 @@ import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
+import { drawTreeIso, drawTreeShadow } from './isoart.js';
+import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf } from './blocks.js';
 import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
@@ -22,6 +24,7 @@ const urlStart = STARTS.includes(params.get('start')) ? params.get('start') : nu
 function peekSave() { try { const d = JSON.parse(localStorage.getItem(SAVE) || 'null'); return d && d.v === 1 && d.seed === seed && d.settlements ? d : null; } catch (e) { return null; } }
 let site = params.has('site') ? Math.max(0, parseInt(params.get('site'), 10) || 0) : null;
 const oldMap = params.get('map') === 'old';   // the old seeded map (tools/shot.js checks placement on it)
+const ISO = params.get('view') === 'iso';     // the isometric view, on trial until it takes over
 if (!oldMap) {
   const d = peekSave();
   if (site == null && d) site = d.site ?? null;
@@ -47,7 +50,8 @@ const wy = y => SIZE - y;
 // the year's colours and snow, shared by the map's materials (kind null: fire and smoke, left alone)
 const seasons = makeSeasons(THREE);
 function material(tex, kind = 'thing') {
-  const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+  // iso: things on the ground hide behind the buildings' walls (the ground itself never tests depth)
+  const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: ISO && kind !== 'ground', depthWrite: false, side: THREE.DoubleSide });
   return kind ? seasons.patch(m, kind) : m;
 }
 
@@ -68,7 +72,7 @@ let choosing = false;
 if (!sim) { sim = newSim(seed, world, urlStart || 'farm'); sim.site = site; choosing = !urlStart; }
 
 // Fields overlay, redrawn only when the season or the fields change.
-const fieldCanvas = drawFields(world, sim.settlements[0].plots, sim.season, null, null, sim.settlements[0].coppices, sim.settlements[0].pastures);
+const fieldCanvas = drawFields(world, sim.settlements[0].plots, sim.season, null, null, sim.settlements[0].coppices, sim.settlements[0].pastures, { iso: ISO });
 const fieldTex = toTexture(fieldCanvas);
 const fieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldTex, 'ground'));
 fieldMesh.position.set(SIZE / 2, SIZE / 2, 0);
@@ -99,12 +103,12 @@ function refreshFields() {
   }
   fieldKey = key;
   const terr = st.kind === 'band' ? { x: world.village.x, y: world.village.y, r: (TERRITORY_R + 1.5) * world.TILE } : null;
-  drawFields(world, st.plots, sim.season, fieldCanvas, terr, st.coppices, st.pastures);
+  drawFields(world, st.plots, sim.season, fieldCanvas, terr, st.coppices, st.pastures, { iso: ISO });
   fieldTex.needsUpdate = true;
 }
 
 // Works overlay: deposits, pits, camps, felled woods, big buildings. Redrawn only when they change.
-const worksCanvas = drawWorks(world, null, 1);
+const worksCanvas = drawWorks(world, null, 1, undefined, { iso: ISO });
 const worksTex = toTexture(worksCanvas);
 const worksMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(worksTex));
 worksMesh.position.set(SIZE / 2, SIZE / 2, 0);
@@ -121,9 +125,13 @@ function refreshWorks() {
       + (b.bloom ? 'f' + (b.bloom.built ? 'B' : b.bloom.paid ? 'P' : '') + (b.bloom.progress > 0 ? 'r' : '') : '')).join(','), (sim.neighbours || []).map(n => (n.edge ? n.edge.x + ',' + n.edge.y : '') + (n.dead ? 'd' : '')).join(',')].join('|');
   if (key === worksKey) return;
   worksKey = key;
-  drawWorks(world, st.kind === 'band' ? null : st, sim.year, worksCanvas);
+  drawWorks(world, st.kind === 'band' ? null : st, sim.year, worksCanvas, { iso: ISO });
   for (const nb of sim.neighbours || []) drawWaymark(worksCanvas, world, nb); // where the way to a neighbour leaves the map
   worksTex.needsUpdate = true;
+  if (blocks) {
+    workBlocks = st.kind === 'band' ? [] : (st.buildings || []).flatMap(b => bodiesOf(b, world));
+    blocks.set([...homeBlocks, ...workBlocks]);
+  }
   refreshTrees();
 }
 
@@ -170,7 +178,7 @@ const boats = !boatData ? [] : [[boatData.x, boatData.y, boatData.rot], [boatDat
 });
 
 HOUSE_SIZES.forEach(([L, D], vi) => {
-  for (let tint = 0; tint < 3; tint++) addLayer(drawHouse(L, D, tint, THATCHED(vi)), objs.filter(o => o.type === 'house' && o.variant === vi && o.tint === tint), 3);
+  for (let tint = 0; tint < 3; tint++) { const m = addLayer(drawHouse(L, D, tint, THATCHED(vi)), objs.filter(o => o.type === 'house' && o.variant === vi && o.tint === tint), 3); if (m && ISO) m.visible = false; }
 });
 // Houses stand in proportion to the folk, the nearest to the plaza first.
 const houseRank = byType('house').sort((a, b) => Math.hypot(a.x - world.village.x, a.y - world.village.y) - Math.hypot(b.x - world.village.x, b.y - world.village.y));
@@ -186,6 +194,9 @@ function pool(name, cv, cap, order = 3) {
   mesh.renderOrder = order; mesh.frustumCulled = false; scene.add(mesh);
   pools[name] = { mesh, cap };
 }
+// iso: homes stand up as blocks (src/blocks.js); the flat pictures of them are hidden
+const blocks = ISO ? makeBlocks(THREE, scene, wy, m => seasons.patch(m, 'thing')) : null;
+let homeBlocks = [], workBlocks = [], lastFoot = [];   // iso: the blocks standing for homes (and the windmill), and for works' buildings
 const MAX_HOMES = 45;
 [0, 1, 2].forEach(v => pool('hut' + v, drawHut(v), MAX_HOMES));
 [0, 1, 2].forEach(v => pool('house' + v, drawHouse(...HOUSE_SIZES[v], v, THATCHED(v)), MAX_HOMES));
@@ -196,6 +207,7 @@ pool('boat', drawBoat(), 4, 2);
 // the farming village's new cottages, raised along its ways as it grows
 const GROW_CAP = 40;
 for (let v = 0; v < 5; v++) for (let t = 0; t < 3; t++) pool('grow' + v + '_' + t, drawHouse(...HOUSE_SIZES[v], t, THATCHED(v)), GROW_CAP);
+if (ISO) for (const [name, pl] of Object.entries(pools)) if (/^(hut|house|grow)/.test(name)) pl.mesh.visible = false;
 const hearth = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), material(toTexture(drawHearth())));
 hearth.renderOrder = 3; scene.add(hearth);
 const flame = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), material(toTexture(drawFlame()), null));
@@ -376,13 +388,14 @@ function fixRoads() {
 // Drawn only; nothing in the game stands on them.
 const footHash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 // Once worn, a path is kept (st.foot, saved with the game) and never moves; a new cottage's path joins those already there.
+const houseFace = new Map(); // iso: cottage key -> its turn, front toward its way
 function footpaths(st, cottages, bent) {
   const shownKeys = new Set(cottages.map(c => c.key));
   const kept = (st.foot || []).filter(f => shownKeys.has(f.k)), have = new Map(kept.map(f => [f.k, f]));
   let added = false;
   const ways = world.roads.map(r => ({ pts: resample(bent.get(r) || r.shown || r.pts, 3), w: r.w }))
     .concat((st.tracks || []).map(t => ({ pts: resample(t.pts, 3), w: t.w || 3 })))
-    .concat(kept.map(f => ({ pts: resample(f.pts, 3), w: 3.5 })));
+    .concat(kept.map(f => ({ pts: resample(f.pts, 3), w: 3.5, foot: true })));
   // a path keeps off fields, coppice and pasture, and off every work and building as it stands
   const T = world.TILE, N = world.N, planted = plantedTiles(st);
   for (const w of st.works || []) for (const j of footprint(world, w)) planted.add(j);
@@ -392,6 +405,19 @@ function footpaths(st, cottages, bent) {
   // plaza rim, as a way too
   const rim = []; for (let k = 0; k <= 64; k++) rim.push([P.x + Math.cos(k / 64 * Math.PI * 2) * (P.r - 2), P.y + Math.sin(k / 64 * Math.PI * 2) * (P.r - 2)]);
   ways.push({ pts: rim, w: 4 });
+  // iso: each cottage turns square to the grid with its front (the door's wall) toward the nearest way, and its
+  // path is laid from that door; the turn kept is the one nearest its own, or that turned right round
+  if (ISO) {
+    const nearWay = c => { let b = null, bd = Infinity; for (const L of ways) if (!L.foot) for (const p of L.pts) { const d = Math.hypot(p[0] - c.x, p[1] - c.y) - L.w / 2; if (d < bd) { bd = d; b = p; } } return b; };
+    cottages = cottages.map(c => {
+      const r0 = snapTurn(c.rot), q = nearWay(c);
+      const facing = r => q ? -Math.sin(r) * (q[0] - c.x) + Math.cos(r) * (q[1] - c.y) : 0;
+      const rot = facing(r0 + Math.PI) > facing(r0) + 0.5 ? r0 + Math.PI : r0;
+      houseFace.set(c.key, rot);
+      return { ...c, rot };
+    });
+  }
+  const doorAt = c => [c.x - Math.sin(c.rot) * c.h / 2, c.y + Math.cos(c.rot) * c.h / 2];
   const edgeGap = c => { let g = Infinity; for (const L of ways) for (const p of L.pts) g = Math.min(g, Math.hypot(p[0] - c.x, p[1] - c.y) - L.w / 2); return g; };
   const curve = (c, q, bend) => {
     const dx = q[0] - c.x, dy = q[1] - c.y, L = Math.hypot(dx, dy) || 1;
@@ -403,11 +429,19 @@ function footpaths(st, cottages, bent) {
   let unlinked = 0;
   for (const { c, g } of list) {
     const old = have.get(c.key);
-    if (old) { out.push({ pts: old.pts, w: 3.5 }); continue; } // worn already: it stays as it is
+    // worn already: it stays as it is (iso: once laid from the door; an older path is laid again from the door)
+    if (old && (!ISO || old.d)) { out.push({ k: c.key, pts: old.pts, w: 3.5 }); continue; }
+    if (old) kept.splice(kept.indexOf(old), 1);
     if (g <= c.h / 2 + 2) continue; // its front stands on the way
     // every point of every way within reach, nearest first, that stands clear of the other cottages
     const cand = [];
-    for (const L of ways) for (const p of L.pts) { const d = Math.hypot(p[0] - c.x, p[1] - c.y); if (d < 160) cand.push([d, p]); }
+    // iso: from a step out of the front door, to a point of a way in front of the house
+    const door = ISO ? doorAt(c) : null, nx = -Math.sin(c.rot), ny = Math.cos(c.rot);
+    const from = ISO ? { x: door[0] + nx * 3, y: door[1] + ny * 3 } : c;
+    for (const L of ways) for (const p of L.pts) {
+      const d = Math.hypot(p[0] - from.x, p[1] - from.y);
+      if (d < 160 && (!ISO || (p[0] - door[0]) * nx + (p[1] - door[1]) * ny > -1)) cand.push([d, p]);
+    }
     cand.sort((a, b) => a[0] - b[0]);
     const k = footHash(Math.round(c.x), Math.round(c.y));
     let best = null;
@@ -417,7 +451,7 @@ function footpaths(st, cottages, bent) {
       for (const [d, q] of cand.slice(0, 400)) {
         if (!clear(q[0], q[1])) continue;
         for (const bend of [(k - 0.5) * Math.min(10, d * 0.25), 0, (0.5 - k) * Math.min(10, d * 0.25) + Math.sign(0.5 - k) * 6]) {
-          const pts = curve(c, q, bend);
+          const pts = ISO ? [[c.x, c.y], door, ...curve(from, q, bend)] : curve(c, q, bend);
           if (resample(pts).every(p => offCottage(c, p[0], p[1]) < 0.5 || clear(p[0], p[1]))) { best = pts; break; }
         }
         if (best) break;
@@ -425,11 +459,11 @@ function footpaths(st, cottages, bent) {
       if (best) break;
     }
     if (!best) { unlinked++; continue; }
-    out.push({ pts: best, w: 3.5 });
+    out.push({ k: c.key, pts: best, w: 3.5 });
     const keptPts = best.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
-    kept.push({ k: c.key, pts: keptPts }); added = true;
+    kept.push(ISO ? { k: c.key, pts: keptPts, d: 1 } : { k: c.key, pts: keptPts }); added = true;
     // later cottages may join it, away from its own doorstep
-    ways.push({ pts: resample(best, 3).filter(p => offCottage(c, p[0], p[1]) > 3), w: 3.5 });
+    ways.push({ pts: resample(best, 3).filter(p => offCottage(c, p[0], p[1]) > 3), w: 3.5, foot: true });
   }
   footpaths.unlinked = unlinked;
   if (added || kept.length !== (st.foot || []).length) st.foot = kept;
@@ -450,11 +484,11 @@ function refreshLook() {
     const paths = farm ? [] : settlementPaths(world, st);
     const bent = farm ? fixRoads().bent : new Map();
     const old = ground.material.map;
-    ground.material.map = toTexture(drawGround(world, { town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? footpaths(st, cottages, bent) : [], bent }));
+    ground.material.map = toTexture(drawGround(world, { iso: ISO, town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? (lastFoot = footpaths(st, cottages, bent)).map(f => ISO ? { ...f, w: 5.5 } : f) : [], bent }));
     ground.material.needsUpdate = true;
     if (old) old.dispose();
   }
-  if (millMeshes) for (const m of millMeshes) m.visible = farm;
+  if (millMeshes) for (const m of millMeshes) m.visible = farm && !(ISO && m === millMeshes[0]);
   if (dockMesh) dockMesh.visible = !band;
   hearth.visible = flame.visible = band;
   for (const m of smokes) m.visible = band;
@@ -489,6 +523,7 @@ function refreshTrees() {
     const tile = Math.floor(o.y / T) * N + Math.floor(o.x / T);
     const f = o.onDeposit || tile in felled || things.some(h => Math.abs(h.x - o.x) < h.w && Math.abs(h.y - o.y) < h.h) || onTrack(o);
     o.mesh.setMatrixAt(o.index, f ? HIDDEN : o.matrix); touched.add(o.mesh);
+    if (o.shade) { o.shade.mesh.setMatrixAt(o.shade.index, f ? HIDDEN : o.shade.matrix); touched.add(o.shade.mesh); }
   }
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
 }
@@ -544,13 +579,14 @@ function refreshHouses() {
   houseRank.forEach(o => { o.mesh.setMatrixAt(o.index, show.has(o) ? o.matrix : HIDDEN); touched.add(o.mesh); });
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
   ambientHouses.length = 0;
-  for (const o of show) ambientHouses.push({ x: o.x, y: o.y, rot: o.rot, variant: o.variant });
+  for (const o of show) ambientHouses.push({ x: o.x, y: o.y, rot: houseFace.get('c' + houseRank.indexOf(o)) ?? o.rot, variant: o.variant });
   const used = {};
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1), SF = new THREE.Vector3(-1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
   let homes = 0;
   shownHomes = farm ? houseRank.filter(o => show.has(o)).map(o => ({ x: o.x, y: o.y, size: o.size })) : [];
   // the homes nearest the centre first (in the order laid out), drawn top to bottom
   const cap = Math.min(n, st.kind === 'band' ? 8 : MAX_HOMES);
+  const propBlocks = [];
   if (props) for (const p of props.out.filter(p => !/^(hut|house|tent)/.test(p.name) || ++homes <= cap).sort((a, b) => a.y - b.y)) {
     const pl = pools[p.name]; used[p.name] = used[p.name] || 0;
     if (used[p.name] >= pl.cap) continue;
@@ -558,6 +594,7 @@ function refreshHouses() {
     if (/^house\d/.test(p.name)) ambientHouses.push({ x: p.x, y: p.y, rot: p.rot, variant: +p.name.slice(5) });
     Q.setFromAxisAngle(Z, -p.rot); M.compose(new THREE.Vector3(p.x, wy(p.y), 0), Q, p.flip ? SF : S1);
     pl.mesh.setMatrixAt(used[p.name]++, M);
+    if (/^(hut|house)\d/.test(p.name)) { const v = +p.name.slice(-1); propBlocks.push({ x: p.x, y: p.y, rot: snapTurn(p.rot), kind: p.name.startsWith('hut') ? hutKind(v) : cottageKind(...HOUSE_SIZES[v], v, THATCHED(v)) }); }
   }
   // the new cottages beyond the first village, in the order they were raised
   if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE)).sort((a, b) => a.y - b.y)) {
@@ -566,16 +603,64 @@ function refreshHouses() {
     Q.setFromAxisAngle(Z, -h.rot); M.compose(new THREE.Vector3(h.x, wy(h.y), 0), Q, S1);
     pl.mesh.setMatrixAt(used[name]++, M);
     shownHomes.push({ x: h.x, y: h.y, size: HOUSE_SIZES[h.v][0] });
-    ambientHouses.push({ x: h.x, y: h.y, rot: h.rot, variant: h.v });
+    ambientHouses.push({ x: h.x, y: h.y, rot: houseFace.get('g' + h.x + ',' + h.y) ?? h.rot, variant: h.v });
   }
   if (farm) refreshTrees();
+  if (blocks) {
+    // iso: every home stands up as a block, turned square to the grid; the flat pictures stay hidden
+    const list = [];
+    // a door where each cottage's footpath leaves it (the first point of the path outside its walls)
+    const doorOf = key => { const f = lastFoot.find(p => p.k === key); return f && f.pts.length > 1 ? f.pts[1] : null; };
+    for (const o of show) { const [L, D] = HOUSE_SIZES[o.variant] || [o.size, Math.round(o.size * 0.75)]; list.push({ x: o.x, y: o.y, rot: houseFace.get('c' + houseRank.indexOf(o)) ?? snapTurn(o.rot), door: doorOf('c' + houseRank.indexOf(o)), kind: cottageKind(L, D, o.tint, THATCHED(o.variant)) }); }
+    list.push(...propBlocks);
+    if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) list.push({ x: h.x, y: h.y, rot: houseFace.get('g' + h.x + ',' + h.y) ?? snapTurn(h.rot), door: doorOf('g' + h.x + ',' + h.y), kind: cottageKind(...HOUSE_SIZES[h.v], h.t, THATCHED(h.v)) });
+    if (farm) list.push(...millBlocks);
+    homeBlocks = list;
+    blocks.set([...homeBlocks, ...workBlocks]);
+  }
   for (const [name, pl] of Object.entries(pools)) { for (let i = used[name] || 0; i < pl.cap; i++) pl.mesh.setMatrixAt(i, HIDDEN); pl.mesh.instanceMatrix.needsUpdate = true; }
 }
-for (let v = 0; v < 4; v++) for (let sb = 0; sb < TREE_SUBS; sb++) { const m = addLayer(drawTree(v, sb), objs.filter(o => o.type === 'tree' && o.variant === v && (Math.round(o.x * 7 + o.y * 13) % TREE_SUBS) === sb), 4); if (m) seasons.patch(m.material, 'tree'); }
+// iso: trees stand up (drawTreeIso), each with a soft shadow laid on the ground to its east
+// iso: an upright cutout takes the depth of its foot everywhere, so a wall or another tree hides it as a whole
+// instead of cutting through it where the flat card meets a roof slope
+function footDepth(mat) {
+  const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey;
+  mat.onBeforeCompile = (sh, r) => {
+    prev.call(mat, sh, r);
+    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      { vec4 foot_ = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        gl_Position.z = foot_.z / foot_.w * gl_Position.w; }`);
+  };
+  mat.customProgramCacheKey = () => key.call(mat) + '-foot';
+  mat.needsUpdate = true;
+}
+function addStanding(cv, items, order) {
+  if (!items.length) return null;
+  const [w, h] = sizeOf(cv), geo = new THREE.PlaneGeometry(w, h).translate(0, h / 2 - (cv.footY || 0), 0);
+  const mat = material(toTexture(cv)); mat.alphaTest = 0.5; mat.depthWrite = true; // stays in three's transparent list, so it draws after the ground layers (renderOrder)
+  const mesh = new THREE.InstancedMesh(geo, mat, items.length);
+  const R = Math.SQRT1_2, UP = 1 / Math.cos(Math.PI / 6);
+  items.forEach((o, i) => {
+    const m = new THREE.Matrix4().set(R, 0, R, o.x, R, 0, -R, wy(o.y), 0, UP, 0, 0, 0, 0, 0, 1);
+    mesh.setMatrixAt(i, m); o.mesh = mesh; o.index = i; o.matrix = m;
+  });
+  mesh.renderOrder = order; mesh.frustumCulled = false; scene.add(mesh);
+  return mesh;
+}
+for (let v = 0; v < 4; v++) for (let sb = 0; sb < TREE_SUBS; sb++) {
+  const items = objs.filter(o => o.type === 'tree' && o.variant === v && (Math.round(o.x * 7 + o.y * 13) % TREE_SUBS) === sb);
+  if (ISO && items.length) {
+    const shades = items.map(o => ({ x: o.x, y: o.y, rot: 0 }));
+    addLayer(drawTreeShadow(v, sb), shades, 3.5, [0, 0]);
+    items.forEach((o, i) => { o.shade = shades[i]; });
+  }
+  const m = ISO ? addStanding(drawTreeIso(v, sb), items, 4) : addLayer(drawTree(v, sb), items, 4);
+  if (m) { seasons.patch(m.material, 'tree'); if (ISO) footDepth(m.material); }
+}
 const trees = byType('tree');
 
 const mill = byType('windmill')[0];
-let sails = null, millMeshes = null;
+let sails = null, millMeshes = null, millBlocks = [];
 if (mill) {
   millMeshes = [addLayer(drawWindmillBody(), [mill], 5)];
   // The sails turn in an upright wheel on the south side of the cap. From above, each sail shows edge-on,
@@ -606,34 +691,117 @@ if (mill) {
     set visible(v) { shadow.visible = hub.visible = v; for (const m of blades) m.visible = v; },
   };
   millMeshes.push(sails);
+  if (ISO) {
+    // iso: a round tower with a boarded cap (a block), and the sails turning in an upright wheel on its south face
+    millMeshes[0].visible = false; shadow.visible = hub.visible = false; for (const m of blades) m.visible = false;
+    const TOP = 22, wheel = new THREE.Group();
+    wheel.position.set(mill.x, wy(mill.y + 6.2), TOP - 1);
+    wheel.rotation.x = Math.PI / 2;          // the wheel's plane stands upright, facing south
+    scene.add(wheel);
+    const spin = new THREE.Group(); wheel.add(spin);
+    const sailMat = material(bladeTex);
+    const isoBlades = [0, 1, 2, 3].map(k => { const m = new THREE.Mesh(new THREE.PlaneGeometry(20, 5).translate(10, 0, 0), sailMat); m.rotation.z = k * Math.PI / 2; m.renderOrder = 6; spin.add(m); return m; });
+    const isoHub = new THREE.Mesh(new THREE.CircleGeometry(1.6, 8), new THREE.MeshBasicMaterial({ color: 0x3e2a1a })); isoHub.position.z = 0.1; spin.add(isoHub);
+    millBlocks = [{ shape: 'cone', x: mill.x, y: mill.y, r0: 7, r1: 5, H: TOP - 4, mat: 'tower', n: 12, capH: 0 },
+      { shape: 'cone', x: mill.x, y: mill.y, r0: 6, r1: 5.4, H: 4, z0: TOP - 4, mat: '#8c4a30', n: 12, capH: 5, capMat: '#6e3a24' }];
+    sails = { set(a) { spin.rotation.z = a; }, set visible(v) { wheel.visible = v; } };
+    millMeshes = [millMeshes[0], sails];
+    millMeshes[0].visible = false;
+  }
 }
 
-const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes, tint: seasons.uniforms.uGround, period: () => PERIOD / Math.max(1, ui.speed || 1) });
+const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes, tint: seasons.uniforms.uGround, period: () => PERIOD / Math.max(1, ui.speed || 1), iso: ISO });
 
-// --- Camera: centre (cx, cy) in data coords, scale = screen (CSS) px per art px ---
-const cam = { cx: world.village.x, cy: world.village.y, scale: 1 };
+// --- Camera: centre (cx, cy) in data coords (on the ground). Flat: scale = screen (CSS) px per art px.
+// Isometric (?view=iso): the ground is a 2:1 diamond, the map's north-west corner at the top; scale is a zoom step,
+// and an art px across the ground is 2 * scale screen px wide. From zoom 1 up the canvas draws at 1/scale and the
+// browser blows it up with whole pixels (canvas image-rendering: pixelated), so the pixels stay crisp squares.
+const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
 let W = 1, H = 1;
-const minScale = () => Math.min(W / SIZE, H / SIZE);
+const ISO_A = 2;                                  // screen px per art px along the ground's x at zoom 1
+const isoFit = () => Math.min(W / (2 * SIZE), H / SIZE) / ISO_A;
+const ISO_STEPS = [0.5, 1, 2, 3, 4];
+const isoSteps = () => [isoFit(), ...ISO_STEPS.filter(s => s > isoFit() * 1.15)];
+const minScale = () => (ISO ? isoFit() : Math.min(W / SIZE, H / SIZE));
 const MAX_SCALE = 4;
+// how many screen px the canvas's own px are (whole steps from zoom 1)
+const pxSize = () => (ISO ? Math.max(1, Math.floor(cam.scale)) : 1);
+let snap = { cx: 0, cy: 0 }, VX = 0, VY = 0;   // VX, VY: the screen point the centre is drawn at                      // the centre as drawn (iso: on whole canvas px)
+// screen offset (from the view's centre) <-> ground offset (from the camera's centre)
+function offData(dsx, dsy) {
+  if (!ISO) return [dsx / cam.scale, dsy / cam.scale];
+  const A = ISO_A * cam.scale;
+  return [dsx / (2 * A) + dsy / A, dsy / A - dsx / (2 * A)];
+}
+function offScreen(dx, dy) {
+  if (!ISO) return [dx * cam.scale, dy * cam.scale];
+  const A = ISO_A * cam.scale;
+  return [A * (dx - dy), A * (dx + dy) / 2];
+}
+// the ground point under a screen point (relative to the view)
+function dataAt(sx, sy) { const [dx, dy] = offData(sx - VX, sy - VY); return { x: snap.cx + dx, y: snap.cy + dy }; }
+// half the width and height of the ground in view (iso: the box round the diamond the screen covers)
+function halfSeen() {
+  if (!ISO) return [W / 2 / cam.scale, H / 2 / cam.scale];
+  const A = ISO_A * cam.scale, h = W / (4 * A) + H / (2 * A);
+  return [h, h];
+}
 
 function clamp() {
+  if (ISO) {
+    const steps = isoSteps();
+    cam.scale = steps.reduce((b, s) => (Math.abs(Math.log(s / cam.scale)) < Math.abs(Math.log(b / cam.scale)) ? s : b), steps[0]);
+    if (cam.scale <= steps[0] + 1e-9) { cam.cx = SIZE / 2; cam.cy = SIZE / 2; }
+    cam.cx = Math.max(0, Math.min(SIZE, cam.cx)); cam.cy = Math.max(0, Math.min(SIZE, cam.cy));
+    return;
+  }
   cam.scale = Math.max(minScale(), Math.min(MAX_SCALE, cam.scale));
   const hw = W / 2 / cam.scale, hh = H / 2 / cam.scale;
   cam.cx = hw * 2 >= SIZE ? SIZE / 2 : Math.max(hw, Math.min(SIZE - hw, cam.cx));
   cam.cy = hh * 2 >= SIZE ? SIZE / 2 : Math.max(hh, Math.min(SIZE - hh, cam.cy));
 }
 
+const ISO_UP = new THREE.Vector3(0, 0, 1);
+// looking from the south-east, 30 degrees above the ground: a square tile shows as a 2:1 diamond
+const ISO_BACK = new THREE.Vector3(Math.cos(Math.PI / 6) / Math.SQRT2, -Math.cos(Math.PI / 6) / Math.SQRT2, Math.sin(Math.PI / 6));
+let bufW = 0, bufH = 0;
 function applyCamera() {
   clamp();
-  const hw = W / 2 / cam.scale, hh = H / 2 / cam.scale;
-  camera.left = -hw; camera.right = hw; camera.top = hh; camera.bottom = -hh;
-  camera.position.x = cam.cx; camera.position.y = wy(cam.cy);
+  if (!ISO) {
+    snap = { cx: cam.cx, cy: cam.cy }; VX = W / 2; VY = H / 2;
+    const hw = W / 2 / cam.scale, hh = H / 2 / cam.scale;
+    camera.left = -hw; camera.right = hw; camera.top = hh; camera.bottom = -hh;
+    camera.position.x = cam.cx; camera.position.y = wy(cam.cy);
+    camera.updateProjectionMatrix();
+    return;
+  }
+  // the canvas: 1/p of the view, blown up p times by the browser
+  const p = pxSize(), bw = Math.ceil(W / p), bh = Math.ceil(H / p);
+  if (bw !== bufW || bh !== bufH) {
+    bufW = bw; bufH = bh; renderer.setPixelRatio(1); renderer.setSize(bw, bh, false);
+    // the canvas is shown at exactly p screen px a px, a little past the view's right and bottom edge
+    renderer.domElement.style.width = bw * p + 'px'; renderer.domElement.style.height = bh * p + 'px';
+  }
+  VX = bw * p / 2; VY = bh * p / 2;
+  // the centre on whole canvas px, so the ground does not crawl as the view pans
+  const A = ISO_A * cam.scale / p;                // canvas px per art px
+  const sx = A * (cam.cx - cam.cy), sy = A * (cam.cx + cam.cy) / 2;
+  const qx = Math.round(sx - bw / 2) + bw / 2, qy = Math.round(sy - bh / 2) + bh / 2;
+  snap = { cx: qx / (2 * A) + qy / A, cy: qy / A - qx / (2 * A) };
+  const u = A * Math.SQRT2;                       // canvas px per world unit, across the view
+  camera.left = -bw / 2 / u; camera.right = bw / 2 / u; camera.top = bh / 2 / u; camera.bottom = -bh / 2 / u;
+  camera.near = -4000; camera.far = 4000;
+  const at = new THREE.Vector3(snap.cx, wy(snap.cy), 0);
+  camera.up.copy(ISO_UP);
+  camera.position.copy(at).addScaledVector(ISO_BACK, 1000);
+  camera.lookAt(at);
   camera.updateProjectionMatrix();
 }
 
 function resize() {
   const r = view.getBoundingClientRect();
   W = Math.max(1, r.width); H = Math.max(1, r.height);
+  if (ISO) { bufW = bufH = 0; applyCamera(); return; }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(W, H, false);
   applyCamera();
@@ -644,6 +812,7 @@ function startView() {
   const r = view.getBoundingClientRect();
   W = Math.max(1, r.width); H = Math.max(1, r.height);
   const st = sim.settlements[0];
+  if (ISO) { cam.scale = 1; cam.cx = isFarm() ? world.village.x : st.x; cam.cy = isFarm() ? world.village.y : st.y; return; }
   if (!isFarm()) { cam.scale = st.kind === 'band' ? 2.6 : 2.4; cam.cx = st.x; cam.cy = st.y + 4; return; }
   if (!world.dock) { cam.scale = 2; cam.cx = world.village.x; cam.cy = world.village.y; return; }
   // measured out from the village toward the water, east or west
@@ -658,14 +827,23 @@ resize();
 window.addEventListener('resize', resize);
 if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
 
-// Zoom about a screen point (sx, sy) relative to the view.
+// Zoom about a screen point (sx, sy) relative to the view. Iso: by whole steps (factor > 1 one step in).
 function zoomAt(sx, sy, factor) {
-  const before = { x: cam.cx + (sx - W / 2) / cam.scale, y: cam.cy + (sy - H / 2) / cam.scale };
-  cam.scale = Math.max(minScale(), Math.min(MAX_SCALE, cam.scale * factor));
-  cam.cx = before.x - (sx - W / 2) / cam.scale;
-  cam.cy = before.y - (sy - H / 2) / cam.scale;
+  const before = dataAt(sx, sy);
+  if (ISO) {
+    const steps = isoSteps(), i = steps.findIndex(s => Math.abs(s - cam.scale) < 1e-6);
+    const j = Math.max(0, Math.min(steps.length - 1, (i < 0 ? 0 : i) + (factor > 1 ? 1 : factor < 1 ? -1 : 0)));
+    if (j === i) return;
+    cam.scale = steps[j];
+  } else cam.scale = Math.max(minScale(), Math.min(MAX_SCALE, cam.scale * factor));
+  applyCamera();
+  const [dx, dy] = offData(sx - VX, sy - VY);
+  cam.cx = before.x - dx; cam.cy = before.y - dy;
   applyCamera();
 }
+// move the view by a drag of (dsx, dsy) screen px
+function panBy(dsx, dsy) { const [dx, dy] = offData(dsx, dsy); cam.cx -= dx; cam.cy -= dy; applyCamera(); }
+let wheelAcc = 0;
 
 // --- Input: pointer events for drag and pinch, wheel for zoom ---
 const el = renderer.domElement;
@@ -696,18 +874,17 @@ el.addEventListener('pointermove', e => {
   if (tap) { const [x, y] = local(e); tap.moved = Math.max(tap.moved, Math.hypot(x - tap.x, y - tap.y)); }
   const p = [...pointers.values()];
   if (gesture?.mode === 'pan' && p.length === 1) {
-    cam.cx -= (p[0][0] - gesture.x) / cam.scale;
-    cam.cy -= (p[0][1] - gesture.y) / cam.scale;
+    const dsx = p[0][0] - gesture.x, dsy = p[0][1] - gesture.y;
     gesture.x = p[0][0]; gesture.y = p[0][1];
     if (tap && tap.moved >= 6) el.style.cursor = 'grabbing';
-    applyCamera();
+    panBy(dsx, dsy);
   } else if (gesture?.mode === 'pinch' && p.length >= 2) {
     const [a, b] = p;
     const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
-    cam.cx -= (mx - gesture.mx) / cam.scale;
-    cam.cy -= (my - gesture.my) / cam.scale;
-    zoomAt(mx, my, d / gesture.d);
-    gesture.mx = mx; gesture.my = my; gesture.d = d;
+    panBy(mx - gesture.mx, my - gesture.my);
+    if (!ISO) { zoomAt(mx, my, d / gesture.d); gesture.d = d; }
+    else if (d / gesture.d > 1.4 || d / gesture.d < 0.7) { zoomAt(mx, my, d / gesture.d); gesture.d = d; }
+    gesture.mx = mx; gesture.my = my;
   }
   e.preventDefault();
 });
@@ -715,7 +892,7 @@ const up = e => {
   const wasTap = tap && pointers.size === 1 && pointers.has(e.pointerId) && tap.moved < 6 && e.type === 'pointerup';
   pointers.delete(e.pointerId); startGesture();
   if (wasTap && !choosing && !bars.asking()) {
-    const x = cam.cx + (tap.x - W / 2) / cam.scale, y = cam.cy + (tap.y - H / 2) / cam.scale;
+    const { x, y } = dataAt(tap.x, tap.y);
     const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
     if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty, true);
     else if (ui.worksOpen && ui.works === 'coppice') toggleCoppiceAt(tx, ty, true);
@@ -731,7 +908,10 @@ el.addEventListener('pointercancel', up);
 el.addEventListener('wheel', e => {
   e.preventDefault();
   const [x, y] = local(e);
-  zoomAt(x, y, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)));
+  if (!ISO) { zoomAt(x, y, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015))); return; }
+  // iso zooms by whole steps: a mouse notch is one step, a trackpad's small moves add up to one
+  wheelAcc += e.deltaY * (e.deltaMode === 1 ? 33 : 1);
+  if (Math.abs(wheelAcc) >= 60) { zoomAt(x, y, wheelAcc < 0 ? 2 : 0.5); wheelAcc = 0; }
 }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());
 // a right click puts away the work being set
@@ -1062,6 +1242,9 @@ window.__isles = {
     return { paths: f.length, over, ms, cottages: cs.length, unlinked: footpaths.unlinked };
   },
   marks: () => marks.length,
+  // iso: each cottage's turn as drawn, its door, and whether a footpath leaves it
+  faces: () => cottagesOf(sim).map(c => { const r = houseFace.get(c.key), f = lastFoot.find(p => p.k === c.key);
+    return { key: c.key, x: Math.round(c.x), y: Math.round(c.y), rot: c.rot, face: r, path: f ? f.pts.map(p => p.map(Math.round)) : null }; }),
   cottages: () => cottagesOf(sim).map(c => c.key),
   footpaths: () => footpaths(sim.settlements[0], cottagesOf(sim), fixRoads().bent).map(f => f.pts.map(p => p.map(Math.round))),
   canWork: (type, tx, ty) => simCanWork(sim, world, type, ty * world.N + tx),
@@ -1072,7 +1255,13 @@ window.__isles = {
   shownHouses: () => shownHouses,
   openLedger: v => bars.openLedger(v),
   world: { seed, size: SIZE, houses: byType('house').length, trees: byType('tree').length },
-  cam: () => ({ ...cam }),
+  cam: () => ({ ...cam, iso: ISO, w: W, h: H }),
+  // the ground point under a screen point (view px), and the screen point over a ground point
+  dataAt: (sx, sy) => dataAt(sx, sy),
+  screenAt: (x, y) => { const [sx, sy] = offScreen(x - snap.cx, y - snap.cy); return { x: sx + VX, y: sy + VY }; },
+  steps: () => (ISO ? isoSteps() : null),
+  // the same, as the GPU draws it (the checks hold the two together)
+  screenGL: (x, y) => { const v = new THREE.Vector3(x, wy(y), 0).project(camera); const cw = ISO ? bufW * pxSize() : W, ch = ISO ? bufH * pxSize() : H; return { x: (v.x + 1) / 2 * cw, y: (1 - v.y) / 2 * ch }; },
   set: (cx, cy, scale) => { cam.cx = cx; cam.cy = cy; cam.scale = scale; applyCamera(); },
   village: () => ({ ...world.village }),
   dock: () => (world.dock ? { ...world.dock } : null),
@@ -1092,7 +1281,7 @@ window.__isles = {
 // --- Loop ---
 const clock = new THREE.Clock();
 let yearPeek = null; // for the checks: hold the year at a set point
-const ambient = makeAmbient(THREE, scene, world, wy, material);
+const ambient = makeAmbient(THREE, scene, world, wy, material, { iso: ISO });
 let lastT = 0;
 function frame() {
   const t = clock.getElapsedTime();
@@ -1104,7 +1293,7 @@ function frame() {
   if (held.size && !ui.menu && !choosing) {
     let vx = 0, vy = 0;
     for (const k of held) { const d = PAN_KEYS[k]; if (d) { vx += d[0]; vy += d[1]; } }
-    if (vx || vy) { cam.cx += vx * 600 * dt / cam.scale; cam.cy += vy * 600 * dt / cam.scale; applyCamera(); }
+    if (vx || vy) panBy(-vx * 600 * dt, -vy * 600 * dt);
   }
   if (sails) sails.set(-t * 0.5);
   for (const m of marks) m.material.opacity = 0.6 + 0.4 * Math.sin(t * 5); // the marked cottages pulse
@@ -1128,8 +1317,9 @@ function frame() {
       m.scale.setScalar(0.6 + f * 1.1); m.material.opacity = 1 - f;
     });
   }
-  folk.update(sim, t, dt, choosing ? 0 : cam.scale);
-  ambient.update(t, dt, cam, ambientHouses, seasons.uniforms.uSnow.value);
+  folk.update(sim, t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
+  const [hw, hh] = halfSeen();
+  ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

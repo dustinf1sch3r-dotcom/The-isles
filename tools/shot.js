@@ -802,6 +802,65 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     if (!tabL || !tabW) fail('L and B did not switch the tabs');
     await x.ctx.close();
 
+    // (z) the isometric view (?view=iso): the ground under the cursor, drag, whole-step zoom, clamps, a tap on a tile
+    const z = await open(browser, base + '?view=iso&start=farm', desk);
+    await z.page.evaluate(() => window.__isles.setSpeed(0));
+    await z.page.screenshot({ path: path.join(out, 'z-iso-start.png') });
+    // the sums the input uses agree with what the GPU draws, at every step
+    const zsteps = await z.page.evaluate(() => window.__isles.steps());
+    for (const sc of zsteps) {
+      const err = await z.page.evaluate(sc => { const I = window.__isles, v = I.village(); I.set(v.x + 13.3, v.y - 7.7, sc); let e = 0;
+        for (const [x, y] of [[v.x, v.y], [v.x + 100, v.y + 40], [0, 0], [1536, 1536]]) { const a = I.screenAt(x, y), g = I.screenGL(x, y), d = I.dataAt(a.x, a.y); e = Math.max(e, Math.hypot(a.x - g.x, a.y - g.y), Math.hypot(d.x - x, d.y - y)); }
+        return e; }, sc);
+      if (err > 0.01) fail(`iso: screen and ground disagree by ${err} at zoom ${sc}`);
+    }
+    console.log('iso steps', zsteps.map(s => +s.toFixed(3)).join(' '));
+    // whole map, then close up
+    await z.page.evaluate(() => window.__isles.set(0, 0, 0.01));
+    if ((await cam(z.page)).scale !== zsteps[0]) fail('iso: zoom-out did not stop at the whole map');
+    await z.page.waitForTimeout(150);
+    await z.page.screenshot({ path: path.join(out, 'z2-iso-whole.png') });
+    for (const sc of [1, 2, 3]) {
+      await z.page.evaluate(sc => { const v = window.__isles.village(); window.__isles.set(v.x, v.y, sc); }, sc);
+      await z.page.waitForTimeout(150);
+      await z.page.screenshot({ path: path.join(out, `z3-iso-zoom${sc}.png`) });
+    }
+    // a drag keeps the ground under the cursor
+    await z.page.evaluate(() => { const v = window.__isles.village(); window.__isles.set(v.x, v.y, 2); });
+    const g0 = await z.page.evaluate(() => window.__isles.dataAt(400, 300));
+    const zr = await z.page.evaluate(() => { const r = document.querySelector('#view').getBoundingClientRect(); return { x: r.left, y: r.top }; });
+    await z.page.mouse.move(zr.x + 400, zr.y + 300); await z.page.mouse.down();
+    await z.page.mouse.move(zr.x + 470, zr.y + 340, { steps: 5 }); await z.page.mouse.up();
+    const g1 = await z.page.evaluate(() => window.__isles.dataAt(470, 340));
+    console.log('iso drag', JSON.stringify(g0), '->', JSON.stringify(g1));
+    if (Math.hypot(g1.x - g0.x, g1.y - g0.y) > 1.5) fail('iso: a drag did not keep the ground under the cursor');
+    // one wheel notch is one step, about the cursor
+    const w0 = await cam(z.page), u0 = await z.page.evaluate(() => window.__isles.dataAt(300, 500));
+    await z.page.mouse.move(zr.x + 300, zr.y + 500); await z.page.mouse.wheel(0, -100); await z.page.waitForTimeout(100);
+    const w1 = await cam(z.page), u1 = await z.page.evaluate(() => window.__isles.dataAt(300, 500));
+    console.log('iso wheel', w0.scale, '->', w1.scale);
+    if (w1.scale !== zsteps[zsteps.indexOf(w0.scale) + 1]) fail('iso: a wheel notch in did not go one step');
+    if (Math.hypot(u1.x - u0.x, u1.y - u0.y) > 2) fail('iso: the wheel did not zoom about the cursor');
+    // clamps: the centre stays on the map
+    await z.page.evaluate(() => window.__isles.set(-9999, 9999, 2));
+    const cl = await cam(z.page);
+    if (cl.cx !== 0 || cl.cy !== info.size) fail('iso: the pan clamp let the view off the map');
+    // a tap in Fields mode on a tile drawn on screen sets a field there
+    const fs0 = await z.page.evaluate(() => { const I = window.__isles, v = I.village(), T = I.tile;
+      for (let r = 6; r < 30; r++) for (let a = 0; a < 24; a++) { const tx = Math.floor(v.x / T + r * Math.cos(a / 24 * 6.283)), ty = Math.floor(v.y / T + r * Math.sin(a / 24 * 6.283));
+        if (I.canFarm(tx, ty)) { I.set((tx + 0.5) * T, (ty + 0.5) * T, 2); I.setFieldsMode(true); const p = I.screenAt((tx + 0.5) * T, (ty + 0.5) * T); return { tx, ty, p, n: I.sim().settlements[0].fields.length }; } }
+      return null; });
+    if (!fs0) fail('iso: no tile to farm near the village');
+    else {
+      await z.page.mouse.click(zr.x + fs0.p.x, zr.y + fs0.p.y);
+      const fs1 = await z.page.evaluate(() => window.__isles.sim().settlements[0].fields);
+      console.log('iso tap field', fs0.n, '->', fs1.length, 'at', fs0.tx, fs0.ty);
+      if (!fs1.includes(fs0.ty * (await z.page.evaluate(() => window.__isles.n)) + fs0.tx) && fs1.length <= fs0.n) fail('iso: a tap on a tile did not set a field there');
+      await z.page.waitForTimeout(300);
+      await z.page.screenshot({ path: path.join(out, 'z4-iso-field.png') });
+    }
+    await z.ctx.close();
+
     // (t) the Trade tab: T opens it once trade is open, New run adds a row, x stops it
     const t = await open(browser, base + '?map=old&start=farm', desk);
     await t.page.evaluate(() => localStorage.clear());
