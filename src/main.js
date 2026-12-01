@@ -393,7 +393,7 @@ function footpaths(st, cottages, bent) {
   let added = false;
   const ways = world.roads.map(r => ({ pts: resample(bent.get(r) || r.shown || r.pts, 3), w: r.w }))
     .concat((st.tracks || []).map(t => ({ pts: resample(t.pts, 3), w: t.w || 3 })))
-    .concat(kept.map(f => ({ pts: resample(f.pts, 3), w: 3.5 })));
+    .concat(kept.map(f => ({ pts: resample(f.pts, 3), w: 3.5, foot: true })));
   // a path keeps off fields, coppice and pasture, and off every work and building as it stands
   const T = world.TILE, N = world.N, planted = plantedTiles(st);
   for (const w of st.works || []) for (const j of footprint(world, w)) planted.add(j);
@@ -406,7 +406,7 @@ function footpaths(st, cottages, bent) {
   // iso: each cottage turns square to the grid with its front (the door's wall) toward the nearest way, and its
   // path is laid from that door; the turn kept is the one nearest its own, or that turned right round
   if (ISO) {
-    const nearWay = c => { let b = null, bd = Infinity; for (const L of ways) for (const p of L.pts) { const d = Math.hypot(p[0] - c.x, p[1] - c.y) - L.w / 2; if (d < bd) { bd = d; b = p; } } return b; };
+    const nearWay = c => { let b = null, bd = Infinity; for (const L of ways) if (!L.foot) for (const p of L.pts) { const d = Math.hypot(p[0] - c.x, p[1] - c.y) - L.w / 2; if (d < bd) { bd = d; b = p; } } return b; };
     cottages = cottages.map(c => {
       const r0 = snapTurn(c.rot), q = nearWay(c);
       const facing = r => q ? -Math.sin(r) * (q[0] - c.x) + Math.cos(r) * (q[1] - c.y) : 0;
@@ -428,7 +428,7 @@ function footpaths(st, cottages, bent) {
   for (const { c, g } of list) {
     const old = have.get(c.key);
     // worn already: it stays as it is (iso: once laid from the door; an older path is laid again from the door)
-    if (old && (!ISO || old.d)) { out.push({ pts: old.pts, w: 3.5 }); continue; }
+    if (old && (!ISO || old.d)) { out.push({ k: c.key, pts: old.pts, w: 3.5 }); continue; }
     if (old) kept.splice(kept.indexOf(old), 1);
     if (g <= c.h / 2 + 2) continue; // its front stands on the way
     // every point of every way within reach, nearest first, that stands clear of the other cottages
@@ -457,11 +457,11 @@ function footpaths(st, cottages, bent) {
       if (best) break;
     }
     if (!best) { unlinked++; continue; }
-    out.push({ pts: best, w: 3.5 });
+    out.push({ k: c.key, pts: best, w: 3.5 });
     const keptPts = best.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
     kept.push(ISO ? { k: c.key, pts: keptPts, d: 1 } : { k: c.key, pts: keptPts }); added = true;
     // later cottages may join it, away from its own doorstep
-    ways.push({ pts: resample(best, 3).filter(p => offCottage(c, p[0], p[1]) > 3), w: 3.5 });
+    ways.push({ pts: resample(best, 3).filter(p => offCottage(c, p[0], p[1]) > 3), w: 3.5, foot: true });
   }
   footpaths.unlinked = unlinked;
   if (added || kept.length !== (st.foot || []).length) st.foot = kept;
@@ -482,7 +482,7 @@ function refreshLook() {
     const paths = farm ? [] : settlementPaths(world, st);
     const bent = farm ? fixRoads().bent : new Map();
     const old = ground.material.map;
-    ground.material.map = toTexture(drawGround(world, { iso: ISO, town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? (lastFoot = footpaths(st, cottages, bent)) : [], bent }));
+    ground.material.map = toTexture(drawGround(world, { iso: ISO, town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? (lastFoot = footpaths(st, cottages, bent)).map(f => ISO ? { ...f, w: 5.5 } : f) : [], bent }));
     ground.material.needsUpdate = true;
     if (old) old.dispose();
   }
@@ -1223,6 +1223,9 @@ window.__isles = {
     return { paths: f.length, over, ms, cottages: cs.length, unlinked: footpaths.unlinked };
   },
   marks: () => marks.length,
+  // iso: each cottage's turn as drawn, its door, and whether a footpath leaves it
+  faces: () => cottagesOf(sim).map(c => { const r = houseFace.get(c.key), f = lastFoot.find(p => p.k === c.key);
+    return { key: c.key, x: Math.round(c.x), y: Math.round(c.y), rot: c.rot, face: r, path: f ? f.pts.map(p => p.map(Math.round)) : null }; }),
   cottages: () => cottagesOf(sim).map(c => c.key),
   footpaths: () => footpaths(sim.settlements[0], cottagesOf(sim), fixRoads().bent).map(f => f.pts.map(p => p.map(Math.round))),
   canWork: (type, tx, ty) => simCanWork(sim, world, type, ty * world.N + tx),
