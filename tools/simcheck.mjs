@@ -77,8 +77,10 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
   const shops = mode0 === 'all' || mode0 === 'more' ? ['smithy', 'tannery', 'weaver'] : mode0 === 'nocloth' ? ['smithy'] : [];
   const world = onRegion ? regionWorld(seed, start) : generateWorld(seed);
   const s = newSim(seed, world, start);
-  // in the far north (climate) settling to farm fails: this player keeps the band hunting there, as a player would
-  if (onRegion && start === 'band' && world.climate && world.climate.cold > 0.75) settleAt = -1;
+  // the far north (climate): grain barely ripens, so this player lives by herds, pastures and boats, not fields
+  const north = onRegion && world.climate && world.climate.cold > 0.75;
+  // a band there keeps hunting: a herd big enough to feed a village takes longer to raise than the band can wait
+  if (north && start === 'band') settleAt = -1;
   const st = s.settlements[0];
   if (mode === 'none') st.fields.length = 0;
   if (mode === 'nocamp') st.works.length = 0;
@@ -103,6 +105,8 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
         && (st.coppices || []).length < 1 + Math.ceil(folkOf(st) / 100)) addCoppiceNear(s, world);
       // and hedges a pasture when clothing runs short, about one for every thirty folk
       if (mode === 'all' && PASTURE && y >= 5 && st.store.clothing + st.store.cloth + st.store.leather < folkOf(st) * 0.2 && (st.pastures || []).length < Math.ceil(folkOf(st) / 30)) addPastureNear(s, world);
+      // in the far north, a hedged pasture for about every fifteen folk instead of more fields
+      if (north && PASTURE && (st.pastures || []).length < Math.ceil(folkOf(st) / 15)) addPastureNear(s, world);
       // and cuts a peat bank when firewood runs short and peat lies within about 25 tiles of home
       if (mode === 'all' && st.store.wood < folkOf(st) * 0.6 && !st.works.some(w => w.type === 'peatbank')
         && world.deposits.some(d => d.kind === 'peat' && d.tiles.some(t => Math.hypot(t % world.N + 0.5 - st.x / world.TILE, Math.floor(t / world.N) + 0.5 - st.y / world.TILE) <= 25))) addWorkNear(s, world, 'peatbank');
@@ -157,7 +161,7 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
         if (st.sites.some(z => z !== st.sites[st.site] && z.rich > 0 && z.rich < 1 && z.stays)) regrow = true;
         continue;
       }
-      if (adds && st.sown >= st.fields.length && st.store.grain < needOf(st) * 6) addFieldNear(s, world);
+      if (adds && !north && st.sown >= st.fields.length && st.store.grain < needOf(st) * 6) addFieldNear(s, world);
       const before = Object.keys(st.felled);
       step(s, world);
       for (const k of before) if (!(k in st.felled)) regrown++;

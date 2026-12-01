@@ -225,8 +225,11 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   at >= PASS_SNOW 0.3, autumn too at >= PASS_EARLY 0.75; older saves 1) and `fordWet`; `shutWhy(nb, season, st)`. The neighbour
   (rough.js) takes its own site's climate (`nb.climate`: wet springs, dry years, grain, grass). Shown on the start screen
   ('Weather: ...') and in the Ledger ('Weather' section, this year's, the neighbour's).
-  The band's game grazes too (band food x graze). In the far north (cold > 0.75) settling to farm fails (seed 3's marked band
-  dies 8 runs in 8): simcheck's region band player keeps hunting there and never settles.
+  The band's game grazes too (band food x graze). The far north (Dustin 2026-12-01: lives by herds and boats, not grain):
+  `northOf(c)` 0 below cold 0.5 to 1 at 0.9; grain x(1 - 0.6 north), food other than grain and wild keeps `keepCold` (half
+  the spoiling) in sim.js and rough.js; a band settling where cold > 0.5 brings about one beast per two folk. Moor already
+  grazes as open grass. A settled herding village there still starves (a beast feeds ~0.4 folk), so simcheck's region
+  player keeps a far-north band hunting (cold > 0.75) and hedges pastures instead of fields for any far-north village.
 
 ## Art and text
 

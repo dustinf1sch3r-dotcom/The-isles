@@ -246,7 +246,8 @@ export function stepRough(state, nb) {
 
   // Spoiling (about half the food kept in pots).
   for (const k of GOODS) {
-    const keep = k === 'grain' ? KEEP[k] : KEEP[k] + (0.9 - KEEP[k]) * 0.5 * POT_SHARE;
+    let keep = k === 'grain' ? KEEP[k] : KEEP[k] + (0.9 - KEEP[k]) * 0.5 * POT_SHARE;
+    if (k !== 'grain' && k !== 'wild') keep += (1 - keep) * climateX(nb.climate).keepCold;   // dried in the cold
     S[k] = Math.max(0, S[k] * keep);
   }
 

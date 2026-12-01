@@ -47,12 +47,19 @@ export function climateName(c) {
   return t[0].toUpperCase() + t.slice(1);
 }
 
+// How far into the cold north a place lies: 0 below cold 0.5 (cool country keeps its grain), 1 from cold 0.9.
+export const northOf = c => clamp(((c && c.cold) || 0) - 0.5, 0, 0.4) / 0.4;
+
 // What the climate does, as multipliers and odds (all 1 or today's odds on the old map).
 export function climateX(c) {
   c = c || MILD;
   const wet = c.wet || 0, dry = Math.max(0, -wet), damp = Math.max(0, wet);
+  const north = northOf(c);
   return {
-    grain: (wet > 0 ? 1 - 0.15 * wet : 1 + 0.1 * dry) * (1 - 0.1 * (c.cold || 0)),   // rain thins grain, the cold shortens the season
+    // rain thins grain; the far north barely ripens it (about four tenths: Dustin 2026-12-01, the north lives by herds and boats)
+    grain: (wet > 0 ? 1 - 0.15 * wet : 1 + 0.1 * dry) * (1 - 0.6 * north),
+    // in the cold, fish and mutton are wind-dried and milk made into butter and cheese: food keeps about twice as long
+    keepCold: 0.5 * north,
     graze: wet > 0 ? 1 + 0.3 * wet : 1 + 0.2 * wet,       // rain grows grass
     heat: 1 + 0.3 * (c.cold || 0) - 0.1 * (c.mild || 0),  // warmth burnt in autumn and winter
     mill: 1 + 0.2 * (c.wind || 0),                         // the wind turns the sails
@@ -69,7 +76,8 @@ export function climateLines(c) {
   const out = [];
   if (c.wet > 0.25) out.push('Rain enough for good grass; grain grows thinner, and cold, wet springs come often.');
   else if (c.wet < -0.25) out.push('Dry and sunny: grain does well, but some summers the rain fails and the grass burns.');
-  if (c.cold > 0.35) out.push('Long, cold winters eat firewood, and the growing season is short.');
+  if (northOf(c) > 0.5) out.push('The far north: grain barely ripens, but herds and boats feed the folk, and food dried in the cold wind keeps.');
+  else if (c.cold > 0.35) out.push('Long, cold winters eat firewood, and the growing season is short.');
   else if (c.mild > 0.5) out.push('Mild winters: the hearths need less wood.');
   if (c.wind > 0.5) out.push('The wind blows hard: mills turn well, but gales keep the boats in.');
   if (!out.length) out.push('Neither wet nor dry, neither warm nor cold.');

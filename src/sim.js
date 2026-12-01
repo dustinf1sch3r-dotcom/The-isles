@@ -1196,7 +1196,9 @@ export function settle(state, world) {
   const q = st.sites[st.site];
   st.kind = 'village'; st.name = 'The new village';
   st.dockHands = q.coast ? 6 : 0;
-  st.houses = Math.ceil(folkOf(st) / HOUSE_ROOM) + 1; st.herd = 8;
+  st.houses = Math.ceil(folkOf(st) / HOUSE_ROOM) + 1;
+  // a band settling in cold country brings the beasts it followed: about one for every two folk (Dustin 2026-12-01)
+  st.herd = world && world.climate && world.climate.cold > 0.5 ? Math.max(8, Math.round(folkOf(st) / 2)) : 8;
   st.store.grain += 40; st.store.wood = 20;
   st.fields = []; st.plots = [];
   st.settled = { year: state.year, season: state.season };
@@ -1729,6 +1731,7 @@ function stepSettlement(state, st, world) {
     let keep = KEEP[k];
     if (k === 'grain') keep = granary ? GRANARY_KEEP : keep;
     else keep += (0.9 - keep) * 0.5 * potShare;
+    if (k !== 'grain' && k !== 'wild') keep += (1 - keep) * cx.keepCold;   // dried in the cold wind, butter and cheese
     st.store[k] = Math.max(0, st.store[k] * (st.kind === 'band' && (k === 'meat' || k === 'wild') ? 0.5 : keep));
   }
 
