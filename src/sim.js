@@ -1257,7 +1257,7 @@ function stepSettlement(state, st, world) {
   }
   // Gales in autumn and winter keep the boats ashore; autumn rains in the wet west run the rivers high.
   st.storm = season >= 2 && cx.storm > 0 && rand(s) < cx.storm;
-  if (st.storm && (st.dockHands || 0) > 0) say(s, `${when}. Gales off the sea. The boats stayed ashore half the season.`);
+  if (st.storm && (st.dockHands || 0) > 0) say(s, `${when}. Gales off the sea. The boats lost days ashore.`);
   st.wetAutumn = season === 2 && cx.wetAutumn > 0 && rand(s) < cx.wetAutumn;
 
   // Hands to work.
@@ -1518,7 +1518,7 @@ function stepSettlement(state, st, world) {
   }
 
   // Fishing.
-  if (fishSite) st.store.fish += eff(fishSite.h, st.dockHands) * (st.fishRate || 1) * FISH[season] * (st.storm ? 0.5 : 1) * (0.8 + rand(s) * 0.4);
+  if (fishSite) st.store.fish += eff(fishSite.h, st.dockHands) * (st.fishRate || 1) * FISH[season] * (st.storm ? 0.75 : 1) * (0.8 + rand(s) * 0.4);
 
   // No works, workshops or building while food is short (counting what the fields, herd and boats have
   // brought in so far this season), and only once folk have already gone short: those hands go foraging.

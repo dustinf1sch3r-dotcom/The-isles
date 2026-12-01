@@ -218,7 +218,7 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   cold, mild and wind (west, coast, height) and a name ('Cool, wet and windy', 'Dry and sunny', 'Mild'); `climateX` turns that into
   grain (x0.85 wettest .. x1.1 driest, x0.9 coldest), graze (+30% wet .. -20% dry), heat (firewood for warmth +30% cold, -10% mild),
   mill (+20% windiest), wetSpring odds (0.1 .. 0.17), drySummer odds (up to 0.1: harvest x0.67, grass x0.7, fords stay open),
-  storm odds each autumn and winter (up to 0.3: catch halved, trade boats kept in) and wetAutumn odds (fords high in autumn where
+  storm odds each autumn and winter (up to 0.3: catch down a quarter, trade boats kept in) and wetAutumn odds (fords high in autumn where
   the ford country is wet, `fordWet` >= FORD_RAINS). `world.climate` comes from homeland.js; the old map has none (MILD: today's
   weather, the same rolls, so old-map runs are unchanged). sim.js: `cx` in stepSettlement, `st.dry`, `st.storm`, `st.wetAutumn`,
   `grassX(st, world)` for the common herd and `pastureBears(p, gx)`. Ways: neighbourFor notes `passCold` (pass shuts in winter only
