@@ -66,6 +66,23 @@
   .rows .n { text-align: right; font-variant-numeric: tabular-nums; }
   .ledger canvas.spark { width: 100%; height: 60px; image-rendering: pixelated; display: block; }
   .ledger .chron p { margin: 0 0 5px; }
+  .jobs .btn.small { min-height: 26px; padding: 3px 8px; box-shadow: none; }
+  .jobs .btn.tiny { min-width: 0; min-height: 22px; padding: 1px 4px; font-size: 12px; box-shadow: none; }
+  .jobs .btn:disabled { opacity: .35; cursor: default; }
+  .jobs .jline { display: flex; gap: 4px; align-items: center; margin-top: 8px; }
+  .jobs .jline .grow { flex: 1; font-weight: normal; }
+  .jobs .aims { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin: 6px 0; }
+  .jobs .aims .btn { white-space: normal; font-size: 13px; }
+  .jobs .aims.dim .btn { opacity: .55; }
+  .jobgrid { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; column-gap: 3px; row-gap: 3px; align-items: center; font-size: 14px; }
+  .jobgrid .hd { font-size: 12px; font-style: italic; color: #5d4630; }
+  .jobgrid .n { text-align: right; font-variant-numeric: tabular-nums; }
+  .jobgrid .mv { display: flex; gap: 1px; }
+  .jobgrid .c { display: flex; align-items: center; gap: 2px; white-space: nowrap; }
+  .jobgrid .c em { font-size: 13px; color: #5d4630; }
+  .jobgrid .cn { min-width: 1.9em; text-align: center; font-size: 13px; }
+  .jobgrid .lock { min-width: 0; }
+  .jobgrid .jn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .start { display: none; position: fixed; inset: 0; z-index: 5; background: rgba(40, 28, 15, .35); align-items: center; justify-content: center;
     font: 15px/1.35 Georgia, "Times New Roman", serif; }
   .start .startcard { margin: 12px; max-width: 400px; width: 100%; max-height: calc(100% - 24px); overflow-y: auto; background: #efe5cc; border: 1px solid #a8956a; border-radius: 3px; padding: 14px 16px 16px;

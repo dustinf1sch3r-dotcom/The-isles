@@ -47,7 +47,6 @@ const HOME_WOOL = 4, HOME_HIDES = 2, HOME_RATE = 0.03, HOME_TOOLS = 0.55;
 export const CREW = 6;
 // Mines are narrow: a few hands dig all the ore the smith can use.
 const MINE_CREW = { mine: 3, bogpit: 3, ironmine: 3 };
-const crewOf = w => Math.min(w.crew, MINE_CREW[w.type] || CREW);
 export const MAX_CAMPS = 4;
 export const CAMP_REACH = 5; // tiles of forest a woodcutters' camp works
 const WORK_RATE = { wood: 1.3, quarry: 0.9, claypit: 1.0, mine: 0.7, bogpit: 0.5, ironmine: 0.6 };
@@ -63,6 +62,71 @@ const HOUSE_ROOM = 4.5, LONGHOUSE_ROOM = 25;
 const HOUSE_WOOD = 12, HUT_WOOD = 8;
 const BUILD_HANDS = 8;
 const WORK_FAR = 24, WORK_MAX = 40;
+// The jobs board: one row for each kind of job, in the order hands are given out, each with a crew
+// (per site) and a lock. Stewards are villagers set to run the board: while there are any, they send
+// hands first where the village is shortest (or to the aim the player chose), for as many folk as they
+// can look after; the rest of the hands go down the board in the player's order.
+export const JOB_ROWS = ['fields', 'herd', 'fish', 'build', 'smithy', 'weaver', 'tannery', 'wood', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
+export const JOB_NEED = { fields: 'food', herd: 'food', fish: 'food', build: 'build', quarry: 'build', claypit: 'build', wood: 'wood',
+  weaver: 'cloth', tannery: 'cloth', smithy: 'tools', mine: 'tools', bogpit: 'tools', ironmine: 'tools' };
+export const AIMS = ['needs', 'food', 'wood', 'crafts'];
+const AIM_LEAN = { needs: {}, food: { food: 1 }, wood: { wood: 1, build: 1 }, crafts: { cloth: 1, tools: 1 } };
+export const MAX_CREW = 12;          // most hands one site takes; past its usual crew each brings in half
+export const FOLK_PER_STEWARD = 40;
+const AS_NEEDED = { fields: 1, herd: 1 }; // these take what the season's work asks, no crew to set
+export function baseCrew(st, k) { return k === 'fish' ? st.dockHands || 0 : k === 'build' ? BUILD_HANDS : SHOP_CREW[k] || MINE_CREW[k] || CREW; }
+export const maxCrew = (st, k) => Math.max(MAX_CREW, k === 'fish' ? st.dockHands || 0 : 0);
+export const asNeeded = k => !!AS_NEEDED[k];
+export const stewardsNeeded = st => Math.ceil(folkOf(st) / FOLK_PER_STEWARD);
+const eff = (h, base) => Math.min(h, base) + 0.5 * Math.max(0, h - base);
+export function newBoard(st) {
+  return { order: JOB_ROWS.slice(), limit: Object.fromEntries(JOB_ROWS.filter(k => !AS_NEEDED[k]).map(k => [k, baseCrew(st, k)])), lock: {}, stewards: 0, aim: 'needs' };
+}
+export const boardOf = st => st.jobs || (st.jobs = newBoard(st));
+export function moveJob(st, k, d) { const o = boardOf(st).order, i = o.indexOf(k), j = i + d; if (i < 0 || j < 0 || j >= o.length) return; o.splice(i, 1); o.splice(j, 0, k); }
+export function setCrew(st, k, n) { if (AS_NEEDED[k]) return; boardOf(st).limit[k] = Math.max(0, Math.min(maxCrew(st, k), Math.round(n))); }
+export function toggleLock(st, k) { const L = boardOf(st).lock; L[k] = !L[k]; }
+export function setStewards(st, n) { boardOf(st).stewards = Math.max(0, Math.min(Math.round(n), st.bands[2] + st.bands[3] + st.bands[4], 60)); }
+export function setAim(st, a) { if (AIMS.includes(a)) boardOf(st).aim = a; }
+
+// How short the village is of each need, 0 (enough) to 1 (none):
+// a year of food, a year of firewood (and wood for houses when crowded), two years of clothing, tools for every hand,
+// and the stone, clay and wood for buildings ordered.
+function needGaps(st, folk, toolNeed, fuelKeep) {
+  const short = (have, want) => want > 0 ? Math.max(0, Math.min(1, 1 - have / want)) : 0;
+  const need = needOf(st), S = st.store;
+  const crowded = folk > roomOf(st) * 0.85;
+  let build = 0;
+  for (const k of ['stone', 'clay', 'wood']) { const w = keptFor(st, k); if (w > 0) build = Math.max(build, short(S[k], w)); }
+  if (st.buildings.some(q => q.paid && !q.built || q.bloom && q.bloom.paid && !q.bloom.built)) build = Math.max(build, 0.6);
+  if (S.stone < 30) build = Math.max(build, short(S.stone, 30) * 0.5);
+  return {
+    food: short(storeTotal(st), need * 4),
+    wood: short(S.wood, fuelKeep + (crowded ? HOUSE_WOOD * 3 : 0) + keptFor(st, 'wood')),
+    cloth: short(S.clothing + S.cloth + S.leather, folk * CLOTH_WEAR * 8),
+    tools: short(S.tools + S.coppertools * 2 + S.irontools * 3, toolNeed * 6),
+    build,
+  };
+}
+
+// The stewards' plan: the order they give hands out in and how many each site should have.
+// Fields and herd first, then locked rows at the player's crews, then the rest by how short their need runs.
+function stewardPlan(st, board, sites, gap) {
+  const lean = AIM_LEAN[board.aim] || {};
+  const g = k => gap[JOB_NEED[k]] + (lean[JOB_NEED[k]] ? 0.3 : 0);
+  const score = k => AS_NEEDED[k] ? 99 : board.lock[k] ? 50 : (gap[JOB_NEED[k]] + 0.1) * (1 + (lean[JOB_NEED[k]] || 0));
+  const rows = board.order.slice().sort((a, c) => score(c) - score(a));
+  const plan = [];
+  for (const k of rows) for (const x of sites) if (x.row === k) {
+    if (AS_NEEDED[k] || board.lock[k]) { plan.push([x, x.want]); continue; }
+    const base = baseCrew(st, k), v = g(k);
+    plan.push([x, Math.min(x.cap, v >= 0.5 ? x.cap : v > 0.15 ? Math.ceil(base * 1.5) : v > 0 ? base : Math.ceil(base / 2))]);
+  }
+  // hands still in hand go to whatever is short, up to full crews
+  for (const k of rows) if (!AS_NEEDED[k] && !board.lock[k] && g(k) > 0) for (const x of sites) if (x.row === k) plan.push([x, x.cap]);
+  return plan;
+}
+
 export const BAND_NAMES = ['Babes', 'Children', 'Grown', 'Older', 'Elders'];
 
 const NEED = [0.5, 0.8, 1, 1, 0.8];
@@ -945,7 +1009,6 @@ function stepSettlement(state, st, world) {
 
   // Hands to work.
   let hands = b.reduce((a, n, i) => a + n * LABOUR[i], 0);
-  const youngOld = (b[1] + b[4]) * 0.3; // children's and elders' share of the hands
   const take = want => { const h = Math.min(hands, Math.max(0, want)); hands -= h; return h; };
 
   if (st.kind === 'band') {
@@ -969,27 +1032,117 @@ function stepSettlement(state, st, world) {
   st.tooled = toolNeed > 0 ? (feUse + cuUse + plainUse) / toolNeed : 1;
   const toolX = 0.85 + 0.15 * st.tooled + 0.25 * st.copperShare + 0.40 * st.ironShare;
 
-  // Fields.
-  let reapCover = 0;
-  if (season === 0) {
-    const bySeed = Math.floor(st.store.grain / SEED_PER_FIELD);
-    const byHands = Math.floor(hands / SOW_HANDS);
-    st.sown = Math.min(st.fields.length, bySeed, byHands);
-    if (st.sown < st.fields.length && st.sown > st.fields.length - 1) st.sown = st.fields.length;
-    st.store.grain -= st.sown * SEED_PER_FIELD;
-    take(st.sown * SOW_HANDS);
-    if (st.sown < st.fields.length) say(s, `${when}. Only ${Math.round(st.sown / st.fields.length * 10)} parts in ten of the fields could be sown.`);
-  } else if (season === 1) take(st.sown * TEND_HANDS);
-  else if (season === 2) {
-    const want = st.sown * REAP_HANDS;
-    reapCover = want ? take(want) / want : 0;
-  }
+  // Stewards are taken from the work first: elders, then older folk, then grown.
+  const board = boardOf(st);
+  const stewards = Math.min(board.stewards || 0, b[2] + b[3] + b[4]);
+  const stewardLab = Math.min(stewards, b[4]) * LABOUR[4] + Math.max(0, stewards - b[4]);
+  hands = Math.max(0, hands - stewardLab);
+  const managed = stewards > 0 ? Math.min(1, stewards * FOLK_PER_STEWARD / Math.max(1, folk)) : 0;
+  const lim = k => board.limit[k] ?? baseCrew(st, k);
 
+  // What each job could take this season. A site: its row, the hands the board's crew gives it (want),
+  // and the most it could use (cap, for the stewards).
+  const sites = [];
+  const site = (row, ref, want, cap = want) => { const x = { row, ref, want: Math.max(0, want), cap: Math.max(0, cap), h: 0 }; sites.push(x); return x; };
+
+  // Fields: sowing, tending and reaping.
+  const bySeed = Math.floor(st.store.grain / SEED_PER_FIELD);
+  const fieldWant = season === 0 ? Math.min(st.fields.length, bySeed) * SOW_HANDS : season === 1 ? st.sown * TEND_HANDS : season === 2 ? st.sown * REAP_HANDS : 0;
+  const fieldSite = site('fields', null, fieldWant);
   // Herd: grows in spring toward what the pasture bears.
   const cap = Math.max(4, (st.pasture - st.fields.length) * 0.05);
   if (season === 0) st.herd = Math.min(cap * 1.15, st.herd + binom(s, Math.round(st.herd), 0.3));
-  const herdHands = take(st.herd / 12);
-  const herdCare = st.herd ? Math.min(1, herdHands / (st.herd / 12)) : 0;
+  const herdSite = site('herd', null, st.herd / 12);
+  const fishSite = st.dockHands ? site('fish', null, lim('fish'), maxCrew(st, 'fish')) : null;
+
+  // Big works: paid for when the store holds enough, raised in spring or summer by their crew.
+  const raising = [];
+  for (const bd0 of st.buildings) {
+    // a smithy's bloomery is raised like a building of its own
+    const bd = bd0.built && bd0.bloom ? bd0.bloom : bd0;
+    bd.raised = 0;
+    if (bd.built) continue;
+    const cost = BUILD_COST[bd.type];
+    if (!bd.paid && Object.keys(cost).every(k => st.store[k] >= cost[k])) { for (const k in cost) st.store[k] -= cost[k]; bd.paid = true; st.year.builtWood = (st.year.builtWood || 0) + (cost.wood || 0); }
+    if (!bd.paid || season > 1) continue;
+    raising.push(site('build', bd, lim('build'), MAX_CREW));
+  }
+
+  // Workshops take only as many hands as they have work for.
+  const fuelKeep = folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]); // a year of firewood is kept back
+  // the weaving shed and the tannery rest when two years of clothing are in hand
+  const clothFull = st.store.leather + st.store.cloth + st.store.clothing > folk * CLOTH_WEAR * 4 * 2;
+  const toolsHeld = () => st.store.tools + st.store.coppertools + st.store.irontools;
+  const spare = () => Math.max(0, st.store.wood - fuelKeep);
+  const SHOP_ORDER = ['smithy', 'weaver', 'tannery'];
+  const shops = st.buildings.filter(q => WORKSHOPS.includes(q.type)).sort((a, c) => SHOP_ORDER.indexOf(a.type) - SHOP_ORDER.indexOf(c.type));
+  for (const bd of shops) {
+    bd.hands = 0; bd.resting = 0;
+    if (!bd.built) continue;
+    if (bd.type !== 'smithy' && clothFull) { bd.resting = 1; continue; }
+    const sf = SHOP_SEASON[bd.type][season];
+    // the smithy: charcoal wanted for the ore in hand (iron first, when there is a bloomery), then plain tools when short
+    const bloom = bd.type === 'smithy' && bd.bloom && bd.bloom.built;
+    const feCoal = bloom ? Math.floor(st.store.ironore / 2) * 4 : 0, cuCoal = Math.floor(st.store.copper / 2) * 2;
+    const work = bd.type === 'tannery' ? st.store.hides / 2 : bd.type === 'weaver' ? st.store.wool / 3
+      : (Math.min(Math.max(0, feCoal + cuCoal - st.store.charcoal), spare() / 3)
+        + Math.max(0, Math.min(toolNeed * 6 - toolsHeld(), spare(), st.store.stone))) / 4;
+    // hands to do it all, the ones past the usual crew bringing in half
+    const base = SHOP_CREW[bd.type], w = work / sf, all = w <= base ? w : base + 2 * (w - base);
+    const most = Math.min(MAX_CREW, Math.ceil(all * 2) / 2);
+    bd.siteRef = site(bd.type, bd, Math.min(lim(bd.type), most), most);
+  }
+
+  // Works rest when the store already holds plenty of what they bring in.
+  const plenty = { wood: fuelKeep * 3 + 120, quarry: 150, claypit: 60, mine: 60, bogpit: 60, ironmine: 60 };
+  for (const w of st.works) {
+    w.hands = 0; w.resting = 0; w.siteRef = null;
+    if (w.crew === 0) continue;
+    if (st.store[WORK_STORE[w.type]] >= plenty[w.type]) { w.resting = 1; continue; }
+    if (w.type === 'wood') {
+      w.up = w.reach.filter(j => standing(st, j));
+      if (!w.up.length) { if (!w.cleared) { w.cleared = 1; say(s, `${when}. The woods by the camp are cleared.`); } continue; }
+      w.cleared = 0;
+    } else if (w.amount - w.taken <= 0.01) { if (!w.spent) { w.spent = 1; say(s, `${when}. The ${WORK_WORDS[w.type]} is worked out.`); } continue; }
+    w.siteRef = site(w.type, w, lim(w.type), MAX_CREW);
+  }
+
+  // Give out the hands: the stewards' share by their plan, then the rest down the board in the player's order.
+  // Children's and elders' hands go to the weaving shed first; the smithy and the tannery take only grown hands;
+  // other work takes grown hands first.
+  let free = hands, yo = Math.min(free, (b[1] + Math.max(0, b[4] - stewards)) * LABOUR[1]), pool = Infinity;
+  const give = (x, upto) => {
+    const room = x.row === 'smithy' || x.row === 'tannery' ? free - yo : free;
+    const g = Math.max(0, Math.min(upto - x.h, room, pool));
+    if (g <= 0) return;
+    if (x.row === 'weaver') yo -= Math.min(g, yo); else yo -= Math.max(0, g - (free - yo));
+    x.h += g; free -= g; pool -= g;
+  };
+  if (managed > 0) {
+    const gap = needGaps(st, folk, toolNeed, fuelKeep);
+    st.gaps = gap;
+    pool = hands * managed;
+    for (const [x, t] of stewardPlan(st, board, sites, gap)) give(x, t);
+    pool = Infinity;
+  } else st.gaps = null;
+  for (const k of board.order) for (const x of sites) if (x.row === k) give(x, x.want);
+  hands = free;
+  const tally = {};
+  for (const x of sites) tally[x.row] = (tally[x.row] || 0) + x.h;
+  st.jobsLast = { hands: tally, idle: hands, stewards, stewardLab, managed, needed: stewardsNeeded(st) };
+
+  // Fields.
+  let reapCover = 0;
+  if (season === 0) {
+    st.sown = Math.min(st.fields.length, bySeed, Math.floor(fieldSite.h / SOW_HANDS + 1e-9));
+    if (st.sown < st.fields.length && st.sown > st.fields.length - 1) st.sown = st.fields.length;
+    st.store.grain -= st.sown * SEED_PER_FIELD;
+    hands += Math.max(0, fieldSite.h - st.sown * SOW_HANDS);
+    if (st.sown < st.fields.length) say(s, `${when}. Only ${Math.round(st.sown / st.fields.length * 10)} parts in ten of the fields could be sown.`);
+  } else if (season === 2) reapCover = fieldWant ? fieldSite.h / fieldWant : 0;
+
+  // Herd.
+  const herdCare = st.herd ? Math.min(1, herdSite.h / (st.herd / 12)) : 0;
   if (season <= 1) st.store.milk += st.herd * 0.3 * herdCare;
   if (season === 2) {
     const keep = Math.min(st.herd, Math.round(cap * 0.8));
@@ -1002,55 +1155,28 @@ function stepSettlement(state, st, world) {
   if (season === 3 && herdCare < 1) st.herd = Math.max(0, st.herd - binom(s, Math.round(st.herd), 0.1));
 
   // Fishing.
-  if (st.dockHands) st.store.fish += take(st.dockHands) * (st.fishRate || 1) * FISH[season] * (0.8 + rand(s) * 0.4);
+  if (fishSite) st.store.fish += eff(fishSite.h, st.dockHands) * (st.fishRate || 1) * FISH[season] * (0.8 + rand(s) * 0.4);
 
-  // Works, in the order they were set, each taking its crew; none while food is short.
-  // (food in hand counts what the fields, herd and boats have brought in so far this season)
-  // and only once folk have already gone short
+  // No works, workshops or building while food is short (counting what the fields, herd and boats have
+  // brought in so far this season), and only once folk have already gone short: those hands go foraging.
   const hungry = storeTotal(st) < needOf(st) && st.last.fed < 0.98;
   if (hungry && st.works.length) { if (!st.told.hungry) { st.told.hungry = 1; say(s, `${when}. Hands were sent from the works to find food.`); } }
   else st.told.hungry = 0;
-  // Big works: paid for when the store holds enough, raised in spring or summer by eight hands,
-  // who are found before any hands go to the works and workshops.
-  for (const bd0 of st.buildings) {
-    // a smithy's bloomery is raised like a building of its own
-    const bd = bd0.built && bd0.bloom ? bd0.bloom : bd0;
-    bd.raised = 0;
-    if (bd.built) continue;
-    const cost = BUILD_COST[bd.type];
-    if (!bd.paid && Object.keys(cost).every(k => st.store[k] >= cost[k])) { for (const k in cost) st.store[k] -= cost[k]; bd.paid = true; st.year.builtWood = (st.year.builtWood || 0) + (cost.wood || 0); }
-    if (!bd.paid || season > 1 || hungry) continue;
-    const got = take(BUILD_HANDS) / BUILD_HANDS;
-    bd.progress += got; bd.raised = got;
+  if (hungry) for (const x of sites) if (JOB_NEED[x.row] !== 'food') { hands += x.h; st.jobsLast.hands[x.row] -= x.h; x.h = 0; }
+
+  // Raising the big works.
+  for (const x of raising) {
+    const bd = x.ref, got = eff(x.h, BUILD_HANDS) / BUILD_HANDS;
+    bd.progress += got; bd.raised = Math.min(1, got);
     if (bd.progress >= 0.999) { bd.built = true; bd.progress = 1; say(s, `${when}. The ${SHOP_WORDS[bd.type] || bd.type} is raised.`); }
   }
 
-  // Workshops come before the gathering works, so raw goods in store are worked up first;
-  // each takes only as many hands as it has work for. Crews: grown hands for the tannery and the smithy;
-  // the weaving shed takes children and elders first.
-  let yoLeft = Math.min(youngOld, hands);
-  const fuelKeep = folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]); // a year of firewood is kept back
-  // smithy first, then the weaving shed, then the tannery; the last two rest when two years of clothing are in hand
-  const clothFull = st.store.leather + st.store.cloth + st.store.clothing > folk * CLOTH_WEAR * 4 * 2;
-  const SHOP_ORDER = ['smithy', 'weaver', 'tannery'];
-  for (const bd of st.buildings.filter(q => WORKSHOPS.includes(q.type)).sort((a, b) => SHOP_ORDER.indexOf(a.type) - SHOP_ORDER.indexOf(b.type))) {
-    bd.hands = 0; bd.resting = 0;
-    if (!bd.built || hungry) continue;
-    if (bd.type !== 'smithy' && clothFull) { bd.resting = 1; continue; }
-    const sf = SHOP_SEASON[bd.type][season], spare = () => Math.max(0, st.store.wood - fuelKeep);
-    // only as many hands as there is work for; the rest go foraging
-    // the smithy: charcoal wanted for the ore in hand (iron first, when there is a bloomery), then plain tools when short
-    const bloom = bd.type === 'smithy' && bd.bloom && bd.bloom.built;
-    const feCoal = bloom ? Math.floor(st.store.ironore / 2) * 4 : 0, cuCoal = Math.floor(st.store.copper / 2) * 2;
-    const toolsHeld = () => st.store.tools + st.store.coppertools + st.store.irontools;
-    const work = bd.type === 'tannery' ? st.store.hides / 2 : bd.type === 'weaver' ? st.store.wool / 3
-      : (Math.min(Math.max(0, feCoal + cuCoal - st.store.charcoal), spare() / 3)
-        + Math.max(0, Math.min(toolNeed * 6 - toolsHeld(), spare(), st.store.stone))) / 4;
-    const crew = Math.min(SHOP_CREW[bd.type], Math.ceil(work / sf * 2) / 2);
-    let h;
-    if (bd.type === 'weaver') { const hy = Math.min(crew, yoLeft); yoLeft -= hy; h = hy + Math.min(crew - hy, Math.max(0, hands - hy - yoLeft)); }
-    else h = Math.min(crew, Math.max(0, hands - yoLeft));
-    hands -= h; bd.hands = h;
+  // Workshops come before the gathering works, so raw goods in store are worked up first.
+  for (const bd of shops) {
+    const x = bd.siteRef; bd.siteRef = null;
+    if (!x) continue;
+    const sf = SHOP_SEASON[bd.type][season], h = eff(x.h, SHOP_CREW[bd.type]);
+    bd.hands = x.h;
     if (bd.type === 'tannery') {
       const n = Math.min(st.store.hides, h * 2 * sf);
       st.store.hides -= n; st.store.leather += n;
@@ -1058,6 +1184,8 @@ function stepSettlement(state, st, world) {
       const n = Math.min(st.store.wool / 2, h * 1.5 * sf);
       st.store.wool -= n * 2; st.store.cloth += n;
     } else {
+      const bloom = bd.bloom && bd.bloom.built;
+      const feCoal = bloom ? Math.floor(st.store.ironore / 2) * 4 : 0, cuCoal = Math.floor(st.store.copper / 2) * 2;
       // plain tools first, as many as are short, so that no wood goes to the charcoal while the folk lack tools
       // (stone wanted for a building already ordered is kept back)
       const plain = Math.max(0, Math.min(toolNeed * 6 - toolsHeld(), h * 4 * sf, spare(), st.store.stone - keptFor(st, 'stone')));
@@ -1095,18 +1223,15 @@ function stepSettlement(state, st, world) {
       }
     }
   }
-  // A work rests when the store already holds plenty of what it brings in, so hands go to the workshops.
-  const plenty = { wood: folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]) * 3 + 120, quarry: 150, claypit: 60, mine: 60, bogpit: 60, ironmine: 60 };
+
+  // The gathering works.
   for (const w of st.works) {
-    w.hands = 0; w.resting = 0;
-    if (hungry) continue;
-    if (st.store[WORK_STORE[w.type]] >= plenty[w.type]) { w.resting = 1; continue; }
+    const x = w.siteRef; w.siteRef = null;
+    if (!x) continue;
+    w.hands = x.h;
+    const h = eff(x.h, MINE_CREW[w.type] || CREW);
     if (w.type === 'wood') {
-      const up = w.reach.filter(j => standing(st, j));
-      if (!up.length) { if (!w.cleared) { w.cleared = 1; say(s, `${when}. The woods by the camp are cleared.`); } continue; }
-      w.cleared = 0;
-      const h = take(crewOf(w));
-      w.hands = h;
+      const up = w.up; w.up = null;
       const got = h * WORK_RATE.wood * (0.85 + 0.15 * ((world && world.mix && world.mix.wood) || 1)) * WORK_SEASON.wood[season] * Math.min(1, up.length / 20) * (w.far ? 0.7 : 1) * toolX;
       st.store.wood += got; w.taken += got; w.cut += got;
       let k = 0;
@@ -1114,9 +1239,6 @@ function stepSettlement(state, st, world) {
       continue;
     }
     const left = w.amount - w.taken;
-    if (left <= 0.01) { if (!w.spent) { w.spent = 1; say(s, `${when}. The ${WORK_WORDS[w.type]} is worked out.`); } continue; }
-    const h = take(crewOf(w));
-    w.hands = h;
     const wear = w.type === 'quarry' ? 1 : Math.sqrt(left / w.amount);
     const ore = w.type === 'mine' || w.type === 'bogpit' || w.type === 'ironmine';
     const got = Math.min(left, h * WORK_RATE[w.type] * WORK_SEASON[w.type][season] * wear * (w.far ? 0.7 : 1) * (ore ? 1 : toolX));
@@ -1146,6 +1268,7 @@ function stepSettlement(state, st, world) {
   // Foraging, with diminishing returns on the woods near home.
   const wood = Math.max(10, st.woods);
   const fh = take(hands);
+  if (st.jobsLast) st.jobsLast.idle = fh;
   const wild = wood * 0.09 * FORAGE[season] * (1 - Math.exp(-fh / (wood * 0.04)));
   st.store.wild += wild;
   st.store.hides += wild * FORAGE_HIDES; // deer and smaller game taken in the woods
