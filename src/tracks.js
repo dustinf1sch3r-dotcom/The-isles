@@ -106,7 +106,7 @@ export function footprint(world, thing) {
   if (thing.type === 'wood') return [t];
   if (thing.dep != null && thing.dep >= 0) return world.deposits[thing.dep].tiles;
   if (thing.type === 'longhouse') return [t - 1, t, t + 1];
-  if (thing.type === 'granary') return [t];
+  if (thing.type === 'granary' || thing.type === 'mill' || thing.type === 'bakehouse') return [t];
   return [t - 1, t, t + 1, t - N - 1, t - N, t - N + 1];
 }
 

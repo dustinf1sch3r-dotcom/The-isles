@@ -107,6 +107,12 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   Look (Dustin 2026-12-01): fields are wheat (never 'corn'), bright gold in autumn until reaped. Pasture is even green turf
   with clover and flowers inside a grey dry-stone wall (fields keep hedges and furrows). Sheep are side-on like the folk:
   off-white, some brown and black, shaggy in spring, shorn in summer and autumn, thick in winter; a pasture shows its whole flock.
+- Bread (2026-12-01): grain milled and baked feeds in full; grain eaten unground (pottage) feeds 3/4. Jobs rows Millers
+  and Bakers (food, as needed, sized to the grain to be eaten). A mill holds 6 millers (45 grain a season each), a bakehouse
+  4 bakers (27 each); several of each may be built (Works tab; mill 35 wood, bakehouse 25 wood). Without a mill 2 grind
+  at hand querns at half pace; without a bakehouse 1 bakes at a hearth oven. The farm village's windmill and old oven stand
+  from the start. Ovens burn 0.025 wood per grain baked, only from wood above two seasons of firewood. No building is
+  paid for with a winter's firewood. simcheck's players build a bakehouse per ~100 folk and a mill per ~250 (`BREAD=0` off).
 - Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in.
 - Villagers are side-on (a view from above was tried and dropped), with no outline, shaded like the roofs, and they
   cast a shadow down and to the right like the houses (worked out in the folk shader). Clothes show the work (straw hat
