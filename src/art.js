@@ -293,21 +293,22 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     }
     if (!segs.length) return;
     layer(mg => {
-      for (const s of segs) stroke(mg, s.pts, s.w + 14, 'rgb(255,0,0)');
-      for (const s of segs) stroke(mg, s.pts, s.w + 4, 'rgb(255,255,0)');
+      for (const s of segs) stroke(mg, s.pts, s.w + 16, 'rgb(255,0,0)');
+      for (const s of segs) stroke(mg, s.pts, s.w + 6, 'rgb(255,255,0)');
       for (const s of segs) stroke(mg, s.pts, Math.max(1, s.w - 1), 'rgb(0,255,0)');
     }, (r, gg, b, a, fx, fy) => {
+      // one even patch of shallows: nothing in it follows the road's line except the slope up each bank
       const w = wetAt(fx, fy);
       if (w <= 0.5) return null;
-      const core = r < 128, mid = r > 128 && gg > 128, n = hash(fx, fy, 23), ln = lowNoise(fx, fy, 6, 23);
-      if (core && w < 0.6) return [n < 0.3 ? FORD_MUD_D : FORD_MUD, 0.9];               // the cart slope down the bank
-      if (!core && !mid && lowNoise(fx, fy, 12, 41) * 0.7 + ln * 0.3 < 0.5) return null;                                   // a ragged edge to the shallows
-      const edge = !core && !mid, gv = lowNoise(fx, fy, 3, 31), al = edge ? 0.5 : 0.85;
-      if (!edge && hash(fx >> 3, fy, 29) < 0.025 && hash(fx >> 1, fy, 37) < 0.7) return [FORD_RIPPLE, 0.6];   // a few short ripples
-      if (n < 0.035) return [FORD_STONE_D, al * 0.8];
-      if (n < 0.07) return [FORD_STONE_L, al * 0.8];
-      if (gv < 0.4) return [gv < 0.25 ? FORD_GRAVEL : FORD_SHALLOW_L, al * 0.85];          // banks of gravel under the water
-      return [ln > 0.6 ? FORD_SHALLOW_L : FORD_SHALLOW, edge ? 0.5 : 0.85];
+      const core = r < 128, outer = r > 128 && gg < 128, n = hash(fx, fy, 23), ln = lowNoise(fx, fy, 6, 23);
+      if (core && w < 0.58) return [n < 0.3 ? FORD_MUD_D : FORD_MUD, 0.9];             // the cart slope down the bank
+      if (outer && lowNoise(fx, fy, 12, 41) * 0.7 + ln * 0.3 < 0.5) return null;       // a ragged edge to the shallows
+      const gv = lowNoise(fx, fy, 3, 31);
+      if (hash(fx >> 3, fy, 29) < 0.02 && hash(fx >> 1, fy, 37) < 0.7) return [FORD_RIPPLE, 0.55];   // a few short ripples
+      if (n < 0.035) return [FORD_STONE_D, 0.6];
+      if (n < 0.07) return [FORD_STONE_L, 0.6];
+      if (gv < 0.4) return [gv < 0.25 ? FORD_GRAVEL : FORD_SHALLOW_L, 0.65];          // banks of gravel under the water
+      return [ln > 0.6 ? FORD_SHALLOW_L : FORD_SHALLOW, 0.7];
     });
   };
   // Roads: stroke a mask, then lay the colour pixel by pixel with stepped alpha for a soft pixel edge.
