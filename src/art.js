@@ -1395,8 +1395,16 @@ export function drawWorks(world, st, year, c0) {
 
   // Woodcutters' camps and the big buildings.
   for (const w of (st && st.works) || []) if (w.type === 'wood') camp(put, (w.tile % N) * TILE + 8, Math.floor(w.tile / N) * TILE + 8, w.tile);
-  // A building turned to the way it fronts: drawn flat into a scrap, then laid down turned (nearest pixel, no blur).
-  const turned = (a, ox, oy, draw) => {
+  // A building turned to the way it fronts (see makeTurned).
+  const turned = makeTurned(put, fine);
+  for (const b of (st && st.buildings) || []) drawBuilding(turned, b);
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+// A building turned to the way it fronts: drawn flat into a scrap, then laid down turned (nearest pixel, no blur).
+function makeTurned(put, fine) {
+  return (a, ox, oy, draw) => {
     if (!a || Math.abs(a) < 0.03) { draw(put); return; }
     // the scrap is kept in fine pixels, so a turned building keeps its fine detail
     const buf = new Map();
@@ -1432,7 +1440,9 @@ export function drawWorks(world, st, year, c0) {
       fine(Math.round(OX + dx), Math.round(OY + dy), any, any[3] * (o && k >= 7 ? 1 : Math.max(k, 1) / 9));
     }
   };
-  for (const b of (st && st.buildings) || []) {
+}
+// One building, at its tile, turned.
+function drawBuilding(turned, b) {
     const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8, a = b.rot || 0;
     if (b.type === 'granary') turned(a, cx, cy, p => granary(p, cx, cy, b));
     else if (b.type === 'longhouse') turned(a, cx, cy, p => longhouse(p, cx, cy, b));
@@ -1442,9 +1452,95 @@ export function drawWorks(world, st, year, c0) {
     else if (b.type === 'tannery') turned(a, cx, cy - 8, p => tannery(p, cx, cy - 8, b));
     else if (b.type === 'weaver') turned(a, cx, cy - 8, p => weavingShed(p, cx, cy - 8, b));
     else if (b.type === 'smithy') turned(a, cx, cy - 8, p => { smithy(p, cx, cy - 8, b); if (b.built && b.bloom) bloomery(p, cx - 12, cy - 6, b.bloom); });
+}
+
+// The ghost of a thing about to be placed: its buildings and works as they will look raised and new, its strips
+// as a wash of their colour, its track as a line of trodden earth. Drawn into a canvas over just the box they
+// cover. ghost = { buildings, works, fields, coppice, pasture, tracks } (as src/place.js preview's add).
+// Returns { canvas, x, y, w, h } in world pixels, or null when there is nothing to draw.
+export function drawGhost(world, ghost) {
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  const grow = (x, y, r) => { box[0] = Math.min(box[0], x - r); box[1] = Math.min(box[1], y - r); box[2] = Math.max(box[2], x + r); box[3] = Math.max(box[3], y + r); };
+  const tileMid = t => [(t % N + 0.5) * TILE, (Math.floor(t / N) + 0.5) * TILE];
+  const strips = [['fields', hex('#e2c260'), hex('#6f7a3a')], ['coppice', hex('#6f9a44'), hex('#3f5a2a')], ['pasture', hex('#b2d67a'), hex('#8a877c')]];
+  for (const b of ghost.buildings || []) { const [x, y] = tileMid(b.tile); grow(x, y - 4, 30); }
+  for (const w of ghost.works || []) { const [x, y] = tileMid(w.tile); grow(x, y, 14); }
+  for (const [k] of strips) for (const p of ghost[k] || []) for (const t of p.tiles) { const [x, y] = tileMid(t); grow(x, y, TILE); }
+  for (const t of ghost.tracks || []) for (const [x, y] of t.pts) grow(x, y, 4);
+  if (box[0] === Infinity) return null;
+  const x0 = Math.max(0, Math.floor(box[0])), y0 = Math.max(0, Math.floor(box[1])), x1 = Math.min(SIZE, Math.ceil(box[2])), y1 = Math.min(SIZE, Math.ceil(box[3]));
+  const w = x1 - x0, h = y1 - y0;
+  if (w <= 0 || h <= 0) return null;
+  const [c, g] = canvas(w, h);
+  const FW = w * RES, FH = h * RES, img = g.createImageData(FW, FH), d = img.data;
+  const fine = (fx, fy, col, a = 1) => {
+    fx = Math.round(fx) - x0 * RES; fy = Math.round(fy) - y0 * RES;
+    if (fx < 0 || fy < 0 || fx >= FW || fy >= FH || a <= 0) return;
+    const i = (fy * FW + fx) * 4, da = d[i + 3] / 255, oa = a + da * (1 - a);
+    for (let k = 0; k < 3; k++) d[i + k] = Math.round((col[k] * a + d[i + k] * da * (1 - a)) / (oa || 1));
+    d[i + 3] = Math.round(oa * 255);
+  };
+  const put = (x, y, col, a = 1) => {
+    x = Math.round(x) * RES; y = Math.round(y) * RES;
+    for (let j = 0; j < RES; j++) for (let k = 0; k < RES; k++) fine(x + k, y + j, col, a);
+  };
+  put.fine = fine;
+  // strips: a soft-edged wash over their tiles, a little ruffled like the ground
+  for (const [k, col, rimCol] of strips) for (const p of ghost[k] || []) {
+    const own = new Set(p.tiles);
+    for (let py = y0; py < y1; py++) for (let px = x0; px < x1; px++) {
+      const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
+      if (!own.has(ty * N + tx)) continue;
+      const edge = Math.min(px - tx * TILE, py - ty * TILE, (tx + 1) * TILE - 1 - px, (ty + 1) * TILE - 1 - py);
+      const rim = [0, 1, 2, 3].some(q => !own.has((ty + [0, 0, -1, 1][q]) * N + tx + [-1, 1, 0, 0][q]) && [px - tx * TILE, (tx + 1) * TILE - 1 - px, py - ty * TILE, (ty + 1) * TILE - 1 - py][q] < 1);
+      put(px, py, rim ? rimCol : col, rim ? 1 : 0.7 + (edge < 1 ? 0 : (hash(px, py, 5) - 0.5) * 0.12));
+    }
+  }
+  // tracks: trodden earth, the width of the track
+  const dirt = hex('#a88d62');
+  for (const t of ghost.tracks || []) {
+    const r = (t.w || 3) / 2, p = t.pts;
+    for (let k = 0; k < p.length - 1; k++) {
+      const [ax, ay] = p[k], [bx, by] = p[k + 1], n = Math.ceil(Math.hypot(bx - ax, by - ay) * RES);
+      for (let q = 0; q <= n; q++) {
+        const cx = (ax + (bx - ax) * q / n) * RES, cy = (ay + (by - ay) * q / n) * RES, R = r * RES;
+        for (let yy = Math.floor(cy - R); yy <= cy + R; yy++) for (let xx = Math.floor(cx - R); xx <= cx + R; xx++)
+          if (Math.hypot(xx + 0.5 - cx, yy + 0.5 - cy) <= R) { const i = ((yy - y0 * RES) * FW + xx - x0 * RES) * 4; if (xx - x0 * RES >= 0 && yy - y0 * RES >= 0 && xx - x0 * RES < FW && yy - y0 * RES < FH && d[i + 3] < 200) fine(xx, yy, dirt, 0.9); }
+      }
+    }
+  }
+  // works, new
+  for (const wk of ghost.works || []) {
+    const cx = (wk.tile % N) * TILE + 8, cy = Math.floor(wk.tile / N) * TILE + 8, salt = 100 + (wk.dep || 0) * 17;
+    if (wk.type === 'wood') camp(put, cx, cy, wk.tile);
+    else if (wk.type === 'quarry') quarry(put, cx, cy, 0, salt);
+    else if (wk.type === 'claypit') clayPit(put, cx, cy, 0, salt);
+    else if (wk.type === 'mine') mine(put, cx, cy, 0, salt);
+    else if (wk.type === 'ironmine') mine(put, cx, cy, 0, salt, true);
+    else if (wk.type === 'bogpit') bogPit(put, cx, cy, 0, salt);
+  }
+  // buildings, as they will stand when raised
+  const turned = makeTurned(put, fine);
+  for (const b of ghost.buildings || []) {
+    if (b.type === 'bloomery') { const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8; turned(b.rot || 0, cx, cy - 8, p => bloomery(p, cx - 12, cy - 6, { ...b, built: true })); }
+    else drawBuilding(turned, { ...b, built: true, progress: 1, paid: true, bloom: null });
+  }
+  // not yet raised: the whole paled a little, ringed by a soft light glow so it reads as a ghost over the map
+  const glow = hex('#fff4d6'), solid = new Uint8Array(FW * FH);
+  for (let i = 0; i < FW * FH; i++) if (d[i * 4 + 3] > 60) solid[i] = 1;
+  for (let i = 0; i < FW * FH; i++) {
+    const a = d[i * 4 + 3];
+    if (a) { for (let k = 0; k < 3; k++) d[i * 4 + k] = Math.round(d[i * 4 + k] * 0.8 + glow[k] * 0.2); continue; }
+    const x = i % FW, y = (i - x) / FW;
+    let near = 9;
+    for (let v = -3; v <= 3; v++) for (let u = -3; u <= 3; u++) {
+      const X = x + u, Y = y + v;
+      if (X >= 0 && Y >= 0 && X < FW && Y < FH && solid[Y * FW + X]) near = Math.min(near, Math.hypot(u, v));
+    }
+    if (near < 3.5) { d[i * 4] = glow[0]; d[i * 4 + 1] = glow[1]; d[i * 4 + 2] = glow[2]; d[i * 4 + 3] = Math.round(200 * (1 - near / 3.6)); }
   }
   g.putImageData(img, 0, 0);
-  return c;
+  return { canvas: c, x: x0, y: y0, w, h };
 }
 
 // --- Fine-pixel helpers for the works and buildings (RES fine pixels to a world pixel) ---
