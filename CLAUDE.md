@@ -104,6 +104,9 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   Autumn cull to 80% of what it bears: surplus first restocks pastures still filling, then hides and meat. Wool in summer.
   Untended flocks lose beasts in winter. Flocks keep their hands when food is short. The common herd stays as it was.
   simcheck's 'all' player hedges one per 30 folk when clothing runs short; `PASTURE=0` runs it without.
+  Look (Dustin 2026-12-01): fields are wheat (never 'corn'), bright gold in autumn until reaped. Pasture is even green turf
+  with clover and flowers inside a grey dry-stone wall (fields keep hedges and furrows). Sheep are side-on like the folk:
+  off-white, some brown and black, shaggy in spring, shorn in summer and autumn, thick in winter; a pasture shows its whole flock.
 - Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in.
 - Villagers are side-on (a view from above was tried and dropped), with no outline, shaded like the roofs, and they
   cast a shadow down and to the right like the houses (worked out in the folk shader). Clothes show the work (straw hat
