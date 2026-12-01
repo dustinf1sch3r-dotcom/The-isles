@@ -1,7 +1,7 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
-import { setFolkView, drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
+import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
 import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
@@ -10,7 +10,6 @@ import { makeAmbient } from './ambient.js';
 import { settlementPaths, footprint, nearestOn } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
-setFolkView(params.get('folk')); // ?folk=side for the side-on folk (trial)
 const seed = Math.max(0, parseInt(params.get('seed') || '1', 10) || 1);
 const world = generateWorld(seed);
 

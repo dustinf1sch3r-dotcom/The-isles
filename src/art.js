@@ -1881,11 +1881,10 @@ const EMB_S = ['#3a1c10', '#7a3418', '#a8481e', '#c8582a', '#e08a3a', '#f0b860']
 // Figures face right; the tool is in the front hand. Each has a thin dark edge and a soft shadow at the feet.
 export const FOLK_CELL = [10, 12];
 export const FOLK_FOOT = 2.5;     // world px from the cell's foot up to where the feet stand
-// how the folk are seen: 'above' (from high up, like the houses: mostly head and shoulders) or 'side' (side-on)
-let FOLK_VIEW = 'above';
-export const setFolkView = v => { FOLK_VIEW = v === 'side' ? 'side' : 'above'; };
 export const FOLK_FRAMES = 4;
-export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep'];
+// hammer, scrape and loom bring their own block, hide or loom; the bare forms are for a workshop, where the anvil,
+// the drying frames and the loom are drawn already
+export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep', 'hammerBare', 'scrapeBare', 'loomBare'];
 export const FOLK_LOOKS = 8;      // 0-4 grown folk in dyed wool, 5 an elder, 6-7 the band in hides
 export const FOLK_OUTFITS = ['plain', 'hat', 'apron', 'cap', 'spear'];
 export const FOLK_COLS = FOLK_POSES.length * FOLK_FRAMES, FOLK_ROWS = 2 * 2 * FOLK_OUTFITS.length * FOLK_LOOKS;
@@ -1980,13 +1979,11 @@ const POSES = {
   ],
 };
 POSES.child = POSES.walk;
+for (const k of ['hammer', 'scrape', 'loom']) POSES[k + 'Bare'] = POSES[k].map(f => ({ ...f, prop: null }));
 
 function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
   const px = new Array(FW * FH).fill(null);
-  // from above, the body below the shoulders is seen foreshortened; head, arms raised and tools keep their size
-  const above = FOLK_VIEW === 'above';
-  const mapY = y => !above ? y + 1 : y >= 6 ? 18 - (17 - y) * 0.68 : 18 - 11 * 0.68 - (6 - y);
-  const set = (x, y, c) => { x = Math.round(x) + 2; y = Math.round(mapY(Math.round(y))); if (x >= 0 && y >= 0 && x < FW && y < FH && c) px[y * FW + x] = c; };
+  const set = (x, y, c) => { x = Math.round(x) + 2; y = Math.round(y) + 1; if (x >= 0 && y >= 0 && x < FW && y < FH && c) px[y * FW + x] = c; };
   const line = (x0, y0, x1, y1, c, from = 0) => {
     const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) || 1;
     for (let k = from; k <= n; k++) set(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, c);
@@ -2087,7 +2084,6 @@ function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
     H(x, y, y === 3 ? (fx === 1 ? SKIN_D : SKIN) : fx >= 2 ? (fx === 2 ? SKIN_L : SKIN) : SKIN_D);
   }
   const back = face > 0 ? 0 : 3, back2 = face > 0 ? 1 : 2;
-  if (above) { const hc = L.coif && !ragged ? L.coif : L.hair; for (let x = 0; x < 4; x++) H(x, 1, x === 3 - back ? shadeHex(hc, 10) : hc); H(back, 2, shadeHex(hc, -20)); }
   const hood = cloaked && outfit !== 3;
   if (hood) {
     H(1, -1, cloakL); H(2, -1, cloak); H(0, 0, cloakL); H(1, 0, cloak); H(2, 0, cloak); H(3, 0, cloakD);
@@ -2099,8 +2095,7 @@ function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
     if (!L.coif || ragged) { H(back, 2, hairD); }
     if (L.coif && !ragged) { H(back, 2, hcD); H(back, 3, hcD); }
     if (L.kirtle && !L.coif && !child) { H(back, 3, hairD); set(hx, top, hairD); set(hx, top + 1, hairD); } // long hair down the back
-    if (outfit === 1 && !winter && above) { for (let x = -1; x <= 4; x++) { H(x, 0, x < 1 ? STRAW : STRAW_D); H(x, 1, STRAW_D); } H(1, -1, STRAW); H(2, -1, STRAW); H(1, 0, STRAW); H(2, 0, STRAW); for (let x = 0; x < 4; x++) H(x, 2, shadeHex(STRAW_D, -24)); }
-    else if (outfit === 1 && !winter) { H(-1, 1, STRAW_D); H(4, 1, STRAW_D); for (let x = 0; x < 4; x++) H(x, 1, x < 2 ? STRAW : STRAW_D); H(1, 0, STRAW); H(2, 0, STRAW); H(1, -1, STRAW); H(2, -1, STRAW_D); }
+    if (outfit === 1 && !winter) { H(-1, 1, STRAW_D); H(4, 1, STRAW_D); for (let x = 0; x < 4; x++) H(x, 1, x < 2 ? STRAW : STRAW_D); H(1, 0, STRAW); H(2, 0, STRAW); H(1, -1, STRAW); H(2, -1, STRAW_D); }
     if (outfit === 3) { H(0, 0, CAP); H(1, 0, shadeHex(CAP, 16)); H(2, 0, CAP); H(3, 0, shadeHex(CAP, -14)); H(back, 1, shadeHex(CAP, -14)); H(1, -1, CAP); }
   }
   if (outfit === 3 && cloaked) { H(0, 0, CAP); H(1, 0, shadeHex(CAP, 16)); H(2, 0, CAP); H(1, -1, CAP); }

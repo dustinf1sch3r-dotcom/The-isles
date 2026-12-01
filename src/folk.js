@@ -14,6 +14,13 @@ const POSE = Object.fromEntries(FOLK_POSES.map((p, i) => [p, i * FOLK_FRAMES]));
 const OUTFIT = { field: 1, smithy: 2, tannery: 2, fish: 3, hunt: 4 };
 const STEP = [1, 2, 3, 0]; // the walk: one foot out, passing, the other out, passing
 const WORKSHOPS = { tannery: 'scrape', weaver: 'loom', smithy: 'hammer' };
+// where the crew of each workshop stands, as drawn in art.js before the building is turned to its road:
+// [x, y from the yard's centre (the tile's centre, 8 px up), pose, facing], in the order hands are taken on
+const STATIONS = {
+  weaver: [[3, 4, 'loomBare', -1], [4, 9, 'loomBare', 1], [-3, 10, 'reap', -1], [9, 11, 'loomBare', 1], [-10, 11, 'reap', 1]],
+  tannery: [[-2, 9, 'scrapeBare', -1], [4, 4, 'reap', 1], [8, 9, 'scrapeBare', -1], [10, 1, 'reap', -1], [-13, 9, 'scrapeBare', 1]],
+  smithy: [[-8, 8, 'hammerBare', 1], [3, 3, 'scrapeBare', -1], [9, 0, 'hoe', -1], [5, 12, 'reap', -1], [-11, 3, 'idle', 1]],
+};
 const DIG = { quarry: 'pick', claypit: 'pick', mine: 'pick' };
 
 // A small fixed hash in [0, 1): jitter without Math.random.
@@ -168,7 +175,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   const cellAttr = new THREE.InstancedBufferAttribute(cell, 2);
   cellAttr.setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute('aCell', cellAttr);
-  const mat = new THREE.MeshBasicMaterial({ map: toTexture(drawFolkSheet()), transparent: true, depthTest: false, depthWrite: false });
+  // both sides: a figure facing left is its quad mirrored, which turns it face down
+  const mat = new THREE.MeshBasicMaterial({ map: toTexture(drawFolkSheet()), transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
   // Each figure casts its shadow down and to the right, as the houses and trees do, worked out in the shader:
   // a pixel of ground takes shadow from the pixel of the figure the light passes through on its way there,
   // so the shadow keeps the figure's shape, and keeps its way however the figure faces.
@@ -219,12 +227,12 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   const taken = [];
   const free = (x, y, gap) => { for (const p of taken) if (Math.abs(p[0] - x) < gap && Math.abs(p[1] - y) < gap * 0.7) return false; return true; };
   // a free dry spot near (x, y), tried on a small spiral
-  function spotNear(x, y, gap = 5, maxR = 40, salt = 0) {
+  function spotNear(x, y, gap = 5, maxR = 40, salt = 0, ok = null) {
     for (let k = 0; k < 120; k++) {
       const r = k === 0 ? 0 : 2 + gap * 0.5 * Math.sqrt(k), a = k * 2.39996 + salt;
       if (r > maxR) break;
       const px = Math.round(x + Math.cos(a) * r), py = Math.round(y + Math.sin(a) * r);
-      if (dry(px, py) && free(px, py, gap)) { taken.push([px, py]); return [px, py]; }
+      if (dry(px, py) && free(px, py, gap) && (!ok || ok(px, py))) { taken.push([px, py]); return [px, py]; }
     }
     return null;
   }
@@ -304,11 +312,15 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       for (const w of st.works || []) {
         if (!(w.hands > 0)) continue;
         if (w.type === 'wood') {
+          const felled = new Set(Object.keys(st.felled || {}).map(Number));
           const up = (w.reach || []).filter(j => !(st.felled && j in st.felled)).slice(0, 10);
           add('wood', w.hands, (i, n) => {
             const tl = up.length ? up[(i * 3) % up.length] : w.tile;
-            const s = spotNear((tl % N) * T + 8, Math.floor(tl / N) * T + 10, 6, 20, i);
-            return s && { pose: 'axe', x: s[0], y: s[1] };
+            // at the edge of the standing wood, on open or cleared ground, facing the tree they fell
+            const tx = (tl % N) * T + 8, ty = Math.floor(tl / N) * T + 10;
+            const s = spotNear(tx, ty, 6, 22, i, (x, y) => tileAt(x, y) !== FOREST || felled.has(Math.floor(y / T) * N + Math.floor(x / T)))
+              || spotNear(tx, ty, 6, 20, i);
+            return s && { pose: 'axe', x: s[0], y: s[1], face: tx >= s[0] ? 1 : -1 };
           });
         } else {
           const dep = world.deposits[w.dep], dt = dep ? dep.tiles : [w.tile];
@@ -322,8 +334,14 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       // the workshops: crews in the yard before the shed
       for (const b of st.buildings || []) {
         if (!b.built || !WORKSHOPS[b.type] || !(b.hands > 0)) continue;
-        const bx = (b.tile % N) * T + 8, by = Math.floor(b.tile / N) * T + 14;
-        add(b.type, b.hands, i => { const s = spotNear(bx + [-8, 8, -2, 13, -13][i % 5], by + (i > 2 ? 4 : 0), 5, 14); return s && { pose: WORKSHOPS[b.type], x: s[0], y: s[1], face: b.type === 'weaver' ? 1 : s[0] > bx ? -1 : 1 }; });
+        // each hand at a place in the yard where the work is drawn: the loom, the drying frames, the anvil
+        const ox = (b.tile % N) * T + 8, oy = Math.floor(b.tile / N) * T, ca = Math.cos(b.rot || 0), sa = Math.sin(b.rot || 0);
+        const ST = STATIONS[b.type];
+        add(b.type, b.hands, i => {
+          const [ux, uy, pose, face] = ST[i % ST.length], k = Math.floor(i / ST.length);
+          const x = ox + ca * ux - sa * uy + k * 3, y = oy + sa * ux + ca * uy + k * 2;
+          return { pose, x, y, face };
+        });
       }
       // fishing: one rows the boat, the rest mend gear on the shore by the dock
       // (the rest out along the dock at the nets and the catch, then a few at the dock's foot)
