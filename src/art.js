@@ -331,10 +331,14 @@ const ROOFS = [['#b5502e', '#cf7048', '#8e3c22', '#5e2a18'], ['#a8492c', '#c4673
 // A pitched roof seen from above and a little from the front: sunlit upper slope, shaded lower slope,
 // a crisp ridge, an eave line, a sliver of pale wall below, and a soft shadow down-right.
 export const chimneyAt = (L, D) => [Math.round(L * 0.68), Math.floor(D / 2) - 3];
-export function drawHouse(L, D, tint) {
+// The poorer cottages are thatched: straw combed down the slopes in courses, a thick bound ridge, soft
+// rounded eaves, greying and mossy with age. Three tints: fresh gold, weathered, old and grey.
+const THATCH = [['#b49a5c', '#cdb677', '#8c7443', '#5c4a2a'], ['#a48e5a', '#bca772', '#7f6c44', '#54462c'], ['#9e8a5e', '#b5a073', '#786847', '#4f4430']];
+export const THATCHED = v => v <= 1; // house variants (HOUSE_SIZES) that are thatched: the two smallest
+export function drawHouse(L, D, tint, thatch = false) {
   const [c, g] = canvas(L + 3, D + 5);
   const put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
-  const [base, light, dark, line] = ROOFS[tint].map(hex);
+  const [base, light, dark, line] = (thatch ? THATCH : ROOFS)[tint].map(hex);
   const mix = (a, b, t) => a.map((v, i) => Math.round(v * (1 - t) + b[i] * t));
   const sh = (col, d) => col.map(v => Math.max(0, Math.min(255, v + d)));
   const MOSS = hex('#6a6a3e'), MOSS_L = hex('#80804a');
@@ -344,7 +348,34 @@ export function drawHouse(L, D, tint) {
   g.fillStyle = 'rgba(30,25,15,0.10)'; g.fillRect(1, D + 2, L + 1, 0.5);
   const mid = Math.floor(D / 2), W = L * 2, H = D * 2, M = mid * 2;
   const hh = (a, b) => hash(a + L * 31, b + D * 17, tint + 3);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  if (thatch) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    // soft, rounded corners where the thatch is trimmed round the eaves and gables
+    const cx = x < 2 ? 2 - x : x >= W - 2 ? x - (W - 3) : 0, cy = y < 1 ? 1 : y >= H - 2 ? y - (H - 3) : 0;
+    if (cx + cy >= 3) continue;
+    const upper = y < M;
+    let col = upper ? mix(base, light, 0.45) : mix(base, dark, 0.55);
+    // straw combed down the slope: streaks a fine pixel wide that run up and down, broken along their length
+    const streak = hh(x, y >> 3) - 0.5, grain = hh(x, y) - 0.5;
+    col = sh(col, Math.round(streak * 22 + grain * 8));
+    // courses: every few fine pixels a faint lip where one layer of straw lies over the next
+    const course = upper ? (M - 1 - y) % 5 : (y - M) % 5;
+    if (course === 4) col = sh(col, upper ? -8 : -7); else if (course === 0) col = sh(col, 4);
+    // light falls off a little from left to right
+    col = sh(col, Math.round((W / 2 - x) / W * 8));
+    // weathering: grey patches and moss, more on the shaded slope
+    const n = hh(x >> 2, (y >> 2) + 30), m = hh(x, y + 60);
+    if (n < (upper ? 0.07 : 0.16) && m < 0.8) col = mix(col, m < 0.35 ? MOSS : hex('#8a8670'), 0.55);
+    // a thick ridge, bound with hazel spars crossing it
+    if (y >= M - 3 && y <= M) {
+      col = y === M ? sh(line, 4) : mix(light, base, y === M - 3 ? 0.2 : 0.5);
+      if (y > M - 3 && y < M && (x + y) % 5 === 0) col = sh(line, 18);
+    }
+    if (y === H - 1) col = mix(dark, line, 0.7);       // the eave's soft shadow
+    else if (y === H - 2) col = sh(dark, -6);
+    if (x < 2 || x >= W - 2) col = sh(col, x === 0 || x === W - 1 ? -26 : -12);   // rounded gable ends
+    f(x / 2, y / 2, col);
+  }
+  else for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const upper = y < M;
     let col = upper ? mix(base, light, 0.5) : dark;
     // courses: each row of tiles is 2 fine pixels deep, a lit lip over a shadowed underside
@@ -1295,10 +1326,17 @@ export function drawWorks(world, st, year, c0) {
     if (!buf.size) return;
     const OX = ox * RES + (RES - 1) / 2, OY = oy * RES + (RES - 1) / 2;
     const ca = Math.cos(a), sa = Math.sin(a), R = Math.ceil(Math.max(Math.hypot(x0 - OX, y0 - OY), Math.hypot(x1 - OX, y1 - OY), Math.hypot(x0 - OX, y1 - OY), Math.hypot(x1 - OX, y0 - OY))) + 1;
+    // Each fine pixel takes the scrap's pixel under its middle. On the outline, where the turned edge cuts
+    // through a pixel, it is laid down only as far as the edge covers it (nine samples a pixel), so a turned
+    // building's edges come out smooth, not stepped; inside, every pixel stays crisp.
+    const SUB = [-1 / 3, 0, 1 / 3];
+    const at = (dx, dy) => buf.get((Math.round(OY - sa * dx + ca * dy) + 8192) * 16384 + (Math.round(OX + ca * dx + sa * dy) + 8192));
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
-      const sx = Math.round(OX + ca * dx + sa * dy), sy = Math.round(OY - sa * dx + ca * dy);
-      const o = buf.get((sy + 8192) * 16384 + (sx + 8192));
-      if (o) fine(Math.round(OX + dx), Math.round(OY + dy), o, o[3]);
+      const o = at(dx, dy);
+      let k = 0, any = o;
+      for (const ex of SUB) for (const ey of SUB) { const q = at(dx + ex, dy + ey); if (q) { k++; any = any || q; } }
+      if (!any) continue;
+      fine(Math.round(OX + dx), Math.round(OY + dy), any, any[3] * (o && k >= 7 ? 1 : Math.max(k, 1) / 9));
     }
   };
   for (const b of (st && st.buildings) || []) {

@@ -1,7 +1,7 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
-import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
+import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
 import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
@@ -148,7 +148,7 @@ const boats = [[boatData.x, boatData.y, boatData.rot], [boatData.x + 12, boatDat
 });
 
 HOUSE_SIZES.forEach(([L, D], vi) => {
-  for (let tint = 0; tint < 3; tint++) addLayer(drawHouse(L, D, tint), objs.filter(o => o.type === 'house' && o.variant === vi && o.tint === tint), 3);
+  for (let tint = 0; tint < 3; tint++) addLayer(drawHouse(L, D, tint, THATCHED(vi)), objs.filter(o => o.type === 'house' && o.variant === vi && o.tint === tint), 3);
 });
 // Houses stand in proportion to the folk, the nearest to the plaza first.
 const houseRank = byType('house').sort((a, b) => Math.hypot(a.x - world.village.x, a.y - world.village.y) - Math.hypot(b.x - world.village.x, b.y - world.village.y));
@@ -166,14 +166,14 @@ function pool(name, cv, cap, order = 3) {
 }
 const MAX_HOMES = 45;
 [0, 1, 2].forEach(v => pool('hut' + v, drawHut(v), MAX_HOMES));
-[0, 1, 2].forEach(v => pool('house' + v, drawHouse(...HOUSE_SIZES[v], v), MAX_HOMES));
+[0, 1, 2].forEach(v => pool('house' + v, drawHouse(...HOUSE_SIZES[v], v, THATCHED(v)), MAX_HOMES));
 pool('tent0', drawTent(0), 10); pool('tent1', drawTent(1), 10);
 pool('rack', drawRack(false), 6, 2); pool('meatrack', drawRack(true), 4, 2);
 pool('net', drawNet(), 4, 1); pool('hide', drawHide(), 6, 1);
 pool('boat', drawBoat(), 4, 2);
 // the farming village's new cottages, raised along its ways as it grows
 const GROW_CAP = 40;
-for (let v = 0; v < 5; v++) for (let t = 0; t < 3; t++) pool('grow' + v + '_' + t, drawHouse(...HOUSE_SIZES[v], t), GROW_CAP);
+for (let v = 0; v < 5; v++) for (let t = 0; t < 3; t++) pool('grow' + v + '_' + t, drawHouse(...HOUSE_SIZES[v], t, THATCHED(v)), GROW_CAP);
 const hearth = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), material(toTexture(drawHearth())));
 hearth.renderOrder = 3; scene.add(hearth);
 const flame = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), material(toTexture(drawFlame()), null));
