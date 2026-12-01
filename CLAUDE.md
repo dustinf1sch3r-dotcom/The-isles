@@ -25,6 +25,7 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
 - Save keys (src/main.js): `isles2.sim` is the running autosave, `isles2.slot1`..`3` the menu's save slots
   ({savedAt, label, sim}), `isles2.settings` the menu settings. Loading a slot writes it to `isles2.sim` and reloads with its `?seed=`. Keys 'the-isles', 'the-isles.save', 'the-isles.meta'
   belong to the old game: never use them.
+- Load time: `node tools/loadtime.js [runs]` times a new game per start (headless WebGL is software, so frames run slow).
 - When adding files, add them to FILES in `sw.js` and bump its cache name (`the-isles-vN`).
 
 ## File map

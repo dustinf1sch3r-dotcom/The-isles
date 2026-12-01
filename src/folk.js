@@ -22,7 +22,7 @@ const WORKSHOPS = { tannery: 'scrape', weaver: 'loom', smithy: 'hammer' };
 const STATIONS = {
   weaver: [[3, 4, 'loomBare', -1], [4, 9, 'loomBare', 1], [-3, 10, 'reap', -1], [9, 11, 'loomBare', 1], [-10, 11, 'reap', 1]],
   tannery: [[-2, 9, 'scrapeBare', -1], [4, 4, 'reap', 1], [8, 9, 'scrapeBare', -1], [10, 1, 'reap', -1], [-13, 9, 'scrapeBare', 1]],
-  smithy: [[-8, 8, 'hammerBare', 1], [3, 3, 'scrapeBare', -1], [9, 0, 'hoe', -1], [5, 12, 'reap', -1], [-11, 3, 'idle', 1]],
+  smithy: [[-8, 8, 'hammerBare', 1], [-1, 5, 'scrapeBare', -1], [9, 0, 'hoe', -1], [5, 12, 'reap', -1], [-11, 3, 'idle', 1]],
 };
 const DIG = { quarry: 'pick', claypit: 'pick', mine: 'pick' };
 
