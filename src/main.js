@@ -1180,6 +1180,7 @@ function begin(start) {
   saveSim(); startView(); applyCamera(); refresh();
 }
 const bars = makeUI(view, {
+  climate: () => world.climate || null,
   speed: v => setSpeed(v),
   pick: k => { if (ui.works === k) { ui.works = null; ui.worksOpen = false; } else { ui.works = k; ui.worksOpen = true; } refresh(); },
   menu: v => setMenu(v),
@@ -1206,7 +1207,6 @@ refresh();
 window.__isles = {
   startMap: () => startScreen(),
   sim: () => sim,
-  climate: () => world.climate || null,
   waymark: () => (sim.neighbours && sim.neighbours[0] ? waymarkAt(world, sim.neighbours[0]) : null),
   begin: start => begin(start),
   choosing: () => choosing,
