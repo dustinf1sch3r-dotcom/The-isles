@@ -43,6 +43,9 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
   in drawWorks `put.fine(fx, fy)` takes fine coordinates. Size meshes with `sizeOf(canvas)`, never `canvas.width`, and
   copy a scaled canvas with `drawImage(c, 0, 0, w, h)`.
 - `src/ui.js` start screen, top bar (speeds, Menu), the side panel (Works and Ledger tabs), the Esc menu, banners, player wording.
+  Works tab: a line under each work (ABOUT) and a hover box with cost and rough yearly yield (`yieldWords`, from `yearYield(st, type)` in sim.js,
+  which reads the sim's own rates). Ledger: Stores and Goods show 'Last year', the change over the last full year, from `lastYear.change`
+  (sim notes `lastYear.stores` each winter).
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
 - `tools/` the two check scripts above. `old/` the previous game: never touch it.
 

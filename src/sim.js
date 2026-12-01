@@ -115,6 +115,32 @@ const AS_NEEDED = { fields: 1, herd: 1, mill: 1, bake: 1 }; // these take what t
 export function baseCrew(st, k) { return k === 'fish' ? st.dockHands || 0 : k === 'build' ? BUILD_HANDS : SHOP_CREW[k] || MINE_CREW[k] || (k === 'coppice' ? COPPICE_CREW : k === 'flocks' ? PASTURE_CREW : k === 'burners' ? BURN_CREW : CREW); }
 export const maxCrew = (st, k) => Math.max(MAX_CREW, k === 'fish' ? st.dockHands || 0 : 0);
 export const asNeeded = k => !!AS_NEEDED[k];
+// How much the tools help fields, woods and quarries (worn tools slow them, copper and iron speed them).
+export const toolFactor = st => 0.85 + 0.15 * (st.tooled ?? 1) + 0.25 * (st.copperShare || 0) + 0.40 * (st.ironShare || 0);
+// Roughly what one work or building brings in over a year with its usual crew, from the rates above, for the
+// Works tab. Weather, felling, the store resting and thinning deposits all shift the real figure.
+const seasonSum = a => a.reduce((x, y) => x + y, 0);
+export function yearYield(st, type) {
+  const tx = toolFactor(st);
+  const work = k => ({ crew: baseCrew(st, k), good: WORK_STORE[k], n: baseCrew(st, k) * WORK_RATE[k] * seasonSum(WORK_SEASON[k]) * (k === 'wood' || k === 'quarry' || k === 'claypit' ? tx : 1) });
+  switch (type) {
+    case 'field': return { crew: 0, good: 'grain', n: PLOT_TILES * (FIELD_YIELD * tx - SEED_PER_FIELD) };
+    case 'coppice': return { crew: COPPICE_CREW, good: 'wood', n: COPPICE_TILES / COPPICE_ROT * COPPICE_WOOD };
+    case 'pasture': {
+      const flock = Math.round(PASTURE_TILES * PASTURE_BEASTS * 1.2), kept = Math.round(PASTURE_TILES * PASTURE_BEASTS * 0.8);
+      return { crew: PASTURE_CREW, good: 'wool', n: flock * 0.5, milk: flock * 0.2 * 2, cull: flock - kept };
+    }
+    case 'tannery': return { crew: SHOP_CREW.tannery, good: 'leather', n: SHOP_CREW.tannery * 2 * seasonSum(SHOP_SEASON.tannery), takes: 1 };
+    case 'weaver': return { crew: SHOP_CREW.weaver, good: 'cloth', n: SHOP_CREW.weaver * 1.5 * seasonSum(SHOP_SEASON.weaver), takes: 2 };
+    case 'smithy': return { crew: SHOP_CREW.smithy, good: 'tools', n: SHOP_CREW.smithy * 4 * seasonSum(SHOP_SEASON.smithy) };
+    case 'mill': return { crew: MILL_CREW, good: 'grain', n: MILL_CREW * MILL_RATE * 4, feeds: MILL_CREW * MILL_RATE / 1 };
+    case 'bakehouse': return { crew: BAKE_CREW, good: 'grain', n: BAKE_CREW * BAKE_RATE * 4, feeds: BAKE_CREW * BAKE_RATE / 1 };
+    case 'longhouse': return { crew: 0, room: LONGHOUSE_ROOM };
+    case 'granary': return { crew: 0, lost: 1 - GRANARY_KEEP ** 4, lostBare: 1 - KEEP.grain ** 4 };
+    case 'bloomery': return { crew: 0 };
+    default: return WORK_RATE[type] ? work(type) : null;
+  }
+}
 export const stewardsNeeded = st => Math.ceil(folkOf(st) / FOLK_PER_STEWARD);
 const eff = (h, base) => Math.min(h, base) + 0.5 * Math.max(0, h - base);
 export function newBoard(st) {
@@ -191,6 +217,7 @@ const BAND_K = 80;
 const FISH = [1.0, 1.5, 1.0, 0.35];
 const FORAGE = [0.35, 1.0, 1.2, 0.15];
 const KEEP = { grain: 0.97, fish: 0.25, meat: 0.35, milk: 0.1, wild: 0.3 };
+const GRANARY_KEEP = 0.995; // grain kept a season in a granary
 const FIELD_RADIUS = 24; // tiles from the village centre
 export const YARD = 6; // tiles round a hamlet's centre kept for huts
 // How fast a well-kept folk grows. Tuned so a village well fed and housed doubles in ~20 years
@@ -1167,7 +1194,7 @@ function stepSettlement(state, st, world) {
   st.ironShare = toolNeed > 0 ? feUse / toolNeed : 0;
   st.copperShare = toolNeed > 0 ? cuUse / toolNeed : 0;
   st.tooled = toolNeed > 0 ? (feUse + cuUse + plainUse) / toolNeed : 1;
-  const toolX = 0.85 + 0.15 * st.tooled + 0.25 * st.copperShare + 0.40 * st.ironShare;
+  const toolX = toolFactor(st);
 
   // Stewards are taken from the work first: elders, then older folk, then grown.
   const board = boardOf(st);
@@ -1594,7 +1621,7 @@ function stepSettlement(state, st, world) {
   // Spoiling.
   for (const k of GOODS) {
     let keep = KEEP[k];
-    if (k === 'grain') keep = granary ? 0.995 : keep;
+    if (k === 'grain') keep = granary ? GRANARY_KEEP : keep;
     else keep += (0.9 - keep) * 0.5 * potShare;
     st.store[k] = Math.max(0, st.store[k] * (st.kind === 'band' && (k === 'meat' || k === 'wild') ? 0.5 : keep));
   }
@@ -1684,6 +1711,11 @@ function stepSettlement(state, st, world) {
   y.burned = (y.burned || 0) + burnt; y.cooked = (y.cooked || 0) + cooked; y.warmed = (y.warmed || 0) + warmed;
 
   if (season === 3) {
+    // what each store holds at the year's end, and how far it has come since the last (the ledger's + and -)
+    const stores = { ...Object.fromEntries(Object.entries(st.store).map(([k, v]) => [k, Math.round(v)])), herd: Math.round(st.herd || 0), flock: (st.pastures || []).reduce((a, p) => a + p.flock, 0), pots: Math.floor(st.pots || 0) };
+    const was = st.lastYear && st.lastYear.stores;
+    y.stores = stores;
+    if (was) y.change = Object.fromEntries(Object.keys(stores).map(k => [k, stores[k] - (was[k] || 0)]));
     st.history.push({ year: s.year, folk: folkOf(st), births: y.births, deaths: Object.values(y.deaths).reduce((a, c) => a + c, 0), grain: Math.round(st.store.grain) });
     if (st.history.length > 200) st.history.shift();
     st.lastYear = y; st.year = blankYear();
