@@ -8,6 +8,8 @@ import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, to
 const STEWARDS = process.env.STEWARDS !== '0';
 // COPPICE=0 runs the 'all' player without planting coppice
 const COPPICE = process.env.COPPICE !== '0';
+// BREAD=0 runs the 'all' player without building mills or bakehouses
+const BREAD = process.env.BREAD !== '0';
 // PASTURE=0 runs the 'all' player without hedging pastures
 const PASTURE = process.env.PASTURE !== '0';
 
@@ -82,6 +84,12 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
       // and hedges a pasture when clothing runs short, about one for every thirty folk
       if (mode === 'all' && PASTURE && y >= 5 && st.store.clothing + st.store.cloth + st.store.leather < folkOf(st) * 0.2 && (st.pastures || []).length < Math.ceil(folkOf(st) / 30)) addPastureNear(s, world);
       for (const w of st.works.filter(w => w.type === 'wood' && w.cleared)) { st.works.splice(st.works.indexOf(w), 1); addWorkNear(s, world, 'wood'); }
+      // a bakehouse for about every hundred folk, a mill for about every two hundred and fifty (the old oven and windmill count)
+      if (BREAD && y >= 2) {
+        const n = t => st.buildings.filter(b => b.type === t).length;
+        if (n('bakehouse') + (st.oldOven || 0) < Math.ceil(folkOf(st) / 100)) addWorkNear(s, world, 'bakehouse');
+        if (n('mill') + (st.windmill || 0) < Math.ceil(folkOf(st) / 250)) addWorkNear(s, world, 'mill');
+      }
       if (mode === 'all' && y >= 3) {
         if (!st.works.some(w => w.type === 'quarry')) addWorkNear(s, world, 'quarry');
         if (!st.works.some(w => w.type === 'claypit' && !w.spent)) addWorkNear(s, world, 'claypit');
