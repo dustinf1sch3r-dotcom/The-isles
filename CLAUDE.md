@@ -43,6 +43,9 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
   in drawWorks `put.fine(fx, fy)` takes fine coordinates. Size meshes with `sizeOf(canvas)`, never `canvas.width`, and
   copy a scaled canvas with `drawImage(c, 0, 0, w, h)`.
 - `src/ui.js` start screen, top bar (speeds, Menu), the side panel (Works and Ledger tabs), the Esc menu, banners, player wording.
+  Works tab: a line under each work (ABOUT) and a hover box with cost and rough yearly yield (`yieldWords`, from `yearYield(st, type)` in sim.js,
+  which reads the sim's own rates). Ledger: Stores and Goods show 'Last year', the change over the last full year, from `lastYear.change`
+  (sim notes `lastYear.stores` each winter).
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
 - `tools/` the check scripts above. `proto/region/` a standalone region-map prototype (not part of the game, not in sw.js):
   `gen.js` makes the two isles from a seed (rivers cut valleys, villages sited by livelihood, dense on rich lowland), `sites.js` gives each village its kind, size, plenty and short, rough-village numbers, likely trade, the three starts and their first neighbours; `node proto/region/check.mjs` checks it. `docs/phase1-trade-plan.md` the build plan for trade. `old/` the previous game: never touch it.
@@ -115,6 +118,18 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   at hand querns at half pace; without a bakehouse 1 bakes at a hearth oven. The farm village's windmill and old oven stand
   from the start. Ovens burn 0.025 wood per grain baked, only from wood above two seasons of firewood. No building is
   paid for with a winter's firewood. simcheck's players build a bakehouse per ~100 folk and a mill per ~250 (`BREAD=0` off).
+- More workshops (2026-12-01): weaving sheds, tanneries and smithies may be built as many times as wanted (only the granary
+  stands alone). Several of a kind share the work: each in turn takes up to its usual crew, the last whatever is left, so a
+  second only takes hands once the first is overworked. The Jobs crew is per building. One bloomery serves every smithy.
+  simcheck's 'more' player raises another weaving shed or smithy when all it has are crewed near 12 (it keeps one tannery).
+- Wood, stone and tools pass (2026-12-01): plain tools last two seasons of wear (copper three, iron four), halving the smithy's
+  wood and stone for tools. Coppice tending is taken first, like field work (crew 0 stops it), and keeps its hands when food is
+  short; planting and cutting go by the board. Burners (Jobs row, tools need, crew 3) cut ripe coppice poles and char them
+  beside it (3 poles to 1 charcoal), only what the ore in store wants plus 8; iron stays 4 charcoal a bar; the smithy still
+  chars spare wood too. The Jobs tab lists each camp's wood a hand (as in spring or autumn) and trees in reach; under 20
+  (CAMP_THIN) it reads thin in red and the clock pauses once ('Thin woods'). Camps never move on their own. Crowded with no
+  wood to spare for houses: told once, and the Jobs tab says how much wood the houses wait for. simcheck's 'all' player plants
+  a coppice more for the burners (1 + folk/100) once ore waits; two fragile single-year checks are now multi-year means.
 - Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in.
 - Villagers are side-on (a view from above was tried and dropped), with no outline, shaded like the roofs, and they
   cast a shadow down and to the right like the houses (worked out in the folk shader). Clothes show the work (straw hat
