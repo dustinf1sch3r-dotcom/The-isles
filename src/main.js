@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { drawGround, drawHouse, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
-import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT } from './sim.js';
+import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
@@ -56,7 +56,7 @@ let choosing = false;
 if (!sim) { sim = newSim(seed, world, urlStart || 'farm'); choosing = !urlStart; }
 
 // Fields overlay, redrawn only when the season or the fields change.
-const fieldCanvas = drawFields(world, sim.settlements[0].plots, sim.season, null, null, sim.settlements[0].coppices);
+const fieldCanvas = drawFields(world, sim.settlements[0].plots, sim.season, null, null, sim.settlements[0].coppices, sim.settlements[0].pastures);
 const fieldTex = toTexture(fieldCanvas);
 const fieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldTex, 'ground'));
 fieldMesh.position.set(SIZE / 2, SIZE / 2, 0);
@@ -75,8 +75,10 @@ const FIELD_FADE = 2.5; // seconds
 let fieldKey = '', fieldFadeAt = -1e9;
 // a coppice redraws as it is planted, grows a year, is cut, or goes untended
 const coppiceKey = st => (st.coppices || []).map(c => c.id + ':' + Math.floor(c.planted * 10) + ':' + (c.tended < 0.5 ? 'u' : '') + ':' + c.ages.map(a => Math.floor(a)).join('.')).join(',');
+// a pasture redraws as it is hedged, stocked, or goes untended
+const pastureKey = st => (st.pastures || []).map(p => p.id + ':' + Math.floor(p.hedged * 10) + ':' + (p.tended < 0.5 ? 'u' : '') + ':' + Math.min(4, Math.floor(p.flock / 2))).join(',');
 function refreshFields() {
-  const st = sim.settlements[0], key = sim.season + ':' + st.kind + ':' + st.fields.join(',') + '|' + coppiceKey(st);
+  const st = sim.settlements[0], key = sim.season + ':' + st.kind + ':' + st.fields.join(',') + '|' + coppiceKey(st) + '|' + pastureKey(st);
   if (key === fieldKey) return;
   if (fieldKey) {
     const g = fieldWas.getContext('2d');
@@ -85,7 +87,7 @@ function refreshFields() {
   }
   fieldKey = key;
   const terr = st.kind === 'band' ? { x: world.village.x, y: world.village.y, r: (TERRITORY_R + 1.5) * world.TILE } : null;
-  drawFields(world, st.plots, sim.season, fieldCanvas, terr, st.coppices);
+  drawFields(world, st.plots, sim.season, fieldCanvas, terr, st.coppices, st.pastures);
   fieldTex.needsUpdate = true;
 }
 
@@ -404,7 +406,7 @@ function refreshLook() {
   const where = `${sim.start}:${st.kind}:${Math.round(st.x)}:${Math.round(st.y)}`;
   const cottages = farm ? cottagesOf(sim) : [];
   const gk = where + '|' + (band ? '' : trackKey(st)) + '|' + cottages.map(c => c.key).join(',');
-  const look = gk + '|' + (farm || band ? '' : (st.fields.length + coppiceTiles(st).length) + ':' + [...(st.works || []), ...(st.buildings || [])].map(w => w.tile).join(','));
+  const look = gk + '|' + (farm || band ? '' : (st.fields.length + coppiceTiles(st).length + pastureTiles(st).length) + ':' + [...(st.works || []), ...(st.buildings || [])].map(w => w.tile).join(','));
   if (look === lookKey) return false;
   lookKey = look; shownHouses = -1; houseKey = '';
   if (gk !== groundKey) {
@@ -493,7 +495,7 @@ function refreshHouses() {
   const st = sim.settlements[0], farm = isFarm();
   // the map shows the houses the folk have built (a farmstead's barns and byres count in with them)
   const n = farm ? Math.round(st.houses * 3) : st.kind === 'band' ? Math.max(3, Math.round(st.bands.reduce((a, b) => a + b, 0) / 5)) : Math.max(2, st.houses);
-  const hk = n + '|' + (farm ? trackKey(st) + ':' + (st.homes || []).length + ':' + (st.fields.length + coppiceTiles(st).length) + ':' + (st.works || []).length + ':' + (st.buildings || []).length : '');
+  const hk = n + '|' + (farm ? trackKey(st) + ':' + (st.homes || []).length + ':' + (st.fields.length + coppiceTiles(st).length + pastureTiles(st).length) + ':' + (st.works || []).length + ':' + (st.buildings || []).length : '');
   if (hk === houseKey) return;
   houseKey = hk; shownHouses = n;
   const touched = new Set();
@@ -676,6 +678,7 @@ const up = e => {
     const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
     if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty, true);
     else if (ui.worksOpen && ui.works === 'coppice') toggleCoppiceAt(tx, ty, true);
+    else if (ui.worksOpen && ui.works === 'pasture') togglePastureAt(tx, ty, true);
     else if (ui.worksOpen && ui.works) toggleWorkAt(ui.works, tx, ty, true);
     else tellAbout(tx, ty);
   }
@@ -713,6 +716,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'j') bars.tab('jobs');
   else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; refresh(); } }
   else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; refresh(); } }
+  else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; refresh(); } }
   else if (k === 'r') { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); }
   else if (k === '+' || k === '=') zoomAt(W / 2, H / 2, 1.25);
   else if (k === '-' || k === '_') zoomAt(W / 2, H / 2, 1 / 1.25);
@@ -764,7 +768,7 @@ const GREAT = [[/ is raised\./, 'Raised'], [/first copper|first iron|Copper blad
 const PERIOD = 6;
 let acc = 0;
 // A refused tap says why, in the banner.
-const WORK_NAME = { field: 'No field', coppice: 'No coppice', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary',
+const WORK_NAME = { field: 'No field', coppice: 'No coppice', pasture: 'No pasture', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary',
   longhouse: 'No longhouse', tannery: 'No tannery', weaver: 'No weaving shed', smithy: 'No smithy', bloomery: 'No bloomery', bogpit: 'No bog pit', ironmine: 'No iron mine' };
 function refuse(type, why) { bars.banner(WORK_NAME[type] || 'Not here', why); }
 // Setting something that would pull cottages down: first try it on a copy and see which cottages go.
@@ -798,7 +802,7 @@ function withCottages(apply, what, done, refuseWhy) {
   });
   return true;
 }
-const SAY_WHAT = { field: 'this field', coppice: 'this coppice', wood: 'the woodcutters', quarry: 'the quarry', claypit: 'the clay pit', mine: 'the copper mine', granary: 'the granary',
+const SAY_WHAT = { field: 'this field', coppice: 'this coppice', pasture: 'this pasture', wood: 'the woodcutters', quarry: 'the quarry', claypit: 'the clay pit', mine: 'the copper mine', granary: 'the granary',
   longhouse: 'the longhouse', tannery: 'the tannery', weaver: 'the weaving shed', smithy: 'the smithy', bloomery: 'the bloomery', bogpit: 'the bog pit', ironmine: 'the iron mine' };
 // Red marks over the cottages that would go.
 const markTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d');
@@ -832,6 +836,15 @@ function toggleCoppiceAt(tx, ty, say = false) {
   const done = () => { refreshFields(); refreshWorks(); saveSim(); refresh(); };
   const ok = say ? withCottages(apply, SAY_WHAT.coppice, done, 'coppice') : (apply(sim) && (done(), true));
   if (!ok && say) refuse('coppice', whyNotCoppice(sim, world, tile0) || 'No room for a coppice there.');
+  return ok;
+}
+function togglePastureAt(tx, ty, say = false) {
+  if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
+  const tile0 = ty * world.N + tx;
+  const apply = s => { const j = pickPasture(s, world, tile0); return j >= 0 && togglePasture(s, world, j); };
+  const done = () => { refreshFields(); refreshWorks(); saveSim(); refresh(); };
+  const ok = say ? withCottages(apply, SAY_WHAT.pasture, done, 'pasture') : (apply(sim) && (done(), true));
+  if (!ok && say) refuse('pasture', whyNotPasture(sim, world, tile0) || 'No room for a pasture there.');
   return ok;
 }
 const BUILDS = ['granary', 'longhouse', 'tannery', 'weaver', 'smithy'];
@@ -875,6 +888,7 @@ function tellAbout(tx, ty) {
     if (w && w.dep === dep) line += ' ' + leftWords(w) + '.';
     else if (kind === 'ironrock' && st.kind !== 'band' && !ironMineAllowed(st)) line += ' The smith cannot yet work the hard ore.';
   } else if (st.kind !== 'band' && coppiceAt(st, tile)) { title = 'Coppice'; line = coppiceWords(coppiceAt(st, tile)); }
+  else if (st.kind !== 'band' && pastureAt(st, tile)) { title = 'Pasture'; line = pastureWords(pastureAt(st, tile)); }
   else if (st.kind !== 'band' && st.felled && tile in st.felled) { title = 'Cut over'; line = 'Cut over. It will grow back in time.'; }
   else if (world.tiles[tile] === 2) { title = 'Woodland'; line = 'Standing timber.'; }
   if (title) bars.banner(title, line);
@@ -890,6 +904,14 @@ function coppiceWords(c) {
   const wait = Math.max(0, Math.ceil(Math.min(...c.ages.map((a, i) => (c.cuts[i] ? COPPICE_ROT : COPPICE_FIRST) - a))));
   const when = wait <= 0 ? 'some ready to cut' : `the next ready in ${wait} year${wait === 1 ? '' : 's'}`;
   return `A coppice of ${n} stools. ${cut ? cut + ' cut, ' + when : when[0].toUpperCase() + when.slice(1)}.`;
+}
+// What a pasture looks like to the folk: hedged or not, and its flock.
+function pastureWords(p) {
+  if (p.hedged < 1) return `A pasture of ${p.tiles.length} acres. Being hedged.`;
+  const of = `A pasture of ${p.tiles.length} acres`, bears = pastureBears(p);
+  if (!p.flock) return `${of}, hedged. It waits for lambs from the herd.`;
+  if (p.tended < 0.5) return `${of}. ${p.flock} beasts, untended: they stray and sicken.`;
+  return `${of}. ${p.flock} beasts${p.flock < bears * 0.75 ? `, filling toward ${bears}` : ''}.`;
 }
 function runSeasons(n, onClock = false) {
   const said = [];
@@ -947,6 +969,7 @@ window.__isles = {
   setWorksMode: type => { ui.worksOpen = !!type; ui.works = type || null; refresh(); },
   toggleField: (tx, ty) => toggleFieldAt(tx, ty),
   tapCoppice: (tx, ty) => toggleCoppiceAt(tx, ty),
+  tapPasture: (tx, ty) => togglePastureAt(tx, ty),
   whyNotWork: (type, tx, ty) => whyNotWork(sim, world, type, ty * world.N + tx),
   canFarm: (tx, ty) => canFarm(sim, world, ty * world.N + tx),
   // set a work exactly on a tile (tests), or as a tap does, the village picking the spot near it

@@ -62,7 +62,18 @@ const COPPICE_WOOD = 40;      // poles from one tile, about half what a grown tr
 const COPPICE_PLANT = 0.5;    // hand-seasons to plant one tile
 const COPPICE_TEND = 0.12;    // hands a tile wants each growing season
 const COPPICE_RATE = 4;       // poles cut by a hand in a season: light work beside felling a grown tree
-const GROW_SEASON = [1 / 3, 1 / 3, 1 / 3, 0]; // years of growth a fully tended season brings (none in winter)
+const GROW_SEASON = [1 / 3, 1 / 3, 1 / 3, 0];
+// Pasture: an uneven strip of grass the folk hedge round and keep a flock on, mostly sheep. Its shepherds hedge it
+// (a few hand-seasons and a little wood a tile), then it is stocked from the herd's lambs and fills over a few
+// years. A hedged pasture bears about ten times the beasts open grass does. Beasts past what it bears are
+// slaughtered each autumn for hides and meat; wool is shorn in summer. Untended flocks stray and sicken in winter.
+export const PASTURE_TILES = 12, PASTURE_CREW = 2, PASTURE_MIN = 9;
+const PASTURE_BEASTS = 0.7;   // beasts a hedged tile bears
+const PASTURE_HEDGE = 0.3;    // hand-seasons to hedge one tile
+const PASTURE_WOOD = 1;       // wood for stakes and wattle, one a tile
+const PASTURE_STOCK = 3;      // beasts brought over from the herd each spring while a pasture is filling
+const FLOCK_CARE = 6;         // beasts one shepherd keeps
+const COMMON_BEASTS = 0.05;   // beasts a tile of open grass bears // years of growth a fully tended season brings (none in winter)
 // Wood burned per head each season: cooking fires all year, and warmth in the cold months.
 const COOK = 0.03;
 const HEAT = [0.015, 0, 0.015, 0.11];
@@ -76,15 +87,15 @@ const WORK_FAR = 24, WORK_MAX = 40;
 // (per site) and a lock. Stewards are villagers set to run the board: while there are any, they send
 // hands first where the village is shortest (or to the aim the player chose), for as many folk as they
 // can look after; the rest of the hands go down the board in the player's order.
-export const JOB_ROWS = ['fields', 'herd', 'fish', 'build', 'smithy', 'weaver', 'tannery', 'wood', 'coppice', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
-export const JOB_NEED = { fields: 'food', herd: 'food', fish: 'food', build: 'build', quarry: 'build', claypit: 'build', wood: 'wood', coppice: 'wood',
+export const JOB_ROWS = ['fields', 'herd', 'flocks', 'fish', 'build', 'smithy', 'weaver', 'tannery', 'wood', 'coppice', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
+export const JOB_NEED = { fields: 'food', herd: 'food', fish: 'food', build: 'build', quarry: 'build', claypit: 'build', wood: 'wood', coppice: 'wood', flocks: 'cloth',
   weaver: 'cloth', tannery: 'cloth', smithy: 'tools', mine: 'tools', bogpit: 'tools', ironmine: 'tools' };
 export const AIMS = ['needs', 'food', 'wood', 'crafts'];
 const AIM_LEAN = { needs: {}, food: { food: 1 }, wood: { wood: 1, build: 1 }, crafts: { cloth: 1, tools: 1 } };
 export const MAX_CREW = 12;          // most hands one site takes; past its usual crew each brings in half
 export const FOLK_PER_STEWARD = 40;
 const AS_NEEDED = { fields: 1, herd: 1 }; // these take what the season's work asks, no crew to set
-export function baseCrew(st, k) { return k === 'fish' ? st.dockHands || 0 : k === 'build' ? BUILD_HANDS : SHOP_CREW[k] || MINE_CREW[k] || (k === 'coppice' ? COPPICE_CREW : CREW); }
+export function baseCrew(st, k) { return k === 'fish' ? st.dockHands || 0 : k === 'build' ? BUILD_HANDS : SHOP_CREW[k] || MINE_CREW[k] || (k === 'coppice' ? COPPICE_CREW : k === 'flocks' ? PASTURE_CREW : CREW); }
 export const maxCrew = (st, k) => Math.max(MAX_CREW, k === 'fish' ? st.dockHands || 0 : 0);
 export const asNeeded = k => !!AS_NEEDED[k];
 export const stewardsNeeded = st => Math.ceil(folkOf(st) / FOLK_PER_STEWARD);
@@ -298,6 +309,7 @@ export function whyNotFarm(state, world, tile) {
   if (state.start !== 'farm' && d < YARD) return 'Too near the huts.';
   if (siteAt(st, world, tile)) return 'Something stands there.';
   if (coppiceAt(st, tile)) return 'A coppice grows there.';
+  if (pastureAt(st, tile)) return 'A pasture lies there.';
   if (d > FIELD_RADIUS) return 'Too far from home.';
   // no ploughing over a trodden track
   if (trackTiles(world, st, true).has(tile)) return 'A track runs there.'; // a lane gives way to the plough
@@ -309,8 +321,8 @@ export function whyNotFarm(state, world, tile) {
 // --- Coppice ---
 export const coppiceAt = (st, tile) => (st.coppices || []).find(c => c.tiles.includes(tile)) || null;
 export const coppiceTiles = st => (st.coppices || []).flatMap(c => c.tiles);
-// Ground a field, a coppice, a building or a home cannot take: fields and coppice.
-export const plantedTiles = st => new Set([...st.fields, ...coppiceTiles(st)]);
+// Ground a field, a coppice, a building or a home cannot take: fields, coppice and pasture.
+export const plantedTiles = st => new Set([...st.fields, ...coppiceTiles(st), ...pastureTiles(st)]);
 export function canCoppice(state, world, tile) { return !whyNotCoppice(state, world, tile); }
 export function whyNotCoppice(state, world, tile) {
   const st = state.settlements[0];
@@ -349,6 +361,47 @@ export function toggleCoppice(state, world, tile) {
 }
 // A coppice tile's look: 0 bare ground being planted, then its growth in years since planting or the last cut.
 export const coppiceRipe = (c, i) => c.planted >= 1 && c.ages[i] >= (c.cuts[i] ? COPPICE_ROT : COPPICE_FIRST);
+
+// --- Pasture ---
+export const pastureAt = (st, tile) => (st.pastures || []).find(c => c.tiles.includes(tile)) || null;
+export const pastureTiles = st => (st.pastures || []).flatMap(c => c.tiles);
+export const pastureBears = p => Math.round(p.tiles.length * PASTURE_BEASTS);
+export const flocksOf = st => (st.pastures || []).reduce((a, p) => a + p.flock, 0);
+export function canPasture(state, world, tile) { return !whyNotPasture(state, world, tile); }
+export function whyNotPasture(state, world, tile) {
+  const st = state.settlements[0];
+  if (!st || st.kind === 'band') return 'The band keeps no pasture.';
+  if (st.fields.includes(tile)) return 'Fields lie there.';
+  return whyNotFarm(state, world, tile);
+}
+// Where a pasture goes: the tapped ground, or the nearest open ground near it.
+export function pickPasture(state, world, tile) {
+  const st = state.settlements[0], N = world.N, tx = tile % N, ty = Math.floor(tile / N);
+  if (pastureAt(st, tile)) return tile;
+  let best = -1, bs = Infinity;
+  for (let y = ty - 3; y <= ty + 3; y++) for (let x = tx - 3; x <= tx + 3; x++) {
+    if (x < 0 || y < 0 || x >= N || y >= N) continue;
+    const dt = Math.hypot(x - tx, y - ty), j = y * N + x;
+    if (dt > 3.5 || !canPasture(state, world, j)) continue;
+    const score = dt + siteHash(j, 23) * 0.2;
+    if (score < bs) { bs = score; best = j; }
+  }
+  return best;
+}
+// Hedge a pasture at a tile, or give one up (its flock goes back to the common herd). Returns true if changed.
+export function togglePasture(state, world, tile) {
+  const st = state.settlements[0];
+  if (!st || st.kind === 'band') return false;
+  st.pastures = st.pastures || [];
+  const c = pastureAt(st, tile);
+  if (c) { st.pastures.splice(st.pastures.indexOf(c), 1); st.herd += c.flock; return true; }
+  const q = layPlot(world, tile, j => canPasture(state, world, j), PASTURE_TILES);
+  if (!q || q.tiles.length < PASTURE_MIN) return false;
+  st.pastures.push({ id: q.id, ang: q.ang, tiles: q.tiles, hedged: 0, flock: 0, tended: 1, hands: 0 });
+  trimLanes(world, state, q.tiles);
+  if (st.homes && st.homes.length) { const T = world.TILE, gone = new Set(q.tiles); st.homes = st.homes.filter(h => ![[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]].some(([a, b]) => gone.has(Math.floor((h.y + b) / T) * world.N + Math.floor((h.x + a) / T)))); }
+  return true;
+}
 
 // --- Works and buildings ---
 // The work or building standing on (or, for a camp, right by) a tile.
@@ -414,7 +467,7 @@ export function whyNotWork(state, world, type, tile) {
   if (tile < 0 || tile >= N * N) return 'Off the land.';
   if (world.tiles[tile] === 1) return 'Not on water.';
   const d = tdist(world, tile, st.x, st.y);
-  const fieldAt = j => st.fields.includes(j) || !!coppiceAt(st, j);
+  const fieldAt = j => st.fields.includes(j) || !!coppiceAt(st, j) || !!pastureAt(st, j);
   if (BUILD_TYPES.includes(type)) {
     if (d > FIELD_RADIUS) return 'Too far from home.';
     if (fieldAt(tile)) return 'Fields lie there.';
@@ -1113,9 +1166,24 @@ function stepSettlement(state, st, world) {
   const fieldWant = season === 0 ? Math.min(st.fields.length, bySeed) * SOW_HANDS : season === 1 ? st.sown * TEND_HANDS : season === 2 ? st.sown * REAP_HANDS : 0;
   const fieldSite = site('fields', null, fieldWant);
   // Herd: grows in spring toward what the pasture bears.
-  const cap = Math.max(4, (st.pasture - st.fields.length - coppiceTiles(st).length) * 0.05);
+  const cap = Math.max(4, (st.pasture - st.fields.length - coppiceTiles(st).length - pastureTiles(st).length) * COMMON_BEASTS);
   if (season === 0) st.herd = Math.min(cap * 1.15, st.herd + binom(s, Math.round(st.herd), 0.3));
   const herdSite = site('herd', null, st.herd / 12);
+  // Pastures: hedging first (not in winter), then the flock is stocked from the herd and lambs in spring.
+  const flockSites = [];
+  for (const p of st.pastures || []) {
+    const n = p.tiles.length, bears = pastureBears(p);
+    if (p.hedged >= 1 && season === 0) {
+      const take = Math.min(PASTURE_STOCK, Math.max(0, bears - p.flock), Math.max(0, Math.floor(st.herd - 4)));
+      st.herd -= take; p.flock += take;
+      p.flock = Math.min(Math.round(bears * 1.2), p.flock + binom(s, Math.round(p.flock), 0.35));
+    }
+    const hedge = p.hedged < 1 && season < 3 ? (1 - p.hedged) * n * PASTURE_HEDGE : 0;
+    const keep = p.hedged >= 1 ? Math.max(0.5, p.flock / FLOCK_CARE) : 0;
+    p.need = { hedge, keep };
+    const useful = Math.ceil((hedge + keep) * 2) / 2;
+    flockSites.push(site('flocks', p, Math.min(lim('flocks'), useful), Math.min(MAX_CREW, useful)));
+  }
   const fishSite = st.dockHands ? site('fish', null, lim('fish'), maxCrew(st, 'fish')) : null;
 
   // Big works: paid for when the store holds enough, raised in spring or summer by their crew.
@@ -1225,9 +1293,43 @@ function stepSettlement(state, st, world) {
     st.herd -= kill;
     st.store.meat += kill * 3;
     st.store.hides += kill;
+    st.year.hidesBeasts = (st.year.hidesBeasts || 0) + kill;
   }
-  if (season === 1) st.store.wool += st.herd * 0.5 * herdCare;
+  if (season === 1) { st.store.wool += st.herd * 0.5 * herdCare; st.year.wool = (st.year.wool || 0) + st.herd * 0.5 * herdCare; }
   if (season === 3 && herdCare < 1) st.herd = Math.max(0, st.herd - binom(s, Math.round(st.herd), 0.1));
+
+  // Flocks: hedging, then keeping. Milk in spring and summer, wool in summer, the cull in autumn:
+  // beasts past what a pasture bears go first to pastures still filling, the rest to the knife.
+  const filling = season === 2 ? flockSites.map(x => x.ref).filter(p => p.hedged >= 1 && p.flock < Math.round(pastureBears(p) * 0.8)) : [];
+  for (const x of flockSites) {
+    const p = x.ref, n = p.tiles.length;
+    let h = x.h;
+    p.hands = h;
+    if (p.need.hedge > 0) {
+      const can = Math.min(h, p.need.hedge, st.store.wood / PASTURE_WOOD * PASTURE_HEDGE);
+      st.store.wood -= can / PASTURE_HEDGE * PASTURE_WOOD;
+      p.hedged = Math.min(1, p.hedged + can / (n * PASTURE_HEDGE));
+      if (p.hedged > 0.999) { p.hedged = 1; if (!st.told.hedged) { st.told.hedged = 1; say(s, `${when}. A pasture is hedged. Come spring, lambs from the herd will stock it.`); } }
+      continue;
+    }
+    if (p.hedged < 1) continue;
+    const care = p.need.keep > 0 ? Math.min(1, h / p.need.keep) : 1;
+    p.tended = care;
+    if (season <= 1) st.store.milk += p.flock * 0.2 * care;
+    if (season === 1) { const w = p.flock * 0.5 * care; st.store.wool += w; st.year.wool = (st.year.wool || 0) + w; }
+    if (season === 2) {
+      let kill = Math.max(0, p.flock - Math.round(pastureBears(p) * 0.8));
+      p.flock -= kill;
+      for (const q of filling) { const m = Math.min(kill, Math.round(pastureBears(q) * 0.8) - q.flock); if (m > 0) { q.flock += m; kill -= m; } } st.store.meat += kill * 2; st.store.hides += kill;
+      st.year.hidesBeasts = (st.year.hidesBeasts || 0) + kill;
+    }
+    if (season === 3 && care < 1) {
+      const lost = binom(s, Math.round(p.flock), 0.15 * (1 - care));
+      p.flock = Math.max(0, p.flock - lost);
+      if (care < 0.5 && lost > 0 && !p.untold) { p.untold = 1; say(s, `${when}. A flock goes untended; beasts stray and sicken.`); }
+    }
+    if (care >= 0.9) p.untold = 0;
+  }
 
   // Fishing.
   if (fishSite) st.store.fish += eff(fishSite.h, st.dockHands) * (st.fishRate || 1) * FISH[season] * (0.8 + rand(s) * 0.4);
@@ -1237,7 +1339,7 @@ function stepSettlement(state, st, world) {
   const hungry = storeTotal(st) < needOf(st) && st.last.fed < 0.98;
   if (hungry && st.works.length) { if (!st.told.hungry) { st.told.hungry = 1; say(s, `${when}. Hands were sent from the works to find food.`); } }
   else st.told.hungry = 0;
-  if (hungry) for (const x of sites) if (JOB_NEED[x.row] !== 'food') { hands += x.h; st.jobsLast.hands[x.row] -= x.h; x.h = 0; }
+  if (hungry) for (const x of sites) if (JOB_NEED[x.row] !== 'food' && x.row !== 'flocks') { hands += x.h; st.jobsLast.hands[x.row] -= x.h; x.h = 0; }
 
   // Raising the big works.
   for (const x of raising) {

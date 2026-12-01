@@ -6,7 +6,7 @@ const GOOD_NAMES = { grain: 'Grain', fish: 'Fish', meat: 'Meat', milk: 'Milk', w
 const MAT_NAMES = [['wood', 'Wood'], ['stone', 'Stone'], ['clay', 'Clay'], ['copper', 'Copper ore'], ['hides', 'Hides'], ['wool', 'Wool'],
   ['leather', 'Leather'], ['cloth', 'Cloth'], ['clothing', 'Clothing'], ['tools', 'Tools'], ['coppertools', 'Copper tools'], ['charcoal', 'Charcoal'], ['copperbar', 'Copper'],
   ['ironore', 'Iron ore'], ['ironbar', 'Iron'], ['irontools', 'Iron tools']];
-export const WORK_NAMES = { field: 'Field', coppice: 'Coppice', wood: 'Woodcutters', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse',
+export const WORK_NAMES = { field: 'Field', coppice: 'Coppice', pasture: 'Pasture', wood: 'Woodcutters', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse',
   tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine' };
 const WORK_LONG = { wood: "Woodcutters' camp", quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse',
   tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine' };
@@ -17,6 +17,7 @@ export const toolWords = st => st.ironShare >= 0.3 ? 'Iron tools' : st.copperSha
 const costWords = t => Object.entries(BUILD_COST[t]).map(([k, n]) => `${n} ${k}`).join(' and ');
 const HINTS = {
   field: 'Click open grass near the village to break a field; click a field to let it go.',
+  pasture: 'Click open grass to hedge a pasture. Lambs from the herd stock it; it keeps a flock of about eight for wool, hides and meat. Click a pasture to give it up.',
   coppice: 'Click open grass to plant a coppice of hazel and willow. Tended, it bears poles in 8 years and every 10 after. Click a coppice to grub it up.',
   wood: "Click the edge of a wood to set a woodcutters' camp; click a camp to close it.",
   quarry: 'Click grey rock to open a quarry; click a quarry to close it.',
@@ -47,6 +48,7 @@ const HELP = [
   ['B, L, J', 'Works, Ledger or Jobs.'],
   ['F', 'Break a field.'],
   ['C', 'Plant a coppice.'],
+  ['P', 'Hedge a pasture.'],
   ['R', 'Change the rations.'],
   ['Esc', 'This menu.'],
 ];
@@ -94,6 +96,7 @@ export function makeUI(view, on) {
     b.dataset.work = k;
     if (k === 'field') b.title = 'Field (F)';
     if (k === 'coppice') b.title = 'Coppice (C)';
+    if (k === 'pasture') b.title = 'Pasture (P)';
     b.addEventListener('click', () => on.pick(k));
     row.append(b);
     return [k, b];
@@ -227,7 +230,7 @@ export function makeUI(view, on) {
     const goods = band ? ['meat', 'wild', 'fish'] : GOODS;
     table('Stores', goods.map(g => [GOOD_NAMES[g], Math.round(st.store[g])]).concat(band
       ? [['Camp grounds known', st.sites.length], ['Game here', ['Scarce', 'Thin', 'Fair', 'Good', 'Plenty'][Math.min(4, Math.floor(st.sites[st.site].rich * st.sites[st.site].val * 6))]]]
-      : [['Beasts in the herd', Math.round(st.herd)], ['Fields', st.fields.length]]));
+      : [['Beasts in the herd', Math.round(st.herd)]].concat(st.pastures?.length ? [['Beasts in the pastures', st.pastures.reduce((a, p) => a + p.flock, 0)]] : [], [['Fields', st.fields.length]])));
     table('Goods', MAT_NAMES.filter(([k]) => !band || ['wood', 'hides', 'clothing'].includes(k)).map(([k, name]) => [name, Math.floor(st.store[k] || 0)])
       .concat(band ? [] : [['Pots and jars', Math.floor(st.pots || 0)], ['Houses', st.houses]]));
     if (!band) {
@@ -243,6 +246,7 @@ export function makeUI(view, on) {
         if (b.bloom) rows.push([WORK_LONG.bloomery, b.bloom.built ? 'raised' : unbuilt(b.bloom)]);
       }
       if (st.coppices?.length) rows.push([st.coppices.length === 1 ? 'Coppice' : `Coppices (${st.coppices.length})`, st.lastYear ? `${Math.round(st.lastYear.coppiced || 0)} wood cut last year` : 'growing']);
+      if (st.pastures?.length) rows.push([st.pastures.length === 1 ? 'Pasture' : `Pastures (${st.pastures.length})`, st.lastYear && st.lastYear.wool != null ? `${Math.round(st.lastYear.wool)} wool shorn, ${Math.round(st.lastYear.hidesBeasts || 0)} hides last year` : 'being hedged']);
       if (!rows.length) rows.push(['None set', '']);
       table('Works', rows);
     }
@@ -303,13 +307,13 @@ export function makeUI(view, on) {
       jsheet.append(h('p', 'sub', short.length ? 'Short of: ' + short.join(', ') + '.' : 'Nothing is short.'));
     }
     const has = {
-      fields: st.fields.length > 0, coppice: !!st.coppices?.length, herd: st.herd > 0, fish: !!st.dockHands,
+      fields: st.fields.length > 0, coppice: !!st.coppices?.length, flocks: !!st.pastures?.length, herd: st.herd > 0, fish: !!st.dockHands,
       build: (st.buildings || []).some(b => !b.built || b.bloom && !b.bloom.built),
     };
     for (const k of WORKSHOPS) has[k] = (st.buildings || []).some(b => b.type === k);
     const sites = {};
     for (const w of st.works || []) sites[w.type] = (sites[w.type] || 0) + 1;
-    const NAMES = { fields: 'Fields', herd: 'Herd', fish: 'Fishing', build: 'Building', smithy: 'Smithy', weaver: 'Weaving shed', tannery: 'Tannery',
+    const NAMES = { fields: 'Fields', herd: 'Herd', flocks: 'Flocks', fish: 'Fishing', build: 'Building', smithy: 'Smithy', weaver: 'Weaving shed', tannery: 'Tannery',
       wood: 'Woodcutters', coppice: 'Coppice', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine' };
     jsheet.append(h('h3', '', 'The board'));
     const grid = h('div', 'jobgrid');
