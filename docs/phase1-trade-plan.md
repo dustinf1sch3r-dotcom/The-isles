@@ -9,10 +9,11 @@ Nothing here is built yet. Numbers are first guesses for simcheck to tune.
 
 ---
 
-## 0. Picks made for Dustin (to confirm)
+## 0. Picks (settled 2026-12-01)
 
-Dustin was asleep when this was written, so each open question below has a pick taken on his behalf. Each one
-is easy to change before the build starts. The suggested pick comes first.
+Written while Dustin was asleep with a pick for each question; on 2026-12-01 he chose the suggested pick for P1, P3
+and P8 and let the rest stand. Build to the picks below. Also settled the same morning: the region map keeps copper
+on every seed, in a few small spots.
 
 | # | Question | Pick | Other ways |
 |---|---|---|---|
