@@ -388,9 +388,9 @@ at again once allegiance is playable (settled 2026-12-01).
    villages draw from the seeded RNG only; worldcheck tests it.
 9. **Scope creep.** War, religion, law, coin, towns all want in. Guard: war is kept in aggregate (levy,
    arms, seasons, terms) with no battle screen; religion waits; law, towns and coin come with the titles.
-11. **War swamps trade.** If fighting is cheaper than trading, nobody trades. Guard: war costs harvests,
+10. **War swamps trade.** If fighting is cheaper than trading, nobody trades. Guard: war costs harvests,
     hands and trust; worldcheck compares a trading and a warring player.
-10. **Copying.** The isles must not trace the real British Isles' coasts or use real names. The generator
+11. **Copying.** The isles must not trace the real British Isles' coasts or use real names. The generator
     shapes them from noise around a broad layout only.
 
 ---
