@@ -184,6 +184,7 @@ function pool(name, cv, cap, order = 3) {
 }
 // iso: homes stand up as blocks (src/blocks.js); the flat pictures of them are hidden
 const blocks = ISO ? makeBlocks(THREE, scene, wy, m => seasons.patch(m, 'thing')) : null;
+const ghostBlocks = ISO ? makeBlocks(THREE, scene, wy, m => seasons.patch(m, 'thing'), { ghost: true }) : null;
 let homeBlocks = [], workBlocks = [], lastFoot = [];   // iso: the blocks standing for homes (and the windmill), and for works' buildings
 const MAX_HOMES = 45;
 [0, 1, 2].forEach(v => pool('hut' + v, drawHut(v), MAX_HOMES));
@@ -1088,6 +1089,7 @@ function clearGhost() {
   if (ghost.mesh) { scene.remove(ghost.mesh); ghost.mesh.geometry.dispose(); ghost.mesh.material.map.dispose(); ghost.mesh.material.dispose(); ghost.mesh = null; }
   for (const m of ghost.marks) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
   ghost.marks = []; ghost.key = ''; ghost.last = null;
+  if (ghostBlocks) ghostBlocks.set([]);
   ghostTip.style.display = 'none';
 }
 // the tile under a point on the screen, or -1
@@ -1126,7 +1128,9 @@ function showGhost(mode, tile, key) {
     ghost.marks = markMeshes(red);
     tip = 'A click takes it away.';
   } else {
-    const g = drawGhost(world, p.add);
+    const g = drawGhost(world, p.add, { iso: ISO });
+    // iso: the buildings stand up as see-through blocks, as they will be raised
+    if (ghostBlocks) ghostBlocks.set((p.add.buildings || []).filter(b => b.type !== 'bloomery').flatMap(b => bodiesOf({ ...b, built: true, progress: 1, paid: true, bloom: null, still: true }, world)));
     if (g) {
       const mat = new THREE.MeshBasicMaterial({ map: toTexture(g.canvas), transparent: true, opacity: 0.75, depthTest: false, depthWrite: false });
       ghost.mesh = new THREE.Mesh(new THREE.PlaneGeometry(g.w, g.h), mat);

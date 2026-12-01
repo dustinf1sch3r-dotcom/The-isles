@@ -1578,8 +1578,8 @@ function drawBuilding(turned, b, still) {
 // as a wash of their colour, its track as a line of trodden earth. Drawn into a canvas over just the box they
 // cover. ghost = { buildings, works, fields, coppice, pasture, tracks } (as src/place.js preview's add).
 // Returns { canvas, x, y, w, h } in world pixels, or null when there is nothing to draw.
-export function drawGhost(world, ghost) {
-  ISO_BODY = false;
+export function drawGhost(world, ghost, opts = {}) {
+  ISO_BODY = !!opts.iso;   // iso: the buildings' bodies stand as see-through blocks (main.js), only their yards are drawn here
   const box = [Infinity, Infinity, -Infinity, -Infinity];
   const grow = (x, y, r) => { box[0] = Math.min(box[0], x - r); box[1] = Math.min(box[1], y - r); box[2] = Math.max(box[2], x + r); box[3] = Math.max(box[3], y + r); };
   const tileMid = t => [(t % N + 0.5) * TILE, (Math.floor(t / N) + 0.5) * TILE];
@@ -1643,8 +1643,9 @@ export function drawGhost(world, ghost) {
   // buildings, as they will stand when raised
   const turned = makeTurned(put, fine);
   for (const b of ghost.buildings || []) {
-    if (b.type === 'bloomery') { const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8; turned(b.rot || 0, cx, cy - 8, p => bloomery(p, cx - 12, cy - 6, { ...b, built: true })); }
+    if (b.type === 'bloomery') { ISO_BODY = false; const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8; turned(b.rot || 0, cx, cy - 8, p => bloomery(p, cx - 12, cy - 6, { ...b, built: true })); }
     else drawBuilding(turned, { ...b, built: true, progress: 1, paid: true, bloom: null }, true); // a mill's sails drawn standing
+    ISO_BODY = !!opts.iso;
   }
   // not yet raised: the whole paled a little, ringed by a soft light glow so it reads as a ghost over the map
   const glow = hex('#fff4d6'), solid = new Uint8Array(FW * FH);
@@ -1661,6 +1662,7 @@ export function drawGhost(world, ghost) {
     if (near < 3.5) { d[i * 4] = glow[0]; d[i * 4 + 1] = glow[1]; d[i * 4 + 2] = glow[2]; d[i * 4 + 3] = Math.round(200 * (1 - near / 3.6)); }
   }
   g.putImageData(img, 0, 0);
+  ISO_BODY = false;
   return { canvas: c, x: x0, y: y0, w, h };
 }
 

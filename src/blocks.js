@@ -206,7 +206,8 @@ function paintDoorCard(f, W, H) {
     f(x, y, col);
   }
 }
-export function makeBlocks(THREE, scene, wy, patch) {
+// opts.ghost: the placing ghost's blocks, see-through and drawn over the rest
+export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
   const wyInv = Y => wy(0) - Y;   // three y back to data y (wy is SIZE - y)
   const atlas = makeAtlas(THREE);
   const kinds = new Map();
@@ -232,8 +233,10 @@ export function makeBlocks(THREE, scene, wy, patch) {
 
   const mat = new THREE.MeshBasicMaterial({ map: atlas.tex, vertexColors: true, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide });
   patch(mat);
-  let mesh = null;
-  const shadowMat = new THREE.MeshBasicMaterial({ color: 0x1e190f, transparent: true, opacity: 0.22, depthWrite: false });
+  if (opts.ghost) { mat.opacity = 0.72; mat.depthWrite = false; mat.depthFunc = THREE.LessEqualDepth; }
+  const depthMat = opts.ghost ? new THREE.MeshBasicMaterial({ map: atlas.tex, alphaTest: 0.5, colorWrite: false, side: THREE.DoubleSide }) : null;
+  let mesh = null, depthMesh = null;
+  const shadowMat = new THREE.MeshBasicMaterial({ color: 0x1e190f, transparent: true, opacity: opts.ghost ? 0.12 : 0.22, depthWrite: false });
   let shadow = null;
 
   // one building: data centre (x, y), turned by rot (radians, as the sprites are), kind K
@@ -383,16 +386,19 @@ export function makeBlocks(THREE, scene, wy, patch) {
       else addHouse(b, it.x, it.y, it.rot, kindOf(it.kind), shadows, it.door);
     }
     if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); }
+    if (depthMesh) { scene.remove(depthMesh); depthMesh = null; }
     if (shadow) { scene.remove(shadow); shadow.geometry.dispose(); }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
-    mesh = new THREE.Mesh(g, mat); mesh.renderOrder = 3; mesh.frustumCulled = false; scene.add(mesh);
+    mesh = new THREE.Mesh(g, mat); mesh.renderOrder = opts.ghost ? 29.5 : 3; mesh.frustumCulled = false; scene.add(mesh);
+    // the ghost: a pass that only marks depth first, so only its nearest faces show through (none of its insides)
+    if (opts.ghost) { depthMesh = new THREE.Mesh(g, depthMat); depthMesh.renderOrder = 29.4; depthMesh.frustumCulled = false; scene.add(depthMesh); }
     const sp = [];
     for (const hl of shadows) for (let i = 1; i < hl.length - 1; i++) sp.push(hl[0][0], hl[0][1], 0.02, hl[i][0], hl[i][1], 0.02, hl[i + 1][0], hl[i + 1][1], 0.02);
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
-    shadow = new THREE.Mesh(sg, shadowMat); shadow.renderOrder = 2.9; shadow.frustumCulled = false; scene.add(shadow);
+    shadow = new THREE.Mesh(sg, shadowMat); shadow.renderOrder = opts.ghost ? 28.9 : 2.9; shadow.frustumCulled = false; scene.add(shadow);
   }
   return { set, kindOf };
 }
@@ -536,7 +542,9 @@ export function bodiesOf(b, world) {
     house(dx, dy, { L, D, wall, rise, walls: 'stone', lift: 2 });
     for (const [sx, sy] of [[-5, -3], [5, -3], [-5, 3], [5, 3], [0, 0]]) box(dx + sx, dy + sy, { L: 1.6, D: 1.6, H: 2, mat: 'stone', shadow: false });
   } else if (b.type === 'longhouse') house(dx, dy, { L, D, wall, rise });
-  else if (b.type === 'mill') { const [x, y] = at(0, 0); out.push(...windmillTower(x, y)); // the farm village's own windmill: tower and red cap
+  else if (b.type === 'mill') { // the farm village's own windmill: tower and red cap (sails turn in main.js; the ghost's stand still)
+    const [x, y] = at(0, 0); out.push(...windmillTower(x, y));
+    if (b.still) out.push({ shape: 'card', x, y: y + 6.2, rot: 0, W: 30, H: 30, z0: WINDMILL_TOP - 1 - 15, key: 'millsails', paint: paintSails });
   } else if (b.type === 'bakehouse') {
     house(dx, dy, { L, D, wall, rise });
     box(dx + 2, dy, { L: 1.8, D: 1.8, H: wall + rise + 2.5, mat: 'stone' });
