@@ -1,6 +1,6 @@
 // Little folk at work, seen only close up. Purely for show: the settlement is counted in the sim;
 // these figures follow its share of hands (about one hand to a figure) to the fields, works and shops.
-import { drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_FRAMES, FOLK_COLS, FOLK_ROWS, FOLK_LOOKS, folkRow, toTexture } from './art.js';
+import { drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_FRAMES, FOLK_COLS, FOLK_ROWS, FOLK_LOOKS, FOLK_FOOT, folkRow, toTexture } from './art.js';
 import { SIZE, WATER, FOREST } from './world.js';
 
 const CAP = 110, SHEEP = 16, PER = 1;
@@ -163,25 +163,43 @@ export function makeFolk(THREE, scene, world, opts = {}) {
 
   // --- the mesh: one instanced quad per figure or sheep, its cell picked per instance ---
   const [cw, ch] = FOLK_CELL, MAX = CAP + SHEEP + 90; // room besides for those walking home when their work ends
-  const geo = new THREE.PlaneGeometry(cw, ch).translate(0, ch / 2 - 1, 0); // feet at the origin
+  const geo = new THREE.PlaneGeometry(cw, ch).translate(0, ch / 2 - FOLK_FOOT, 0); // feet at the origin
   const cell = new Float32Array(MAX * 2);
   const cellAttr = new THREE.InstancedBufferAttribute(cell, 2);
   cellAttr.setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute('aCell', cellAttr);
   const mat = new THREE.MeshBasicMaterial({ map: toTexture(drawFolkSheet()), transparent: true, depthTest: false, depthWrite: false });
+  // Each figure casts its shadow down and to the right, as the houses and trees do, worked out in the shader:
+  // a pixel of ground takes shadow from the pixel of the figure the light passes through on its way there,
+  // so the shadow keeps the figure's shape, and keeps its way however the figure faces.
+  const FW = cw * 2, FH = ch * 2, FOOTY = FH - FOLK_FOOT * 2 - 0.5, SL = 0.45;
+  const f1 = v => v.toFixed(4);
   mat.onBeforeCompile = sh => {
+    if (opts.tint) sh.uniforms.uGround = opts.tint;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aCell;')
-      .replace('#include <uv_vertex>', `#include <uv_vertex>\nvMapUv = (uv + aCell) * vec2(${(1 / FOLK_COLS).toFixed(8)}, ${(1 / FOLK_ROWS).toFixed(8)});`);
-    // the folk take most of the year's light from the ground they stand on: warm in autumn, grey in winter
-    if (opts.tint) {
-      sh.uniforms.uGround = opts.tint;
-      sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 uGround;')
-        .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= mix(vec3(1.0), uGround, 0.75);');
-    }
+      .replace('#include <common>', '#include <common>\nattribute vec2 aCell;\nvarying vec2 vLoc; varying vec2 vCellF; varying float vFace;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvLoc = uv; vCellF = aCell; vFace = instanceMatrix[0][0];');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec2 vLoc; varying vec2 vCellF; varying float vFace;
+        ${opts.tint ? 'uniform vec3 uGround;' : ''}`)
+      .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>
+        vec4 folkAt(vec2 q) { return texture2D(map, (vCellF + vec2(q.x / ${f1(FW)}, 1.0 - q.y / ${f1(FH)})) * vec2(${(1 / FOLK_COLS).toFixed(8)}, ${(1 / FOLK_ROWS).toFixed(8)})); }`)
+      .replace('#include <map_fragment>', `
+        vec2 q = floor(vec2(vLoc.x * ${f1(FW)}, (1.0 - vLoc.y) * ${f1(FH)})) + 0.5;
+        vec4 tc = folkAt(q);
+        if (tc.a < 0.5) {
+          tc = vec4(0.0);
+          float h = (q.y - ${f1(FOOTY)}) / ${f1(SL)};
+          if (h > -0.5) {
+            vec2 s = floor(vec2(q.x - sign(vFace) * ${f1(SL)} * h, ${f1(FOOTY)} - h)) + 0.5;
+            if (s.x > 0.0 && s.x < ${f1(FW)} && s.y > 0.0 && folkAt(s).a > 0.5) tc = vec4(0.06, 0.07, 0.02, 0.3);
+          }
+        }
+        ${opts.tint ? 'tc.rgb *= mix(vec3(1.0), uGround, 0.75);' : ''}
+        diffuseColor *= tc;`);
   };
-  mat.customProgramCacheKey = () => 'folk' + (opts.tint ? '-tint' : '');
+  mat.customProgramCacheKey = () => 'folk2' + (opts.tint ? '-tint' : '');
   const mesh = new THREE.InstancedMesh(geo, mat, MAX);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false; mesh.renderOrder = order; mesh.visible = false;

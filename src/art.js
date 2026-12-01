@@ -1879,7 +1879,11 @@ const EMB_S = ['#3a1c10', '#7a3418', '#a8481e', '#c8582a', '#e08a3a', '#f0b860']
 // pixel above the cell's foot. Columns are poses, four frames each; rows are a look (garb, dye and hair),
 // an outfit for the work (straw hat, leather apron, cap, spear), winter (hood and cloak) and rags.
 // Figures face right; the tool is in the front hand. Each has a thin dark edge and a soft shadow at the feet.
-export const FOLK_CELL = [8, 10];
+export const FOLK_CELL = [10, 12];
+export const FOLK_FOOT = 2.5;     // world px from the cell's foot up to where the feet stand
+// how the folk are seen: 'above' (from high up, like the houses: mostly head and shoulders) or 'side' (side-on)
+let FOLK_VIEW = 'above';
+export const setFolkView = v => { FOLK_VIEW = v === 'side' ? 'side' : 'above'; };
 export const FOLK_FRAMES = 4;
 export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep'];
 export const FOLK_LOOKS = 8;      // 0-4 grown folk in dyed wool, 5 an elder, 6-7 the band in hides
@@ -1887,7 +1891,7 @@ export const FOLK_OUTFITS = ['plain', 'hat', 'apron', 'cap', 'spear'];
 export const FOLK_COLS = FOLK_POSES.length * FOLK_FRAMES, FOLK_ROWS = 2 * 2 * FOLK_OUTFITS.length * FOLK_LOOKS;
 export const folkRow = (look, outfit, winter, ragged) => (((ragged ? 2 : 0) + (winter ? 1 : 0)) * FOLK_OUTFITS.length + outfit) * FOLK_LOOKS + look;
 
-const FW = 16, FH = 20;            // a cell in fine pixels
+const FW = 20, FH = 24;            // a cell in fine pixels; figures are drawn on a 16 x 20 frame set 2 in from the left
 const LOOKS = [
   // garb, dye [main, trim], winter dye, cloak, hair, hose, coif
   { kirtle: 0, dye: ['#b8a27a', '#7e6a48'], wdye: ['#8a7858', '#5c4c34'], cloak: '#6a5640', hair: '#4a3222', hose: '#7a6448' },
@@ -1979,7 +1983,10 @@ POSES.child = POSES.walk;
 
 function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
   const px = new Array(FW * FH).fill(null);
-  const set = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < FW && y < FH && c) px[y * FW + x] = c; };
+  // from above, the body below the shoulders is seen foreshortened; head, arms raised and tools keep their size
+  const above = FOLK_VIEW === 'above';
+  const mapY = y => !above ? y + 1 : y >= 6 ? 18 - (17 - y) * 0.68 : 18 - 11 * 0.68 - (6 - y);
+  const set = (x, y, c) => { x = Math.round(x) + 2; y = Math.round(mapY(Math.round(y))); if (x >= 0 && y >= 0 && x < FW && y < FH && c) px[y * FW + x] = c; };
   const line = (x0, y0, x1, y1, c, from = 0) => {
     const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) || 1;
     for (let k = from; k <= n; k++) set(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, c);
@@ -2080,6 +2087,7 @@ function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
     H(x, y, y === 3 ? (fx === 1 ? SKIN_D : SKIN) : fx >= 2 ? (fx === 2 ? SKIN_L : SKIN) : SKIN_D);
   }
   const back = face > 0 ? 0 : 3, back2 = face > 0 ? 1 : 2;
+  if (above) { const hc = L.coif && !ragged ? L.coif : L.hair; for (let x = 0; x < 4; x++) H(x, 1, x === 3 - back ? shadeHex(hc, 10) : hc); H(back, 2, shadeHex(hc, -20)); }
   const hood = cloaked && outfit !== 3;
   if (hood) {
     H(1, -1, cloakL); H(2, -1, cloak); H(0, 0, cloakL); H(1, 0, cloak); H(2, 0, cloak); H(3, 0, cloakD);
@@ -2091,7 +2099,8 @@ function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
     if (!L.coif || ragged) { H(back, 2, hairD); }
     if (L.coif && !ragged) { H(back, 2, hcD); H(back, 3, hcD); }
     if (L.kirtle && !L.coif && !child) { H(back, 3, hairD); set(hx, top, hairD); set(hx, top + 1, hairD); } // long hair down the back
-    if (outfit === 1 && !winter) { H(-1, 1, STRAW_D); H(4, 1, STRAW_D); for (let x = 0; x < 4; x++) H(x, 1, x < 2 ? STRAW : STRAW_D); H(1, 0, STRAW); H(2, 0, STRAW); H(1, -1, STRAW); H(2, -1, STRAW_D); }
+    if (outfit === 1 && !winter && above) { for (let x = -1; x <= 4; x++) { H(x, 0, x < 1 ? STRAW : STRAW_D); H(x, 1, STRAW_D); } H(1, -1, STRAW); H(2, -1, STRAW); H(1, 0, STRAW); H(2, 0, STRAW); for (let x = 0; x < 4; x++) H(x, 2, shadeHex(STRAW_D, -24)); }
+    else if (outfit === 1 && !winter) { H(-1, 1, STRAW_D); H(4, 1, STRAW_D); for (let x = 0; x < 4; x++) H(x, 1, x < 2 ? STRAW : STRAW_D); H(1, 0, STRAW); H(2, 0, STRAW); H(1, -1, STRAW); H(2, -1, STRAW_D); }
     if (outfit === 3) { H(0, 0, CAP); H(1, 0, shadeHex(CAP, 16)); H(2, 0, CAP); H(3, 0, shadeHex(CAP, -14)); H(back, 1, shadeHex(CAP, -14)); H(1, -1, CAP); }
   }
   if (outfit === 3 && cloaked) { H(0, 0, CAP); H(1, 0, shadeHex(CAP, 16)); H(2, 0, CAP); H(1, -1, CAP); }
@@ -2110,7 +2119,7 @@ function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
 
 function drawSheepFigure(fr, winter) {
   const px = new Array(FW * FH).fill(null);
-  const set = (x, y, c) => { if (x >= 0 && y >= 0 && x < FW && y < FH) px[y * FW + x] = c; };
+  const set = (x, y, c) => { x += 2; y += 1; if (x >= 0 && y >= 0 && x < FW && y < FH) px[y * FW + x] = c; };
   const w = winter ? '#c8beaa' : '#d8d0bc', wd = winter ? '#a89e88' : '#b8ae98', wl = winter ? '#d6ccb8' : '#e6decb', head = '#3a3026', leg = '#3a3026';
   const by = 10;
   // legs
@@ -2132,20 +2141,15 @@ export function drawFolkSheet() {
   const [c, g] = canvas(W / RES, Hh / RES);
   const img = g.createImageData(W, Hh), D = img.data;
   const cache = new Map(), RGB = h => { let v = cache.get(h); if (!v) cache.set(h, v = rgb(h)); return v; };
-  const blit = (px, ox, oy, shadow) => {
-    if (shadow) for (let y = 17; y <= 18; y++) for (let x = shadow[0]; x <= shadow[1]; x++) {
-      if (y === 18 && (x === shadow[0] || x === shadow[1])) continue;
-      const o = ((oy + y) * W + ox + x) * 4; D[o] = 30; D[o + 1] = 24; D[o + 2] = 14; D[o + 3] = y === 17 ? 80 : 56;
-    }
+  const blit = (px, ox, oy) => {
+    const at = (x, y) => x >= 0 && y >= 0 && x < cwF && y < chF && px[y * cwF + x];
     for (let y = 0; y < chF; y++) for (let x = 0; x < cwF; x++) {
-      const k = px[y * cwF + x], o = ((oy + y) * W + ox + x) * 4;
-      if (k) { const v = RGB(k); D[o] = v[0]; D[o + 1] = v[1]; D[o + 2] = v[2]; D[o + 3] = 255; continue; }
-      // the edge: a darker shade of the colour beside it
-      let n = null;
-      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < cwF && Y < chF && px[Y * cwF + X]) { n = px[Y * cwF + X]; break; } }
-      if (!n) continue;
-      const v = RGB(n);
-      D[o] = Math.round(v[0] * 0.28 + 30); D[o + 1] = Math.round(v[1] * 0.26 + 20); D[o + 2] = Math.round(v[2] * 0.22 + 10); D[o + 3] = 185;
+      const k = px[y * cwF + x]; if (!k) continue;
+      const v = RGB(k), o = ((oy + y) * W + ox + x) * 4;
+      let m = 1, add = 0;
+      if (!at(x, y + 1)) m *= 0.8; else if (!at(x + 1, y)) m *= 0.9;
+      if (!at(x, y - 1)) add = 8;
+      D[o] = Math.min(255, v[0] * m + add); D[o + 1] = Math.min(255, v[1] * m + add); D[o + 2] = Math.min(255, v[2] * m + add * 0.7); D[o + 3] = 255;
     }
   };
   for (let row = 0; row < FOLK_ROWS; row++) {
@@ -2154,8 +2158,8 @@ export function drawFolkSheet() {
     FOLK_POSES.forEach((pose, p) => {
       for (let fr = 0; fr < FOLK_FRAMES; fr++) {
         const ox = (p * FOLK_FRAMES + fr) * cwF, oy = row * chF;
-        if (pose === 'sheep') { blit(drawSheepFigure(fr, winter), ox, oy, [3, 13]); continue; }
-        blit(drawFolkFigure(pose, fr, look, outfit, winter, ragged), ox, oy, pose === 'row' ? null : pose === 'child' ? [5, 10] : [4, 11]);
+        if (pose === 'sheep') { blit(drawSheepFigure(fr, winter), ox, oy); continue; }
+        blit(drawFolkFigure(pose, fr, look, outfit, winter, ragged), ox, oy);
       }
     });
   }
