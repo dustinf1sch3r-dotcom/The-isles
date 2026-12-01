@@ -1,5 +1,6 @@
 // Draws the region map prototype. Test page for looking at, not for play.
 import { generateRegion, W, H, T, DEPOSIT_KINDS } from './gen.js';
+import { profileSites, siteLine, KIND_WORDS, GOOD_WORDS } from './sites.js';
 
 const P = 3; // art pixels per tile in the drawn map
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
@@ -193,15 +194,15 @@ function fit() {
 }
 
 function label(text, x, y, size, opts = {}) {
-  ctx.font = `${opts.italic ? 'italic ' : ''}${size}px Georgia, serif`;
+  ctx.font = `${opts.italic ? 'italic ' : ''}${opts.bold ? 'bold ' : ''}${size}px Georgia, serif`;
   ctx.textAlign = opts.align || 'center'; ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(233,221,193,0.85)';
   ctx.strokeText(text, x, y);
   ctx.fillStyle = opts.color || '#3b2a18'; ctx.fillText(text, x, y);
 }
 
-function drawVillage(x, y, s, seed) {
-  const n = 3 + (seed % 3), u = Math.max(2.5, s * 1.1);
+function drawVillage(x, y, s, seed, n) {
+  const u = Math.max(2.5, s * 1.1);
   for (let k = 0; k < n; k++) {
     const a = k * 2.4 + seed, r = k ? u * 1.3 : 0;
     const hx = Math.round(x + Math.cos(a) * r), hy = Math.round(y + Math.sin(a) * r * 0.7);
@@ -236,7 +237,42 @@ function depositAt(mx, my) {
   return best;
 }
 
-const LEAN = { farm: 'farming', fish: 'fishing', herd: 'herding', wood: 'the woods', crafts: 'crafts' };
+const START_WORDS = { farm: 'Farm start', fish: 'Fishing start', band: 'Band start' };
+const START_WHERE = { farm: 'Where the farm village starts', fish: 'Where the fishing hamlet starts', band: 'Where the wandering band starts' };
+const INK = 'rgba(59,42,24,';
+const startOf = k => g.starts.find(st => st.site === k);
+
+// Likely trade and first neighbours, drawn under the villages.
+function drawLinks(sx, sy) {
+  const S = g.sites;
+  const line = (A, B, sea, w, a) => {
+    ctx.setLineDash(sea ? [5, 4] : []); ctx.lineWidth = w; ctx.strokeStyle = INK + a + ')';
+    ctx.beginPath(); ctx.moveTo(sx(A.x), sy(A.y)); ctx.lineTo(sx(B.x), sy(B.y)); ctx.stroke();
+  };
+  for (const l of g.links) line(S[l.a], S[l.b], l.bySea, 1.2, 0.45);
+  for (const st of g.starts) if (st.neighbour >= 0) line(S[st.site], S[st.neighbour], st.way === 'sea', 2.6, 0.85);
+  ctx.setLineDash([]);
+  for (const l of g.links) {
+    const A = S[l.a], B = S[l.b];
+    if (Math.hypot(sx(A.x) - sx(B.x), sy(A.y) - sy(B.y)) < 90) continue;   // too short to label; the hover box says it
+    label(`${GOOD_WORDS[l.aGives]} for ${GOOD_WORDS[l.bGives]}`, (sx(A.x) + sx(B.x)) / 2, (sy(A.y) + sy(B.y)) / 2, 10,
+      { italic: true, color: '#6a5538' });
+  }
+  for (const st of g.starts) if (st.neighbour >= 0) {
+    const A = S[st.site], B = S[st.neighbour];
+    // under the neighbour's own words, so it never sits on a trade label or a short line
+    label(`first neighbour of ${A.name}`, sx(B.x) + view.s * 2.6 + 6, sy(B.y) + 22, 10, { italic: true, bold: true, align: 'left' });
+  }
+}
+function drawBanner(x, y, s) {
+  const r = Math.max(9, s * 3.2);
+  ctx.lineWidth = 2; ctx.strokeStyle = '#7a1f1a'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+  // a small pennant on a pole above the ring
+  const px = x, py = y - r;
+  ctx.strokeStyle = '#3b2a18'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py - 14); ctx.stroke();
+  ctx.fillStyle = '#9a2a22'; ctx.beginPath(); ctx.moveTo(px, py - 14); ctx.lineTo(px + 10, py - 11); ctx.lineTo(px, py - 8); ctx.closePath(); ctx.fill();
+  return r;
+}
 
 function draw() {
   if (!g) return;
@@ -250,14 +286,23 @@ function draw() {
     label(r.name, sx(r.x), sy(r.y) - 7, 17, { italic: true });
     label(r.label, sx(r.x), sy(r.y) + 10, 11);
   }
-  if (layer === 'Sites') for (const [k, st] of g.sites.entries()) {
-    drawVillage(sx(st.x), sy(st.y), view.s, k + 1);
-    label(st.name, sx(st.x) + view.s * 2.6 + 4, sy(st.y) - 2, 13, { align: 'left' });
-    label(LEAN[st.leaning], sx(st.x) + view.s * 2.6 + 4, sy(st.y) + 11, 10, { align: 'left', italic: true, color: '#5a4630' });
+  if (layer === 'Sites') {
+    drawLinks(sx, sy);
+    for (const [k, st] of g.sites.entries()) {
+      const x = sx(st.x), y = sy(st.y), start = startOf(k);
+      drawVillage(x, y, view.s, k + 1, 2 + Math.round(st.folk / 20));
+      const lx = x + view.s * 2.6 + 6;
+      label(st.name, lx, y - 3, 13, { align: 'left', bold: !!start });
+      label(`${KIND_WORDS[st.kind]}, about ${st.folk} folk`, lx, y + 10, 10, { align: 'left', italic: true, color: '#5a4630' });
+      if (start) {
+        const r = drawBanner(x, y, view.s);
+        label(START_WORDS[start.start], x - r - 4, y + 2, 11, { bold: true, color: '#7a1f1a', align: 'right' });
+      }
+    }
   }
   if (layer === 'Deposits') drawDeposits(sx, sy);
   // today's map, 96 by 96, for scale
-  const home = g.sites[0];
+  const home = g.sites[g.starts[0].site];
   const bx = Math.max(0, Math.min(W - 96, home.x - 48)), by = Math.max(0, Math.min(H - 96, home.y - 48));
   ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(59,42,24,0.9)';
   ctx.strokeRect(view.ox + bx * view.s, view.oy + by * view.s, 96 * view.s, 96 * view.s);
@@ -298,9 +343,29 @@ function describe(i) {
     if (reg) out.push(`In <b>${reg.name}</b>, ${reg.label.toLowerCase()}`);
   }
   const s = g.sites.find(q => Math.abs(q.x - x) <= 2 && Math.abs(q.y - y) <= 2);
-  if (s) out.push(`<b>${s.name}</b>: a village site that leans to ${LEAN[s.leaning]}`);
+  if (s) out.push(...siteWords(s));
   out.push(`<span class="note">Tile ${x}, ${y}</span>`);
   return out.join('<br>');
+}
+
+function siteWords(s) {
+  const k = g.sites.indexOf(s), c = s.reach, ro = s.rough, out = [];
+  out.push('<hr style="margin:6px 0 4px">' + siteLine(s).replace(s.name, `<b>${s.name}</b>`));
+  out.push('<i>Land in reach:</i>');
+  out.push(`Good ploughland: ${c.ploughTiles} tiles; grazing: ${c.graze}; woods: ${Math.round(c.woods)}; fishing water: ${Math.round(c.fishWater)}`);
+  const deps = Object.keys(c.dep).filter(d => c.dep[d] > 0).map(d => `${DEP_WORDS[d][0].toLowerCase()} ${Math.round(c.dep[d] * 10) / 10}`);
+  out.push(`Under the ground: ${deps.join(', ') || 'nothing worth digging'}`);
+  out.push(`<i>To start with:</i> ${ro.acres} fields, ${ro.herd} cattle, ${ro.flock} sheep, ${ro.houses} houses; in store ${ro.store.grain} grain, ${ro.store.fish} fish, ${ro.store.wood} wood`);
+  const st = startOf(k);
+  if (st) {
+    out.push(`<b>${START_WHERE[st.start]}</b>`);
+    if (st.neighbour >= 0) out.push(`First neighbour: ${g.sites[st.neighbour].name}, ${st.tiles} tiles off ${st.way === 'road' ? 'by road' : 'by sea'}`);
+  }
+  for (const l of g.links) {
+    if (l.a === k) out.push(`Would trade ${GOOD_WORDS[l.aGives]} for ${GOOD_WORDS[l.bGives]} with ${g.sites[l.b].name}${l.bySea ? ', by sea' : ''}`);
+    if (l.b === k) out.push(`Would trade ${GOOD_WORDS[l.bGives]} for ${GOOD_WORDS[l.aGives]} with ${g.sites[l.a].name}${l.bySea ? ', by sea' : ''}`);
+  }
+  return out;
 }
 
 function legend() {
@@ -316,7 +381,13 @@ function legend() {
   if (layer === 'Height') html = sw('#6f8f4e', 'Low') + sw('#8a7356', 'Hills') + sw('#efeae0', 'Heights');
   if (layer === 'Rain') html = sw('#dcc996', 'Dry') + sw('#5b86a8', 'Wet');
   if (layer === 'Warmth') html = sw('#6d86a6', 'Cold') + sw('#d9b56a', 'Warm');
-  if (layer === 'Sites') for (const s of g.sites) html += `<div>${s.name}, <i>${LEAN[s.leaning]}</i></div>`;
+  if (layer === 'Sites') {
+    for (const [k, s] of g.sites.entries()) {
+      const st = startOf(k);
+      html += `<div style="display:block">${st ? '<b>' : ''}${s.name}${st ? '</b>' : ''}, <i>${KIND_WORDS[s.kind]}</i>, about ${s.folk} folk${st ? ` <b style="color:#7a1f1a">(${START_WORDS[st.start]})</b>` : ''}</div>`;
+    }
+    html += '<div class="note" style="margin-top:6px">Faint lines: villages that would likely trade, the goods each would give. Bold lines: each start and its first neighbour. Dashed: by sea.</div>';
+  }
   L.innerHTML = html;
 }
 
@@ -331,7 +402,7 @@ function load(seed) {
   $('seed').value = seed;
   const u = new URL(location.href); u.searchParams.set('seed', seed); history.replaceState(null, '', u);
   const t0 = performance.now();
-  g = generateRegion(seed); cache = {};
+  g = generateRegion(seed); profileSites(g); cache = {};
   let land = 0; for (const v of g.land) land += v;
   $('about').textContent = `Seed ${seed}: ${Math.round(land / (W * H) * 100)} parts in a hundred are land; ` +
     `${g.regions.length} regions, ${g.sites.length} village sites. Made in ${Math.round(performance.now() - t0)} ms.`;
