@@ -84,6 +84,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     for (let cy = 0; cy < G; cy++) for (let cx = 0; cx < G; cx++) block[cy * G + cx] = wet(cx * 4 + 2, cy * 4 + 2) ? 1 : 0;
     // no one is set down to stand anywhere on a roof: the whole of each, with a margin
     solid.fill(0);
+    // nor on the well in the village square
+    if (world.village) for (let y = world.village.y - 6; y <= world.village.y + 5; y += 2) for (let x = world.village.x - 6; x <= world.village.x + 6; x += 2) solid[cellOf(x, y)] = 1;
     for (const h of homes) {
       const r = h.size ? h.size / 2 + 2 : 8;
       for (let y = h.y - r; y <= h.y + r * 0.8; y += 2) for (let x = h.x - r; x <= h.x + r; x += 2) if (x >= 0 && y >= 0 && x < SIZE && y < SIZE) solid[cellOf(x, y)] = 1;
