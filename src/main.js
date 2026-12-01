@@ -1264,6 +1264,8 @@ window.__isles = {
   screenGL: (x, y) => { const v = new THREE.Vector3(x, wy(y), 0).project(camera); const cw = ISO ? bufW * pxSize() : W, ch = ISO ? bufH * pxSize() : H; return { x: (v.x + 1) / 2 * cw, y: (1 - v.y) / 2 * ch }; },
   set: (cx, cy, scale) => { cam.cx = cx; cam.cy = cy; cam.scale = scale; applyCamera(); },
   village: () => ({ ...world.village }),
+  // road points that lie on water tiles (the fords), in ground px
+  fords: () => world.roads.flatMap(r => (r.shown || r.pts).filter(p => world.tiles[Math.floor(p[1] / world.TILE) * world.N + Math.floor(p[0] / world.TILE)] === WATER).map(p => p.map(Math.round))),
   dock: () => (world.dock ? { ...world.dock } : null),
   mill: () => (mill ? { x: mill.x, y: mill.y } : null),
   folk: p => folk.stats(p),

@@ -47,6 +47,7 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v
 const GRASS_T = ['#838d51', '#8a9456', '#909a5b', '#97a05f', '#9ea563', '#a5aa68', '#acb06e'].map(hex);
 const FOREST_T = ['#34502e', '#3a5631', '#405c35', '#466239', '#4d683d'].map(hex);
 const WATER_T = ['#5a8bb0', '#4f80a8', '#46769f', '#3f6c97', '#3a658f', '#355e87', '#315780'].map(hex);
+const FORD_SHALLOW = hex('#6f98ad'), FORD_SHALLOW_L = hex('#83a8b4'), FORD_GRAVEL = hex('#9c9886'), FORD_STONE_L = hex('#bdb5a0'), FORD_STONE_D = hex('#6e6a5c'), FORD_RIPPLE = hex('#dce8ec'), FORD_MUD = hex('#8a7550'), FORD_MUD_D = hex('#6f5d3e');
 const SAND = hex('#b8a874'), SAND_D = hex('#9c9462'), WET = hex('#77845a'), FOAM = hex('#b4cad9'), FOAM_D = hex('#8fb0c9');
 function smallNoise(seed) {
   const r = makeRng(seed), T = new Float32Array(256 * 256);
@@ -278,6 +279,38 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
   g.drawImage(kept ? world._groundBase.c : world._terrain, 0, 0, SIZE, SIZE);
   const keep = () => { const [bc, bg] = canvas(SIZE, SIZE); bg.drawImage(c, 0, 0, SIZE, SIZE); world._groundBase = { key: baseKey, c: bc }; };
   const put = painter(g);
+  // Iso: roads never run over water. Where one meets a river it stops at the bank and the river runs
+  // shallow over gravel (a ford): pale water, stones showing through, ripples, a muddy slope at each bank.
+  const wetAt = opts.iso ? (() => { const wf = coastField(world); return (fx, fy) => wf((fx + 0.5) / RES, (fy + 0.5) / RES); })() : null;
+  const dry = fn => wetAt ? (r, gg, b, a, fx, fy) => (wetAt(fx, fy) > 0.5 ? null : fn(r, gg, b, a, fx, fy)) : fn;
+  const ford = lines => {
+    if (!wetAt) return;
+    const wet = p => wetAt(p[0] * RES, p[1] * RES) > 0.42;
+    const segs = [];
+    for (const { pts, w } of lines) for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      if (wet(a) || wet(b) || wet(m)) segs.push({ pts: [a, b], w });
+    }
+    if (!segs.length) return;
+    layer(mg => {
+      for (const s of segs) stroke(mg, s.pts, s.w + 16, 'rgb(255,0,0)');
+      for (const s of segs) stroke(mg, s.pts, s.w + 6, 'rgb(255,255,0)');
+      for (const s of segs) stroke(mg, s.pts, Math.max(1, s.w - 1), 'rgb(0,255,0)');
+    }, (r, gg, b, a, fx, fy) => {
+      // one even patch of shallows: nothing in it follows the road's line except the slope up each bank
+      const w = wetAt(fx, fy);
+      if (w <= 0.5) return null;
+      const core = r < 128, outer = r > 128 && gg < 128, n = hash(fx, fy, 23), ln = lowNoise(fx, fy, 6, 23);
+      if (core && w < 0.58) return [n < 0.3 ? FORD_MUD_D : FORD_MUD, 0.9];             // the cart slope down the bank
+      if (outer && lowNoise(fx, fy, 12, 41) * 0.7 + ln * 0.3 < 0.5) return null;       // a ragged edge to the shallows
+      const gv = lowNoise(fx, fy, 3, 31);
+      if (hash(fx >> 3, fy, 29) < 0.02 && hash(fx >> 1, fy, 37) < 0.7) return [FORD_RIPPLE, 0.55];   // a few short ripples
+      if (n < 0.035) return [FORD_STONE_D, 0.6];
+      if (n < 0.07) return [FORD_STONE_L, 0.6];
+      if (gv < 0.4) return [gv < 0.25 ? FORD_GRAVEL : FORD_SHALLOW_L, 0.65];          // banks of gravel under the water
+      return [ln > 0.6 ? FORD_SHALLOW_L : FORD_SHALLOW, 0.7];
+    });
+  };
   // Roads: stroke a mask, then lay the colour pixel by pixel with stepped alpha for a soft pixel edge.
   // Only the box the strokes cover is read back and written (stroke and disc widen it), which is the same
   // picture as doing the whole map, since the mask is empty outside it. One mask canvas serves every layer.
@@ -329,7 +362,7 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     if (tracks.length) layer(mg => {
       for (const r of tracks) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
       for (const r of tracks) stroke(mg, r.pts, Math.max(1, r.w - 1.5), 'rgb(0,255,0)');
-    }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.5] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.26 : 0.16]);
+    }, dry((r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.5] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.26 : 0.16]));
   };
   if (kept) { trodden(); return c; }
   // Pale roads and paths, with the plaza.
@@ -337,7 +370,8 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     if (opts.paths && opts.paths.length) layer(mg => {
       for (const r of opts.paths) stroke(mg, r.shown || r.pts, r.w + 2, 'rgb(255,0,0)');
       for (const r of opts.paths) stroke(mg, r.shown || r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
-    }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.55] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.3 : 0.2]);
+    }, dry((r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.55] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.3 : 0.2]));
+    ford((opts.paths || []).map(r => ({ pts: r.shown || r.pts, w: r.w })));
     keep();
     trodden();
     return c;
@@ -349,7 +383,7 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     for (const r of world.roads) if (r.kind !== 'track') stroke(mg, line(r), Math.max(1, r.w - 1), 'rgb(0,255,0)');
     for (const r of minor) stroke(mg, r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
     disc(mg, world.plaza.x, world.plaza.y, world.plaza.r, 'rgb(0,255,0)');
-  }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.72] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.42 : 0.3]);
+  }, dry((r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.72] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.42 : 0.3]));
   // The plaza: paler, trodden hard, with a stone well in the middle.
   layer(mg => disc(mg, world.plaza.x, world.plaza.y, world.plaza.r - 3, '#fff'), (r, gg, b, a, fx, fy) => [hash(fx, fy, 9) < 0.06 ? ROAD_D : hash(fx >> 2, fy >> 2, 4) < 0.15 ? PLAZA_D : PLAZA, 0.6]);
   const wx = Math.round(world.plaza.x), wy = Math.round(world.plaza.y), h = 1 / RES;
@@ -367,7 +401,8 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
   layer(mg => {
     for (const r of world.roads) if (r.kind === 'track') stroke(mg, line(r), r.w + 2, 'rgb(255,0,0)');
     for (const r of world.roads) if (r.kind === 'track') stroke(mg, line(r), r.w - 1, 'rgb(0,255,0)');
-  }, (r, gg, b, a, fx, fy) => gg > 128 ? [hash(fx, fy, 6) < 0.07 ? TRACK_EDGE : TRACK, 0.85] : [TRACK_EDGE, hash(fx, fy, 2) < 0.4 ? 0.55 : 0.7]);
+  }, dry((r, gg, b, a, fx, fy) => gg > 128 ? [hash(fx, fy, 6) < 0.07 ? TRACK_EDGE : TRACK, 0.85] : [TRACK_EDGE, hash(fx, fy, 2) < 0.4 ? 0.55 : 0.7]));
+  ford(world.roads.map(r => ({ pts: line(r), w: r.w })).concat(minor.map(r => ({ pts: r.pts, w: r.w }))));
   keep();
   trodden();
   return c;
