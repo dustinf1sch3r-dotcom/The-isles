@@ -117,6 +117,10 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   at hand querns at half pace; without a bakehouse 1 bakes at a hearth oven. The farm village's windmill and old oven stand
   from the start. Ovens burn 0.025 wood per grain baked, only from wood above two seasons of firewood. No building is
   paid for with a winter's firewood. simcheck's players build a bakehouse per ~100 folk and a mill per ~250 (`BREAD=0` off).
+- More workshops (2026-12-01): weaving sheds, tanneries and smithies may be built as many times as wanted (only the granary
+  stands alone). Several of a kind share the work: each in turn takes up to its usual crew, the last whatever is left, so a
+  second only takes hands once the first is overworked. The Jobs crew is per building. One bloomery serves every smithy.
+  simcheck's 'more' player raises another weaving shed or smithy when all it has are crewed near 12 (it keeps one tannery).
 - Wood, stone and tools pass (2026-12-01): plain tools last two seasons of wear (copper three, iron four), halving the smithy's
   wood and stone for tools. Coppice tending is taken first, like field work (crew 0 stops it), and keeps its hands when food is
   short; planting and cutting go by the board. Burners (Jobs row, tools need, crew 3) cut ripe coppice poles and char them
