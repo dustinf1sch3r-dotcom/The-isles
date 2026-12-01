@@ -52,11 +52,29 @@ function smallNoise(seed) {
   const r = makeRng(seed), T = new Float32Array(256 * 256);
   for (let i = 0; i < T.length; i++) T[i] = r();
   const at = (i, j) => T[(j & 255) * 256 + (i & 255)];
-  return (x, y, cell) => {
+  const nz = (x, y, cell) => {
     const fx = x / cell, fy = y / cell, i = Math.floor(fx), j = Math.floor(fy);
     let u = fx - i, v = fy - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
     const a = at(i, j), b = at(i + 1, j), cc = at(i, j + 1), d = at(i + 1, j + 1);
     return a + (b - a) * u + (cc - a) * v + (a - b - cc + d) * u * v;
+  };
+  nz.T = T;
+  return nz;
+}
+// The same noise along rows of a grid of points x = 0..G-1 (shifted by ox, oy): row(y, out) fills out[x].
+// Each column's cell and ease are worked out once; the sums are the same as nz's, in the same order, so the
+// values match it exactly.
+function noiseRows(nz, G, ox, oy, cell) {
+  const T = nz.T;
+  const ease = (k, off) => { const f = (k + off) / cell, i = Math.floor(f); let u = f - i; u = u * u * (3 - 2 * u); return [i, u]; };
+  const cx0 = new Int32Array(G), cx1 = new Int32Array(G), cu = new Float64Array(G);
+  for (let k = 0; k < G; k++) { const [i, u] = ease(k, ox); cx0[k] = i & 255; cx1[k] = (i + 1) & 255; cu[k] = u; }
+  return (y, out) => {
+    const [j, v] = ease(y, oy), r0 = (j & 255) * 256, r1 = ((j + 1) & 255) * 256;
+    for (let x = 0; x < G; x++) {
+      const u = cu[x], a = T[r0 + cx0[x]], b = T[r0 + cx1[x]], cc = T[r1 + cx0[x]], d = T[r1 + cx1[x]];
+      out[x] = a + (b - a) * u + (cc - a) * v + (a - b - cc + d) * u * v;
+    }
   };
 }
 // How watery the map is at a pixel: tile water blended between tile centres and roughened with noise.
@@ -97,45 +115,71 @@ function paintTerrain(g, world, rng) {
   const isF = (x, y) => tAt(x, y) === FOREST ? 1 : 0;
   const shd = (x, y) => shade[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)];
   const dep = (x, y) => Math.min(6, depth[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)]);
-  const W = SIZE * RES, img = g.createImageData(W, W), d = img.data;
-  const set = (i, col) => { d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = 255; };
+  const W = SIZE * RES, img = g.createImageData(W, W), d32 = new Uint32Array(img.data.buffer);
+  // a colour packed as one 32-bit pixel (bytes r, g, b, a in memory), kept on the colour's array
+  const LE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+  const pack = col => col.p ?? (col.p = LE ? ((255 << 24) | (col[2] << 16) | (col[1] << 8) | col[0]) >>> 0 : ((col[0] << 24) | (col[1] << 16) | (col[2] << 8) | 255) >>> 0);
+  for (const col of [...WATER_T, ...FOREST_T, ...GRASS_T, FOAM, FOAM_D, SAND, SAND_D, WET]) pack(col);
+  const set = (i, col) => { d32[i >> 2] = col.p; };
   // The smooth fields (water, depth, woods, sward, shade) are worked out once per world pixel corner and
   // blended across the fine pixels between; only the dither and the tone steps are done per fine pixel.
+  // (Done a column and a row at a time with the noise from noiseRows: the same sums as wAt, bil and nz per
+  // point, in the same order, so the picture is unchanged; it is only quicker.)
   const G = SIZE + 1, Wg = new Float32Array(G * G), Dg = new Float32Array(G * G), Fg = new Float32Array(G * G), Ng = new Float32Array(G * G), Sg = new Float32Array(G * G);
-  for (let gy = 0; gy < G; gy++) for (let gx = 0; gx < G; gx++) {
-    const j = gy * G + gx;
-    Wg[j] = wAt(gx, gy);
-    Dg[j] = bil(dep, gx, gy) + (nz(gx, gy + 900, 22) - 0.5) * 1.2;
-    Fg[j] = bil(isF, gx, gy) + (nz(gx + 200, gy + 300, 7) - 0.5) * 0.55 + (nz(gx, gy, 3) - 0.5) * 0.18;
-    Ng[j] = nz(gx, gy, 30) * 0.9 + nz(gx + 77, gy + 11, 5) * 0.35;
-    Sg[j] = bil(shd, gx, gy) / 3;
+  {
+    const rows = [[0, 0, 9], [500, 0, 4], [0, 900, 22], [200, 300, 7], [0, 0, 3], [0, 0, 30], [77, 11, 5]].map(([ox, oy, c]) => noiseRows(nz, G, ox, oy, c));
+    const [n9, n4, n22, n7, n3, n30, n5] = rows.map(() => new Float64Array(G));
+    // per tile, clamped at the map's edge: water, depth, woods and shade
+    const M = N + 2, tW = new Float64Array(M * M), tD = new Float64Array(M * M), tF = new Float64Array(M * M), tS = new Float64Array(M * M);
+    for (let y = -1; y <= N; y++) for (let x = -1; x <= N; x++) {
+      const k = (y + 1) * M + x + 1;
+      tW[k] = tAt(x, y) === WATER ? 1 : 0; tD[k] = dep(x, y); tF[k] = isF(x, y); tS[k] = shd(x, y);
+    }
+    // where each grid line falls between tile centres (as bil and coastField work it out)
+    const cell = new Int32Array(G), frac = new Float64Array(G);
+    for (let g = 0; g < G; g++) { const f = g / T - 0.5, f0 = Math.floor(f); cell[g] = f0; frac[g] = f - f0; }
+    const lerp2 = (A, k, u, v) => (A[k] * (1 - u) + A[k + 1] * u) * (1 - v) + (A[k + M] * (1 - u) + A[k + M + 1] * u) * v;
+    for (let gy = 0; gy < G; gy++) {
+      const v = frac[gy], ky = (cell[gy] + 1) * M + 1;
+      rows[0](gy, n9); rows[1](gy, n4); rows[2](gy, n22); rows[3](gy, n7); rows[4](gy, n3); rows[5](gy, n30); rows[6](gy, n5);
+      for (let gx = 0; gx < G; gx++) {
+        const j = gy * G + gx, u = frac[gx], k = ky + cell[gx];
+        Wg[j] = lerp2(tW, k, u, v) + (n9[gx] - 0.5) * 0.5 + (n4[gx] - 0.5) * 0.22;
+        Dg[j] = lerp2(tD, k, u, v) + (n22[gx] - 0.5) * 1.2;
+        Fg[j] = lerp2(tF, k, u, v) + (n7[gx] - 0.5) * 0.55 + (n3[gx] - 0.5) * 0.18;
+        Ng[j] = n30[gx] * 0.9 + n5[gx] * 0.35;
+        Sg[j] = lerp2(tS, k, u, v) / 3;
+      }
+    }
   }
-  let j00, j10, j01, j11, a00, a10, a01, a11;
-  const at = A => A[j00] * a00 + A[j10] * a10 + A[j01] * a01 + A[j11] * a11;
+  // each fine column's and row's place between grid points
+  const X0 = new Int32Array(W), XU = new Float64Array(W);
+  for (let f = 0; f < W; f++) { const p = Math.max(0, (f + 0.5) / RES - 0.5), p0 = Math.min(G - 2, p | 0); X0[f] = p0; XU[f] = p - p0; }
+  const WL = WATER_T.length - 1, FL = FOREST_T.length - 1;
   for (let fy = 0; fy < W; fy++) {
-    const py = Math.max(0, (fy + 0.5) / RES - 0.5), y0 = Math.min(G - 2, py | 0), vv = py - y0;
+    const y0 = X0[fy], vv = XU[fy], row = y0 * G, b4 = (fy & 3) * 4;
     for (let fx = 0; fx < W; fx++) {
-    const px = Math.max(0, (fx + 0.5) / RES - 0.5), x0 = Math.min(G - 2, px | 0), u = px - x0;
-    j00 = y0 * G + x0; j10 = j00 + 1; j01 = j00 + G; j11 = j01 + 1;
-    a00 = (1 - u) * (1 - vv); a10 = u * (1 - vv); a01 = (1 - u) * vv; a11 = u * vv;
-    const i = (fy * W + fx) * 4, th = BAYER[(fy & 3) * 4 + (fx & 3)];
-    const w = at(Wg);
+    const x0 = X0[fx], u = XU[fx];
+    const j00 = row + x0, j10 = j00 + 1, j01 = j00 + G, j11 = j01 + 1;
+    const a00 = (1 - u) * (1 - vv), a10 = u * (1 - vv), a01 = (1 - u) * vv, a11 = u * vv;
+    const i = (fy * W + fx) * 4, th = BAYER[b4 + (fx & 3)];
+    const w = Wg[j00] * a00 + Wg[j10] * a10 + Wg[j01] * a01 + Wg[j11] * a11;
     if (w > 0.5) {
       // water: shallow and lighter near the shore, deeper and darker out to sea, banded with a dither
-      const dd = at(Dg);
-      const k = cl(dd * 1.15 + th * 1.0 - 0.5, 0, WATER_T.length - 1) | 0;
+      const dd = Dg[j00] * a00 + Dg[j10] * a10 + Dg[j01] * a01 + Dg[j11] * a11;
+      const k = cl(dd * 1.15 + th * 1.0 - 0.5, 0, WL) | 0;
       let col = WATER_T[k];
       if (w < 0.56) col = th < 0.6 ? FOAM : FOAM_D;            // a broken line of foam where it laps
       else if (w < 0.64 && th < 0.35) col = FOAM_D;
       set(i, col); continue;
     }
-    const f = at(Fg), n2 = at(Ng);
+    const f = Fg[j00] * a00 + Fg[j10] * a10 + Fg[j01] * a01 + Fg[j11] * a11, n2 = Ng[j00] * a00 + Ng[j10] * a10 + Ng[j01] * a01 + Ng[j11] * a11;
     if (f > 0.5) {
-      const k = cl((f - 0.5) * 3 + n2 * 2.4 + th * 1.2 - 0.6, 0, FOREST_T.length - 1) | 0;
-      set(i, FOREST_T[FOREST_T.length - 1 - k]); continue;
+      const k = cl((f - 0.5) * 3 + n2 * 2.4 + th * 1.2 - 0.6, 0, FL) | 0;
+      set(i, FOREST_T[FL - k]); continue;
     }
     // grass: the old tile shades, blended smooth, with drifts of lighter and darker sward
-    const s = at(Sg);
+    const s = Sg[j00] * a00 + Sg[j10] * a10 + Sg[j01] * a01 + Sg[j11] * a11;
     let v = s * 3.2 + (n2 - 0.6) * 3 + th * 1.1 + 1.6;
     if (f > 0.3) v -= (f - 0.3) * 9;                            // the woods' shade spills onto the grass
     let col = GRASS_T[cl(v, 0, GRASS_T.length - 1) | 0];
@@ -174,24 +218,44 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
 
   // the terrain is painted once per map and kept; later redraws (new tracks) only copy it
   if (!world._terrain) { const [tc, tg] = canvas(SIZE, SIZE); paintTerrain(tg, world, makeRng(world.seed * 7 + 3)); world._terrain = tc; }
-  g.drawImage(world._terrain, 0, 0, SIZE, SIZE);
+  // the village's back lanes and the footpaths to its cottages are laid in with the roads, one dirt, so they
+  // run into each other cleanly where they meet
+  const minor = (opts.tracks || []).filter(r => r.lane).concat(opts.foot || []);
+  const line = r => (opts.bent && opts.bent.get(r)) || r.shown || r.pts; // a road as drawn, bent round any cottage on it
+  // Everything under the tracks to the works (terrain, roads, plaza, lanes and footpaths) is kept too, so a new
+  // track only copies it and lays the tracks again.
+  const baseKey = JSON.stringify(opts.town ? [1, world.roads.map(line), minor.map(r => [r.w, r.pts])] : [0, (opts.paths || []).map(r => [r.w, r.shown || r.pts])]);
+  const kept = world._groundBase && world._groundBase.key === baseKey;
+  g.drawImage(kept ? world._groundBase.c : world._terrain, 0, 0, SIZE, SIZE);
+  const keep = () => { const [bc, bg] = canvas(SIZE, SIZE); bg.drawImage(c, 0, 0, SIZE, SIZE); world._groundBase = { key: baseKey, c: bc }; };
   const put = painter(g);
   // Roads: stroke a mask, then lay the colour pixel by pixel with stepped alpha for a soft pixel edge.
+  // Only the box the strokes cover is read back and written (stroke and disc widen it), which is the same
+  // picture as doing the whole map, since the mask is empty outside it. One mask canvas serves every layer.
+  let mask = null, box = null;
+  const grow = (x0, y0, x1, y1) => { box[0] = Math.min(box[0], x0); box[1] = Math.min(box[1], y0); box[2] = Math.max(box[2], x1); box[3] = Math.max(box[3], y1); };
   const layer = (draw, colorFn) => {
-    const [m, mg] = canvas(SIZE, SIZE);
+    if (!mask) mask = canvas(SIZE, SIZE);
+    const [, mg] = mask;
+    mg.clearRect(0, 0, SIZE, SIZE);
     mg.lineCap = 'round'; mg.lineJoin = 'round';
+    box = [Infinity, Infinity, -Infinity, -Infinity];
     draw(mg);
-    const W = SIZE * RES, md = mg.getImageData(0, 0, W, W).data;
-    const img = g.getImageData(0, 0, W, W), d = img.data;
+    const W = SIZE * RES;
+    const bx = Math.max(0, Math.floor(box[0] * RES) - 2), by = Math.max(0, Math.floor(box[1] * RES) - 2);
+    const bw = Math.min(W, Math.ceil(box[2] * RES) + 2) - bx, bh = Math.min(W, Math.ceil(box[3] * RES) + 2) - by;
+    if (bw <= 0 || bh <= 0) return;
+    const md = mg.getImageData(bx, by, bw, bh).data;
+    const img = g.getImageData(bx, by, bw, bh), d = img.data;
     for (let i = 0; i < md.length; i += 4) {
       const a = md[i + 3];
       if (a < 40) continue;
-      const q = i >> 2, res = colorFn(md[i], md[i + 1], md[i + 2], a, q % W, (q / W) | 0);
+      const q = i >> 2, res = colorFn(md[i], md[i + 1], md[i + 2], a, bx + q % bw, by + ((q / bw) | 0));
       if (!res) continue;
       const [col, al] = res;
       d[i] = d[i] + (col[0] - d[i]) * al; d[i + 1] = d[i + 1] + (col[1] - d[i + 1]) * al; d[i + 2] = d[i + 2] + (col[2] - d[i + 2]) * al;
     }
-    g.putImageData(img, 0, 0);
+    g.putImageData(img, bx, by);
   };
   // a road's surface, per fine pixel: grain, darker worn patches and a few pale pebbles
   const dirt = (fx, fy) => {
@@ -202,8 +266,13 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     return n > 0.93 ? ROAD_L : ROAD;
   };
   const stroke = (mg, pts, w, style) => {
+    for (const p of pts) grow(p[0] - w / 2 - 1, p[1] - w / 2 - 1, p[0] + w / 2 + 1, p[1] + w / 2 + 1);
     mg.strokeStyle = style; mg.lineWidth = w; mg.beginPath();
     pts.forEach((p, i) => i ? mg.lineTo(p[0], p[1]) : mg.moveTo(p[0], p[1])); mg.stroke();
+  };
+  const disc = (mg, x, y, r, style) => {
+    grow(x - r - 1, y - r - 1, x + r + 1, y + r + 1);
+    mg.fillStyle = style; mg.beginPath(); mg.arc(x, y, r, 0, 7); mg.fill();
   };
   // Tracks to the works: the same pale dirt, a little fainter, with a few worn spots.
   const trodden = () => {
@@ -213,29 +282,27 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
       for (const r of tracks) stroke(mg, r.pts, Math.max(1, r.w - 1.5), 'rgb(0,255,0)');
     }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.5] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.26 : 0.16]);
   };
+  if (kept) { trodden(); return c; }
   // Pale roads and paths, with the plaza.
   if (!opts.town) {
     if (opts.paths && opts.paths.length) layer(mg => {
       for (const r of opts.paths) stroke(mg, r.shown || r.pts, r.w + 2, 'rgb(255,0,0)');
       for (const r of opts.paths) stroke(mg, r.shown || r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
     }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.55] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.3 : 0.2]);
+    keep();
     trodden();
     return c;
   }
-  // the village's back lanes and the footpaths to its cottages are laid in with the roads, one dirt, so they
-  // run into each other cleanly where they meet
-  const minor = (opts.tracks || []).filter(r => r.lane).concat(opts.foot || []);
-  const line = r => (opts.bent && opts.bent.get(r)) || r.shown || r.pts; // a road as drawn, bent round any cottage on it
   layer(mg => {
     for (const r of world.roads) if (r.kind !== 'track') stroke(mg, line(r), r.w + 3, 'rgb(255,0,0)');
     for (const r of minor) stroke(mg, r.pts, r.w + 2, 'rgb(255,0,0)');
-    mg.fillStyle = 'rgb(255,0,0)'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r + 3, 0, 7); mg.fill();
+    disc(mg, world.plaza.x, world.plaza.y, world.plaza.r + 3, 'rgb(255,0,0)');
     for (const r of world.roads) if (r.kind !== 'track') stroke(mg, line(r), Math.max(1, r.w - 1), 'rgb(0,255,0)');
     for (const r of minor) stroke(mg, r.pts, Math.max(1, r.w - 1), 'rgb(0,255,0)');
-    mg.fillStyle = 'rgb(0,255,0)'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r, 0, 7); mg.fill();
+    disc(mg, world.plaza.x, world.plaza.y, world.plaza.r, 'rgb(0,255,0)');
   }, (r, gg, b, a, fx, fy) => gg > 128 ? [dirt(fx, fy), 0.72] : [ROAD, hash(fx, fy, 3) < 0.5 ? 0.42 : 0.3]);
   // The plaza: paler, trodden hard, with a stone well in the middle.
-  layer(mg => { mg.fillStyle = '#fff'; mg.beginPath(); mg.arc(world.plaza.x, world.plaza.y, world.plaza.r - 3, 0, 7); mg.fill(); }, (r, gg, b, a, fx, fy) => [hash(fx, fy, 9) < 0.06 ? ROAD_D : hash(fx >> 2, fy >> 2, 4) < 0.15 ? PLAZA_D : PLAZA, 0.6]);
+  layer(mg => disc(mg, world.plaza.x, world.plaza.y, world.plaza.r - 3, '#fff'), (r, gg, b, a, fx, fy) => [hash(fx, fy, 9) < 0.06 ? ROAD_D : hash(fx >> 2, fy >> 2, 4) < 0.15 ? PLAZA_D : PLAZA, 0.6]);
   const wx = Math.round(world.plaza.x), wy = Math.round(world.plaza.y), h = 1 / RES;
   // a round stone well-head, lit upper left, with a soft shadow down-right and dark water inside
   for (let fy = -8; fy < 10; fy++) for (let fx = -8; fx < 10; fx++) {
@@ -252,6 +319,7 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     for (const r of world.roads) if (r.kind === 'track') stroke(mg, line(r), r.w + 2, 'rgb(255,0,0)');
     for (const r of world.roads) if (r.kind === 'track') stroke(mg, line(r), r.w - 1, 'rgb(0,255,0)');
   }, (r, gg, b, a, fx, fy) => gg > 128 ? [hash(fx, fy, 6) < 0.07 ? TRACK_EDGE : TRACK, 0.85] : [TRACK_EDGE, hash(fx, fy, 2) < 0.4 ? 0.55 : 0.7]);
+  keep();
   trodden();
   return c;
 }
@@ -1084,12 +1152,14 @@ export function drawWorks(world, st, year, c0) {
   const c = c0 || canvas(SIZE, SIZE)[0];
   const g = c.getContext('2d');
   g.clearRect(0, 0, SIZE, SIZE);
-  const W = SIZE * RES, img = g.getImageData(0, 0, W, W), d = img.data;
+  // (a cleared canvas reads back as all zeros, so a fresh ImageData is the same and needs no read)
+  const W = SIZE * RES, img = g.createImageData(W, W), d = img.data;
   // paint over what is already there, with alpha. put(x, y) fills a world pixel (RES x RES fine pixels);
   // put.fine(fx, fy) one fine pixel, in fine coordinates (world x RES).
   const fine = (fx, fy, col, a = 1) => {
     fx = Math.round(fx); fy = Math.round(fy);
     if (fx < 0 || fy < 0 || fx >= W || fy >= W || a <= 0) return;
+    if (rec) note(fx, fy);
     const i = (fy * W + fx) * 4, da = d[i + 3] / 255, oa = a + da * (1 - a);
     for (let k = 0; k < 3; k++) d[i + k] = Math.round((col[k] * a + d[i + k] * da * (1 - a)) / (oa || 1));
     d[i + 3] = Math.round(oa * 255);
@@ -1146,8 +1216,27 @@ export function drawWorks(world, st, year, c0) {
   const VERD = ['#5b8576', '#6f9787', '#8aac9a'].map(hex), RUST = hex('#9a5a2e');
 
   const workOn = dep => (st && st.works || []).find(w => w.dep === dep);
-  (world.deposits || []).forEach((dep, n) => {
-    const salt = 100 + n * 17;
+  const deposits = world.deposits || [];
+  // The deposits' own ground and rocks never change, so they are drawn once per map and kept, with the box
+  // each one's pixels cover. Each deposit's work is drawn over a copy. That is the same picture as drawing
+  // deposit, work, deposit, work... as long as no work's pixels fall in a later deposit's box; when one does,
+  // they are all drawn again in turn, as before.
+  let rec = null;
+  const note = (fx, fy) => { if (fx < rec[0]) rec[0] = fx; if (fy < rec[1]) rec[1] = fy; if (fx > rec[2]) rec[2] = fx; if (fy > rec[3]) rec[3] = fy; };
+  const boxed = fn => { rec = [Infinity, Infinity, -Infinity, -Infinity]; fn(); const r = rec; rec = null; return r; };
+  const meets = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+  if (!world._depBase) {
+    const boxes = deposits.map((dep, n) => boxed(() => drawDeposit(dep, n, 100 + n * 17)));
+    world._depBase = { px: d.slice(), boxes };
+  }
+  const base = world._depBase;
+  d.set(base.px);
+  const wb = deposits.map((dep, n) => boxed(() => workAt(n, 100 + n * 17)));
+  if (wb.some((r, n) => base.boxes.some((b, m) => m > n && meets(r, b)))) {
+    d.fill(0);
+    deposits.forEach((dep, n) => { drawDeposit(dep, n, 100 + n * 17); workAt(n, 100 + n * 17); });
+  }
+  function drawDeposit(dep, n, salt) {
     if (dep.kind === 'stone' || dep.kind === 'copper') {
       const cu = dep.kind === 'copper';
       const thin = cu ? hex('#7d7a64') : hex('#8a8c78'), grit = cu ? hex('#8f8a76') : hex('#a2a292');
@@ -1237,6 +1326,8 @@ export function drawWorks(world, st, year, c0) {
         put(px, py, col, Math.min(0.9, 0.3 + (e - 0.42) * 1.6));
       });
     }
+  }
+  function workAt(n, salt) {
     const w = workOn(n);
     if (!w) return;
     const cx = (w.tile % N) * TILE + 8, cy = Math.floor(w.tile / N) * TILE + 8;
@@ -1246,7 +1337,7 @@ export function drawWorks(world, st, year, c0) {
     else if (w.type === 'mine') mine(put, cx, cy, 1 - left, salt);
     else if (w.type === 'ironmine') mine(put, cx, cy, 1 - left, salt, true);
     else if (w.type === 'bogpit') bogPit(put, cx, cy, 1 - left, salt);
-  });
+  }
 
   // Felled woods: stumps and chips, then saplings, then the trees come back.
   if (st && st.felled) {
