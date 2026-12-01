@@ -18,7 +18,9 @@ export const REGION_KINDS = [
 export const T = { SEA: 0, LAKE: 1, PLAIN: 2, SAND: 3, BOG: 4, MOOR: 5, HIGH: 6 };
 export const RIVER_FLOW = 110;      // rain-tiles drained before a stream is drawn as a river
 export const SITES_MIN = 12, SITES_MAX = 20;
-export const SITE_GOOD = 0.76, SITE_GAP = 22;   // how good a stretch of ground must be for a village, and how far apart
+export const REGION_PER_VILLAGE = 4500;   // land tiles: every region has a village, and one more for each of these
+export const SITE_GOOD = 0.74, SITE_GAP = 32, SITE_GAP_RICH = 15;   // how good ground must be for a village; how far apart on poor and on rich land
+export const ERODE = 0.16;    // how deep the biggest rivers have cut their valleys
 export const MEANDER = 0.08;   // how far small dips in the ground bend the rivers
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -159,6 +161,7 @@ export function generateRegion(seed) {
   const eCx0 = rng.range(176, 188), eTilt = rng.range(6, 18), spineOff = rng.range(-0.22, 0.02);
   const wCx = rng.range(60, 70), wCy = rng.range(172, 196), wRx = rng.range(41, 47), wRy = rng.range(62, 72);
   const Y0 = 10, Y1 = 290;
+  const wHills = Math.PI + makeRng(seed * 977 + 3).range(-0.9, 0.9);   // which coast of the west isle is hilly (own RNG)
 
   const h = new Float32Array(N), sMax = new Float32Array(N), tE = new Float32Array(N), uE = new Float32Array(N);
   const fenM = new Float32Array(N), isle = new Uint8Array(N); // isle: 1 east, 2 west, 3 islet
@@ -202,7 +205,9 @@ export function generateRegion(seed) {
     } else if (sW > 0) {
       isle[i] = 2;
       const rr = 1 - Math.abs(2 * ridge(x, y) - 1);
-      const rim = Math.exp(-(((sW - 0.17) / 0.14) ** 2)) * (0.14 + 0.36 * rr);
+      // Hills along one coast only (the windward west, turned a little by the seed); the far side lies low.
+      const face = sstep(-0.25, 0.75, Math.cos(Math.atan2(dy, dx) - wHills));
+      const rim = Math.exp(-(((sW - 0.2) / (0.12 + 0.08 * face)) ** 2)) * (0.03 + (0.15 + 0.4 * rr) * face);
       const dip = Math.max(0, lakesN(x, y) - 0.52) * 0.7 * sstep(0.22, 0.45, sW);
       const v = 0.035 + 0.04 * detail(x, y) + rim - dip + (detail(x + 90, y) - 0.5) * 0.05;
       h[i] = Math.max(0.006, v);
@@ -327,6 +332,35 @@ export function generateRegion(seed) {
   for (const i of order) { const p = parent[i]; if (p >= 0 && land[p]) flow[p] += flow[i]; }
   const river = new Uint8Array(N);
   for (let i = 0; i < N; i++) if (land[i] && !lake[i] && flow[i] >= RIVER_FLOW) river[i] = 1;
+
+  // Rivers wear their valleys down over the ages: the bigger the river, the deeper and wider its valley,
+  // so the uplands are cut by green dales that folk can farm and settle. Land never sinks into the sea.
+  {
+    const cut = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      if (!river[i]) continue;
+      const f = Math.min(1, Math.sqrt(flow[i] / RIVER_FLOW - 1 + 0.2) / 3.5);
+      const depth = ERODE * (0.35 + 0.65 * f) * Math.min(1, h[i] / 0.12), R = 2 + Math.round(f * 5);
+      const x = i % W, y = (i / W) | 0;
+      for (let yy = Math.max(0, y - R); yy <= Math.min(H - 1, y + R); yy++)
+        for (let xx = Math.max(0, x - R); xx <= Math.min(W - 1, x + R); xx++) {
+          const d = Math.hypot(xx - x, yy - y); if (d > R) continue;
+          const j = yy * W + xx, c = depth * (1 - (d / (R + 1)) ** 2);
+          if (c > cut[j]) cut[j] = c;
+        }
+    }
+    for (let i = 0; i < N; i++) if (land[i] && cut[i] > 0) h[i] = Math.max(0.012, h[i] - cut[i] * Math.max(0.3, h[i] / 0.25 > 1 ? 1 : h[i] / 0.25));
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x, hh = Math.max(0, h[i]);
+      warm[i] = clamp(0.36 + 0.6 * (y / H) - 1.0 * hh + (soilN(x + 400, y) - 0.5) * 0.08, 0, 1);
+      let m = 0;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + D8[k][0], ny = y + D8[k][1]; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        m = Math.max(m, Math.abs(hh - Math.max(0, h[ny * W + nx])));
+      }
+      slope[i] = m;
+    }
+  }
 
   const seaD = bfs(i => !land[i], i => land[i], 12);                 // tiles inland from the sea
   const waterD = bfs(i => river[i] || lake[i], i => land[i], 10);    // tiles from a river or lake
@@ -480,12 +514,17 @@ export function generateRegion(seed) {
 
   // Settlement sites: good food (soil or fish), by water, spread apart.
   const fertAvg = boxAvg(fert, 4);
+  const fishAvg = boxAvg(Float32Array.from(landD, (d, i) => (!land[i] && d <= 3) || lake[i] ? 1 : 0), 5);   // sea by the shore, and lakes
+  const grazeAvg = boxAvg(Float32Array.from(terrain, (t, i) => !forest[i] && (t === T.MOOR || t === T.BOG || (t === T.PLAIN && fert[i] <= 0.45)) ? 1 : 0), 5);
+  const woodAvg = boxAvg(Float32Array.from(forest, v => v ? 1 : 0), 5);
   const score = new Float32Array(N).fill(-9);
   for (let i = 0; i < N; i++) {
     if (!land[i] || lake[i] || deposit[i] || terrain[i] === T.BOG || terrain[i] === T.HIGH) continue;
     const byWater = waterD[i] <= 2 || seaD[i] <= 2;
     if (!byWater || seaD[i] < 1) continue;
-    score[i] = fertAvg[i] + (seaD[i] <= 2 ? 0.3 : 0) + (waterD[i] <= 1 ? 0.1 : 0) - slope[i] * 6 - Math.max(0, h[i] - 0.3);
+    // Folk settle where they can live, not only on good soil: by fields, by fishing water, by grazing or in the woods.
+    const live = Math.max(fertAvg[i], fishAvg[i] * 0.9 + 0.15, grazeAvg[i] * 0.7, woodAvg[i] * 0.65);
+    score[i] = live + (seaD[i] <= 2 ? 0.15 : 0) + (waterD[i] <= 1 ? 0.1 : 0) - slope[i] * 6 - Math.max(0, h[i] - 0.3);
   }
   const cand = [];
   for (let i = 0; i < N; i++) if (score[i] > -9) cand.push(i);
@@ -493,10 +532,16 @@ export function generateRegion(seed) {
   const sites = [];
   const farFrom = (i, sp) => sites.every(s => Math.hypot(s.x - i % W, s.y - ((i / W) | 0)) >= sp);
   const addSite = i => sites.push({ x: i % W, y: (i / W) | 0, region: region[i] });
-  for (let r = 0; r < 7; r++) { const i = cand.find(i => region[i] === r && farFrom(i, 30)); if (i !== undefined) addSite(i); }
-  // Then every other good stretch of ground, as far apart as villages sit; poor land gets none,
-  // so the number of villages follows the land (12 to 20).
-  for (const i of cand) { if (sites.length >= SITES_MAX) break; if (score[i] >= SITE_GOOD && farFrom(i, SITE_GAP)) addSite(i); }
+  // Every region gets villages of its own first, one more for each stretch of its land, far apart;
+  // so moor, fen and woods are never empty.
+  const regTiles = new Int32Array(7); for (let i = 0; i < N; i++) if (land[i] && region[i] >= 0) regTiles[region[i]]++;
+  for (let r = 0; r < 7; r++) for (let k = 1 + Math.floor(regTiles[r] / REGION_PER_VILLAGE); k > 0; k--) {
+    const i = cand.find(i => region[i] === r && farFrom(i, SITE_GAP)); if (i === undefined) break; addSite(i);
+  }
+  // Then every other stretch of ground folk could live on; the number of villages follows the land (12 to 20).
+  // Rich lowland holds villages close together; poor land (moor, fen, woods, fishing shores) keeps them far apart.
+  const gapAt = i => SITE_GAP_RICH + (SITE_GAP - SITE_GAP_RICH) * (1 - sstep(0.5, 0.78, fertAvg[i]));
+  for (const i of cand) { if (sites.length >= SITES_MAX) break; if (score[i] >= SITE_GOOD && farFrom(i, gapAt(i))) addSite(i); }
   for (let sp = SITE_GAP - 2; sp >= 16 && sites.length < SITES_MIN; sp -= 2)
     for (const i of cand) { if (sites.length >= SITES_MIN) break; if (farFrom(i, sp)) addSite(i); }
   for (const s of sites) {

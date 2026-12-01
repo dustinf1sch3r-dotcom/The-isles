@@ -261,7 +261,6 @@ function drawLinks(sx, sy) {
   for (const st of g.starts) if (st.neighbour >= 0) {
     const A = S[st.site], B = S[st.neighbour];
     // under the neighbour's own words, so it never sits on a trade label or a short line
-    label(`first neighbour of ${A.name}`, sx(B.x) + view.s * 2.6 + 6, sy(B.y) + 22, 10, { italic: true, bold: true, align: 'left' });
   }
 }
 function drawBanner(x, y, s) {
@@ -288,15 +287,29 @@ function draw() {
   }
   if (layer === 'Sites') {
     drawLinks(sx, sy);
+    // Names go right of the village where there is room, else left, below or above, so close villages never overlap.
+    const taken = [], hit = (a) => taken.some(b => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0);
+    const width = (t, size, it, bold) => { ctx.font = `${it ? 'italic ' : ''}${bold ? 'bold ' : ''}${size}px Georgia, serif`; return ctx.measureText(t).width; };
+    for (const st of g.sites) { const x = sx(st.x), y = sy(st.y), u = Math.max(2.5, view.s * 1.1) * 2.2;
+      taken.push({ x0: x - u, x1: x + u, y0: y - u, y1: y + u * 0.7 }); }
     for (const [k, st] of g.sites.entries()) {
       const x = sx(st.x), y = sy(st.y), start = startOf(k);
       drawVillage(x, y, view.s, k + 1, 2 + Math.round(st.folk / 20));
-      const lx = x + view.s * 2.6 + 6;
-      label(st.name, lx, y - 3, 13, { align: 'left', bold: !!start });
-      label(`${KIND_WORDS[st.kind]}, about ${st.folk} folk`, lx, y + 10, 10, { align: 'left', italic: true, color: '#5a4630' });
+      const sub = `${KIND_WORDS[st.kind]}, about ${st.folk} folk`;
+      const of = g.starts.filter(t => t.neighbour === k).map(t => g.sites[t.site].name);
+      const nb = of.length ? `first neighbour of ${of.join(' and ')}` : '';
+      const w = Math.max(width(st.name, 13, false, !!start), width(sub, 10, true), nb ? width(nb, 10, true, true) : 0);
+      const gap = view.s * 2.6 + 6, hh = nb ? 38 : 26;
+      const spots = [[x + gap, y - 9, 'left'], [x - gap, y - 9, 'right'], [x, y + gap * 0.6 + 2, 'center'], [x, y - gap * 0.6 - hh, 'center']];
+      const box = ([lx, ty, al]) => { const x0 = al === 'left' ? lx : al === 'right' ? lx - w : lx - w / 2; return { x0, x1: x0 + w, y0: ty, y1: ty + hh }; };
+      const spot = spots.find(sp => !hit(box(sp))) || spots[0];
+      taken.push(box(spot));
+      label(st.name, spot[0], spot[1] + 6, 13, { align: spot[2], bold: !!start });
+      label(sub, spot[0], spot[1] + 19, 10, { align: spot[2], italic: true, color: '#5a4630' });
+      if (nb) label(nb, spot[0], spot[1] + 31, 10, { align: spot[2], italic: true, bold: true });
       if (start) {
-        const r = drawBanner(x, y, view.s);
-        label(START_WORDS[start.start], x - r - 4, y + 2, 11, { bold: true, color: '#7a1f1a', align: 'right' });
+        const r = drawBanner(x, y, view.s), left = spot[2] !== 'right';
+        label(START_WORDS[start.start], left ? x - r - 4 : x + r + 4, y + 2, 11, { bold: true, color: '#7a1f1a', align: left ? 'right' : 'left' });
       }
     }
   }

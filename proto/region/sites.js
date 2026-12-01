@@ -14,7 +14,7 @@ export const NB_ROAD = 60, NB_SEA = 80;   // how far the first neighbour may be,
 // What a village wants of each good from its land, per land measure (see `supply`). 1 = enough.
 const WANT = {
   grain: 70,    // good ploughland tiles (fertility counted, so 70 tiles of fair soil ~ 50 of the best)
-  fish: 60,     // fishing water: sea tiles near the shore, lake tiles
+  fish: 75,     // fishing water: sea tiles near the shore, lake tiles
   wool: 45,     // grazing tiles (moor, wet ground, thin open ground)
   hides: 70,    // woods and grazing, for hunting and herds
   wood: 60,     // wooded tiles (thick woods count 1.5)
@@ -163,7 +163,8 @@ function pickStarts(g) {
     const free = S.map((s, i) => i).filter(i => !used.has(i));
     const inReg = free.filter(i => regions.includes(S[i].region));
     const list = inReg.length ? inReg : free;
-    const sc = i => (S[i].kind === kind ? 10 : 0) + (nearOfKind(i, NB[start]) ? 5 : 0) + better(S[i]);
+    const anyNear = i => S.some((o, j) => j !== i && way(S[i], o) < Infinity);
+    const sc = i => (anyNear(i) ? 20 : 0) + (S[i].kind === kind ? 10 : 0) + (nearOfKind(i, NB[start]) ? 5 : 0) + better(S[i]);
     list.sort((p, q) => sc(q) - sc(p) || p - q);
     used.add(list[0]); starts.push({ start, site: list[0] });
   };
