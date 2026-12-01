@@ -9,7 +9,7 @@ import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
-import { drawTreeIso, drawTreeShadow, TREES_ISO } from './isoart.js';
+import { drawTreeIso, drawTreeShadow } from './isoart.js';
 import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf } from './blocks.js';
 import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.js';
 
@@ -613,8 +613,8 @@ function addStanding(cv, items, order) {
 for (let v = 0; v < 4; v++) for (let sb = 0; sb < TREE_SUBS; sb++) {
   const items = objs.filter(o => o.type === 'tree' && o.variant === v && (Math.round(o.x * 7 + o.y * 13) % TREE_SUBS) === sb);
   if (ISO && items.length) {
-    const shades = items.map(o => ({ x: o.x + TREES_ISO[v].r * 0.9, y: o.y, rot: 0 }));
-    addLayer(drawTreeShadow(v), shades, 3.5, [0, 0]);
+    const shades = items.map(o => ({ x: o.x, y: o.y, rot: 0 }));
+    addLayer(drawTreeShadow(v, sb), shades, 3.5, [0, 0]);
     items.forEach((o, i) => { o.shade = shades[i]; });
   }
   const m = ISO ? addStanding(drawTreeIso(v, sb), items, 4) : addLayer(drawTree(v, sb), items, 4);

@@ -197,6 +197,9 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   // a pixel of ground takes shadow from the pixel of the figure the light passes through on its way there,
   // so the shadow keeps the figure's shape, and keeps its way however the figure faces.
   const FW = cw * 2, FH = ch * 2, FOOTY = FH - FOLK_FOOT * 2 - 0.5, SL = 0.45;
+  // iso: the light comes from the west, so the shadow lies on the ground off to the right and only a little
+  // toward the viewer; flat on the ground it hugs the feet instead of hanging below them
+  const SLX = ISO ? 0.4 : SL, SLY = ISO ? 0.25 : SL;
   const f1 = v => v.toFixed(4);
   mat.onBeforeCompile = sh => {
     if (opts.tint) sh.uniforms.uGround = opts.tint;
@@ -214,16 +217,16 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         vec4 tc = folkAt(q);
         if (tc.a < 0.5) {
           tc = vec4(0.0);
-          float h = (q.y - ${f1(FOOTY)}) / ${f1(SL)};
+          float h = (q.y - ${f1(FOOTY)}) / ${f1(SLY)};
           if (h > -0.5) {
-            vec2 s = floor(vec2(q.x - sign(vFace) * ${f1(SL)} * h, ${f1(FOOTY)} - h)) + 0.5;
+            vec2 s = floor(vec2(q.x - sign(vFace) * ${f1(SLX)} * h, ${f1(FOOTY)} - h)) + 0.5;
             if (s.x > 0.0 && s.x < ${f1(FW)} && s.y > 0.0 && folkAt(s).a > 0.5) tc = vec4(0.06, 0.07, 0.02, 0.3);
           }
         }
         ${opts.tint ? 'tc.rgb *= mix(vec3(1.0), uGround, 0.75);' : ''}
         diffuseColor *= tc;`);
   };
-  mat.customProgramCacheKey = () => 'folk2' + (opts.tint ? '-tint' : '');
+  mat.customProgramCacheKey = () => 'folk2' + (ISO ? '-iso' : '') + (opts.tint ? '-tint' : '');
   const mesh = new THREE.InstancedMesh(geo, mat, MAX);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false; mesh.renderOrder = order; mesh.visible = false;
