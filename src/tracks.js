@@ -9,9 +9,12 @@ export function settlementPaths(world, st) {
   const out = [];
   if (st.kind === 'hamlet') {
     const d = world.objects.find(o => o.type === 'dock');
-    const dx = Math.round(d.x), dy = Math.round(d.y);
-    out.push({ w: 4, pts: [[st.x, st.y], [st.x + (dx - d.size / 2 - st.x) * 0.5, st.y + (dy - st.y) * 0.6 + 6], [dx - d.size / 2 - 2, dy]] });
-    out.push({ w: 2, pts: [[st.x, st.y], [st.x - 60, st.y + 14], [st.x - 150, st.y + 6], [st.x - 260, st.y + 30]] });
+    const s = (d && d.dir) || 1; // the dock's water side: the inland path runs the other way
+    if (d) {
+      const dx = Math.round(d.x), dy = Math.round(d.y), foot = dx - s * d.size / 2;
+      out.push({ w: 4, pts: [[st.x, st.y], [st.x + (foot - st.x) * 0.5, st.y + (dy - st.y) * 0.6 + 6], [foot - 2 * s, dy]] });
+    }
+    out.push({ w: 2, pts: [[st.x, st.y], [st.x - 60 * s, st.y + 14], [st.x - 150 * s, st.y + 6], [st.x - 260 * s, st.y + 30]] });
   } else if (st.kind === 'village') {
     out.push({ w: 3, pts: [[st.x - 50, st.y - 6], [st.x - 15, st.y + 2], [st.x + 20, st.y - 4], [st.x + 55, st.y + 6]] });
   }

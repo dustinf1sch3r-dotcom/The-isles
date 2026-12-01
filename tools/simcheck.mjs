@@ -1,6 +1,7 @@
 // Runs the settlement headless and checks it behaves. Usage: node tools/simcheck.mjs
 // Exits non-zero if a target or the determinism checks fail.
 import { generateWorld } from '../src/world.js';
+import { regionOf, homeLand } from '../src/homeland.js';
 import { network, nearestOn, trackTiles } from '../src/tracks.js';
 import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, toggleWork, bestCampTile, canCoppice, toggleCoppice, canPasture, togglePasture,
   bloomeryAllowed, hasBloomery, ironMineAllowed, setStewards, stewardsNeeded, setAim } from '../src/sim.js';
@@ -58,10 +59,19 @@ function addWorkNear(state, world, type) {
 // a bog pit and an iron mine; 'nocloth' like 'all' with no tannery
 // or weaving shed; 'noshops' like 'all' with no workshops at all; 'nocamp' the woodcutters' camp taken away;
 // 'more' like 'all', building another weaving shed or smithy whenever those it has are all crewed near their most.
+// The home map of a marked start on the region map (new games); the old seeded map otherwise (the targets below).
+let onRegion = false;
+const regionWorlds = new Map();
+function regionWorld(seed, start) {
+  const k = seed + start;
+  if (!regionWorlds.has(k)) { const g = regionOf(seed); regionWorlds.set(k, generateWorld(seed, homeLand(g, g.starts.find(q => q.start === start).site))); }
+  return regionWorlds.get(k);
+}
+
 function run(seed, years, mode0, start = 'farm', settleAt = -1) {
   const mode = mode0 === 'nocloth' || mode0 === 'noshops' || mode0 === 'more' ? 'all' : mode0;
   const shops = mode0 === 'all' || mode0 === 'more' ? ['smithy', 'tannery', 'weaver'] : mode0 === 'nocloth' ? ['smithy'] : [];
-  const world = generateWorld(seed);
+  const world = onRegion ? regionWorld(seed, start) : generateWorld(seed);
   const s = newSim(seed, world, start);
   const st = s.settlements[0];
   if (mode === 'none') st.fields.length = 0;
@@ -158,6 +168,24 @@ const scen = [
   ['Wandering band, never settling, 50 years', 50, 'start', [0, 10, 20, 30, 40, 50], r => r.folk.slice(5).every(f => f >= 18 && f <= 52) && r.sites >= 4 && r.dip && r.regrow, 'band'],
   ['Band settling in year 5, then adding fields, 100 years', 100, 'add', [0, 5, 20, 40, 60, 80, 100], r => r.folk[100] > 80, 'band', 5, (rs => rs.reduce((a, r) => a + r.folk[40], 0) / rs.length > (BREAD ? 60 : 70))] /* bread's ovens and pottage slow a new village; y40 is a mean over the seeds, as a famine just after settling sets one seed back for decades */,
 ];
+// Region starts: each marked start's home map on the region map, as new games begin. Tended ('all', the band
+// settling in year 5); printed for now, and only a dead village fails, while the region map is new.
+{
+  onRegion = true;
+  const marks = [0, 10, 20, 40, 60];
+  console.log('\nRegion starts, tended, 60 years');
+  console.log('seed start', marks.map(y => pad('y' + y)).join(''), pad('hunger'), pad('hyears'), pad('fields'), pad('soilX'));
+  for (let seed = 1; seed <= 4; seed++) for (const start of ['farm', 'fish', 'band']) {
+    const r = run(seed, 60, start === 'band' ? 'add' : start === 'fish' ? (process.env.FISHMODE || 'add') : 'all', start, start === 'band' ? 5 : -1);
+    const w = r.world, sx = w.soil && r.st.fields.length ? r.st.fields.reduce((t, f) => t + [1, 1.25, 0.75, 0.5][w.soil[f]], 0) / r.st.fields.length : 1;
+    console.log(pad(seed, 4), start.padEnd(5), marks.map(y => pad(r.folk[y])).join(''), pad(r.hunger), pad(r.hungryYears), pad(r.fields), pad(sx.toFixed(2)));
+    if (r.folk[60] < 15) fail(`region ${start} seed ${seed}: the village died out`);
+  }
+  onRegion = false;
+}
+// ONLY=region node tools/simcheck.mjs runs just the region starts
+if (process.env.ONLY === 'region') process.exit(bad ? 1 : 0);
+
 for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1, okAll] of scen) {
   const rs = [];
   console.log(`\n${title}`);

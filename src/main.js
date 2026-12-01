@@ -5,6 +5,7 @@ import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
 import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears } from './sim.js';
 import { makeUI } from './ui.js';
+import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
@@ -19,7 +20,8 @@ const urlStart = STARTS.includes(params.get('start')) ? params.get('start') : nu
 // before the region map. A new game with no site named starts on the region's farm start (or the start asked for).
 function peekSave() { try { const d = JSON.parse(localStorage.getItem(SAVE) || 'null'); return d && d.v === 1 && d.seed === seed && d.settlements ? d : null; } catch (e) { return null; } }
 let site = params.has('site') ? Math.max(0, parseInt(params.get('site'), 10) || 0) : null;
-{
+const oldMap = params.get('map') === 'old';   // the old seeded map (tools/shot.js checks placement on it)
+if (!oldMap) {
   const d = peekSave();
   if (site == null && d) site = d.site ?? null;
   else if (site == null) site = (regionOf(seed).starts.find(q => q.start === (urlStart || 'farm')) || { site: 0 }).site;
@@ -44,7 +46,7 @@ const wy = y => SIZE - y;
 // the year's colours and snow, shared by the map's materials (kind null: fire and smoke, left alone)
 const seasons = makeSeasons(THREE);
 function material(tex, kind = 'thing') {
-  const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
+  const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
   return kind ? seasons.patch(m, kind) : m;
 }
 
@@ -146,15 +148,22 @@ function addLayer(canvas, items, order, off = [1, -1]) {
 const objs = world.objects;
 const byType = t => objs.filter(o => o.type === t);
 
-const dock = byType('dock')[0];
-dock.x = Math.round(dock.x); dock.y = Math.round(dock.y);
-const dockMesh = addLayer(drawDock(dock.size), [dock], 1, [1, -0.5]);
+// the dock (none inland); DIR is the side its open water lies on (1 east, -1 west: the art is mirrored)
+const dock = byType('dock')[0] || null;
+const DIR = (dock && dock.dir) || 1;
+if (dock) { dock.x = Math.round(dock.x); dock.y = Math.round(dock.y); }
+const dockMesh = dock ? addLayer(drawDock(dock.size), [dock], 1, [1, -0.5]) : null;
+if (dockMesh && DIR < 0) {
+  const m = new THREE.Matrix4().compose(new THREE.Vector3(dock.x, wy(dock.y), 0), new THREE.Quaternion(), new THREE.Vector3(-1, 1, 1));
+  dockMesh.setMatrixAt(0, m); dock.matrix = m.clone();
+}
 
 const boatData = byType('boat')[0];
 const boatTex = toTexture(drawBoat());
-const boats = [[boatData.x, boatData.y, boatData.rot], [boatData.x + 12, boatData.y + 30, -0.25]].map(([x, y, rot], k) => {
+const boats = !boatData ? [] : [[boatData.x, boatData.y, boatData.rot], [boatData.x + 12 * DIR, boatData.y + 30, -0.25]].map(([x, y, rot], k) => {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(26, 12).translate(1, -1, 0), material(boatTex));
   m.renderOrder = 2; scene.add(m);
+  if (DIR < 0) { m.scale.x = -1; rot = -rot; }
   return { m, x, y, rot, k };
 });
 
@@ -195,7 +204,7 @@ const smokes = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeo
 const isWater = (x, y) => { const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE); return tx < 0 || ty < 0 || tx >= world.N || ty >= world.N || world.tiles[ty * world.N + tx] === WATER; };
 const isForest = (x, y) => world.tiles[Math.floor(y / world.TILE) * world.N + Math.floor(x / world.TILE)] === 2;
 const dry = (x, y, m) => ![[-m, -m], [m, -m], [-m, m], [m, m], [0, 0]].some(([dx, dy]) => isWater(x + dx, y + dy));
-const nearDock = (x, y) => Math.abs(y - dock.y) < 12 && x > dock.x - dock.size / 2 - 10;
+const nearDock = (x, y) => !!dock && Math.abs(y - dock.y) < 12 && (DIR > 0 ? x > dock.x - dock.size / 2 - 10 : x < dock.x + dock.size / 2 + 10);
 // spots on a tight golden-angle spiral round (cx, cy), spaced `gap` apart, within `maxR`
 function spiral(cx, cy, n, gap, maxR, taken = [], startR = 12) {
   const out = [];
@@ -210,10 +219,10 @@ function spiral(cx, cy, n, gap, maxR, taken = [], startR = 12) {
   return out;
 }
 // the shore nearest a point: a land spot with water just east of it
-// A moored boat: the first spot east of x, at y + dy, where the whole hull (with a margin) is on water.
+// A moored boat: the first spot from x out toward the water (east, or west for a west-facing dock), at y + dy, where the whole hull (with a margin) is on water.
 function shoreNear(x, y, dy) {
   const yy = y + dy, clear = xx => [-17, -8, 0, 8, 17].every(ox => [-8, 0, 8].every(oy => isWater(xx + ox, yy + oy)));
-  for (let k = 0; k < 60; k++) { const xx = x + k * 4; if (clear(xx)) return { x: xx + 4, y: yy }; }
+  for (let k = 0; k < 60; k++) { const xx = x + k * 4 * DIR; if (clear(xx)) return { x: xx + 4 * DIR, y: yy }; }
   return { x, y: yy };
 }
 
@@ -274,7 +283,7 @@ function layout(st) {
   if (fishers) {
     const yard = spiral(st.x, st.y, 5, 14, (YARD + 1) * world.TILE, ring.concat(huts), 30).filter(p => clear(p.x, p.y));
     yard.forEach((p, i) => add(i < 3 ? 'rack' : 'net', p.x, p.y, i < 3 ? 0 : p.k * 0.5));
-    for (const dy of [-26, 30]) { const b = shoreNear(dock.x - 40, dock.y, dy); add('boat', b.x, b.y, dy < 0 ? -0.12 : 0.15); }
+    if (dock) for (const dy of [-26, 30]) { const b = shoreNear(dock.x - 40 * DIR, dock.y, dy); add('boat', b.x, b.y, (dy < 0 ? -0.12 : 0.15) * DIR); if (DIR < 0) out[out.length - 1].flip = true; }
   }
   return { out, huts };
 }
@@ -535,7 +544,7 @@ function refreshHouses() {
   ambientHouses.length = 0;
   for (const o of show) ambientHouses.push({ x: o.x, y: o.y, rot: o.rot, variant: o.variant });
   const used = {};
-  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1), SF = new THREE.Vector3(-1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
   let homes = 0;
   shownHomes = farm ? houseRank.filter(o => show.has(o)).map(o => ({ x: o.x, y: o.y, size: o.size })) : [];
   // the homes nearest the centre first (in the order laid out), drawn top to bottom
@@ -545,7 +554,7 @@ function refreshHouses() {
     if (used[p.name] >= pl.cap) continue;
     if (/^(hut|house|tent)/.test(p.name)) shownHomes.push({ x: p.x, y: p.y });
     if (/^house\d/.test(p.name)) ambientHouses.push({ x: p.x, y: p.y, rot: p.rot, variant: +p.name.slice(5) });
-    Q.setFromAxisAngle(Z, -p.rot); M.compose(new THREE.Vector3(p.x, wy(p.y), 0), Q, S1);
+    Q.setFromAxisAngle(Z, -p.rot); M.compose(new THREE.Vector3(p.x, wy(p.y), 0), Q, p.flip ? SF : S1);
     pl.mesh.setMatrixAt(used[p.name]++, M);
   }
   // the new cottages beyond the first village, in the order they were raised
@@ -634,9 +643,12 @@ function startView() {
   W = Math.max(1, r.width); H = Math.max(1, r.height);
   const st = sim.settlements[0];
   if (!isFarm()) { cam.scale = st.kind === 'band' ? 2.6 : 2.4; cam.cx = st.x; cam.cy = st.y + 4; return; }
-  const span = world.dock.x + 64 - (world.village.x - world.village.r);
+  if (!world.dock) { cam.scale = 2; cam.cx = world.village.x; cam.cy = world.village.y; return; }
+  // measured out from the village toward the water, east or west
+  const d = world.dock.dir || 1, reach = d * (world.dock.x - world.village.x);
+  const span = reach + 64 + world.village.r;
   cam.scale = Math.min(2.5, Math.max(1, W / span));
-  cam.cx = world.village.x + Math.min(world.dock.x + 64 - world.village.x - W / 2 / cam.scale, (world.dock.x - world.village.x) * 0.5);
+  cam.cx = world.village.x + d * Math.min(reach + 64 - W / 2 / cam.scale, reach * 0.5);
   cam.cy = world.village.y;
 }
 startView();
@@ -921,6 +933,15 @@ function tellAbout(tx, ty) {
   else if (st.kind !== 'band' && pastureAt(st, tile)) { title = 'Pasture'; line = pastureWords(pastureAt(st, tile)); }
   else if (st.kind !== 'band' && st.felled && tile in st.felled) { title = 'Cut over'; line = 'Cut over. It will grow back in time.'; }
   else if (world.tiles[tile] === 2) { title = 'Woodland'; line = 'Standing timber.'; }
+  else if (world.soil && world.tiles[tile] === WATER) [title, line] = [['Sea', 'The open sea.'], ['Lake', 'Still water.'], ['River', 'Running water. Roads ford it.']][world.wkind[tile] - 1] || [null, null];
+  else if (world.soil && world.rock[tile]) { title = 'Crag'; line = 'Bare rock. Nothing grows or stands here.'; }
+  else if (world.soil) {
+    const so = world.soil[tile], words = [['Fair soil', 'Middling ground. It bears as fields mostly do.'], ['Good deep soil', 'Deep, dark earth. Fields here bear a quarter more.'],
+      [world.moor[tile] ? 'Moor' : 'Thin and stony', world.moor[tile] ? 'Rough moor. Good for sheep; fields here bear a quarter less.' : 'Thin, stony ground. Fields here bear a quarter less.'],
+      ['Wet ground', 'Sodden ground. Fields here bear half, until it is drained.']][so];
+    [title, line] = words;
+    if (st.fields.includes(tile)) title = 'Field, ' + title[0].toLowerCase() + title.slice(1);
+  }
   if (title) bars.banner(title, line);
   else bars.hideBanner(); // a tap on open ground puts away what was said
   return line;
@@ -955,7 +976,11 @@ function runSeasons(n, onClock = false) {
   }
   refresh();
 }
-function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); setCursor(); }
+function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); setCursor(); startScreen().set(choosing); }
+// The start screen: the region map, where the player picks a village site and how to begin there.
+let startMap = null;
+const startScreen = () => startMap || (startMap = makeStartMap({ seed, site, region: () => region || regionOf(seed), homeLand, begin,
+  clearSave: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } } }));
 function begin(start) {
   sim = newSim(seed, world, start); sim.site = site; choosing = false; ui.speed = 1; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
@@ -983,6 +1008,7 @@ refresh();
 
 // For the test script: read and set the camera, and drive the settlement.
 window.__isles = {
+  startMap: () => startScreen(),
   sim: () => sim,
   begin: start => begin(start),
   choosing: () => choosing,
@@ -1030,7 +1056,7 @@ window.__isles = {
   cam: () => ({ ...cam }),
   set: (cx, cy, scale) => { cam.cx = cx; cam.cy = cy; cam.scale = scale; applyCamera(); },
   village: () => ({ ...world.village }),
-  dock: () => ({ ...world.dock }),
+  dock: () => (world.dock ? { ...world.dock } : null),
   mill: () => (mill ? { x: mill.x, y: mill.y } : null),
   folk: p => folk.stats(p),
   peekYear: p => { yearPeek = p; },

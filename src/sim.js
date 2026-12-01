@@ -1067,8 +1067,10 @@ function around(world, x, y, r) {
 // Where a fishing hamlet stands: on land just behind the dock.
 export function hamletSpot(world) {
   const { TILE, N } = world;
-  let x = world.dock.x - 3 * TILE, y = world.dock.y - 2.5 * TILE;
-  for (let k = 0; k < 20 && world.tiles[Math.floor(y / TILE) * N + Math.floor(x / TILE)] === 1; k++) x -= TILE;
+  if (!world.dock) return [world.village.x, world.village.y];
+  const d = world.dock.dir || 1; // step inland, away from the water
+  let x = world.dock.x - 3 * TILE * d, y = world.dock.y - 2.5 * TILE;
+  for (let k = 0; k < 20 && world.tiles[Math.floor(y / TILE) * N + Math.floor(x / TILE)] === 1; k++) x -= TILE * d;
   return [x, y];
 }
 
@@ -1109,7 +1111,7 @@ export function newSim(seed, world, start = 'farm') {
   let st;
   if (start === 'fish') {
     st = { ...base, kind: 'hamlet', name: 'The hamlet', bands: [6, 10, 18, 10, 6],
-      store: { grain: 24, fish: 20, meat: 0, milk: 0, wild: 0, ...mats(25, 2, 4, 50, 12) }, herd: 8, dockHands: 20, fishRate: 2.6, houses: 14, pots: 6 };
+      store: { grain: 24, fish: 20, meat: 0, milk: 0, wild: 0, ...mats(25, 2, 4, 50, 12) }, herd: 8, dockHands: world.dock ? 20 : 0, fishRate: 2.6, houses: 14, pots: 6 };
     placeAt(st, world, ...hamletSpot(world));
   } else if (start === 'band') {
     const sites = bandSites(world);

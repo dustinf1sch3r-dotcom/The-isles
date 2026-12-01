@@ -37,11 +37,12 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   const dry = (x, y) => !block[cellOf(x, y)] && !solid[cellOf(x, y)] && standClear(x, y) && tileAt(x, y) !== WATER && tileAt(x - 2, y) !== WATER && tileAt(x + 2, y) !== WATER && tileAt(x, y - 3) !== WATER && tileAt(x, y + 1) !== WATER;
   const dockObj = world.objects.find(o => o.type === 'dock');
   const boatObj = world.objects.find(o => o.type === 'boat');
+  const DIR = (dockObj && dockObj.dir) || 1; // the dock runs out east (1) or west (-1) from its foot
   const mainRoads = world.roads.filter(r => r.kind === 'road');
   // water lies east of the coast line; the dock is the one dry way out over it
   const coastX = world.coastX;
   const shoreAt = y => coastX[Math.max(0, Math.min(N - 1, Math.floor(y / T)))] * T;
-  const onDock = (x, y) => !!dockObj && Math.abs(y - dockObj.y) < 5 && x >= dockObj.x - dockObj.size / 2 - 2 && x <= dockObj.x + dockObj.size / 2 - 2;
+  const onDock = (x, y) => !!dockObj && Math.abs(y - dockObj.y) < 5 && (x - dockObj.x) * DIR >= -dockObj.size / 2 - 2 && (x - dockObj.x) * DIR <= dockObj.size / 2 - 2;
   const wet = (x, y) => tileAt(x, y) === WATER && !onDock(x, y);
   // a straight walk from a to b that never leaves dry land
   const dryLine = (ax, ay, bx, by) => { for (let u = 0.2; u < 1; u += 0.2) if (wet(ax + (bx - ax) * u, ay + (by - ay) * u)) return false; return !wet(bx, by); };
@@ -49,8 +50,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   // and any stretch that would cross a bay is pulled back along the shore
   function landPath(p) {
     if (dockObj && wet(p[0][0], p[0][1])) {
-      const dx = Math.min(p[0][0], dockObj.x + dockObj.size / 2 - 6);
-      p = [p[0], [dx, dockObj.y], [dockObj.x - dockObj.size / 2 - 4, dockObj.y], ...p.slice(1)];
+      const tip = dockObj.x + DIR * (dockObj.size / 2 - 6), dx = DIR > 0 ? Math.min(p[0][0], tip) : Math.max(p[0][0], tip);
+      p = [p[0], [dx, dockObj.y], [dockObj.x - DIR * (dockObj.size / 2 + 4), dockObj.y], ...p.slice(1)];
     }
     const out = [p[0]];
     for (let i = 1; i < p.length; i++) {
@@ -378,12 +379,12 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       // fishing: one rows the boat, the rest mend gear on the shore by the dock
       // (the rest out along the dock at the nets and the catch, then a few at the dock's foot)
       if (st.dockHands > 0 && dockObj && boatObj) {
-        const x0 = dockObj.x - dockObj.size / 2, along = Math.floor((dockObj.size - 14) / 7);
+        const x0 = dockObj.x - DIR * dockObj.size / 2, along = Math.floor((dockObj.size - 14) / 7);
         add('fish', st.dockHands, i => {
-          if (i === 0) return { pose: 'row', x: boatObj.x - 2, y: boatObj.y + 3, boat: true };
-          if (i <= along) return { pose: i % 3 === 2 ? 'hammer' : 'reap', x: x0 + 8 + (i - 1) * 7, y: dockObj.y + (i % 2 ? 1 : 4), face: i % 2 ? 1 : -1 };
-          const s = spotNear(x0 - 8, dockObj.y + 6, 6, 22, i);
-          return s && { pose: 'reap', x: s[0], y: s[1], face: 1 };
+          if (i === 0) return { pose: 'row', x: boatObj.x - 2 * DIR, y: boatObj.y + 3, boat: true };
+          if (i <= along) return { pose: i % 3 === 2 ? 'hammer' : 'reap', x: x0 + DIR * (8 + (i - 1) * 7), y: dockObj.y + (i % 2 ? 1 : 4), face: (i % 2 ? 1 : -1) * DIR };
+          const s = spotNear(x0 - 8 * DIR, dockObj.y + 6, 6, 22, i);
+          return s && { pose: 'reap', x: s[0], y: s[1], face: DIR };
         });
       }
       // herders out on the grass past the fields

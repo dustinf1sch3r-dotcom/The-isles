@@ -42,7 +42,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     const phone = { width: 390, height: 844 };
     const desk = { width: 1440, height: 900 };
     // (a) start view, (b) close on the village, (c) whole map
-    const { ctx, page } = await open(browser, base + '?start=farm', desk);
+    const { ctx, page } = await open(browser, base + '?map=old&start=farm', desk);
     const info = await page.evaluate(() => window.__isles.world);
     console.log('world', JSON.stringify(info));
     await page.screenshot({ path: path.join(out, 'a-start.png') });
@@ -84,16 +84,16 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await ctx.close();
 
     // (d) a smaller laptop
-    const d = await open(browser, base + '?start=farm', { width: 1280, height: 720 });
+    const d = await open(browser, base + '?map=old&start=farm', { width: 1280, height: 720 });
     await d.page.screenshot({ path: path.join(out, 'd-desktop.png') });
     await d.ctx.close();
     // (e) seed 2
-    const e = await open(browser, base + '?seed=2&start=farm', desk);
+    const e = await open(browser, base + '?map=old&seed=2&start=farm', desk);
     await e.page.screenshot({ path: path.join(out, 'e-seed2.png') });
     await e.ctx.close();
 
     // (f-i) the settlement at 390 px; each context starts with empty storage.
-    const f = await open(browser, base + '?start=farm', desk);
+    const f = await open(browser, base + '?map=old&start=farm', desk);
     await f.page.evaluate(() => { localStorage.clear(); });
     await f.page.reload();
     await f.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -163,7 +163,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await f.ctx.close();
 
     // (o-t) Works: the row of choices, deposits close up, works after twenty years, felled woods, the ledger's goods.
-    const w = await open(browser, base + '?start=farm', desk);
+    const w = await open(browser, base + '?map=old&start=farm', desk);
     await w.page.evaluate(() => localStorage.clear());
     await w.page.reload();
     await w.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -307,7 +307,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await w.ctx.close();
 
     // A grown village: plots added as stores run low, for a hundred years.
-    const g = await open(browser, base + '?start=farm', desk);
+    const g = await open(browser, base + '?map=old&start=farm', desk);
     await g.page.evaluate(() => localStorage.clear());
     await g.page.reload();
     await g.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -340,27 +340,40 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     const j = await open(browser, base, desk);
     const choosing = await j.page.evaluate(() => window.__isles.choosing());
     if (!choosing) fail('start screen not shown on a new game');
-    const startFits = await j.page.evaluate(() => { const r = document.querySelector('.start .startcard').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; });
+    const startFits = await j.page.evaluate(() => { const r = document.querySelector('.rstart .rside').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; });
     if (!startFits) fail('start screen does not fit');
     await j.page.screenshot({ path: path.join(out, 'j-start-screen.png') });
 
-    // (k) the fishing hamlet, chosen by tapping
-    await j.page.click('.choice[data-start="fish"]');
+    // (k) the farm start picked on the region map, then begun there (the site already loaded, so no reload)
+    await j.page.click('.rstart .mark >> nth=0');
     await j.page.waitForTimeout(200);
-    const ks = await j.page.evaluate(() => { const I = window.__isles; I.setSpeed(0); I.step(8); const st = I.sim().settlements[0]; return { start: I.sim().start, kind: st.kind, fields: st.fields.length, choosing: I.choosing() }; });
-    console.log('hamlet', JSON.stringify(ks));
-    if (ks.kind !== 'hamlet' || ks.fields !== 0 || ks.choosing) fail('hamlet start wrong');
+    await j.page.screenshot({ path: path.join(out, 'j2-site-picked.png') });
+    await j.page.click('.rstart .choice[data-start="farm"]');
+    await j.page.waitForTimeout(200);
+    const ks = await j.page.evaluate(() => { const I = window.__isles; I.setSpeed(0); I.step(8); const st = I.sim().settlements[0]; return { start: I.sim().start, kind: st.kind, fields: st.fields.length, choosing: I.choosing(), shown: I.startMap().shown() }; });
+    console.log('chosen', JSON.stringify(ks));
+    if (ks.kind !== 'village' || !ks.fields || ks.choosing || ks.shown) fail('start chosen on the region map wrong');
     await j.page.waitForTimeout(200);
     await j.page.screenshot({ path: path.join(out, 'k-hamlet.png') });
     // Begin anew brings the start screen back
     await j.page.evaluate(() => window.__isles.menu(true));
     await j.page.click('.menu .mitem[data-item="new"]');
     await j.page.click('.menu .btn.yes');
-    if (!(await j.page.evaluate(() => window.__isles.choosing()))) fail('Begin anew did not show the start screen');
+    if (!(await j.page.evaluate(() => window.__isles.choosing() && window.__isles.startMap().shown()))) fail('Begin anew did not show the start screen');
     await j.ctx.close();
 
+    // (j3) each start's home map read off the region map: loads clean, drawn
+    for (const k of ['farm', 'fish', 'band']) for (const sd of [1, 2]) {
+      const r = await open(browser, base + `?seed=${sd}&start=${k}`, desk);
+      await r.page.waitForTimeout(1500);
+      const info = await r.page.evaluate(() => { const I = window.__isles, st = I.sim().settlements[0]; I.setSpeed(0); I.step(8); return { kind: st.kind, folk: st.bands.reduce((a, b) => a + b, 0), site: I.sim().site }; });
+      if (info.site == null || !(info.folk > 0)) fail(`region ${k} seed ${sd} did not start: ${JSON.stringify(info)}`);
+      await r.page.screenshot({ path: path.join(out, `j3-region-${k}-${sd}.png`) });
+      await r.ctx.close();
+    }
+
     // (l) the wandering band and its grounds
-    const l = await open(browser, base + '?start=band', desk);
+    const l = await open(browser, base + '?map=old&start=band', desk);
     await l.page.evaluate(() => localStorage.clear());
     await l.page.reload();
     await l.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -405,7 +418,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await l.ctx.close();
     // (u) tracks: a camp set far out gets a way trodden to the roads; thirty years of works later, tracks branch;
     // a fishing hamlet after forty years, its huts along its path and tracks.
-    const u = await open(browser, base + '?start=farm', desk);
+    const u = await open(browser, base + '?map=old&start=farm', desk);
     await u.page.evaluate(() => localStorage.clear());
     await u.page.reload();
     await u.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -472,7 +485,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await u.page.screenshot({ path: path.join(out, 'u2-tracks-30y.png') });
     await u.ctx.close();
     // (v) iron: bog iron and iron rock close up, the later choices in the Works row, the bloomery, a bog pit and an iron mine at work
-    const fe = await open(browser, base + '?start=farm', desk);
+    const fe = await open(browser, base + '?map=old&start=farm', desk);
     await fe.page.evaluate(() => localStorage.clear());
     await fe.page.reload();
     await fe.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -559,7 +572,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await fe.page.screenshot({ path: path.join(out, 'v8-ledger-iron-works.png') });
     await fe.ctx.close();
 
-    const h = await open(browser, base + '?start=fish', desk);
+    const h = await open(browser, base + '?map=old&start=fish', desk);
     await h.page.evaluate(() => localStorage.clear());
     await h.page.reload();
     await h.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -593,7 +606,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
 
     // (w) the village picks the spot: a rough tap sets a workshop near it, fronting a way, turned to it;
     // and a growing farm village raises cottages along its ways and branches new lanes
-    const gv = await open(browser, base + '?start=farm', desk);
+    const gv = await open(browser, base + '?map=old&start=farm', desk);
     await gv.page.evaluate(() => localStorage.clear());
     await gv.page.reload();
     await gv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -622,7 +635,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await gv.ctx.close();
     // (x) a field that would pull cottages down asks first; "Leave them" keeps every cottage
     for (const answer of ['no', 'yes']) {
-      const xv = await open(browser, base + '?start=farm', desk);
+      const xv = await open(browser, base + '?map=old&start=farm', desk);
       await xv.page.evaluate(() => localStorage.clear());
       await xv.page.reload();
       await xv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -658,7 +671,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       await xv.ctx.close();
     }
     // (v) the folk at work, close up on a phone
-    const fv = await open(browser, base + '?start=farm', desk, { deviceScaleFactor: 2 });
+    const fv = await open(browser, base + '?map=old&start=farm', desk, { deviceScaleFactor: 2 });
     await fv.page.evaluate(() => localStorage.clear());
     await fv.page.reload();
     await fv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -707,11 +720,11 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     console.log('folk winter', JSON.stringify(f2));
     if (!f2.shown || f2.byJob.field) fail('winter folk wrong: ' + JSON.stringify(f2));
     const dk = await fv.page.evaluate(() => window.__isles.dock());
-    await folkAt('v5-folk-dock', dk.x + 10, dk.y, 3);
+    if (dk) await folkAt('v5-folk-dock', dk.x + 10 * (dk.dir || 1), dk.y, 3);
     const f4 = await folkAt('v4-folk-zoomed-out', vv.x, vv.y, 1);
     if (f4.shown) fail('folk shown zoomed out');
     await fv.ctx.close();
-    const fb = await open(browser, base + '?start=band', desk, { deviceScaleFactor: 2 });
+    const fb = await open(browser, base + '?map=old&start=band', desk, { deviceScaleFactor: 2 });
     await fb.page.evaluate(() => localStorage.clear());
     await fb.page.reload();
     await fb.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -724,7 +737,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await fb.ctx.close();
 
     // (x) the desk: keys, the menu, saves, right click
-    const x = await open(browser, base + '?start=farm', desk);
+    const x = await open(browser, base + '?map=old&start=farm', desk);
     await x.page.evaluate(() => localStorage.clear());
     await x.page.reload();
     await x.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -790,7 +803,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await x.ctx.close();
 
     // (y) a phone still loads without errors
-    const y = await open(browser, base + '?start=farm', phone, { hasTouch: true });
+    const y = await open(browser, base + '?map=old&start=farm', phone, { hasTouch: true });
     await y.page.waitForTimeout(300);
     await y.page.screenshot({ path: path.join(out, 'y-phone.png') });
     await y.ctx.close();

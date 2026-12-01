@@ -15,6 +15,7 @@ export const WK = { LAND: 0, SEA: 1, LAKE: 2, RIVER: 3 };   // what kind of wate
 const HOME_KINDS = new Set(['stone', 'clay', 'copper', 'bogiron', 'ironrock']);   // salt and peat are not in the game yet
 const PER_KIND = 4;           // at most this many patches of one kind from the region
 const WOODS_MIN = 700;        // a marked start has at least this many wooded tiles
+const WOODS_NEAR = 120;       // and this many within 20 tiles of home
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
 // The region with its sites profiled, kept per seed: making it takes about half a second.
@@ -78,12 +79,17 @@ export function homeLand(g, siteIndex) {
   }
 
   // The village stands on the nearest dry ground to the site, five tiles clear of water each way.
-  let centre = { tx: N / 2, ty: N / 2 }, bestD = 1e9;
-  for (let ty = 12; ty < N - 12; ty++) for (let tx = 12; tx < N - 12; tx++) {
-    const d = Math.hypot(tx - N / 2, ty - N / 2); if (d >= bestD) continue;
-    let dry = true;
-    for (let b = -5; b <= 5 && dry; b++) for (let a = -5; a <= 5; a++) if (a * a + b * b <= 25 && tiles[(ty + b) * N + tx + a]) { dry = false; break; }
-    if (dry) { bestD = d; centre = { tx, ty }; }
+  // (A wide dry ring if there is one within a few tiles, for the village's lanes and closes; else a narrower one.)
+  let centre = { tx: N / 2, ty: N / 2 };
+  for (const [R, far] of [[9, 8], [7, 12], [5, 40]]) {
+    let bestD = far + 0.01, got = null;
+    for (let ty = 12; ty < N - 12; ty++) for (let tx = 12; tx < N - 12; tx++) {
+      const d = Math.hypot(tx - N / 2, ty - N / 2); if (d >= bestD) continue;
+      let dry = true;
+      for (let b = -R; b <= R && dry; b++) for (let a = -R; a <= R; a++) if (a * a + b * b <= R * R && tiles[(ty + b) * N + tx + a]) { dry = false; break; }
+      if (dry) { bestD = d; got = { tx, ty }; }
+    }
+    if (got) { centre = got; break; }
   }
   const dv = i => Math.hypot(i % N + 0.5 - centre.tx, ((i / N) | 0) + 0.5 - centre.ty);
 
@@ -128,6 +134,15 @@ export function homeLand(g, siteIndex) {
     const land = i => !tiles[i] && !rock[i];
     const ring = (i, a, b) => { const d = dv(i); return d >= a && d <= b; };
     let woods = 0; for (let i = 0; i < N * N; i++) if (tiles[i] === 2) woods++;
+    // woods near home first: within a short walk of the huts (a band lives off them)
+    let near = 0; for (let i = 0; i < N * N; i++) if (tiles[i] === 2 && dv(i) <= 20) near++;
+    if (near < WOODS_NEAR) {
+      const order = [];
+      for (let i = 0; i < N * N; i++) if (land(i) && ring(i, 9, 20) && tiles[i] !== 2) order.push(i);
+      order.sort((a, b) => woodV[b] - woodV[a] || a - b);
+      for (const i of order) { if (near >= WOODS_NEAR) break; tiles[i] = 2; near++; woods++; }
+      added.push('wood near');
+    }
     if (woods < WOODS_MIN) {
       const order = [];
       for (let i = 0; i < N * N; i++) if (land(i) && ring(i, 16, 46) && tiles[i] !== 2) order.push(i);

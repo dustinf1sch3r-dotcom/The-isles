@@ -1,0 +1,357 @@
+// The region map, drawn in code: the 'Land' look of proto/region, with villages, names and the three
+// marked starts. Also the start screen built on it, where the player picks where and how to begin.
+import { W, H, T } from './region/gen.js';
+import { KIND_WORDS, GOOD_WORDS } from './region/sites.js';
+
+const P = 3; // art pixels per tile in the drawn map
+let g = null;
+const hex = s => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const ramp = (stops, t) => {
+  t = Math.max(0, Math.min(1, t)) * (stops.length - 1);
+  const k = Math.min(stops.length - 2, Math.floor(t));
+  return mix(stops[k], stops[k + 1], t - k);
+};
+const hash = (x, y, k = 0) => {
+  let n = Math.imul(x * 374761393 + y * 668265263 + k * 2246822519, 1274126177) >>> 0;
+  n = Math.imul(n ^ (n >>> 13), 1103515245) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+};
+const C = Object.fromEntries(Object.entries({
+  g1: '#8e985a', g2: '#a3a866', g3: '#7f8a50', f1: '#3e5a34', f2: '#4a673c', f3: '#33492c',
+  sea: '#3d6c9c', deep: '#315780', shal: '#4f7fa8', foam: '#c4cfc2', sand: '#b8a874', sand2: '#a99a68',
+  moor: '#857a55', heather: '#7a6650', high: '#8e8b7c', high2: '#77746a', bog: '#a09560', pool: '#5d7f8c', poolDeep: '#4b6a7a', poolEdge: '#7d7a4e', glint: '#a9c4c8',
+  sedge: '#a39862', sedge2: '#8f8a56', rush: '#c2b47a', rush2: '#5f5c3a',
+  lake: '#46739f', river: '#4a79a8', up: '#9a9266', paper: '#e9ddc1', ink: '#3b2a18',
+  rich: '#3a2a1a', poor: '#d6caa6', bogsoil: '#6b6b3a',
+}).map(([k, v]) => [k, hex(v)]));
+// ---- per-tile shading -------------------------------------------------------------------
+function shadeOf(i) {
+  const x = i % W, y = (i / W) | 0;
+  const hv = (xx, yy) => Math.max(0, g.h[Math.min(H - 1, Math.max(0, yy)) * W + Math.min(W - 1, Math.max(0, xx))]);
+  const d = (hv(x - 1, y - 1) - hv(x + 1, y + 1)) + 0.5 * (hv(x - 1, y) - hv(x + 1, y)) + 0.5 * (hv(x, y - 1) - hv(x, y + 1));
+  return 1 + Math.max(-0.32, Math.min(0.26, d * 3.2));
+}
+
+function landPixel(i, px, py, gx, gy) {
+  const t = g.terrain[i], n = hash(gx, gy), h = g.h[i];
+  if (t === T.SEA) {
+    const d = g.landD[i] === 255 ? 15 : g.landD[i];
+    if (d === 1) {
+      // foam on the side facing land
+      const x = i % W, y = (i / W) | 0;
+      const L = (dx, dy) => g.land[(y + dy) * W + x + dx];
+      const edge = (px === 0 && L(-1, 0)) || (px === P - 1 && L(1, 0)) || (py === 0 && L(0, -1)) || (py === P - 1 && L(0, 1));
+      if (edge && n > 0.35) return C.foam;
+      return mix(C.shal, C.sea, n * 0.4);
+    }
+    return mix(C.sea, C.deep, Math.min(1, (d - 1) / 9) * 0.9 + n * 0.08);
+  }
+  if (t === T.LAKE) return mix(C.lake, C.deep, 0.12 * n);
+  let c;
+  if (t === T.SAND) c = n > 0.7 ? C.sand2 : C.sand;
+  else if (t === T.BOG) return bogPixel(gx, gy, n, i);
+  else if (t === T.MOOR) c = n > 0.6 ? C.heather : mix(C.moor, C.g3, Math.max(0, 0.36 - h) * 2);
+  else if (t === T.HIGH) c = n > 0.7 ? C.high2 : C.high;
+  else {
+    c = mix(C.g1, C.g2, 0.3 + (n - 0.5) * 0.5 + (0.5 - g.rain[i]) * 0.6);
+    c = mix(c, C.g3, Math.max(0, g.fert[i] - 0.6) * 0.9);
+    c = mix(c, C.up, Math.max(0, Math.min(1, (h - 0.14) / 0.16)) * 0.6);
+  }
+  const f = g.forest[i];
+  if (f) {
+    const m = hash(gx >> 1, gy >> 1, 3), thr = f === 2 ? 0.12 : 0.55;
+    if (m > thr) c = (px + py) % 3 === 2 && hash(gx, gy, 4) > 0.4 ? C.f3 : mix(C.f1, C.f2, hash(gx, gy, 5));
+  }
+  c = mix(c, [140, 140, 130], Math.max(0, 0.45 - g.warm[i]) * 0.5);
+  if (g.river[i]) { /* rivers are drawn as lines afterwards */ }
+  const s = shadeOf(i);
+  return [c[0] * s, c[1] * s, c[2] * s];
+}
+
+// Smooth noise over art pixels, for pool shapes that are not speckle.
+function smooth(gx, gy, cell, k) {
+  const x = gx / cell, y = gy / cell, x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  const a = hash(x0, y0, k), b = hash(x0 + 1, y0, k), c = hash(x0, y0 + 1, k), d = hash(x0 + 1, y0 + 1, k);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+// Bog: tawny sedge and rushes with open pools, no trees, so it never reads as woods.
+function bogPixel(gx, gy, n, i) {
+  const w = smooth(gx, gy, 7, 21) * 0.65 + smooth(gx, gy, 2, 22) * 0.35;
+  const s = shadeOf(i) * 0.4 + 0.6;
+  let c;
+  if (w > 0.66) c = w > 0.7 && hash(gx, gy, 23) > 0.85 ? C.glint : mix(C.pool, C.poolDeep, Math.min(1, (w - 0.66) * 6));
+  else if (w > 0.62) c = C.poolEdge;                              // a wet margin round each pool
+  else if (hash(gx, gy, 24) > 0.9 && hash(gx, gy - 1, 24) <= 0.9) c = C.rush;   // rush tufts, a pixel tall
+  else if (hash(gx, gy + 1, 24) > 0.9) c = C.rush2;              // their dark foot
+  else c = mix(C.sedge, C.sedge2, hash(gx >> 1, gy, 25) * 0.8 + (n - 0.5) * 0.2);
+  c = mix(c, [140, 140, 130], Math.max(0, 0.45 - g.warm[i]) * 0.5);
+  return [c[0] * s, c[1] * s, c[2] * s];
+}
+
+
+// The drawn land of a region, P art pixels a tile, with its rivers. Cached on the region.
+export function landArt(gg) {
+  if (gg._art) return gg._art;
+  g = gg;
+  const c = document.createElement('canvas'); c.width = W * P; c.height = H * P;
+  const x2 = c.getContext('2d'), img = x2.createImageData(W * P, H * P), d = img.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    for (let py = 0; py < P; py++) for (let px = 0; px < P; px++) {
+      const gx = x * P + px, gy = y * P + py, col = landPixel(i, px, py, gx, gy), o = (gy * W * P + gx) * 4;
+      d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255;
+    }
+  }
+  x2.putImageData(img, 0, 0);
+  x2.lineCap = 'round'; x2.lineJoin = 'round';
+  const pt = k => { const x = k % W, y = (k / W) | 0;
+    return [(x + 0.5 + (hash(x, y, 31) - 0.5) * 0.7) * P, (y + 0.5 + (hash(x, y, 32) - 0.5) * 0.7) * P]; };
+  const runs = i => g.land[i] && !g.lake[i];
+  const mid = k => { const a = pt(k), b = pt(g.parent[k]); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
+  const source = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) if (g.river[i]) source[i] = 1;
+  for (let i = 0; i < W * H; i++) if (g.river[i] && g.parent[i] >= 0) source[g.parent[i]] = 0;
+  for (const [lo, hi, wdt] of [[0, 160, 1.2], [160, 300, 1.7], [300, 550, 2.3], [550, 1000, 2.9], [1000, 1e9, 3.6]]) {
+    x2.strokeStyle = '#4a79a8'; x2.lineWidth = wdt; x2.beginPath();
+    for (let i = 0; i < W * H; i++) {
+      if (!g.river[i] || g.flow[i] < lo || g.flow[i] >= hi) continue;
+      const p = g.parent[i]; if (p < 0) continue;
+      const m = mid(i);
+      if (source[i]) { const a = pt(i); x2.moveTo(a[0], a[1]); x2.lineTo(m[0], m[1]); }
+      x2.moveTo(m[0], m[1]);
+      if (runs(p) && g.parent[p] >= 0) { const b = pt(p), e = mid(p); x2.quadraticCurveTo(b[0], b[1], e[0], e[1]); }
+      else { const b = pt(p); x2.lineTo(b[0], b[1]); }
+    }
+    x2.stroke();
+  }
+  gg._art = c;
+  return c;
+}
+
+export const START_WORDS = { farm: 'Farm start', fish: 'Fishing start', band: 'Band start' };
+
+function label(ctx, text, x, y, size, opts = {}) {
+  ctx.font = `${opts.italic ? 'italic ' : ''}${opts.bold ? 'bold ' : ''}${size}px Georgia, serif`;
+  ctx.textAlign = opts.align || 'center'; ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(233,221,193,0.85)';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = opts.color || '#3b2a18'; ctx.fillText(text, x, y);
+}
+function drawVillage(ctx, x, y, s, seed, n) {
+  const u = Math.max(2.5, s * 1.1);
+  for (let k = 0; k < n; k++) {
+    const a = k * 2.4 + seed, r = k ? u * 1.3 : 0;
+    const hx = Math.round(x + Math.cos(a) * r), hy = Math.round(y + Math.sin(a) * r * 0.7);
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(hx - u + 1, hy - u * 0.2 + 1, u * 2, u * 1.2);
+    ctx.fillStyle = '#d9cfb3'; ctx.fillRect(hx - u, hy - u * 0.2, u * 2, u * 1.2);
+    ctx.fillStyle = k % 2 ? '#8a5a3a' : '#a47a42';
+    ctx.beginPath(); ctx.moveTo(hx - u - 1, hy); ctx.lineTo(hx, hy - u * 1.1); ctx.lineTo(hx + u + 1, hy); ctx.closePath(); ctx.fill();
+  }
+}
+function drawBanner(ctx, x, y, s) {
+  const r = Math.max(9, s * 3.2);
+  ctx.lineWidth = 2; ctx.strokeStyle = '#7a1f1a'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+  const px = x, py = y - r;
+  ctx.strokeStyle = '#3b2a18'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py - 14); ctx.stroke();
+  ctx.fillStyle = '#9a2a22'; ctx.beginPath(); ctx.moveTo(px, py - 14); ctx.lineTo(px + 10, py - 11); ctx.lineTo(px, py - 8); ctx.closePath(); ctx.fill();
+  return r;
+}
+
+// Draw the region g on ctx at view {s, ox, oy} (screen pixels a tile, offset): land, rivers, the starts'
+// first-neighbour lines, villages with names, the start banners, and a ring on the hovered and picked sites.
+export function drawRegion(ctx, gg, view, opts = {}) {
+  g = gg;
+  const cw = ctx.canvas.width, ch = ctx.canvas.height;
+  ctx.fillStyle = '#325880'; ctx.fillRect(0, 0, cw, ch);
+  ctx.imageSmoothingEnabled = view.s < P;
+  ctx.drawImage(landArt(g), view.ox, view.oy, W * view.s, H * view.s);
+  const sx = x => view.ox + (x + 0.5) * view.s, sy = y => view.oy + (y + 0.5) * view.s;
+  const S = g.sites, startOf = k => g.starts.find(st => st.site === k);
+  for (const st of g.starts) if (st.neighbour >= 0) {
+    const A = S[st.site], B = S[st.neighbour];
+    ctx.setLineDash(st.way === 'sea' ? [5, 4] : []); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(59,42,24,0.6)';
+    ctx.beginPath(); ctx.moveTo(sx(A.x), sy(A.y)); ctx.lineTo(sx(B.x), sy(B.y)); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  const ring = (k, col, w) => { const r = Math.max(11, view.s * 3.6);
+    ctx.lineWidth = w; ctx.strokeStyle = col; ctx.beginPath(); ctx.arc(sx(S[k].x), sy(S[k].y), r, 0, Math.PI * 2); ctx.stroke(); };
+  if (opts.hover >= 0 && opts.hover !== opts.picked) { ring(opts.hover, 'rgba(255,246,224,0.95)', 3); }
+  if (opts.picked >= 0) { ring(opts.picked, '#fff6e0', 5); ring(opts.picked, '#3b2a18', 2); }
+  const taken = [], hit = a => taken.some(b => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0);
+  const width = (t, size, bold) => { ctx.font = `${bold ? 'bold ' : ''}${size}px Georgia, serif`; return ctx.measureText(t).width; };
+  for (const st of S) { const x = sx(st.x), y = sy(st.y), u = Math.max(2.5, view.s * 1.1) * 2.2;
+    taken.push({ x0: x - u, x1: x + u, y0: y - u, y1: y + u * 0.7 }); }
+  for (const [k, st] of S.entries()) {
+    const x = sx(st.x), y = sy(st.y), start = startOf(k), lit = k === opts.hover || k === opts.picked;
+    drawVillage(ctx, x, y, view.s, k + 1, 2 + Math.round(st.folk / 20));
+    const size = start || lit ? 14 : 12, w = width(st.name, size, !!start || lit);
+    const gap = view.s * 2.6 + 8, hh = 16;
+    const spots = [[x + gap, y - 8, 'left'], [x - gap, y - 8, 'right'], [x, y + gap * 0.6 + 2, 'center'], [x, y - gap * 0.6 - hh - 14, 'center']];
+    const box = ([lx, ty, al]) => { const x0 = al === 'left' ? lx : al === 'right' ? lx - w : lx - w / 2; return { x0, x1: x0 + w, y0: ty, y1: ty + hh }; };
+    const spot = spots.find(sp => !hit(box(sp))) || spots[0];
+    taken.push(box(spot));
+    label(ctx, st.name, spot[0], spot[1] + 8, size, { align: spot[2], bold: !!start || lit });
+    if (start) {
+      const r = drawBanner(ctx, x, y, view.s), left = spot[2] !== 'right';
+      label(ctx, START_WORDS[start.start], left ? x - r - 4 : x + r + 4, y + 2, 12, { bold: true, color: '#7a1f1a', align: left ? 'right' : 'left' });
+    }
+  }
+}
+
+// ---- the start screen ------------------------------------------------------------------
+const WAYS = [
+  ['farm', 'Farming village', 'Seventy souls, fields of grain, a mill and a herd.'],
+  ['fish', 'Fishing hamlet', 'Fifty souls in huts by the shore, living by their boats.'],
+  ['band', 'Wandering band', 'Thirty-five souls who follow the game, and no roof but hides.'],
+];
+const FITS = { farm: 'farm', fish: 'fish', hill: 'band', wood: 'band' };
+const CSS = `
+.rstart { display: none; position: fixed; inset: 0; z-index: 7; background: #325880; color: #3b2a18; font-family: Georgia, serif; }
+.rstart .rmap { position: absolute; left: 0; top: 0; bottom: 0; right: 360px; overflow: hidden; }
+.rstart canvas { display: block; cursor: grab; }
+.rstart canvas.over { cursor: pointer; }
+.rstart canvas.drag { cursor: grabbing; }
+.rstart .rside { position: absolute; right: 0; top: 0; bottom: 0; width: 360px; box-sizing: border-box; overflow-y: auto;
+  background: #efe5cc; border-left: 1px solid #a8956a; padding: 18px 20px; font-size: 15px; line-height: 1.4; }
+.rstart h2 { margin: 0; font-size: 26px; font-weight: normal; letter-spacing: .04em; }
+.rstart h3 { margin: 0 0 2px; font-size: 21px; font-weight: normal; }
+.rstart .sub { margin: 4px 0 12px; font-style: italic; color: #5d4630; }
+.rstart p { margin: 6px 0; }
+.rstart .note { color: #5d4630; font-size: 14px; }
+.rstart button { font-family: Georgia, serif; color: #3b2a18; background: #f6eedb; border: 1px solid #a8956a; border-radius: 3px; cursor: pointer; }
+.rstart button:hover:not(:disabled) { background: #e2d3b0; }
+.rstart .choice { display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; margin-top: 9px; padding: 10px 12px; font-size: 15px; }
+.rstart .choice strong { font-size: 17px; }
+.rstart .choice span { color: #5d4630; font-size: 14px; }
+.rstart .choice em { color: #7a1f1a; font-size: 13px; }
+.rstart .choice.fit { border: 2px solid #7a1f1a; padding: 9px 11px; }
+.rstart .choice:disabled { cursor: default; opacity: .55; }
+.rstart .mark { display: block; width: 100%; text-align: left; margin-top: 6px; padding: 7px 10px; font-size: 15px; }
+.rstart .mark b { color: #7a1f1a; }
+.rstart .small { margin-top: 18px; padding: 4px 10px; font-size: 14px; }
+.rstart .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.rstart .wait { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(40,28,15,.45);
+  color: #efe5cc; font-size: 24px; font-style: italic; z-index: 2; }
+`;
+
+// opts: { seed, site (the loaded site or null), region: () => g, homeLand(g, k), begin(start), clearSave() }
+export function makeStartMap(opts) {
+  const style = document.createElement('style'); style.textContent = CSS; document.head.append(style);
+  const el = document.createElement('div'); el.className = 'rstart';
+  const mapEl = document.createElement('div'); mapEl.className = 'rmap';
+  const cv = document.createElement('canvas'); mapEl.append(cv);
+  const side = document.createElement('div'); side.className = 'rside';
+  const wait = document.createElement('div'); wait.className = 'wait'; wait.textContent = 'The land is being drawn...';
+  el.append(mapEl, side, wait); document.body.append(el);
+  const ctx = cv.getContext('2d');
+  let g = null, view = null, hover = -1, picked = -1, shown = false, drag = null;
+  const docks = new Map();
+  const homeOf = k => { if (!docks.has(k)) docks.set(k, opts.homeLand(g, k)); return docks.get(k); };
+  const hasDock = k => !!homeOf(k).dock;
+  const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+  function fit() {
+    const r = mapEl.getBoundingClientRect();
+    cv.width = Math.max(100, Math.round(r.width)); cv.height = Math.max(100, Math.round(r.height));
+    // fit the land, not the open sea round it
+    let x0 = W, y0 = H, x1 = 0, y1 = 0;
+    for (const s of g.sites) { x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y); x1 = Math.max(x1, s.x); y1 = Math.max(y1, s.y); }
+    for (let i = 0; i < W * H; i += 3) if (g.land[i]) { const x = i % W, y = (i / W) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    x0 -= 6; y0 -= 6; x1 += 6; y1 += 6;
+    const s = Math.min(cv.width / (x1 - x0), cv.height / (y1 - y0));
+    view = { s, ox: (cv.width - (x1 - x0) * s) / 2 - x0 * s, oy: (cv.height - (y1 - y0) * s) / 2 - y0 * s };
+  }
+  const draw = () => { if (shown && g) drawRegion(ctx, g, view, { hover, picked }); };
+  function siteAt(mx, my) {
+    let best = -1, bd = Math.max(14, view.s * 3.6) ** 2;
+    g.sites.forEach((s, k) => { const dx = view.ox + (s.x + 0.5) * view.s - mx, dy = view.oy + (s.y + 0.5) * view.s - my, d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; best = k; } });
+    return best;
+  }
+
+  function choose(k, start) {
+    if (k === opts.site) { hide(); opts.begin(start); return; }
+    opts.clearSave();
+    wait.style.display = 'flex';
+    setTimeout(() => { location.search = `?seed=${opts.seed}&site=${k}&start=${start}`; }, 30);
+  }
+  function panel() {
+    side.textContent = '';
+    if (picked < 0) {
+      side.append(h('h2', '', 'The Isles'), h('p', 'sub', 'Where will your folk begin?'));
+      side.append(h('p', '', 'Two isles, and many places where folk might make a home. Three are marked, each with a near neighbour. Choose any village on the land to look at it.'));
+      for (const st of g.starts) {
+        const b = h('button', 'mark'); b.dataset.site = st.site;
+        b.append(h('b', '', START_WORDS[st.start]), document.createTextNode(`: ${g.sites[st.site].name}`));
+        b.addEventListener('click', () => pick(st.site));
+        side.append(b);
+      }
+    } else {
+      const s = g.sites[picked], st = g.starts.find(q => q.site === picked);
+      const list = a => a.map(k => GOOD_WORDS[k]).join(', ') || 'nothing much';
+      side.append(h('h3', '', s.name));
+      if (st) side.append(h('p', 'sub', `${START_WORDS[st.start]}`));
+      else side.append(h('p', 'sub', `Land for ${KIND_WORDS[s.kind]}`));
+      if (st) side.append(h('p', '', `Land for ${KIND_WORDS[s.kind]}.`));
+      side.append(h('p', '', `Such land keeps about ${s.folk} folk.`));
+      // a marked start is sure of wood, stone and clay (and copper when its neighbour has none): not short of them
+      const added = st ? homeOf(picked).added : [];
+      side.append(h('p', '', `Plenty: ${list(s.plenty)}.`), h('p', '', `Short: ${list(s.short.filter(k => !added.some(a => a.startsWith(k))))}.`));
+      if (st && st.neighbour >= 0) side.append(h('p', '', `First neighbour: ${g.sites[st.neighbour].name}, ${st.way === 'road' ? 'by road' : 'by sea'}.`));
+      side.append(h('p', 'note', st ? `Wood, stone and clay${added.includes('copper') ? ', and a little copper,' : ''} are sure to be found here.`
+        : 'What this land lacks, its folk must do without until trade comes.'));
+      const fit = FITS[s.kind], dock = hasDock(picked);
+      for (const [key, title, line] of WAYS) {
+        const b = h('button', 'choice' + (key === fit ? ' fit' : '')); b.dataset.start = key;
+        b.append(h('strong', '', title), h('span', '', line));
+        if (key === 'fish' && !dock) { b.disabled = true; b.append(h('em', '', 'No shore for boats here.')); }
+        else if (key === fit) b.append(h('em', '', 'Best suits this land.'));
+        b.addEventListener('click', () => choose(picked, key));
+        side.append(b);
+      }
+      const back = h('button', 'small', 'Look elsewhere'); back.addEventListener('click', () => pick(-1));
+      side.append(back);
+    }
+    const row = h('div', 'row');
+    const other = h('button', 'small another', 'Another land');
+    other.title = 'Look at other isles';
+    other.addEventListener('click', () => { wait.style.display = 'flex'; setTimeout(() => { location.search = `?seed=${opts.seed + 1}`; }, 30); });
+    row.append(other); side.append(row);
+  }
+  function pick(k) { picked = k; panel(); draw(); }
+
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    const k = e.deltaY < 0 ? 1.2 : 1 / 1.2, ns = Math.max(1, Math.min(16, view.s * k)), r = ns / view.s;
+    view.ox = e.offsetX - (e.offsetX - view.ox) * r; view.oy = e.offsetY - (e.offsetY - view.oy) * r; view.s = ns;
+    draw();
+  }, { passive: false });
+  cv.addEventListener('mousedown', e => { if (e.button === 0) drag = { x: e.clientX, y: e.clientY, ox: view.ox, oy: view.oy, moved: false }; });
+  addEventListener('mouseup', e => {
+    if (!drag) return;
+    const d = drag; drag = null; cv.classList.remove('drag');
+    if (!d.moved && e.target === cv) { const k = siteAt(e.offsetX, e.offsetY); if (k >= 0) pick(k); }
+  });
+  cv.addEventListener('mousemove', e => {
+    if (drag) {
+      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 4) { drag.moved = true; cv.classList.add('drag'); }
+      if (drag.moved) { view.ox = drag.ox + e.clientX - drag.x; view.oy = drag.oy + e.clientY - drag.y; }
+    }
+    const k = drag && drag.moved ? -1 : siteAt(e.offsetX, e.offsetY);
+    cv.classList.toggle('over', k >= 0);
+    if (k !== hover || drag) { hover = k; draw(); }
+  });
+  cv.addEventListener('mouseleave', () => { if (hover >= 0) { hover = -1; draw(); } });
+  addEventListener('resize', () => { if (shown) { fit(); draw(); } });
+
+  function show() {
+    if (shown) return;
+    g = opts.region(); shown = true; el.style.display = 'block';
+    fit(); panel(); draw();
+  }
+  function hide() { shown = false; el.style.display = 'none'; wait.style.display = 'none'; }
+  return { set: on => on ? show() : hide(), shown: () => shown, pick: k => { show(); pick(k); }, picked: () => picked };
+}

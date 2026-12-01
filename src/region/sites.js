@@ -169,7 +169,7 @@ function pickStarts(g) {
     used.add(list[0]); starts.push({ start, site: list[0] });
   };
   pick('farm', [0], 'farm', s => s.supply.grain);
-  pick('fish', [1, 5, 6], 'fish', s => s.coast ? s.supply.fish * 2 : 0);
+  pick('fish', [1, 5, 6], 'fish', s => s.coast ? s.supply.fish * 2 - (s.reach.land < 80 ? 4 : 0) : 0);   // not on a skerry: room for huts and a field or two
   pick('band', [2, 3], 'wood', s => s.supply.wood + s.supply.hides);
   for (const st of starts) {
     const h = S[st.site];

@@ -149,6 +149,7 @@ export function generateWorld(seed, land = null) {
   const houses = [];
   const fits = (x, y, rad) => {
     if (!onLand(x, y)) return false;
+    if (land && [[-1, -1], [1, -1], [-1, 1], [1, 1]].some(([a, b]) => !onLand(x + a * (rad + 3), y + b * (rad + 3)))) return false;   // the whole house on dry ground
     if (Math.hypot(x - cx, y - cy) < plazaR + rad) return false;
     if (houses.some(h => Math.hypot(h.x - x, h.y - y) < h.rad + rad + 1.5)) return false;
     if (objects.some(o => (o.type === 'windmill') && Math.hypot(o.x - x, o.y - y) < 20 + rad)) return false;

@@ -7,8 +7,10 @@ Read this instead of re-reading the codebase. README.md has the player-facing su
 A tribal band or village grows, over generations, into a settled realm and then a kingdom.
 Managed at tribe or nation scale: population is counted in aggregate (age bands), never as
 households, families or named folk. Three starts: farming village, fishing hamlet, wandering
-band (hunts over its grounds, may settle and found a village). `?start=farm|fish|band` skips
-the choice, `?seed=N` picks another map.
+band (hunts over its grounds, may settle and found a village). New games begin on the region map (two isles):
+the player picks a village site and a start, and the 96x96 home map is that site's own land. `?seed=N` picks the
+region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no site: that start's marked site).
+Saves made before the region map (no `site`) load on the old seeded map; `?map=old` forces it (tools/shot.js uses it).
 
 Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put.
 Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: draft PR #64, a side branch not to merge yet (Dustin 2026-12-01): the region map prototype and the trade build plan in `docs/phase1-trade-plan.md` keep growing there.
@@ -32,7 +34,20 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
 
 - `src/rand.js` seeded RNG and value noise. World generation uses only this, never Math.random.
 - `src/world.js` map from a seed: 96x96 tiles of 16 px, grass/water/forest, roads, houses, trees,
-  windmill, dock, boat, deposits (stone, clay, copper, bog iron, iron rock).
+  windmill, dock, boat, deposits (stone, clay, copper, bog iron, iron rock). `generateWorld(seed, land)` builds on a region
+  site's land instead (main roads toward the nearest villages, rivers forded, houses kept off water, deposits from the plan);
+  such a world also has `soil`, `rock` (crags: no fields, buildings or trees), `moor`, `wkind` (1 sea, 2 lake, 3 river), `site`.
+  `world.dock` is null inland, else {x, y, dir}: dir 1 water to the east, -1 to the west (dock and boats mirrored).
+- `src/region/gen.js` the two isles from a seed (rivers cut valleys, villages sited by livelihood); `src/region/sites.js` each
+  village's kind, size, plenty and short, likely trade, the three marked starts and their first neighbours.
+- `src/homeland.js` a site's land on the home map: 1 region tile = SCALE (4.8) home tiles, bilinear + noise. Sea, lakes, rivers
+  (width by flow), woods, soil (fair / good deep +25% / thin and stony or moor -25% / wet ground -50%: `SOIL_YIELD`, used by
+  `soilFactor` in sim.js at harvest), crags on high ground, deposits planned where the region has them (at most 4 a kind).
+  Marked starts are sure of wood (700 tiles, 120 within 20 of home), stone, clay, and copper when the first neighbour has none
+  (`land.added`). The village stands on the nearest ground dry for 9 (else 7, 5) tiles; a dock where open sea or lake lies E or W.
+  `regionOf(seed)` caches the region (~0.5 s).
+- `src/regionmap.js` the start screen: the region map (drawing taken from proto/region/view.js), sites to pick, the three
+  marked starts, what each site has plenty of and lacks, and the start buttons (fishing needs a dock).
 - `src/sim.js` the settlement, one season per `step()`. No DOM; runs under node. All the tuning
   constants are at the top (rates, crews, costs, seasonal multipliers, death and birth rates).
   Placement rules live here too (`whyNotFarm`, `whyNotWork`, `groundFree`, `nearestSpot`).
@@ -47,8 +62,8 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
   which reads the sim's own rates). Ledger: Stores and Goods show 'Last year', the change over the last full year, from `lastYear.change`
   (sim notes `lastYear.stores` each winter).
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
-- `tools/` the check scripts above. `proto/region/` a standalone region-map prototype (not part of the game, not in sw.js):
-  `gen.js` makes the two isles from a seed (rivers cut valleys, villages sited by livelihood, dense on rich lowland), `sites.js` gives each village its kind, size, plenty and short, rough-village numbers, likely trade, the three starts and their first neighbours; `node proto/region/check.mjs` checks it. `docs/phase1-trade-plan.md` the build plan for trade. `old/` the previous game: never touch it.
+- `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
+  standalone region-map page (layers, hover), drawing from src/region; `node proto/region/check.mjs` checks the generator. `docs/phase1-trade-plan.md` the build plan for trade. `old/` the previous game: never touch it.
 
 ## Core sim loop (`stepSettlement` in sim.js, in this order each season)
 
@@ -160,6 +175,10 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Play is balanced for long sittings: 8x for quiet years, and the clock pauses itself on great events (a building
   raised, the smith's steps, fever, hunger deaths, rags, no firewood, a work worked out, the end), unless turned off in Settings.
 - Map size stays 96x96 until the game grows into a full world of many villages with trade.
+- Home map from the region (Dustin 2026-12-01, all as suggested): the home map is the site's reach; rivers and lakes are water,
+  roads ford rivers, no bridges yet; soil sets field yields and shows as a soft tint, named on click; moor is rough grass, crags
+  can't be built on; deposits only where the region puts them, except the marked starts' sure wood, stone, clay (and copper);
+  any site is playable, its kind suggests the start, a fishing start needs a dock.
 
 ## Working with Dustin
 

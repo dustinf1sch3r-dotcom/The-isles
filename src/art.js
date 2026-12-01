@@ -156,6 +156,25 @@ function paintTerrain(g, world, rng) {
   const X0 = new Int32Array(W), XU = new Float64Array(W);
   for (let f = 0; f < W; f++) { const p = Math.max(0, (f + 0.5) / RES - 0.5), p0 = Math.min(G - 2, p | 0); X0[f] = p0; XU[f] = p - p0; }
   const WL = WATER_T.length - 1, FL = FOREST_T.length - 1;
+  // On a region site the ground shows its soil: good deep soil a richer green, thin ground dun, moor heathery,
+  // wet ground grey-green and reedy, bare crags grey rock. Per tile 0/1 fields, blended across fine pixels.
+  const soilMap = world.soil ? (() => {
+    const M = N + 2, ch = [0, 1, 2, 3, 4].map(() => new Float32Array(M * M));
+    for (let y = -1; y <= N; y++) for (let x = -1; x <= N; x++) {
+      const i = cl(y, 0, N - 1) * N + cl(x, 0, N - 1), k = (y + 1) * M + x + 1, so = world.soil[i];
+      ch[0][k] = so === 1 ? 1 : 0; ch[1][k] = so === 2 && !world.moor[i] ? 1 : 0; ch[2][k] = world.moor[i] ? 1 : 0;
+      ch[3][k] = so === 3 ? 1 : 0; ch[4][k] = world.rock[i] ? 1 : 0;
+    }
+    const TX = new Int32Array(W), TU = new Float32Array(W);
+    for (let f = 0; f < W; f++) { const t = (f + 0.5) / RES / T - 0.5, t0 = Math.floor(t); TX[f] = t0 + 1; TU[f] = t - t0; }
+    const at = (c, fx, fy) => { const k = TY[fy] * M + TX[fx], u = TU[fx], v = TV[fy]; return (c[k] * (1 - u) + c[k + 1] * u) * (1 - v) + (c[k + M] * (1 - u) + c[k + M + 1] * u) * v; };
+    const TY = TX, TV = TU;
+    return { ch, at };
+  })() : null;
+  const RICH = hex('#71913f'), DUN = hex('#aca170'), HEATH = hex('#8f7f6a'), FEN = hex('#6c7c5e'), REED = hex('#52603f');
+  const ROCK = ['#5f5e57', '#77766d', '#8d8b80', '#a3a195', '#b8b6aa'].map(hex);
+  for (const col of [REED, ...ROCK]) pack(col);
+  const blend = (a, b, t) => { const c = [a[0] + (b[0] - a[0]) * t | 0, a[1] + (b[1] - a[1]) * t | 0, a[2] + (b[2] - a[2]) * t | 0]; return pack(c); };
   for (let fy = 0; fy < W; fy++) {
     const y0 = X0[fy], vv = XU[fy], row = y0 * G, b4 = (fy & 3) * 4;
     for (let fx = 0; fx < W; fx++) {
@@ -183,6 +202,14 @@ function paintTerrain(g, world, rng) {
     let v = s * 3.2 + (n2 - 0.6) * 3 + th * 1.1 + 1.6;
     if (f > 0.3) v -= (f - 0.3) * 9;                            // the woods' shade spills onto the grass
     let col = GRASS_T[cl(v, 0, GRASS_T.length - 1) | 0];
+    if (soilMap && w <= 0.44) {
+      const { ch, at } = soilMap, rk = at(ch[4], fx, fy) + (n2 - 0.6) * 0.5;
+      if (rk > 0.5) { set(i, ROCK[cl((rk - 0.5) * 3 + n2 * 2.2 + th * 1.3 - 0.4, 0, ROCK.length - 1) | 0]); continue; }
+      const gd = at(ch[0], fx, fy), tn = at(ch[1], fx, fy), mo = at(ch[2], fx, fy), wt = at(ch[3], fx, fy);
+      if (wt > 0.5 && th < 0.12 + (n2 - 0.6) * 0.4) { set(i, REED); continue; }
+      const tint = wt > 0.3 ? [FEN, (wt - 0.3) * 0.8] : mo > 0.3 ? [HEATH, (mo - 0.3) * 0.75] : tn > 0.3 ? [DUN, (tn - 0.3) * 0.6] : gd > 0.3 ? [RICH, (gd - 0.3) * 0.45] : null;
+      if (tint && w <= 0.38) { d32[i >> 2] = blend(col, tint[0], Math.min(0.5, tint[1])); continue; }
+    }
     if (w > 0.44) col = th < 0.7 ? SAND : SAND_D;               // a lip of sand and shingle
     else if (w > 0.38) col = th < 0.5 ? WET : col;              // damp ground behind it
     set(i, col);
@@ -196,6 +223,7 @@ function paintTerrain(g, world, rng) {
     const x = rng.int(RES, SIZE * RES - 2 * RES) * h, y = rng.int(RES, SIZE * RES - 2 * RES) * h;
     const ti = Math.floor(y / T) * N + Math.floor(x / T), t = tiles[ti];
     if (t === WATER || wAt(x, y) > 0.4) continue;
+    if (world.rock && world.rock[ti]) { if (rng.chance(0.3)) P(x, y, rng.chance(0.5) ? '#55544d' : '#c4c2b6', h); continue; }
     if (t === FOREST) { if (rng.chance(0.35)) { P(x, y, rng.chance(0.7) ? '#2b4227' : '#56673a', h); if (rng.chance(0.3)) P(x + h, y, '#2b4227', h); } continue; }
     if (rng.chance(0.04)) { const f = rng.pick(fl); P(x, y, f, h); if (rng.chance(0.5)) P(x + h, y + h, f, h); continue; }
     // a blade leaning a little left or right: two or three fine pixels, the top one lit
