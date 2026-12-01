@@ -55,8 +55,9 @@ function makeAtlas(THREE) {
 // a long wall: daub between posts, a sill beam, a door (front only) and small windows
 function paintLongWall(L, hW, front, salt) {
   return (f, W, H) => {
-    const door = Math.floor(W * 0.38), dw = 5, dh = Math.min(H - 2, 10);
-    const wins = front ? [Math.floor(W * 0.16), Math.floor(W * 0.68)] : [Math.floor(W * 0.3), Math.floor(W * 0.62)];
+    // a door on both long walls (the cross passage), so whichever side faces the way has one
+    const door = front ? Math.floor(W * 0.38) : Math.floor(W * 0.62) - 5, dw = 5, dh = Math.min(H - 2, 10);
+    const wins = front ? [Math.floor(W * 0.16), Math.floor(W * 0.68)] : [Math.floor(W * 0.16), Math.floor(W * 0.74)];
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       let col = y < 2 ? WALL_D : y === 2 ? WALL_L : WALL;
       if (hash(x, y, salt) < 0.1) col = sh(col, -9);
@@ -66,7 +67,7 @@ function paintLongWall(L, hW, front, salt) {
       if (post) col = x % 2 ? POST_D : POST;
       if (y >= H - 2) col = y === H - 1 ? POST_D : POST;
       if (y === 0) col = sh(WALL_D, -30);                                 // the eave's shadow
-      if (front && x >= door && x < door + dw && y >= H - dh && y < H - 1) col = (x === door || x === door + dw - 1 || y === H - dh) ? DOOR_D : (x - door) % 2 ? DOOR : sh(DOOR, 8);
+      if (x >= door && x < door + dw && y >= H - dh && y < H - 1) col = (x === door || x === door + dw - 1 || y === H - dh) ? DOOR_D : (x - door) % 2 ? DOOR : sh(DOOR, 8);
       for (const wx of wins) if (x >= wx && x < wx + 4 && y >= 4 && y < 7) col = y === 6 ? SILL : GLASS;
       f(x, y, col);
     }
@@ -121,20 +122,20 @@ function paintRoof(pal, thatch, salt, lit) {
     }
   };
 }
-function paintStone(salt) {
+function paintStone(salt, pal = STONE, mortar = MORTAR) {
   return (f, W, H) => {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const course = Math.floor(y / 3), off = course % 2 ? 2 : 0;
-      let col = STONE[Math.floor(hash((x + off) >> 2, course, salt) * 4)];
-      if (y % 3 === 2 || (x + off) % 4 === 3) col = MORTAR;
+      let col = pal[Math.floor(hash((x + off) >> 2, course, salt) * pal.length)];
+      if (y % 3 === 2 || (x + off) % 4 === 3) col = mortar;
       f(x, y, col);
     }
   };
 }
 
 // horizontal boards (weatherboard on the post mill, plank sheds): boards 3 fine px deep, a dark gap under each
-function paintBoards(salt, pal = ['#8d8070', '#7a6e60', '#9a8d7b']) {
-  const BD = pal.map(hex), GAP = hex('#4e4438');
+function paintBoards(salt, pal = ['#a68c68', '#9a8060', '#b09670', '#a08664']) {
+  const BD = pal.map(hex), GAP = hex('#6e5a42');
   return (f, W, H) => {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       let col = y % 3 === 2 ? GAP : BD[Math.floor(hash(y / 3 | 0, x >> 3, salt) * BD.length)];
@@ -267,6 +268,7 @@ export function makeBlocks(THREE, scene, wy, patch) {
   // shared material rects for the plain shapes
   const MATS = {};
   const matRect = m => MATS[m] || (MATS[m] = atlas.rect(48, 48, m === 'stone' ? paintStone(31) : m === 'board' ? paintBoards(32) : m === 'plank' ? paintPlanks(33)
+    : m === 'tower' ? paintStone(35, ['#c9b48e', '#bfa983', '#d3bf98', '#b8a27c'].map(hex), hex('#a08a66'))
     : m === 'clay' ? paintClay(34) : m === 'timber' ? paintTimber : m === 'soot' ? paintFlat('#2e241c') : m === 'cloth' ? paintFlat('#ddd3bb') : paintFlat(m)));
   const quadUV = (w, h) => [[0, 0], [Math.min(1, w / 48), 0], [Math.min(1, w / 48), Math.min(1, h / 48)], [0, Math.min(1, h / 48)]];
   // a box: centre (x, y) turned by rot, L x D, from z0 up H; sides in mat, top in top (or mat)
@@ -319,6 +321,17 @@ export function makeBlocks(THREE, scene, wy, patch) {
     const R = matRect('timber'), [u0, v0, u1, v1] = R.uv(), p = g.toNonIndexed(), P = p.attributes.position.array, Nn = p.attributes.normal.array;
     for (let i = 0; i < P.length / 3; i++) { b.pos.push(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]); b.uv.push(u0 + (u1 - u0) * 0.1, v0 + (v1 - v0) * 0.1); const sv = shadeOf([Nn[i * 3], Nn[i * 3 + 1], Nn[i * 3 + 2]]); b.col.push(sv, sv, sv); }
   }
+  // a card: an upright painted panel (sails, hide racks, fleece lines). Centre (x, y) on the ground, turned by rot,
+  // W wide along its turned x, H tall from z0; paint(f, Wpx, Hpx) as for the atlas (clear pixels see through).
+  // key names the painting so cards of one kind share it. Lit as a wall facing its turned +y (both sides drawn).
+  const CARDS = {};
+  function addCard(b, it, shadows) {
+    const { x, y, rot = 0, W, H, z0 = 0, key, paint } = it, c = Math.cos(rot), s = Math.sin(rot);
+    const R = CARDS[key] || (CARDS[key] = atlas.rect(W, H, paint));
+    const P = (lx, z) => [x + c * lx, wy(y + s * lx), z0 + z];
+    b.face([P(-W / 2, H), P(W / 2, H), P(W / 2, 0), P(-W / 2, 0)], [[0, 0], [1, 0], [1, 1], [0, 1]], R, [-s * 0.3, -c * 0.3, 0.95]);
+    if (shadows && it.shadow !== false) shadows.push(throwShadow([P(-W / 2, 0), P(W / 2, 0), P(W / 2, 0), P(-W / 2, 0)].map(p => [p[0], p[1], 0]), z0 + H * 0.8).map(q => q));
+  }
   // the shadow of something standing on base (three coords, z 0) with its top at height z
   function throwShadow(base, z) {
     const k = z / LIGHT[2], t = [];
@@ -342,6 +355,7 @@ export function makeBlocks(THREE, scene, wy, patch) {
       if (it.shape === 'box') addBox(b, it, shadows);
       else if (it.shape === 'cone') addCone(b, it, shadows);
       else if (it.shape === 'frame') addFrame(b, it);
+      else if (it.shape === 'card') addCard(b, it, shadows);
       else addHouse(b, it.x, it.y, it.rot, kindOf(it.kind), shadows);
     }
     if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); }
@@ -373,6 +387,24 @@ export function hutKind(v) {
 // The bodies of the works' buildings as blocks, standing where drawWorks (art.js) paints them flat: each body's
 // footprint centre is worked out from its drawing (x0, y0, L, D about the yard's centre) and turned with the yard.
 // b: { type, tile, rot, built, paid, progress, bloom }. Not paid and not begun: nothing; begun or paid: a frame.
+// four lattice sails in an X, cloth on one side of each stock, a dark hub: painted on a card that stands on the mill's front
+function paintSails(f, W, H) {
+  const FRAME = hex('#5b4632'), FRAME_L = hex('#76604a'), CLOTH = hex('#e6dbbf'), CLOTH_D = hex('#cfc2a0');
+  const cx = W / 2, cy = H / 2;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) f(x, y, 'rgba(0,0,0,0)');
+  for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    for (let k = 1; k < W / 2 - 1; k++) {
+      const sx = Math.round(cx + dx * k), sy = Math.round(cy + dy * k);
+      f(sx, sy, FRAME); f(sx + 1, sy, FRAME_L);
+      if (k > 5) for (let w = 1; w <= 4; w++) {   // cloth to one side, turning the same way round
+        const px = sx + dy * w, py = sy - dx * w;
+        f(px, py, w === 4 || k % 4 === 0 ? FRAME : (w + k) % 2 ? CLOTH : CLOTH_D);
+        f(px + dx, py, w === 4 || k % 4 === 0 ? FRAME : CLOTH);
+      }
+    }
+  }
+  for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) if (x * x + y * y < 6) f(Math.round(cx + x), Math.round(cy + y), x + y < 0 ? FRAME_L : FRAME);
+}
 const MILL_ROOF = ['#7a6e60', '#8d8070', '#5e5448', '#4e4438'];
 export function bodiesOf(b, world) {
   const N = world.N, T = world.TILE || 16, cx = (b.tile % N) * T + 8, cy = Math.floor(b.tile / N) * T + 8;
@@ -403,13 +435,10 @@ export function bodiesOf(b, world) {
     // the post and its trestle, the weatherboarded body high on it with a small gable roof, the sails on its front
     box(dx, dy, { L: 2, D: 2, H: 6, mat: 'timber' });
     box(dx, dy, { L: 7, D: 1, H: 1.2, mat: 'timber', shadow: false }); box(dx, dy, { L: 1, D: 7, H: 1.2, mat: 'timber', shadow: false });
-    house(dx, dy, { L, D, wall, rise, walls: 'board', pal: MILL_ROOF, lift: 6 });
+    house(dx, dy, { L, D, wall, rise, walls: 'board', pal: ROOF_TILE[1], lift: 6 });
     box(dx, dy - D / 2 - 3, { L: 1.2, D: 6, H: 1, z0: 3, mat: 'timber', shadow: false });       // the tail pole behind
-    const hub = 6 + wall - 2, fy = dy + D / 2 + 0.8;
-    box(dx, fy, { L: 24, D: 0.5, H: 0.8, z0: hub - 0.4, mat: 'timber' });
-    box(dx, fy, { L: 0.8, D: 0.5, H: 24, z0: hub - 12, mat: 'timber' });
-    for (const [sx, sz, w, h] of [[-7.5, 0.6, 8, 2.6], [7.5, -3.2, 8, 2.6], [-1.7, 3, 2.6, 8], [1.7, -11, 2.6, 8]]) box(dx + sx, fy + 0.1, { L: w, D: 0.3, H: h, z0: hub + sz, mat: 'cloth', shadow: false });
-    box(dx, fy + 0.4, { L: 1.6, D: 0.6, H: 1.6, z0: hub - 0.8, mat: 'timber', shadow: false });
+    const [x, y] = at(dx, dy + D / 2 + 0.9);
+    out.push({ shape: 'card', x, y, rot: a, W: 30, H: 30, z0: 6 + wall - 1 - 15, key: 'millsails', paint: paintSails });
   } else if (b.type === 'bakehouse') {
     house(dx, dy, { L, D, wall, rise });
     box(dx + 2, dy, { L: 1.8, D: 1.8, H: wall + rise + 2.5, mat: 'stone' });

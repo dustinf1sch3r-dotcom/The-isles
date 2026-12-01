@@ -191,7 +191,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   cellAttr.setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute('aCell', cellAttr);
   // both sides: a figure facing left is its quad mirrored, which turns it face down
-  const mat = new THREE.MeshBasicMaterial({ map: toTexture(drawFolkSheet()), transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+  const ISO = !!opts.iso, ISO_R = Math.SQRT1_2, ISO_UP = 1 / Math.cos(Math.PI / 6);
+  const mat = new THREE.MeshBasicMaterial({ map: toTexture(drawFolkSheet()), transparent: true, depthTest: ISO, depthWrite: false, side: THREE.DoubleSide });
   // Each figure casts its shadow down and to the right, as the houses and trees do, worked out in the shader:
   // a pixel of ground takes shadow from the pixel of the figure the light passes through on its way there,
   // so the shadow keeps the figure's shape, and keeps its way however the figure faces.
@@ -585,7 +586,13 @@ export function makeFolk(THREE, scene, world, opts = {}) {
 
   function place(i, x, y, face, col, row) {
     const o = i * 16;
-    M[o] = face; M[o + 5] = 1; M[o + 12] = Math.round(x); M[o + 13] = SIZE - Math.round(y);
+    if (ISO) {
+      // iso: the figure stands up on its feet, square to the view (across the screen, up the screen), drawn
+      // a little taller so the tilted camera shows it in its true shape; the feet stay on the ground point
+      M[o] = face * ISO_R; M[o + 1] = face * ISO_R; M[o + 4] = 0; M[o + 5] = 0; M[o + 6] = ISO_UP;
+      M[o + 8] = ISO_R; M[o + 9] = -ISO_R; M[o + 10] = 0;
+      M[o + 12] = x; M[o + 13] = SIZE - y;
+    } else { M[o] = face; M[o + 5] = 1; M[o + 12] = Math.round(x); M[o + 13] = SIZE - Math.round(y); }
     cell[i * 2] = col; cell[i * 2 + 1] = FOLK_ROWS - 1 - row;
   }
 

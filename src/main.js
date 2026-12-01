@@ -638,7 +638,7 @@ if (mill) {
     const sailMat = material(bladeTex);
     const isoBlades = [0, 1, 2, 3].map(k => { const m = new THREE.Mesh(new THREE.PlaneGeometry(20, 5).translate(10, 0, 0), sailMat); m.rotation.z = k * Math.PI / 2; m.renderOrder = 6; spin.add(m); return m; });
     const isoHub = new THREE.Mesh(new THREE.CircleGeometry(1.6, 8), new THREE.MeshBasicMaterial({ color: 0x3e2a1a })); isoHub.position.z = 0.1; spin.add(isoHub);
-    millBlocks = [{ shape: 'cone', x: mill.x, y: mill.y, r0: 7, r1: 5, H: TOP - 4, mat: '#b98c62', n: 12, capH: 0 },
+    millBlocks = [{ shape: 'cone', x: mill.x, y: mill.y, r0: 7, r1: 5, H: TOP - 4, mat: 'tower', n: 12, capH: 0 },
       { shape: 'cone', x: mill.x, y: mill.y, r0: 6, r1: 5.4, H: 4, z0: TOP - 4, mat: '#8c4a30', n: 12, capH: 5, capMat: '#6e3a24' }];
     sails = { set(a) { spin.rotation.z = a; }, set visible(v) { wheel.visible = v; } };
     millMeshes = [millMeshes[0], sails];
@@ -646,7 +646,7 @@ if (mill) {
   }
 }
 
-const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes, tint: seasons.uniforms.uGround });
+const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes, tint: seasons.uniforms.uGround, iso: ISO });
 
 // --- Camera: centre (cx, cy) in data coords (on the ground). Flat: scale = screen (CSS) px per art px.
 // Isometric (?view=iso): the ground is a 2:1 diamond, the map's north-west corner at the top; scale is a zoom step,
