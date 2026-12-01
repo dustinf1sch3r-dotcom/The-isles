@@ -25,6 +25,7 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
 - Save keys (src/main.js): `isles2.sim` is the running autosave, `isles2.slot1`..`3` the menu's save slots
   ({savedAt, label, sim}), `isles2.settings` the menu settings. Loading a slot writes it to `isles2.sim` and reloads with its `?seed=`. Keys 'the-isles', 'the-isles.save', 'the-isles.meta'
   belong to the old game: never use them.
+- Load time: `node tools/loadtime.js [runs]` times a new game per start (headless WebGL is software, so frames run slow).
 - When adding files, add them to FILES in `sw.js` and bump its cache name (`the-isles-vN`).
 
 ## File map
@@ -43,7 +44,8 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
   copy a scaled canvas with `drawImage(c, 0, 0, w, h)`.
 - `src/ui.js` start screen, top bar (speeds, Menu), the side panel (Works and Ledger tabs), the Esc menu, banners, player wording.
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
-- `tools/` the two check scripts above. `old/` the previous game: never touch it.
+- `tools/` the check scripts above. `proto/region/` a standalone region-map prototype (not part of the game, not in sw.js):
+  `gen.js` makes the two isles from a seed, `node proto/region/check.mjs` checks it. `docs/phase1-trade-plan.md` the build plan for trade. `old/` the previous game: never touch it.
 
 ## Core sim loop (`stepSettlement` in sim.js, in this order each season)
 
