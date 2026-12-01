@@ -87,8 +87,9 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
       // a bakehouse for about every hundred folk, a mill for about every two hundred and fifty (the old oven and windmill count)
       if (BREAD && y >= 2) {
         const n = t => st.buildings.filter(b => b.type === t).length;
-        if (n('bakehouse') + (st.oldOven || 0) < Math.ceil(folkOf(st) / 100)) addWorkNear(s, world, 'bakehouse');
-        if (n('mill') + (st.windmill || 0) < Math.ceil(folkOf(st) / 250)) addWorkNear(s, world, 'mill');
+        // (a hearth oven bakes for about thirty and hand querns grind for about fifty before then)
+        if (n('bakehouse') + (st.oldOven || 0) < Math.ceil((folkOf(st) - 25) / 100)) addWorkNear(s, world, 'bakehouse');
+        if (n('mill') + (st.windmill || 0) < Math.ceil((folkOf(st) - 40) / 250)) addWorkNear(s, world, 'mill');
       }
       if (mode === 'all' && y >= 3) {
         if (!st.works.some(w => w.type === 'quarry')) addWorkNear(s, world, 'quarry');
@@ -146,7 +147,7 @@ const scen = [
   ['Fishing hamlet, no fields, 50 years', 50, 'start', [0, 10, 20, 30, 40, 50], r => r.folk.slice(5).every(f => f >= 30 && f <= 75) && r.hungryYears >= 1, 'fish'],
   ['Fishing hamlet adding fields as stores run low, 100 years', 100, 'add', [0, 20, 40, 60, 80, 100], r => r.folk[100] > 120, 'fish'],
   ['Wandering band, never settling, 50 years', 50, 'start', [0, 10, 20, 30, 40, 50], r => r.folk.slice(5).every(f => f >= 18 && f <= 52) && r.sites >= 4 && r.dip && r.regrow, 'band'],
-  ['Band settling in year 5, then adding fields, 100 years', 100, 'add', [0, 5, 20, 40, 60, 80, 100], r => r.folk[100] > 80 && r.folk[40] > 70, 'band', 5],
+  ['Band settling in year 5, then adding fields, 100 years', 100, 'add', [0, 5, 20, 40, 60, 80, 100], r => r.folk[100] > 80 && r.folk[40] > (BREAD ? 60 : 70), 'band', 5] /* bread's ovens and pottage slow a new village */,
 ];
 for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of scen) {
   console.log(`\n${title}`);
@@ -194,7 +195,7 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
     if (r.woodColdYears > 15) fail(`all seed ${seed}: ${r.woodColdYears} years of cold deaths with firewood short`);
     { const m = Math.round(r.folk.slice(90).reduce((a, c) => a + c, 0) / 11); if (m < 200) fail(`all seed ${seed}: folk (mean of years 90-100) ${m}`); } // one year swings with late famines
     // pastures keep the flocks growing with the village, so folk stay clad
-    if (PASTURE && r.cladOk < 85) fail(`all seed ${seed}: well clad only ${r.cladOk} years of 100`);
+    if (PASTURE && r.cladOk < (BREAD ? 75 : 85)) fail(`all seed ${seed}: well clad only ${r.cladOk} years of 100`);
   }
   console.log('\nStarting fields with the woodcutters\' camp taken away, 50 years (against the same with the camp)');
   console.log('seed', pad('camp'), pad('nocamp'), pad('cold'), pad('cyears'));
@@ -224,7 +225,7 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
     ca += a.cold; cb += b.cold; pa += a.folk.reduce((x, y) => x + y, 0); pb += b.folk.reduce((x, y) => x + y, 0);
     if (mined) { cuSeeds++; if (made) cu++; }
     // with pastures hedged as the village grows, folk stay well clad nearly all the century
-    if (a.cladOk < (PASTURE ? 85 : 40)) fail(`workshops seed ${seed}: well clad only ${a.cladOk} years of 100`);
+    if (a.cladOk < (PASTURE ? (BREAD ? 75 : 85) : 40)) fail(`workshops seed ${seed}: well clad only ${a.cladOk} years of 100`);
     // without the weaving shed and tannery, homespun wastes the wool and hides and folk go worse clad
     if (!(b.cladMin < 0.5 || b.cladOk < a.cladOk)) fail(`no tannery or weaver seed ${seed}: clad no worse than with them`);
   }

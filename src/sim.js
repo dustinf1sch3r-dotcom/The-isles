@@ -35,6 +35,7 @@ export const MILL_CREW = 6, BAKE_CREW = 4;
 const MILL_RATE = 45;   // grain a miller grinds in a season: flour for about fifty folk
 const BAKE_RATE = 27;   // grain a baker bakes into bread in a season: bread for about thirty folk
 const OVEN_WOOD = 0.025; // wood burned for each measure of grain baked
+const QUERNS = 2;       // hands at the querns where there is no mill
 const POTTAGE = 0.75;   // what unground grain is worth, boiled whole
 export const WORK_DEPOSIT = { quarry: 'stone', claypit: 'clay', mine: 'copper', bogpit: 'bogiron', ironmine: 'ironrock' };
 // what each work puts in the store
@@ -42,7 +43,7 @@ export const WORK_STORE = { wood: 'wood', quarry: 'stone', claypit: 'clay', mine
 // The smith's steps: a bloomery once twenty copper tools are made; the iron mine once twenty iron tools are.
 export const BLOOMERY_AFTER = 20, IRONMINE_AFTER = 20;
 export const BUILD_COST = { granary: { stone: 30, wood: 10 }, longhouse: { wood: 40, stone: 10 },
-  mill: { stone: 20, wood: 25 }, bakehouse: { stone: 10, wood: 15, clay: 10 },
+  mill: { wood: 35 }, bakehouse: { wood: 25 }, // a timber post mill; a bakehouse with an oven of cob
   tannery: { wood: 15, stone: 5 }, weaver: { wood: 20 }, smithy: { stone: 15, wood: 10, clay: 5 }, bloomery: { stone: 20, clay: 15 } };
 // Workshops: crew, and the season's pace (winter is spinning time).
 const SHOP_CREW = { tannery: 4, weaver: 6, smithy: 4 };
@@ -1118,7 +1119,7 @@ export function step(state, world) {
 }
 
 function stepSettlement(state, st, world) {
-  let millSite = null, bakeSite = null; // set where the hands are given out, used when the folk eat
+  let millSite = null, bakeSite = null, millRate = 0; // set where the hands are given out, used when the folk eat
   const s = state, season = s.season, when = `${SEASONS[season]}, year ${s.year}`;
   const b = st.bands;
   const folk = folkOf(st);
@@ -1180,9 +1181,13 @@ function stepSettlement(state, st, world) {
   // Millers and bakers: as many as the grain to be eaten this season wants, as far as the mills and bakehouses hold them.
   const mills = (st.windmill || 0) + st.buildings.filter(b => b.type === 'mill' && b.built).length;
   const ovens = (st.oldOven || 0) + st.buildings.filter(b => b.type === 'bakehouse' && b.built).length;
-  const breadWant = Math.max(0, Math.min(st.store.grain, needOf(st) * RATION_SHARE[s.ration] - ['milk', 'fish', 'meat', 'wild'].reduce((a, g) => a + st.store[g], 0)));
-  millSite = mills ? site('mill', null, Math.min(mills * MILL_CREW, Math.ceil(breadWant / MILL_RATE * 2) / 2)) : null;
-  bakeSite = ovens ? site('bake', null, Math.min(ovens * BAKE_CREW, Math.ceil(breadWant / BAKE_RATE * 2) / 2)) : null;
+  // (no more than the ovens have wood for: the hearths come before the ovens)
+  const ovenWood = () => Math.max(0, st.store.wood - folk * FUEL[season] * 2) / OVEN_WOOD;
+  const breadWant = Math.max(0, Math.min(st.store.grain, ovenWood(), needOf(st) * RATION_SHARE[s.ration] - ['milk', 'fish', 'meat', 'wild'].reduce((a, g) => a + st.store[g], 0)));
+  // with no mill, two grind by hand querns at half the pace; with no bakehouse, one bakes at a hearth oven
+  millRate = mills ? MILL_RATE : MILL_RATE / 2;
+  millSite = site('mill', null, Math.min(mills ? mills * MILL_CREW : QUERNS, Math.ceil(breadWant / millRate * 2) / 2));
+  bakeSite = site('bake', null, Math.min(ovens ? ovens * BAKE_CREW : 1, Math.ceil(breadWant / BAKE_RATE * 2) / 2));
   // Herd: grows in spring toward what the pasture bears.
   const cap = Math.max(4, (st.pasture - st.fields.length - coppiceTiles(st).length - pastureTiles(st).length) * COMMON_BEASTS);
   if (season === 0) st.herd = Math.min(cap * 1.15, st.herd + binom(s, Math.round(st.herd), 0.3));
@@ -1212,7 +1217,8 @@ function stepSettlement(state, st, world) {
     bd.raised = 0;
     if (bd.built) continue;
     const cost = BUILD_COST[bd.type];
-    if (!bd.paid && Object.keys(cost).every(k => st.store[k] >= cost[k])) { for (const k in cost) st.store[k] -= cost[k]; bd.paid = true; st.year.builtWood = (st.year.builtWood || 0) + (cost.wood || 0); }
+    // a winter's firewood is never spent on building
+    if (!bd.paid && Object.keys(cost).every(k => st.store[k] >= cost[k] + (k === 'wood' ? folk * FUEL[3] : 0))) { for (const k in cost) st.store[k] -= cost[k]; bd.paid = true; st.year.builtWood = (st.year.builtWood || 0) + (cost.wood || 0); }
     if (!bd.paid || season > 1) continue;
     raising.push(site('build', bd, lim('build'), MAX_CREW));
   }
@@ -1523,7 +1529,7 @@ function stepSettlement(state, st, world) {
   const want = Math.max(0, need * share - eaten);
   const grainFree = Math.max(0, st.store.grain - seedBack);
   // bread first, as much as the millers, the bakers and the ovens' wood allow; the rest boiled whole, worth less
-  let bread = Math.min(want, grainFree, millSite ? millSite.h * MILL_RATE : 0, bakeSite ? bakeSite.h * BAKE_RATE : 0, Math.max(0, st.store.wood - folkOf(st) * FUEL[season] * 2) / OVEN_WOOD); // the hearths come before the ovens
+  let bread = Math.min(want, grainFree, millSite ? millSite.h * millRate : 0, bakeSite ? bakeSite.h * BAKE_RATE : 0, Math.max(0, st.store.wood - folk * FUEL[season] * 2) / OVEN_WOOD); // the hearths come before the ovens
   st.store.wood -= bread * OVEN_WOOD;
   const pot = Math.min((want - bread) / POTTAGE, grainFree - bread);
   st.store.grain -= bread + pot; eaten += bread + pot * POTTAGE;
