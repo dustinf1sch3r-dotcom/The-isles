@@ -2,10 +2,12 @@
 // Exits non-zero if a target or the determinism checks fail.
 import { generateWorld } from '../src/world.js';
 import { network, nearestOn, trackTiles } from '../src/tracks.js';
-import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, toggleWork, bestCampTile, MAX_CAMPS,
+import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, toggleWork, bestCampTile, canCoppice, toggleCoppice,
   bloomeryAllowed, hasBloomery, ironMineAllowed, setStewards, stewardsNeeded, setAim } from '../src/sim.js';
 // STEWARDS=0 runs the 'all' player with no stewards (the board in its default order)
 const STEWARDS = process.env.STEWARDS !== '0';
+// COPPICE=0 runs the 'all' player without planting coppice
+const COPPICE = process.env.COPPICE !== '0';
 
 let bad = 0;
 const fail = m => { bad++; console.log('FAIL', m); };
@@ -18,6 +20,15 @@ function addFieldNear(state, world) {
   for (let i = 0; i < N * N; i++) if (!have.has(i) && canFarm(state, world, i)) cand.push([Math.hypot(i % N - vx, Math.floor(i / N) - vy), i]);
   cand.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   for (const [, i] of cand) if (toggleField(state, world, i)) return;
+}
+
+// Plant a coppice on the nearest open ground that will take one.
+function addCoppiceNear(state, world) {
+  const st = state.settlements[0], N = world.N, vx = st.x / world.TILE, vy = st.y / world.TILE, cand = [];
+  for (let i = 0; i < N * N; i++) if (canCoppice(state, world, i)) cand.push([Math.hypot(i % N - vx, Math.floor(i / N) - vy), i]);
+  cand.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (const [, i] of cand) if (toggleCoppice(state, world, i)) return true;
+  return false;
 }
 
 // Set a work of a type on the nearest tile that will take one.
@@ -53,7 +64,10 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
     if (adds && st.kind !== 'band') {
       // the 'all' player keeps as many stewards as the village needs
       if (mode === 'all' && STEWARDS) setStewards(st, stewardsNeeded(st));
-      if (st.store.wood < folkOf(st) * 0.5 && st.works.filter(w => w.type === 'wood').length < MAX_CAMPS) addWorkNear(s, world, 'wood');
+      // camps are unlimited; this player keeps about one for every forty folk
+      if (st.store.wood < folkOf(st) * 0.5 && st.works.filter(w => w.type === 'wood').length < 2 + folkOf(st) / 40) addWorkNear(s, world, 'wood');
+      // and plants a coppice when wood runs short, about one for every sixty folk
+      if (mode === 'all' && COPPICE && y >= 5 && st.store.wood < folkOf(st) * 0.6 && (st.coppices || []).length < Math.ceil(folkOf(st) / 60)) addCoppiceNear(s, world);
       for (const w of st.works.filter(w => w.type === 'wood' && w.cleared)) { st.works.splice(st.works.indexOf(w), 1); addWorkNear(s, world, 'wood'); }
       if (mode === 'all' && y >= 3) {
         if (!st.works.some(w => w.type === 'quarry')) addWorkNear(s, world, 'quarry');

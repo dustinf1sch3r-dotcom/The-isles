@@ -47,12 +47,22 @@ const HOME_WOOL = 4, HOME_HIDES = 2, HOME_RATE = 0.03, HOME_TOOLS = 0.55;
 export const CREW = 6;
 // Mines are narrow: a few hands dig all the ore the smith can use.
 const MINE_CREW = { mine: 3, bogpit: 3, ironmine: 3 };
-export const MAX_CAMPS = 4;
+// Camps are not limited in number: the woods themselves are, felled tile by tile and slow to grow back.
 export const CAMP_REACH = 5; // tiles of forest a woodcutters' camp works
 const WORK_RATE = { wood: 1.3, quarry: 0.9, claypit: 1.0, mine: 0.7, bogpit: 0.5, ironmine: 0.6 };
 const WORK_SEASON = { wood: [1.0, 0.6, 1.0, 1.5], quarry: [1, 1, 1, 0.3], claypit: [1, 1, 1, 0.3], mine: [1, 1, 1, 0.3], bogpit: [1, 1, 1, 0.2], ironmine: [1, 1, 1, 0.3] };
 const WORK_WORDS = { quarry: 'quarry', claypit: 'clay pit', mine: 'mine', bogpit: 'bog pit', ironmine: 'iron mine' };
 const WOOD_PER_TILE = 80;
+// Coppice: a wood the folk plant on open grass, of hazel and willow stools cut back to the ground in turn.
+// Its crew plant it, then tend it from spring to autumn (it grows only as far as it is tended), and cut it in
+// rotation: a tile first after 8 years of growth, then every 10, about a tenth of the coppice a year.
+export const COPPICE_TILES = 10, COPPICE_CREW = 3;
+export const COPPICE_FIRST = 8, COPPICE_ROT = 10;
+const COPPICE_WOOD = 40;      // poles from one tile, about half what a grown tree gives
+const COPPICE_PLANT = 0.5;    // hand-seasons to plant one tile
+const COPPICE_TEND = 0.12;    // hands a tile wants each growing season
+const COPPICE_RATE = 4;       // poles cut by a hand in a season: light work beside felling a grown tree
+const GROW_SEASON = [1 / 3, 1 / 3, 1 / 3, 0]; // years of growth a fully tended season brings (none in winter)
 // Wood burned per head each season: cooking fires all year, and warmth in the cold months.
 const COOK = 0.03;
 const HEAT = [0.015, 0, 0.015, 0.11];
@@ -66,15 +76,15 @@ const WORK_FAR = 24, WORK_MAX = 40;
 // (per site) and a lock. Stewards are villagers set to run the board: while there are any, they send
 // hands first where the village is shortest (or to the aim the player chose), for as many folk as they
 // can look after; the rest of the hands go down the board in the player's order.
-export const JOB_ROWS = ['fields', 'herd', 'fish', 'build', 'smithy', 'weaver', 'tannery', 'wood', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
-export const JOB_NEED = { fields: 'food', herd: 'food', fish: 'food', build: 'build', quarry: 'build', claypit: 'build', wood: 'wood',
+export const JOB_ROWS = ['fields', 'herd', 'fish', 'build', 'smithy', 'weaver', 'tannery', 'wood', 'coppice', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
+export const JOB_NEED = { fields: 'food', herd: 'food', fish: 'food', build: 'build', quarry: 'build', claypit: 'build', wood: 'wood', coppice: 'wood',
   weaver: 'cloth', tannery: 'cloth', smithy: 'tools', mine: 'tools', bogpit: 'tools', ironmine: 'tools' };
 export const AIMS = ['needs', 'food', 'wood', 'crafts'];
 const AIM_LEAN = { needs: {}, food: { food: 1 }, wood: { wood: 1, build: 1 }, crafts: { cloth: 1, tools: 1 } };
 export const MAX_CREW = 12;          // most hands one site takes; past its usual crew each brings in half
 export const FOLK_PER_STEWARD = 40;
 const AS_NEEDED = { fields: 1, herd: 1 }; // these take what the season's work asks, no crew to set
-export function baseCrew(st, k) { return k === 'fish' ? st.dockHands || 0 : k === 'build' ? BUILD_HANDS : SHOP_CREW[k] || MINE_CREW[k] || CREW; }
+export function baseCrew(st, k) { return k === 'fish' ? st.dockHands || 0 : k === 'build' ? BUILD_HANDS : SHOP_CREW[k] || MINE_CREW[k] || (k === 'coppice' ? COPPICE_CREW : CREW); }
 export const maxCrew = (st, k) => Math.max(MAX_CREW, k === 'fish' ? st.dockHands || 0 : 0);
 export const asNeeded = k => !!AS_NEEDED[k];
 export const stewardsNeeded = st => Math.ceil(folkOf(st) / FOLK_PER_STEWARD);
@@ -82,7 +92,16 @@ const eff = (h, base) => Math.min(h, base) + 0.5 * Math.max(0, h - base);
 export function newBoard(st) {
   return { order: JOB_ROWS.slice(), limit: Object.fromEntries(JOB_ROWS.filter(k => !AS_NEEDED[k]).map(k => [k, baseCrew(st, k)])), lock: {}, stewards: 0, aim: 'needs' };
 }
-export const boardOf = st => st.jobs || (st.jobs = newBoard(st));
+export function boardOf(st) {
+  const b = st.jobs || (st.jobs = newBoard(st));
+  // boards from before a row was added take it in its usual place
+  for (const k of JOB_ROWS) if (!b.order.includes(k)) {
+    const i = JOB_ROWS.indexOf(k), before = JOB_ROWS.slice(0, i).reverse().find(q => b.order.includes(q));
+    b.order.splice(before ? b.order.indexOf(before) + 1 : 0, 0, k);
+    if (!AS_NEEDED[k] && b.limit[k] == null) b.limit[k] = baseCrew(st, k);
+  }
+  return b;
+}
 export function moveJob(st, k, d) { const o = boardOf(st).order, i = o.indexOf(k), j = i + d; if (i < 0 || j < 0 || j >= o.length) return; o.splice(i, 1); o.splice(j, 0, k); }
 export function setCrew(st, k, n) { if (AS_NEEDED[k]) return; boardOf(st).limit[k] = Math.max(0, Math.min(maxCrew(st, k), Math.round(n))); }
 export function toggleLock(st, k) { const L = boardOf(st).lock; L[k] = !L[k]; }
@@ -278,6 +297,7 @@ export function whyNotFarm(state, world, tile) {
   // a hamlet or a new village keeps its yard clear for huts
   if (state.start !== 'farm' && d < YARD) return 'Too near the huts.';
   if (siteAt(st, world, tile)) return 'Something stands there.';
+  if (coppiceAt(st, tile)) return 'A coppice grows there.';
   if (d > FIELD_RADIUS) return 'Too far from home.';
   // no ploughing over a trodden track
   if (trackTiles(world, st, true).has(tile)) return 'A track runs there.'; // a lane gives way to the plough
@@ -285,6 +305,50 @@ export function whyNotFarm(state, world, tile) {
   if (!plough[tile] || !groundFree(state, world, tile, true)) return world.tiles[tile] === 2 ? 'Woods stand there.' : world.depositAt[tile] >= 0 ? 'Rock and clay, no soil.' : 'No room to plough there.';
   return null;
 }
+
+// --- Coppice ---
+export const coppiceAt = (st, tile) => (st.coppices || []).find(c => c.tiles.includes(tile)) || null;
+export const coppiceTiles = st => (st.coppices || []).flatMap(c => c.tiles);
+// Ground a field, a coppice, a building or a home cannot take: fields and coppice.
+export const plantedTiles = st => new Set([...st.fields, ...coppiceTiles(st)]);
+export function canCoppice(state, world, tile) { return !whyNotCoppice(state, world, tile); }
+export function whyNotCoppice(state, world, tile) {
+  const st = state.settlements[0];
+  if (!st || st.kind === 'band') return 'The band plants nothing.';
+  if (st.fields.includes(tile)) return 'Fields lie there.';
+  return whyNotFarm(state, world, tile);
+}
+// Where a coppice goes: the tapped ground, or the nearest open ground near it.
+export function pickCoppice(state, world, tile) {
+  const st = state.settlements[0], N = world.N, tx = tile % N, ty = Math.floor(tile / N);
+  if (coppiceAt(st, tile)) return tile;
+  let best = -1, bs = Infinity;
+  for (let y = ty - 3; y <= ty + 3; y++) for (let x = tx - 3; x <= tx + 3; x++) {
+    if (x < 0 || y < 0 || x >= N || y >= N) continue;
+    const dt = Math.hypot(x - tx, y - ty), j = y * N + x;
+    if (dt > 3.5 || !canCoppice(state, world, j)) continue;
+    const score = dt + siteHash(j, 17) * 0.2;
+    if (score < bs) { bs = score; best = j; }
+  }
+  return best;
+}
+// Plant a coppice at a tile, or grub one up. Returns true if changed.
+export function toggleCoppice(state, world, tile) {
+  const st = state.settlements[0];
+  if (!st || st.kind === 'band') return false;
+  st.coppices = st.coppices || [];
+  const c = coppiceAt(st, tile);
+  if (c) { st.coppices.splice(st.coppices.indexOf(c), 1); return true; }
+  const q = layPlot(world, tile, j => canCoppice(state, world, j), COPPICE_TILES);
+  if (!q) return false;
+  st.coppices.push({ id: q.id, ang: q.ang, tiles: q.tiles, ages: q.tiles.map(() => 0), cuts: q.tiles.map(() => 0),
+    planted: 0, cut: 0, yearCut: 0, tended: 1, hands: 0 });
+  trimLanes(world, state, q.tiles);
+  if (st.homes && st.homes.length) { const T = world.TILE, gone = new Set(q.tiles); st.homes = st.homes.filter(h => ![[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]].some(([a, b]) => gone.has(Math.floor((h.y + b) / T) * world.N + Math.floor((h.x + a) / T)))); }
+  return true;
+}
+// A coppice tile's look: 0 bare ground being planted, then its growth in years since planting or the last cut.
+export const coppiceRipe = (c, i) => c.planted >= 1 && c.ages[i] >= (c.cuts[i] ? COPPICE_ROT : COPPICE_FIRST);
 
 // --- Works and buildings ---
 // The work or building standing on (or, for a camp, right by) a tile.
@@ -350,7 +414,7 @@ export function whyNotWork(state, world, type, tile) {
   if (tile < 0 || tile >= N * N) return 'Off the land.';
   if (world.tiles[tile] === 1) return 'Not on water.';
   const d = tdist(world, tile, st.x, st.y);
-  const fieldAt = j => st.fields.includes(j);
+  const fieldAt = j => st.fields.includes(j) || !!coppiceAt(st, j);
   if (BUILD_TYPES.includes(type)) {
     if (d > FIELD_RADIUS) return 'Too far from home.';
     if (fieldAt(tile)) return 'Fields lie there.';
@@ -382,7 +446,6 @@ export function whyNotWork(state, world, type, tile) {
     if (siteAt(st, world, tile)) return 'A camp stands near.';
     if (world.depositAt[tile] >= 0) return 'Bare rock, no woods.';
     if (!(world.tiles[tile] === 2 || groundFree(state, world, tile, false, true))) return 'Houses or a road stand there.';
-    if (st.works.filter(w => w.type === 'wood').length >= MAX_CAMPS) return 'Camps enough already.';
     if (st.works.some(w => w.type === 'wood' && Math.hypot(w.tile % N - tile % N, Math.floor(w.tile / N) - Math.floor(tile / N)) < 4)) return 'A camp stands near.';
     return campReach(world, tile).filter(j => standing(st, j)).length >= 8 ? null : 'No woods near enough.';
   }
@@ -554,7 +617,7 @@ function homeGround(world, st, taken, x, y) {
   return true;
 }
 function takenTiles(world, st) {
-  const taken = new Set(st.fields);
+  const taken = plantedTiles(st);
   for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
   return taken;
 }
@@ -1050,7 +1113,7 @@ function stepSettlement(state, st, world) {
   const fieldWant = season === 0 ? Math.min(st.fields.length, bySeed) * SOW_HANDS : season === 1 ? st.sown * TEND_HANDS : season === 2 ? st.sown * REAP_HANDS : 0;
   const fieldSite = site('fields', null, fieldWant);
   // Herd: grows in spring toward what the pasture bears.
-  const cap = Math.max(4, (st.pasture - st.fields.length) * 0.05);
+  const cap = Math.max(4, (st.pasture - st.fields.length - coppiceTiles(st).length) * 0.05);
   if (season === 0) st.herd = Math.min(cap * 1.15, st.herd + binom(s, Math.round(st.herd), 0.3));
   const herdSite = site('herd', null, st.herd / 12);
   const fishSite = st.dockHands ? site('fish', null, lim('fish'), maxCrew(st, 'fish')) : null;
@@ -1105,6 +1168,18 @@ function stepSettlement(state, st, world) {
       w.cleared = 0;
     } else if (w.amount - w.taken <= 0.01) { if (!w.spent) { w.spent = 1; say(s, `${when}. The ${WORK_WORDS[w.type]} is worked out.`); } continue; }
     w.siteRef = site(w.type, w, lim(w.type), MAX_CREW);
+  }
+  // Coppice: planting, tending in the growing seasons, and cutting what has grown back in its turn (not while the store is twice full).
+  const copSites = [];
+  for (const c of st.coppices || []) {
+    const n = c.tiles.length;
+    if (season === 0) c.yearCut = 0;
+    const plant = c.planted < 1 && season < 3 ? (1 - c.planted) * n * COPPICE_PLANT : 0;
+    const tend = c.planted >= 1 ? n * COPPICE_TEND * (GROW_SEASON[season] > 0 ? 1 : 0) : 0;
+    const ripe = c.planted >= 1 && st.store.wood < plenty.wood * 2 && c.yearCut < Math.ceil(n / COPPICE_ROT) * COPPICE_WOOD && c.tiles.some((t, i) => coppiceRipe(c, i));
+    const useful = ripe ? MAX_CREW : Math.ceil((plant + tend) * 2) / 2;
+    c.need = { plant, tend };
+    copSites.push(site('coppice', c, Math.min(lim('coppice'), useful), Math.min(MAX_CREW, useful)));
   }
 
   // Give out the hands: the stewards' share by their plan, then the rest down the board in the player's order.
@@ -1247,6 +1322,40 @@ function stepSettlement(state, st, world) {
     st.store[kind] += got;
     if (kind === 'copper' && got > 0 && !st.told.copper) { st.told.copper = 1; say(s, `${when}. Green stone was broken from the hill: copper.`); }
     if (kind === 'ironore' && got > 0 && !st.told.ironore) { st.told.ironore = 1; say(s, `${when}. Rusty lumps were dug from the bog: iron ore.`); }
+  }
+
+  // Coppice: hands plant first, then tend, then cut the ripest stools.
+  for (const x of copSites) {
+    const c = x.ref, n = c.tiles.length;
+    let h = x.h;
+    c.hands = h;
+    if (c.need.plant > 0) {
+      const p = Math.min(h, c.need.plant); h -= p;
+      c.planted = Math.min(1, c.planted + p / (n * COPPICE_PLANT));
+      if (c.planted > 0.999) { c.planted = 1; if (!st.told.copplant) { st.told.copplant = 1; say(s, `${when}. A coppice is planted. Tended, it will bear poles in ${COPPICE_FIRST} years.`); } }
+      continue;
+    }
+    if (c.planted < 1) continue;
+    if (GROW_SEASON[season] > 0) {
+      const t = c.need.tend > 0 ? Math.min(1, h / c.need.tend) : 1;
+      h -= Math.min(h, c.need.tend);
+      c.tended = t;
+      for (let i = 0; i < n; i++) c.ages[i] += GROW_SEASON[season] * t;
+      if (t < 0.5 && !c.untold) { c.untold = 1; say(s, `${when}. The coppice goes untended; brambles and deer keep it from growing.`); }
+      if (t >= 0.9) c.untold = 0;
+    }
+    // what hands are left cut the ripest stools, a tenth of the coppice a year at most
+    const room = Math.ceil(n / COPPICE_ROT) * COPPICE_WOOD - c.yearCut;
+    if (h > 0 && room > 0 && st.store.wood < plenty.wood * 2) {
+      const ripe = c.tiles.map((t, i) => i).filter(i => coppiceRipe(c, i)).sort((a, b) => c.ages[b] - c.ages[a]);
+      if (!ripe.length) continue;
+      const got = Math.min(room, ripe.length * COPPICE_WOOD - c.cut, eff(h, COPPICE_CREW) * COPPICE_RATE * WORK_SEASON.wood[season] * toolX);
+      st.store.wood += got; c.yearCut += got; c.cut += got;
+      st.year.coppiced = (st.year.coppiced || 0) + got;
+      let k = 0;
+      while (c.cut >= COPPICE_WOOD - 1e-6 && k < ripe.length) { c.cut -= COPPICE_WOOD; const i = ripe[k++]; c.ages[i] = 0; c.cuts[i]++; }
+      if (!st.told.copcut) { st.told.copcut = 1; say(s, `${when}. The first poles are cut from the coppice. The stools will spring again.`); }
+    }
   }
 
   // Clothing, as much as is wanted for a year's wear: cloth first, then leather.

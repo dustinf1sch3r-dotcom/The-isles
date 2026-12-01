@@ -563,12 +563,12 @@ const HEDGE = ['#5c6a3a', '#54623a', '#66733f', '#75823f', '#46542f'].map(hex); 
 const BUSH = ['#3f4f2c', '#4b5c32', '#6c7c46', '#7c8a4c'].map(hex);            // rim, body, lit, top light
 const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
-export function drawFields(world, plots, season, c0, territory) {
+export function drawFields(world, plots, season, c0, territory, coppices) {
   const c = c0 || canvas(SIZE, SIZE)[0];
   const g = c.getContext('2d');
   g.clearRect(0, 0, SIZE, SIZE);
   if (territory) drawTerritory(g, world, territory.x, territory.y, territory.r);
-  if (!plots.length) return c;
+  if (!plots.length && !(coppices && coppices.length)) return c;
   const R = RES, W = SIZE * R, F = TILE * R, img = g.getImageData(0, 0, W, W), d = img.data;
   const pal = FIELD_PAL[season], tones = pal.t.map(hex), row = hex(pal.row), fleck = hex(pal.fleck), hi = hex(pal.hi);
   const put = (i, r, gg, b, a = 255) => { d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = a; };
@@ -680,8 +680,109 @@ export function drawFields(world, plots, season, c0, territory) {
       put(i, col[0], col[1], col[2]);
     }
   }
+  if (coppices) for (const cp of coppices) drawCoppice(d, W, cp, season);
   g.putImageData(img, 0, 0);
   return c;
+}
+
+// Coppice: low stools of hazel and willow in loose rows along the plot's lie, each tile at its own growth.
+// Leaves by season: [shadow, body, lit, top light]; winter is bare twigs.
+const COP_LEAF = [
+  ['#3e5129', '#55692f', '#6f833a', '#8d9e4b'],   // spring
+  ['#3a4c27', '#4e632d', '#667b36', '#7f9244'],   // summer
+  ['#4f4a2a', '#6b6131', '#8a7a3c', '#a5904a'],   // autumn
+].map(p => p.map(hex));
+const COP_TWIG = ['#4a4038', '#62574b', '#7a6e5f', '#938672'].map(hex);
+const COP_EARTH = [hex('#4c3f2c'), hex('#574833'), hex('#3f3424')];
+const COP_GRASS = [hex('#5d6b36'), hex('#6e7c40'), hex('#4f5c2f')];
+const COP_CUT = hex('#d4c296'), COP_BARK = hex('#6a5640');
+function drawCoppice(d, W, cp, season) {
+  const R = RES, F = TILE * R, own = new Map(cp.tiles.map((t, i) => [t, i]));
+  const ca = Math.cos(cp.ang), sa = Math.sin(cp.ang), wild = cp.tended < 0.5;
+  const set = (FX, FY, col, a = 255) => { if (FX < 0 || FY < 0 || FX >= W || FY >= W) return; const i = (FY * W + FX) * 4;
+    if (a < 255 && d[i + 3]) { const t = a / 255; d[i] += (col[0] - d[i]) * t; d[i + 1] += (col[1] - d[i + 1]) * t; d[i + 2] += (col[2] - d[i + 2]) * t; }
+    else { d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = 255; } };
+  const shade = (FX, FY, f) => { if (FX < 0 || FY < 0 || FX >= W || FY >= W) return; const i = (FY * W + FX) * 4; if (!d[i + 3]) return; d[i] *= f; d[i + 1] *= f; d[i + 2] *= f; };
+  // how far in from the coppice's outer edge, in world pixels, with a little wander
+  const edgeIn = (wx, wy) => {
+    const tx = Math.floor(wx / TILE), ty = Math.floor(wy / TILE), x = wx - tx * TILE, y = wy - ty * TILE, t = ty * N + tx;
+    let m = Infinity;
+    if (!own.has(t - 1) || tx === 0) m = Math.min(m, x); if (!own.has(t + 1) || tx === N - 1) m = Math.min(m, TILE - x);
+    if (!own.has(t - N)) m = Math.min(m, y); if (!own.has(t + N)) m = Math.min(m, TILE - y);
+    return m - 1.2 - 0.6 * Math.sin(wx * 0.37 + wy * 0.23 + cp.id);
+  };
+  const stage = i => cp.planted < 1 ? (i / cp.tiles.length < cp.planted ? -1 : -2) : cp.ages[i];
+  // the ground: dug earth while planting, dark leaf-litter under the stools, grass and bramble creeping in when left
+  for (const tile of cp.tiles) {
+    const i = own.get(tile), a = stage(i), X = (tile % N) * TILE, Y = Math.floor(tile / N) * TILE;
+    for (let fy = 0; fy < F; fy++) for (let fx = 0; fx < F; fx++) {
+      const FX = X * R + fx, FY = Y * R + fy, wx = (FX + 0.5) / R, wy = (FY + 0.5) / R, e = edgeIn(wx, wy);
+      if (e < 0) continue;
+      const v = -wx * sa + wy * ca, n = hash(FX, FY, 41);
+      let col = COP_EARTH[n < 0.5 ? 0 : n < 0.8 ? 1 : 2];
+      if (a < 0) { const k = ((Math.floor(v * R) % 8) + 8) % 8; col = k < 2 ? COP_EARTH[2] : k < 5 ? hex('#6a5539') : COP_EARTH[1]; } // dug ridges
+      else {
+        const g = lowNoise(wx, wy, 3, cp.id + 5) + (wild ? 0.25 : 0) + (season === 3 ? -0.15 : 0) - Math.min(a, 6) * 0.03;
+        if (g > 0.62 || (e < 1 && n < 0.6)) col = COP_GRASS[n < 0.5 ? 0 : n < 0.8 ? 1 : 2];
+        if (season === 3 && g > 0.62) col = col.map(q => q * 0.7 + 40);
+      }
+      set(FX, FY, col);
+    }
+  }
+  // stools on a lattice of rows: across every 4.5 px, along every 4 px, jittered
+  const stools = [];
+  for (const tile of cp.tiles) {
+    const i = own.get(tile), X = (tile % N) * TILE, Y = Math.floor(tile / N) * TILE;
+    const vs = [], us = [];
+    for (const [cx, cy] of [[X, Y], [X + TILE, Y], [X, Y + TILE], [X + TILE, Y + TILE]]) { vs.push(-cx * sa + cy * ca); us.push(cx * ca + cy * sa); }
+    for (let r = Math.floor(Math.min(...vs) / 5); r <= Math.max(...vs) / 5; r++) for (let m = Math.floor(Math.min(...us) / 4); m <= Math.max(...us) / 4; m++) {
+      const off = (r % 2) * 2, u = m * 4 + off + (hash(r, m, cp.id) - 0.5) * 1.2, v = r * 5 + (hash(m, r, cp.id + 1) - 0.5) * 0.8;
+      const x = u * ca - v * sa, y = u * sa + v * ca;
+      if (x < X || x >= X + TILE || y < Y || y >= Y + TILE) continue;
+      if (edgeIn(x, y) < 1.3) continue;
+      if (hash(r, m, cp.id + 2) < 0.08) continue;   // a gap where a stool failed
+      stools.push({ x, y, a: stage(i), k: hash(m, r, cp.id + 3) });
+    }
+  }
+  stools.sort((p, q) => p.y - q.y);
+  const leaf = COP_LEAF[season];
+  for (const s of stools) {
+    const SX = Math.round(s.x * R), SY = Math.round(s.y * R);
+    if (s.a === -2) continue;
+    if (s.a === -1) {  // a set slip: a short pale stick and a bud
+      set(SX, SY, COP_BARK); set(SX, SY - 1, COP_CUT); if (season < 2) set(SX + 1, SY - 1, leaf[3]);
+      continue;
+    }
+    const a = s.a, grow = Math.min(1, a / 7);
+    if (a < 2) {   // a cut stool: a ring of pale cut ends on a dark crown, a few new shoots in the growing months
+      set(SX, SY, COP_BARK); set(SX + 1, SY, COP_BARK); set(SX, SY + 1, COP_BARK); set(SX + 1, SY + 1, COP_EARTH[2]);
+      for (const [ox, oy] of [[-1, 0], [0, -1], [1, -1], [2, 0], [1, 1], [0, 1]]) if (hash(SX + ox, SY + oy, 5) < 0.7) set(SX + ox, SY + oy, COP_CUT);
+      if (season < 3 && a > 0.3) for (let k = 0; k < 3 + a * 4; k++) { const q = hash(SX, SY, k + 50) * 6.28, rr = 1.5 + hash(SX, SY, k + 60) * 1.5;
+        set(SX + Math.round(Math.cos(q) * rr), SY + Math.round(Math.sin(q) * rr), season === 2 ? leaf[2] : leaf[3]); }
+      continue;
+    }
+    // a growing stool: a round crown of shoots, wider and darker as it grows, casting shade down-right
+    const rad = 1.1 + grow * 1.3 + s.k * 0.4, rf = rad * R, tall = 1 + Math.round(grow * 2);
+    const lo = Math.ceil(rf + tall + 1);
+    if (tall) for (let y = -lo; y <= lo; y++) for (let x = -lo; x <= lo; x++) {
+      if (Math.hypot(x - tall, y - tall) <= rf && Math.hypot(x, y) > rf) shade(SX + x, SY + y, 0.72);
+    }
+    for (let y = -lo; y <= lo; y++) for (let x = -lo; x <= lo; x++) {
+      const FX = SX + x, FY = SY + y, rr = Math.hypot(x, y) + (hash(FX, FY, 7) - 0.5) * 1.6;
+      if (rr > rf) continue;
+      const t = (x + y) / rf + (hash(FX >> 1, FY >> 1, 9) - 0.5) * 0.8;
+      if (season === 3) {   // bare: rods fanning out from the stool, ground showing between
+        const ang = Math.atan2(y, x), spoke = Math.abs(((ang * (5 + grow * 4) / 6.283 + s.k * 3) % 1 + 1) % 1 - 0.5);
+        if (spoke > 0.22 + grow * 0.1 && rr > 1.5) continue;
+        set(FX, FY, COP_TWIG[t < -0.5 ? 3 : t < 0.2 ? 2 : t < 0.7 ? 1 : 0]);
+        continue;
+      }
+      const dark = grow > 0.8 ? 1 : 0;
+      const col = rr > rf - 1.2 || t > 0.6 ? leaf[0] : t < -0.6 ? leaf[3 - dark] : t < 0.1 ? leaf[2 - dark] : leaf[1];
+      set(FX, FY, col);
+    }
+    if (season === 3) { set(SX, SY, COP_BARK); set(SX + 1, SY, COP_BARK); }
+  }
 }
 
 // A hide tent seen from above: a cone of hide panels in two tones, lit from the upper left,

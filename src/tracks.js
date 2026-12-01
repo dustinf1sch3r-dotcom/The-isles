@@ -123,7 +123,7 @@ export function layTrack(world, state, thing) {
   if (old) return old;
   const { N, TILE } = world, farm = state.start === 'farm';
   const own = new Set(footprint(world, thing));
-  const fields = new Set(st.fields);
+  const fields = new Set([...st.fields, ...(st.coppices || []).flatMap(c => c.tiles)]);
   const cost = new Float32Array(N * N);
   const fixed = farm ? fixedBlocks(world) : null;
   const others = new Set();

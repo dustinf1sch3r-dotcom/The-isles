@@ -6,7 +6,7 @@ const GOOD_NAMES = { grain: 'Grain', fish: 'Fish', meat: 'Meat', milk: 'Milk', w
 const MAT_NAMES = [['wood', 'Wood'], ['stone', 'Stone'], ['clay', 'Clay'], ['copper', 'Copper ore'], ['hides', 'Hides'], ['wool', 'Wool'],
   ['leather', 'Leather'], ['cloth', 'Cloth'], ['clothing', 'Clothing'], ['tools', 'Tools'], ['coppertools', 'Copper tools'], ['charcoal', 'Charcoal'], ['copperbar', 'Copper'],
   ['ironore', 'Iron ore'], ['ironbar', 'Iron'], ['irontools', 'Iron tools']];
-export const WORK_NAMES = { field: 'Field', wood: 'Woodcutters', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse',
+export const WORK_NAMES = { field: 'Field', coppice: 'Coppice', wood: 'Woodcutters', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse',
   tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine' };
 const WORK_LONG = { wood: "Woodcutters' camp", quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse',
   tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine' };
@@ -17,6 +17,7 @@ export const toolWords = st => st.ironShare >= 0.3 ? 'Iron tools' : st.copperSha
 const costWords = t => Object.entries(BUILD_COST[t]).map(([k, n]) => `${n} ${k}`).join(' and ');
 const HINTS = {
   field: 'Click open grass near the village to break a field; click a field to let it go.',
+  coppice: 'Click open grass to plant a coppice of hazel and willow. Tended, it bears poles in 8 years and every 10 after. Click a coppice to grub it up.',
   wood: "Click the edge of a wood to set a woodcutters' camp; click a camp to close it.",
   quarry: 'Click grey rock to open a quarry; click a quarry to close it.',
   claypit: 'Click a clay bank by the water to dig a pit; click a pit to close it.',
@@ -45,6 +46,7 @@ const HELP = [
   ['1 2 3 4', 'Pace of the seasons: 1×, 2×, 4×, 8×.'],
   ['B, L, J', 'Works, Ledger or Jobs.'],
   ['F', 'Break a field.'],
+  ['C', 'Plant a coppice.'],
   ['R', 'Change the rations.'],
   ['Esc', 'This menu.'],
 ];
@@ -91,6 +93,7 @@ export function makeUI(view, on) {
     const b = h('button', 'btn pick', name);
     b.dataset.work = k;
     if (k === 'field') b.title = 'Field (F)';
+    if (k === 'coppice') b.title = 'Coppice (C)';
     b.addEventListener('click', () => on.pick(k));
     row.append(b);
     return [k, b];
@@ -239,6 +242,7 @@ export function makeUI(view, on) {
           : WORKSHOPS.includes(b.type) ? (b.hands >= 0.5 ? `${Math.round(b.hands)} hand${Math.round(b.hands) === 1 ? '' : 's'}` : b.resting ? 'enough in store' : 'idle') : 'raised']);
         if (b.bloom) rows.push([WORK_LONG.bloomery, b.bloom.built ? 'raised' : unbuilt(b.bloom)]);
       }
+      if (st.coppices?.length) rows.push([st.coppices.length === 1 ? 'Coppice' : `Coppices (${st.coppices.length})`, st.lastYear ? `${Math.round(st.lastYear.coppiced || 0)} wood cut last year` : 'growing']);
       if (!rows.length) rows.push(['None set', '']);
       table('Works', rows);
     }
@@ -299,14 +303,14 @@ export function makeUI(view, on) {
       jsheet.append(h('p', 'sub', short.length ? 'Short of: ' + short.join(', ') + '.' : 'Nothing is short.'));
     }
     const has = {
-      fields: st.fields.length > 0, herd: st.herd > 0, fish: !!st.dockHands,
+      fields: st.fields.length > 0, coppice: !!st.coppices?.length, herd: st.herd > 0, fish: !!st.dockHands,
       build: (st.buildings || []).some(b => !b.built || b.bloom && !b.bloom.built),
     };
     for (const k of WORKSHOPS) has[k] = (st.buildings || []).some(b => b.type === k);
     const sites = {};
     for (const w of st.works || []) sites[w.type] = (sites[w.type] || 0) + 1;
     const NAMES = { fields: 'Fields', herd: 'Herd', fish: 'Fishing', build: 'Building', smithy: 'Smithy', weaver: 'Weaving shed', tannery: 'Tannery',
-      wood: 'Woodcutters', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine' };
+      wood: 'Woodcutters', coppice: 'Coppice', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine' };
     jsheet.append(h('h3', '', 'The board'));
     const grid = h('div', 'jobgrid');
     grid.append(h('span', 'hd', ''), h('span', 'hd', 'Job'), h('span', 'hd n', 'Hands'), h('span', 'hd c', 'Crew'), h('span', 'hd', ''));
