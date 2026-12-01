@@ -5,6 +5,7 @@ import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
 import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears } from './sim.js';
 import { makeUI } from './ui.js';
+import { answerAsk } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
@@ -753,6 +754,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'b') bars.tab('works');
   else if (k === 'l') bars.tab('ledger');
   else if (k === 'j') bars.tab('jobs');
+  else if (k === 't') bars.tab('trade');
   else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; refresh(); } }
   else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; refresh(); } }
   else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; refresh(); } }
@@ -803,7 +805,8 @@ function loadSlot(n) {
 // great events stop the clock, if the player wishes it
 const GREAT = [[/ is raised\./, 'Raised'], [/first copper|first iron|Copper blades|Iron blades|ready to build a bloomery|break the hard red stone/, 'The smith'],
   [/Fever came/, 'Fever'], [/A hard winter|Lean days/, 'Hunger'], [/go in rags/, 'Cold'], [/not wood enough/, 'Firewood'], [/woods by the camp grow thin/, 'Thin woods'], [/is worked out/, 'Worked out'],
-  [/is no more|stands empty/, 'The end']];
+  [/is no more|stands empty/, 'The end'], [/came (down the road|by boat) with/, 'Trade'], [/ asks for \d+/, 'A neighbour asks'],
+  [/No smoke rises from/, 'A neighbour is gone'], [/has settled at .* again/, 'New neighbours']];
 const PERIOD = 6;
 let acc = 0;
 // A refused tap says why, in the banner.
@@ -995,6 +998,8 @@ const bars = makeUI(view, {
   load: n => loadSlot(n),
   settings: () => settings,
   setSetting,
+  save: () => saveSim(),
+  answerAsk: give => { answerAsk(sim, give); saveSim(); refresh(); },
   ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
   reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
   begin,

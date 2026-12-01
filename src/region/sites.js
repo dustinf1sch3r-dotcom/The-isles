@@ -9,7 +9,8 @@ export const DIG_REACH = 22;      // tiles: folk walk further to a quarry or a m
 export const FOLK_MIN = 30, FOLK_MAX = 90;
 export const TRADE_REACH = 48;    // tiles: villages further apart than this do not trade
 export const SEA_REACH = 64;      // by boat, coast to coast
-export const NB_ROAD = 60, NB_SEA = 80;   // how far the first neighbour may be, on foot and by boat
+export const NB_ROAD = 60, NB_SEA = 80;
+const HOME_TILES = (96 / (2 * 10)) ** 2;   // home-map tiles in one region tile (homeland.js SCALE squared)   // how far the first neighbour may be, on foot and by boat
 
 // What a village wants of each good from its land, per land measure (see `supply`). 1 = enough.
 const WANT = {
@@ -91,7 +92,9 @@ function rough(kind, folk, c, sup) {
     wood: { fields: 0.3, herd: 0.1, wood: 0.35, quarry: 0.05, crafts: 0.2 },
     fish: { fields: 0.15, herd: 0.1, wood: 0.15, quarry: 0.05, crafts: 0.15, boats: 0.4 },
   }[kind];
-  return { bands, acres, herd, flock, woods: Math.round(c.woods), pasture: c.graze, deposits: dep, store, leaning,
+  // woods and grazing in home-map tiles (a region tile is about HOME_TILES of them), as the home village counts its own;
+  // only about a third of the grazing is near enough to keep beasts on
+  return { bands, acres, herd, flock, woods: Math.round(c.woods * HOME_TILES), pasture: Math.round(c.graze * HOME_TILES * 0.3), deposits: dep, store, leaning,
     houses: Math.ceil(folk / 5), way: null };
 }
 
@@ -145,26 +148,41 @@ function tradeLinks(g) {
   return kept;
 }
 
-// Where each start begins, by the land (world-design section 1), and its first neighbour (trade plan P1:
-// the one that has what the start lacks: farm -> hill herders, fishing hamlet -> woodland folk,
-// band -> farmers), the nearest of that kind it could reach.
+// How far one site is from another for trade: on foot on the same isle, by boat (a little further) coast to coast.
+const isleOf = (g, s) => g.isle[s.y * W + s.x];
+function wayTo(g, h, o, sea = true) {
+  const d = Math.hypot(o.x - h.x, o.y - h.y);
+  if (isleOf(g, h) === isleOf(g, o) && d <= NB_ROAD) return d;
+  return sea && h.coast && o.coast && d <= NB_SEA ? d * 1.3 : Infinity;
+}
+const NB_KIND = { farm: 'hill', fish: 'wood', band: 'farm' };
+
+// The first neighbour of a site for a start (trade plan P1): the nearest it can reach of the kind that has what
+// the start lacks (farm -> hill herders, fishing hamlet -> woodland folk, band -> farmers), else the one that best
+// has what the site is short of. `sea` false: a home with no dock on the open sea can only reach by road.
+export function neighbourFor(g, i, start, sea = true) {
+  const S = g.sites, h = S[i];
+  const cands = S.map((s, k) => k).filter(k => k !== i && wayTo(g, h, S[k], sea) < Infinity);
+  const ofKind = cands.filter(k => S[k].kind === NB_KIND[start]);
+  const lack = k => h.short.reduce((t, q) => t + Math.min(S[k].supply[q], 2), 0);
+  const pool = ofKind.length ? ofKind : cands;
+  pool.sort((p, q) => ofKind.length ? wayTo(g, h, S[p], sea) - wayTo(g, h, S[q], sea) : lack(q) - lack(p) || wayTo(g, h, S[p], sea) - wayTo(g, h, S[q], sea));
+  if (!pool.length) return null;
+  const o = S[pool[0]];
+  return { site: pool[0], byKind: ofKind.length > 0, tiles: Math.round(Math.hypot(o.x - h.x, o.y - h.y)),
+    way: isleOf(g, o) === isleOf(g, h) && Math.hypot(o.x - h.x, o.y - h.y) <= NB_ROAD ? 'road' : 'sea', ang: Math.atan2(o.y - h.y, o.x - h.x) };
+}
+
+// Where each start begins, by the land (world-design section 1), and its first neighbour.
 function pickStarts(g) {
   const S = g.sites, used = new Set(), starts = [];
-  const NB = { farm: 'hill', fish: 'wood', band: 'farm' };
-  const isleOf = s => g.isle[s.y * W + s.x];
-  // How far a neighbour is: on foot on the same isle, by boat (a little further) coast to coast.
-  const way = (h, o) => {
-    const d = Math.hypot(o.x - h.x, o.y - h.y);
-    if (isleOf(h) === isleOf(o) && d <= NB_ROAD) return d;
-    return h.coast && o.coast && d <= NB_SEA ? d * 1.3 : Infinity;
-  };
-  const nearOfKind = (i, kind) => S.some((o, j) => j !== i && o.kind === kind && way(S[i], o) < Infinity);
+  const nearOfKind = (i, kind) => S.some((o, j) => j !== i && o.kind === kind && wayTo(g, S[i], o) < Infinity);
   const pick = (start, regions, kind, better) => {
     const free = S.map((s, i) => i).filter(i => !used.has(i));
     const inReg = free.filter(i => regions.includes(S[i].region));
     const list = inReg.length ? inReg : free;
-    const anyNear = i => S.some((o, j) => j !== i && way(S[i], o) < Infinity);
-    const sc = i => (anyNear(i) ? 20 : 0) + (S[i].kind === kind ? 10 : 0) + (nearOfKind(i, NB[start]) ? 5 : 0) + better(S[i]);
+    const anyNear = i => S.some((o, j) => j !== i && wayTo(g, S[i], o) < Infinity);
+    const sc = i => (anyNear(i) ? 20 : 0) + (S[i].kind === kind ? 10 : 0) + (nearOfKind(i, NB_KIND[start]) ? 5 : 0) + better(S[i]);
     list.sort((p, q) => sc(q) - sc(p) || p - q);
     used.add(list[0]); starts.push({ start, site: list[0] });
   };
@@ -172,20 +190,10 @@ function pickStarts(g) {
   pick('fish', [1, 5, 6], 'fish', s => s.coast ? s.supply.fish * 2 - (s.reach.land < 80 ? 4 : 0) : 0);   // not on a skerry: room for huts and a field or two
   pick('band', [2, 3], 'wood', s => s.supply.wood + s.supply.hides);
   for (const st of starts) {
-    const h = S[st.site];
-    const cands = S.map((s, i) => i).filter(i => i !== st.site && way(h, S[i]) < Infinity);
-    const ofKind = cands.filter(i => S[i].kind === NB[st.start]);
-    // else the one that best has what the start lacks
-    const lack = i => h.short.reduce((t, k) => t + Math.min(S[i].supply[k], 2), 0);
-    const pool = ofKind.length ? ofKind : cands;
-    pool.sort((p, q) => ofKind.length ? way(h, S[p]) - way(h, S[q]) : lack(q) - lack(p) || way(h, S[p]) - way(h, S[q]));
-    st.neighbour = pool.length ? pool[0] : -1;
-    st.byKind = ofKind.length > 0;
-    if (st.neighbour >= 0) {
-      const o = S[st.neighbour];
-      st.way = isleOf(o) === isleOf(h) && Math.hypot(o.x - h.x, o.y - h.y) <= NB_ROAD ? 'road' : 'sea';
-      st.tiles = Math.round(Math.hypot(o.x - h.x, o.y - h.y));
-    }
+    const nb = neighbourFor(g, st.site, st.start);
+    st.neighbour = nb ? nb.site : -1;
+    st.byKind = nb ? nb.byKind : false;
+    if (nb) { st.way = nb.way; st.tiles = nb.tiles; }
   }
   return starts;
 }

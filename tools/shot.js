@@ -802,6 +802,32 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     if (!tabL || !tabW) fail('L and B did not switch the tabs');
     await x.ctx.close();
 
+    // (t) the Trade tab: T opens it once trade is open, New run adds a row, x stops it
+    const t = await open(browser, base + '?map=old&start=farm', desk);
+    await t.page.evaluate(() => localStorage.clear());
+    await t.page.reload();
+    await t.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    await t.page.evaluate(() => window.__isles.setSpeed(0));
+    await t.page.keyboard.press('t');
+    const shutT = await t.page.evaluate(() => getComputedStyle(document.querySelector('.trade')).display === 'none');
+    if (!shutT) fail('T opened the Trade tab before trade was open');
+    await t.page.evaluate(() => { const I = window.__isles; I.sim().trade.open = true; I.sim().trade.openedYear = I.sim().year; I.tab('works'); });
+    await t.page.keyboard.press('t');
+    const tabT = await t.page.evaluate(() => getComputedStyle(document.querySelector('.trade')).display !== 'none');
+    if (!tabT) fail('T did not show the Trade tab');
+    const runs = () => t.page.evaluate(() => document.querySelectorAll('.trade .trow').length);
+    const r0 = await runs();
+    await t.page.click('.trade .newrun');
+    const r1 = await runs();
+    await t.page.click('.trade .trow .stop');
+    const r2 = await runs();
+    console.log('trade runs', r0, '->', r1, '->', r2);
+    if (r1 !== r0 + 1 || r2 !== r0) fail('New run or x did not add and stop a trade run');
+    for (let i = 0; i < 3; i++) await t.page.click('.trade .newrun');
+    await t.page.click('.trade .trow .btn');   // step the first run's amount up
+    await t.page.screenshot({ path: path.join(out, 'trade-tab.png') });
+    await t.ctx.close();
+
     // (y) a phone still loads without errors
     const y = await open(browser, base + '?map=old&start=farm', phone, { hasTouch: true });
     await y.page.waitForTimeout(300);

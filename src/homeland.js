@@ -4,7 +4,7 @@
 // No DOM; only the seeded RNG. generateWorld(seed, land) in world.js builds the village on what this returns.
 import { makeRng, valueNoise } from './rand.js';
 import { W as RW, H as RH, T, DEPOSIT_KINDS as RDK, RIVER_FLOW, generateRegion } from './region/gen.js';
-import { REACH, profileSites } from './region/sites.js';
+import { REACH, profileSites, neighbourFor } from './region/sites.js';
 
 const N = 96;
 export const SCALE = N / (2 * REACH);           // home tiles per region tile
@@ -184,5 +184,14 @@ export function homeLand(g, siteIndex) {
     }
   }
 
-  return { site: siteIndex, regionSeed: g.seed, start: start ? start.start : null, tiles, wkind, soil, rock, moor, high, centre, plan, added, towards, dock };
+  // The first neighbour for each start (trade plan P1): boats reach it only from a dock on the open sea.
+  const seaDock = !!dock && wkind[dock.ty * N + dock.tx + dock.dir * 3] === WK.SEA;
+  const neighbours = {};
+  for (const k of ['farm', 'fish', 'band']) {
+    const nb = neighbourFor(g, siteIndex, k, seaDock);
+    if (!nb) continue;
+    const o = g.sites[nb.site];
+    neighbours[k] = { ...nb, name: o.name, kind: o.kind, folk: o.folk, plenty: o.plenty.slice(), short: o.short.slice(), rough: JSON.parse(JSON.stringify(o.rough)) };
+  }
+  return { site: siteIndex, regionSeed: g.seed, start: start ? start.start : null, tiles, wkind, soil, rock, moor, high, centre, plan, added, towards, dock, neighbours };
 }

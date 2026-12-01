@@ -1,6 +1,27 @@
 // The bars and the ledger, drawn over the map.
 import { CAMP_THIN, SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed,
   boardOf, yearYield, COPPICE_FIRST, moveJob, setCrew, toggleLock, setStewards, setAim, asNeeded, maxCrew, stewardsNeeded, FOLK_PER_STEWARD } from './sim.js';
+import { GOOD_NAMES as TGOOD, BASE, STEPS, about as aboutRun, addRun, stopRun, setRun, toggleKeep, bearingWord, carriersFor, plentyShort, roughFolk } from './trade.js';
+import * as rough from './rough.js';
+
+// How the neighbour fares, in plain words.
+const fareOf = nb => rough.roughFare ? rough.roughFare(nb) : (nb.last && nb.last.fed >= 0.97 ? 'well fed' : nb.last && nb.last.fed >= 0.8 ? 'short of food' : 'hungry');
+const KIND_FOLK = { farm: 'farmers', hill: 'hill herders', wood: 'woodland folk', fish: 'fisher folk' };
+const SEASON_WORD = ['Spring', 'Summer', 'Autumn', 'Winter'];
+const whenWords = w => w.length >= 4 ? 'Every season' : w.map(i => SEASON_WORD[i]).join(', ');
+const listGoods = o => Object.entries(o || {}).filter(([, n]) => n > 0).map(([g, n]) => `${Math.round(n)} ${TGOOD[g] || g}`).join(', ');
+// a few looks of the Trade tab and the neighbour's ask (the rest comes from the Jobs tab's)
+const TRADE_CSS = `
+  .trade .trow { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; margin-top: 8px; font-size: 14px; }
+  .trade .trow .btn { min-width: 0; }
+  .trade .last { margin: 1px 0 0 4px; font-size: 12px; font-style: italic; color: #5d4630; }
+  .trade .keep { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 14px; }
+  .trade .keep label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+  .trade .newrun { margin-top: 8px; }
+  .rows.chg.tr { grid-template-columns: minmax(0, 1fr) auto 3.6em 2.8em 2.8em; column-gap: 6px; font-size: 14px; }
+  .rows.chg.tr .hd { white-space: nowrap; }
+  .query.tradeask { top: 140px; }
+`;
 
 const GOOD_NAMES = { grain: 'Grain', fish: 'Fish', meat: 'Meat', milk: 'Milk', wild: 'Wild food' };
 const MAT_NAMES = [['wood', 'Wood'], ['stone', 'Stone'], ['clay', 'Clay'], ['copper', 'Copper ore'], ['hides', 'Hides'], ['wool', 'Wool'],
@@ -91,6 +112,7 @@ const HELP = [
   ['Space', 'Halt or go on.'],
   ['1 2 3 4', 'Pace of the seasons: 1×, 2×, 4×, 8×.'],
   ['B, L, J', 'Works, Ledger or Jobs.'],
+  ['T', 'Trade, once neighbours have come to trade.'],
   ['F', 'Break a field.'],
   ['C', 'Plant a coppice.'],
   ['P', 'Hedge a pasture.'],
@@ -122,7 +144,7 @@ export function makeUI(view, on) {
   const panel = h('div', 'panel');
   const tabs = h('div', 'tabs');
   const tabBtns = {};
-  for (const [k, name, key] of [['works', 'Works', 'B'], ['ledger', 'Ledger', 'L'], ['jobs', 'Jobs', 'J']]) {
+  for (const [k, name, key] of [['works', 'Works', 'B'], ['ledger', 'Ledger', 'L'], ['jobs', 'Jobs', 'J'], ['trade', 'Trade', 'T']]) {
     const b = h('button', 'tab', name);
     b.dataset.tab = k; b.title = `${name} (${key})`;
     b.addEventListener('click', () => setTab(k));
@@ -168,7 +190,12 @@ export function makeUI(view, on) {
   const jobs = h('div', 'ledger jobs');
   const jsheet = h('div', 'sheet');
   jobs.append(jsheet);
-  pbody.append(worksPane, ledger, jobs);
+  const trade = h('div', 'ledger jobs trade');
+  const tsheet = h('div', 'sheet');
+  trade.append(tsheet);
+  pbody.append(worksPane, ledger, jobs, trade);
+  const css = h('style', '', TRADE_CSS);
+  document.head.append(css);
   panel.append(tabs, pbody);
 
   // The start screen: three ways to begin.
@@ -259,12 +286,18 @@ export function makeUI(view, on) {
 
   // a question with two answers (pulling down cottages), over the top of the map so the marks stay in view
   const query = h('div', 'query');
-  view.append(top, banner, query);
+  // the neighbour's ask, a card of its own over the map
+  const tradeAsk = h('div', 'query tradeask');
+  view.append(top, banner, query, tradeAsk);
   document.body.append(panel, tip, start, menu);
-  for (const el of [top, panel, start, menu, banner, query]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
+  for (const el of [top, panel, start, menu, banner, query, tradeAsk]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
 
   let state = null, tab = 'works', lastUI = {};
-  function setTab(k) { tab = k; if (state) render(); }
+  const tradeOpen = () => !!(state && state.trade && state.trade.open);
+  function setTab(k) {
+    if (k === 'trade' && state && !tradeOpen()) { showBanner('Trade', 'No one has come to trade yet.'); return; }
+    tab = k; if (state) render();
+  }
   function openLedger(v) { setTab(v ? 'ledger' : 'works'); }
 
   function drawLedger() {
@@ -276,13 +309,20 @@ export function makeUI(view, on) {
     sheet.append(h('p', 'sub', `${SEASONS[state.season]}, year ${state.year}. ${folkOf(st)} souls.`));
 
     // a third column, when given, is the change over the last full year: green for more, red for less
+    // with trade open, two more: what came in and went out by trade over the last full year
+    const tr = tradeOpen() && !(st.kind === 'band');
+    const tIn = (st.lastYear && st.lastYear.tradeIn) || {}, tOut = (st.lastYear && st.lastYear.tradeOut) || {};
     const table = (title, rows, change = false) => {
       sheet.append(h('h3', '', title));
-      const t = h('div', change ? 'rows chg' : 'rows');
+      const two = change && tr;
+      const t = h('div', change ? 'rows chg' + (two ? ' tr' : '') : 'rows');
       if (change) t.append(h('span', 'hd', ''), h('span', 'hd n', 'In store'), h('span', 'hd n', 'Last year'));
-      for (const [a, b, c] of rows) {
+      if (two) { const i = h('span', 'hd n', 'In'), o = h('span', 'hd n', 'Out'); i.title = 'Got by trade last year'; o.title = 'Sent by trade last year'; t.append(i, o); }
+      for (const [a, b, c, k] of rows) {
         t.append(h('span', '', a), h('span', 'n', b));
         if (change) t.append(c == null || c === 0 ? h('span', 'n d', c === 0 ? '·' : '') : h('span', 'n d ' + (c > 0 ? 'up' : 'down'), (c > 0 ? '+' : '−') + Math.abs(c)));
+        if (two) { const vi = k && Math.round(tIn[k] || 0), vo = k && Math.round(tOut[k] || 0);
+          t.append(h('span', 'n d' + (vi ? ' up' : ''), vi ? String(vi) : ''), h('span', 'n d' + (vo ? ' down' : ''), vo ? String(vo) : '')); }
       }
       sheet.append(t);
     };
@@ -292,10 +332,12 @@ export function makeUI(view, on) {
     table('Folk', st.bands.map((n, i) => [BAND_NAMES[i] + ages[i], n])
       .concat([['Clad', cladWords(st.clad == null ? 1 : st.clad)]], band ? [] : [['Tools', toolWords(st)]]));
     const goods = band ? ['meat', 'wild', 'fish'] : GOODS;
-    table('Stores', goods.map(g => [GOOD_NAMES[g], Math.round(st.store[g]), dif(g)]).concat(band
+    const nb0 = state.neighbours && state.neighbours[0];
+    if (nb0) sheet.append(h('p', 'sub', nb0.dead ? `Neighbours: ${nb0.name} stands empty.` : `Neighbours: ${nb0.name}, about ${aboutFolk(nb0)} folk, ${KIND_FOLK[nb0.kind] || 'folk'}.`));
+    table('Stores', goods.map(g => [GOOD_NAMES[g], Math.round(st.store[g]), dif(g), g]).concat(band
       ? [['Camp grounds known', st.sites.length], ['Game here', ['Scarce', 'Thin', 'Fair', 'Good', 'Plenty'][Math.min(4, Math.floor(st.sites[st.site].rich * st.sites[st.site].val * 6))]]]
       : [['Beasts in the herd', Math.round(st.herd), dif('herd')]].concat(st.pastures?.length ? [['Beasts in the pastures', st.pastures.reduce((a, p) => a + p.flock, 0), dif('flock')]] : [], [['Fields', st.fields.length]])), !!chg);
-    table('Goods', MAT_NAMES.filter(([k]) => !band || ['wood', 'hides', 'clothing'].includes(k)).map(([k, name]) => [name, Math.floor(st.store[k] || 0), dif(k)])
+    table('Goods', MAT_NAMES.filter(([k]) => !band || ['wood', 'hides', 'clothing'].includes(k)).map(([k, name]) => [name, Math.floor(st.store[k] || 0), dif(k), k])
       .concat(band ? [] : [['Pots and jars', Math.floor(st.pots || 0), dif('pots')], ['Houses', st.houses]]), !!chg);
     if (!band) {
       const rows = (st.works || []).map(w => [WORK_LONG[w.type], (w.hands >= 0.5 ? `${Math.round(w.hands)} hand${Math.round(w.hands) === 1 ? "" : "s"}` : w.resting ? "enough in store" : "idle") + (w.type === 'wood' ? '' : `, ${leftWords(w).toLowerCase()}`)]);
@@ -315,6 +357,16 @@ export function makeUI(view, on) {
       if (st.pastures?.length) rows.push([st.pastures.length === 1 ? 'Pasture' : `Pastures (${st.pastures.length})`, st.lastYear && st.lastYear.wool != null ? `${Math.round(st.lastYear.wool)} wool shorn, ${Math.round(st.lastYear.hidesBeasts || 0)} hides last year` : 'being hedged']);
       if (!rows.length) rows.push(['None set', '']);
       table('Works', rows);
+    }
+    if (tradeOpen()) {
+      sheet.append(h('h3', '', 'Trade'));
+      const ch = h('div', 'chron');
+      for (const l of state.trade.log.slice(-6).reverse()) {
+        const o = listGoods(l.out), i = listGoods(l.in);
+        ch.append(h('p', '', `Year ${l.year}: ${o ? 'sent ' + o : 'sent nothing'}; ${i ? 'got ' + i : 'got nothing'}.`));
+      }
+      if (!state.trade.log.length) ch.append(h('p', '', 'No trade run has gone out yet.'));
+      sheet.append(ch);
     }
     const y = st.lastYear;
     if (y) {
@@ -378,10 +430,12 @@ export function makeUI(view, on) {
     };
     for (const k of WORKSHOPS) has[k] = (st.buildings || []).some(b => b.type === k);
     has.burners = !!st.coppices?.length && has.smithy;
+    has.carry = tradeOpen();
     const sites = {};
     for (const w of st.works || []) sites[w.type] = (sites[w.type] || 0) + 1;
     const NAMES = { fields: 'Fields', mill: 'Millers', bake: 'Bakers', herd: 'Herd', flocks: 'Flocks', fish: 'Fishing', build: 'Building', smithy: 'Smithy', weaver: 'Weaving shed', tannery: 'Tannery',
-      wood: 'Woodcutters', coppice: 'Coppice', burners: 'Burners', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine' };
+      wood: 'Woodcutters', coppice: 'Coppice', burners: 'Burners', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine', carry: 'Carriers' };
+    const TIPS = { carry: 'Carry goods on the trade runs. Taken as the runs ask; away the whole season.' };
     jsheet.append(h('h3', '', 'The board'));
     const grid = h('div', 'jobgrid');
     grid.append(h('span', 'hd', ''), h('span', 'hd', 'Job'), h('span', 'hd n', 'Hands'), h('span', 'hd c', 'Crew'), h('span', 'hd', ''));
@@ -402,7 +456,9 @@ export function makeUI(view, on) {
         crew.append(minus, h('span', 'cn', (sites[k] > 1 ? `${lim} each` : `${lim}`)), plus);
       }
       const lock = btn(board.lock[k] ? 'Locked' : 'Lock', 'The stewards leave a locked job as you set it', () => toggleLock(st, k), 'tiny lock' + (board.lock[k] ? ' on' : ''));
-      grid.append(mv, h('span', 'jn', NAMES[k]), h('span', 'n', String(Math.round(last.hands[k] || 0))), crew, lock);
+      const jn = h('span', 'jn', NAMES[k] || k);
+      if (TIPS[k]) jn.title = TIPS[k];
+      grid.append(mv, jn, h('span', 'n', String(Math.round(last.hands[k] || 0))), crew, lock);
       // each camp: what a hand brought in last season (as in spring or autumn) and the trees left in reach
       if (k === 'wood') (st.works || []).filter(w => w.type === 'wood').forEach((w, j) => {
         const trees = w.standing ?? 0, thin = trees < CAMP_THIN;
@@ -419,7 +475,97 @@ export function makeUI(view, on) {
     if (st.houseWood > 0) jsheet.append(h('p', 'sub warn', `Crowded. New houses wait for ${st.houseWood} more wood, past what is kept for the fires.`));
   }
 
+  const aboutFolk = nb => { const n = roughFolk(nb); return n >= 20 ? Math.round(n / 10) * 10 : n; };
+  // goods to step through: those the side has some of first, then every other
+  const cycle = (cur, store, dir = 1) => {
+    const all = Object.keys(BASE), has = all.filter(g => (store[g] || 0) >= 1), rest = all.filter(g => !has.includes(g));
+    const list = has.concat(rest), i = list.indexOf(cur);
+    return list[(i + dir + list.length) % list.length];
+  };
+  const stepN = (n, dir) => dir > 0 ? (STEPS.find(v => v > n) ?? STEPS[STEPS.length - 1]) : ([...STEPS].reverse().find(v => v < n) ?? STEPS[0]);
+  function drawTrade() {
+    const st = state.settlements[0], T = state.trade;
+    tsheet.textContent = '';
+    tsheet.append(h('h2', '', 'Trade'));
+    if (!T || !T.open) { tsheet.append(h('p', 'sub', 'No one has come to trade yet.')); return; }
+    const nb = state.neighbours && state.neighbours[0];
+    const changed = () => { on.save && on.save(); drawTrade(); };
+    const btn = (label, title, f, cls = '') => { const b = h('button', 'btn small ' + cls, label); if (title) b.title = title; b.addEventListener('click', e => { f(e); changed(); }); return b; };
+    if (nb) {
+      tsheet.append(h('h3', '', nb.name));
+      if (nb.dead) tsheet.append(h('p', 'sub', `No smoke rises from ${nb.name}. No one is left to trade with.`));
+      else {
+        const ps = plentyShort(nb), nm = gs => gs.map(g => TGOOD[g]).join(', ') || 'nothing';
+        tsheet.append(h('p', '', `${(KIND_FOLK[nb.kind] || 'folk')[0].toUpperCase() + (KIND_FOLK[nb.kind] || 'folk').slice(1)}, about ${aboutFolk(nb)} folk, ${fareOf(nb)}. ${bearingWord(nb.bearing || 0)[0].toUpperCase() + bearingWord(nb.bearing || 0).slice(1)} to us. ${nb.way === 'sea' ? 'Over the water.' : 'Down the road.'}`));
+        tsheet.append(h('p', 'sub', `Plenty: ${nm(ps.plenty)}. Short: ${nm(ps.short)}.`));
+      }
+    }
+    tsheet.append(h('h3', '', 'Trade runs'));
+    if (!T.runs.length) tsheet.append(h('p', 'sub', 'No trade runs. Set one to send goods out.'));
+    for (const r of T.runs) {
+      const to = (state.neighbours || []).find(n => n.id === r.to) || nb;
+      const row = h('div', 'trow');
+      const amt = btn(`Send ${r.n}`, 'How much to send. Click for more; shift-click or right-click for less.', e => {
+        setRun(state, r.id, { n: stepN(r.n, e.shiftKey ? -1 : 1) });
+      });
+      amt.addEventListener('contextmenu', e => { e.preventDefault(); setRun(state, r.id, { n: stepN(r.n, -1) }); changed(); });
+      const give = btn(TGOOD[r.give], 'What we send. Click for another good; shift-click goes back.', e => setRun(state, r.id, { give: cycle(r.give, st.store, e.shiftKey ? -1 : 1) }));
+      const getB = btn(TGOOD[r.get], 'What we ask for. Click for another good; shift-click goes back.', e => {
+        let g = cycle(r.get, to ? to.store : {}, e.shiftKey ? -1 : 1); if (g === r.give) g = cycle(g, to ? to.store : {}, e.shiftKey ? -1 : 1);
+        setRun(state, r.id, { get: g });
+      });
+      const when = btn(whenWords(r.when), 'When the carriers go. Click to change.', () => {
+        const w = r.when.length >= 4 ? [0] : r.when[0] === 3 ? [0, 1, 2, 3] : [r.when[0] + 1];
+        setRun(state, r.id, { when: w });
+      });
+      const c = carriersFor(to, r.n, r.when.length >= 4 ? 0 : r.when[0]);
+      const x = btn('x', 'Stop this trade run', () => stopRun(state, r.id), 'tiny stop');
+      row.append(amt, give, h('span', '', 'for'), getB, h('span', '', `(about ${aboutRun(state, st, r)})`), h('span', '', '·'), when, h('span', '', '·'),
+        h('span', '', to && to.way === 'sea' ? `${Math.ceil(c / 4)} boat${Math.ceil(c / 4) === 1 ? '' : 's'}, ${c} carriers` : `${c} carrier${c === 1 ? '' : 's'}`), h('span', '', '·'), x);
+      row.dataset.run = r.id;
+      tsheet.append(row);
+      if (r.last) tsheet.append(h('p', 'last', r.last));
+    }
+    const nr = btn('New run', 'Set a new trade run', () => addRun(state, st, nb ? nb.id : undefined), 'newrun');
+    nr.disabled = !nb || nb.dead;
+    tsheet.append(nr);
+    tsheet.append(h('h3', '', 'Kept'));
+    const keep = h('div', 'keep');
+    keep.title = 'Kept goods are never sent away.';
+    for (const g of ['food', ...Object.keys(BASE)]) {
+      const lab = h('label', ''), cb = h('input');
+      cb.type = 'checkbox'; cb.checked = !!T.keep[g]; cb.dataset.good = g;
+      cb.addEventListener('change', () => { toggleKeep(state, g); changed(); });
+      lab.title = 'Kept goods are never sent away.';
+      lab.append(cb, h('span', '', g === 'food' ? 'A year of food' : TGOOD[g][0].toUpperCase() + TGOOD[g].slice(1)));
+      keep.append(lab);
+    }
+    tsheet.append(keep);
+  }
+  // the neighbour's ask, shown while it stands
+  let askShown = null;
+  function drawAsk() {
+    const a = state && state.trade && state.trade.ask;
+    const key = a ? `${a.to}.${a.year}.${a.season}` : null;
+    if (key === askShown) return;
+    askShown = key;
+    if (!a) { tradeAsk.style.display = 'none'; return; }
+    const nb = (state.neighbours || []).find(n => n.id === a.to);
+    tradeAsk.textContent = '';
+    const row = h('div', 'row'), yes = h('button', 'btn yes', 'Give'), no = h('button', 'btn no', 'Refuse');
+    yes.title = 'Send what they ask'; no.title = 'Send nothing';
+    const close = v => { tradeAsk.style.display = 'none'; askShown = null; on.answerAsk && on.answerAsk(v); };
+    yes.addEventListener('click', () => close(true)); no.addEventListener('click', () => close(false));
+    row.append(no, yes);
+    tradeAsk.append(h('span', '', `${nb ? nb.name : 'Our neighbours'} ask${nb ? 's' : ''} for ${a.n} ${TGOOD[a.give]}; they offer ${a.m} ${TGOOD[a.get]}.`), row);
+    tradeAsk.style.display = 'flex';
+  }
+
   function render() {
+    if (tab === 'trade' && !tradeOpen()) tab = 'works';
+    tabBtns.trade.style.display = tradeOpen() ? '' : 'none';
+    trade.style.display = tab === 'trade' ? '' : 'none';
+    drawAsk();
     const s = state, ui = lastUI;
     const st = s.settlements[0];
     const band = st.kind === 'band';
@@ -437,9 +583,11 @@ export function makeUI(view, on) {
     rationBtn.textContent = ''; rationBtn.append(h('small', '', 'Rations'), h('span', '', RATIONS[s.ration]));
     if (tab === 'ledger') { const y = pbody.scrollTop; drawLedger(); pbody.scrollTop = y; }
     if (tab === 'jobs') { const y = pbody.scrollTop; drawJobs(); pbody.scrollTop = y; }
+    if (tab === 'trade') { const y = pbody.scrollTop; drawTrade(); pbody.scrollTop = y; }
   }
+  function showBanner(title, line) { api.banner(title, line); }
 
-  return {
+  const api = {
     update(s, ui) {
       state = s; lastUI = ui;
       const st = s.settlements[0];
@@ -480,4 +628,5 @@ export function makeUI(view, on) {
       query.style.display = 'flex';
     },
   };
+  return api;
 }
