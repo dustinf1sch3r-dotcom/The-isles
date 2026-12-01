@@ -45,6 +45,24 @@ const ABOUT = {
 const KEYS = { field: 'F', coppice: 'C', pasture: 'P' };
 const about = n => n >= 10 ? Math.round(n / 5) * 5 : Math.max(1, Math.round(n));
 const TOOLED = new Set(['field', 'wood', 'quarry', 'claypit']);
+// Bread against pottage, from last year's reckoning in the sim: how much of the grain eaten was baked, how many it fed,
+// and the one thing that most held bread back.
+const BREAD_WHY = {
+  mills: ['The mill is grinding all it can.', 'Another mill would grind more.'],
+  ovens: ['The ovens are baking all they can.', 'Another bakehouse would bake more.'],
+  hands: ['Too few hands were free for the mill and the ovens.', 'Give the millers and bakers a place higher on the board.'],
+  wood: ['Too little wood for the ovens.', 'The hearths come first: the ovens bake only from wood beyond this season\'s firewood and the next.'],
+  grain: ['The millers and bakers were set to work before the harvest came in.', 'The new grain went to the pot.'],
+};
+function breadOf(st) {
+  const y = st.lastYear;
+  if (!y || y.bread == null) return null;
+  const bread = y.bread || 0, pot = y.pottage || 0, all = bread + pot;
+  const whys = Object.entries(y.breadWhy || {}).filter(([, n]) => n >= Math.max(1, pot * 0.15)).sort((a, b) => b[1] - a[1]);
+  return { bread, pot, all, share: all ? bread / all : 0, breadFolk: y.breadFolk || 0, potFolk: y.potFolk || 0, lost: (y.potFolk || 0) / 3,
+    millCap: y.millCap || 0, bakeCap: y.bakeCap || 0, ovenWood: y.ovenWood || 0, why: whys.map(([k]) => k) };
+}
+
 function yieldWords(st, k) {
   const y = yearYield(st, k);
   const crew = y && y.crew ? ` with ${y.crew} hands` : '';
@@ -267,6 +285,39 @@ export function makeUI(view, on) {
   function setTab(k) { tab = k; if (state) render(); }
   function openLedger(v) { setTab(v ? 'ledger' : 'works'); }
 
+  // the Ledger's bread section: a bar of bread against pottage, what it fed, what the mills and ovens could do, what held it back
+  function drawBread(st) {
+    sheet.append(h('h3', '', 'Bread and pottage, last year'));
+    const b = breadOf(st);
+    if (!b) { sheet.append(h('p', 'sub', 'No full year yet.')); return; }
+    if (!b.all) { sheet.append(h('p', 'sub', 'No grain was eaten.')); return; }
+    const pc = Math.round(b.share * 100);
+    const bar = h('div', 'breadbar');
+    bar.title = `${pc} in a hundred measures of the grain eaten were baked`;
+    const bp = h('span', 'bb'), pp = h('span', 'pp');
+    bp.style.width = pc + '%'; pp.style.width = (100 - pc) + '%';
+    bar.append(bp, pp);
+    const key = h('div', 'breadkey');
+    key.append(h('span', 'kb', `Bread ${Math.round(b.bread)}`), h('span', 'kp', `Pottage ${Math.round(b.pot)}`));
+    sheet.append(bar, key);
+    const folk = folkOf(st), mills = (st.windmill || 0) + st.buildings.filter(x => x.type === 'mill' && x.built).length,
+      ovens = (st.oldOven || 0) + st.buildings.filter(x => x.type === 'bakehouse' && x.built).length;
+    const rows = [
+      ['Fed on bread', `about ${about(b.breadFolk)} of ${folk} folk`],
+      ['Fed on pottage', b.pot ? `about ${about(b.potFolk)}` : 'none'],
+      ['Lost to the pot', b.pot ? `food for about ${about(b.lost)}` : 'none'],
+      [mills ? (mills === 1 ? 'Mill grinds up to' : `${mills} mills grind up to`) : 'Querns grind up to', `${Math.round(b.millCap)} a year`],
+      [ovens ? (ovens === 1 ? 'Oven bakes up to' : `${ovens} ovens bake up to`) : 'Hearth bakes up to', `${Math.round(b.bakeCap)} a year`],
+      ['Wood to the ovens', Math.round(b.ovenWood)],
+    ];
+    const t = h('div', 'rows');
+    for (const [a, v] of rows) t.append(h('span', '', a), h('span', 'n', String(v)));
+    sheet.append(t);
+    if (!b.pot) sheet.append(h('p', 'sub', 'All the grain eaten was baked.'));
+    else if (!b.why.length) sheet.append(h('p', 'sub', 'A little grain went to the pot.'));
+    else for (const k of b.why.slice(0, 2)) sheet.append(h('p', 'sub', BREAD_WHY[k].join(' ')));
+  }
+
   function drawLedger() {
     const st = state.settlements[0];
     sheet.textContent = '';
@@ -295,6 +346,7 @@ export function makeUI(view, on) {
     table('Stores', goods.map(g => [GOOD_NAMES[g], Math.round(st.store[g]), dif(g)]).concat(band
       ? [['Camp grounds known', st.sites.length], ['Game here', ['Scarce', 'Thin', 'Fair', 'Good', 'Plenty'][Math.min(4, Math.floor(st.sites[st.site].rich * st.sites[st.site].val * 6))]]]
       : [['Beasts in the herd', Math.round(st.herd), dif('herd')]].concat(st.pastures?.length ? [['Beasts in the pastures', st.pastures.reduce((a, p) => a + p.flock, 0), dif('flock')]] : [], [['Fields', st.fields.length]])), !!chg);
+    if (!band) drawBread(st);
     table('Goods', MAT_NAMES.filter(([k]) => !band || ['wood', 'hides', 'clothing'].includes(k)).map(([k, name]) => [name, Math.floor(st.store[k] || 0), dif(k)])
       .concat(band ? [] : [['Pots and jars', Math.floor(st.pots || 0), dif('pots')], ['Houses', st.houses]]), !!chg);
     if (!band) {
@@ -310,8 +362,6 @@ export function makeUI(view, on) {
         if (b.bloom) rows.push([WORK_LONG.bloomery, b.bloom.built ? 'raised' : unbuilt(b.bloom)]);
       }
       if (st.coppices?.length) rows.push([st.coppices.length === 1 ? 'Coppice' : `Coppices (${st.coppices.length})`, st.lastYear ? `${Math.round(st.lastYear.coppiced || 0)} wood cut last year` : 'growing']);
-      if (st.lastYear && st.lastYear.bread != null) { const y = st.lastYear, all = (y.bread || 0) + (y.pottage || 0);
-        rows.push(['Bread', all ? `${Math.round(10 * (y.bread || 0) / all)} parts in ten of the grain eaten as bread, ${Math.round(y.ovenWood || 0)} wood to the ovens` : 'none eaten']); }
       if (st.pastures?.length) rows.push([st.pastures.length === 1 ? 'Pasture' : `Pastures (${st.pastures.length})`, st.lastYear && st.lastYear.wool != null ? `${Math.round(st.lastYear.wool)} wool shorn, ${Math.round(st.lastYear.hidesBeasts || 0)} hides last year` : 'being hedged']);
       if (!rows.length) rows.push(['None set', '']);
       table('Works', rows);
@@ -403,6 +453,11 @@ export function makeUI(view, on) {
       }
       const lock = btn(board.lock[k] ? 'Locked' : 'Lock', 'The stewards leave a locked job as you set it', () => toggleLock(st, k), 'tiny lock' + (board.lock[k] ? ' on' : ''));
       grid.append(mv, h('span', 'jn', NAMES[k]), h('span', 'n', String(Math.round(last.hands[k] || 0))), crew, lock);
+      // under the second of the bread rows: what bread fed last year, and what most held it back
+      if ((k === 'mill' || k === 'bake') && shown.indexOf(k === 'mill' ? 'bake' : 'mill') < i) {
+        const b = breadOf(st);
+        if (b && b.all) grid.append(h('span', 'jnote', `Bread for about ${about(b.breadFolk)} of ${folk} folk last year.` + (b.why.length ? ' ' + BREAD_WHY[b.why[0]][0] : '')));
+      }
       // each camp: what a hand brought in last season (as in spring or autumn) and the trees left in reach
       if (k === 'wood') (st.works || []).filter(w => w.type === 'wood').forEach((w, j) => {
         const trees = w.standing ?? 0, thin = trees < CAMP_THIN;

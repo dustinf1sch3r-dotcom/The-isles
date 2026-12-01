@@ -10,8 +10,8 @@ households, families or named folk. Three starts: farming village, fishing hamle
 band (hunts over its grounds, may settle and found a village). `?start=farm|fish|band` skips
 the choice, `?seed=N` picks another map.
 
-Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread.
-Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: roads fixed, buildings where tapped, folk and sheep in place (this PR, branch claude/project-thread-ou2ruf).
+Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread, more workshops, wood/stone/tools pass, roads fixed and buildings where tapped.
+Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: see the in-flight memory note.
 
 ## Tech
 
@@ -115,8 +115,12 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   and Bakers (food, as needed, sized to the grain to be eaten). A mill holds 6 millers (45 grain a season each), a bakehouse
   4 bakers (27 each); several of each may be built (Works tab; mill 35 wood, bakehouse 25 wood). Without a mill 2 grind
   at hand querns at half pace; without a bakehouse 1 bakes at a hearth oven. The farm village's windmill and old oven stand
-  from the start. Ovens burn 0.025 wood per grain baked, only from wood above two seasons of firewood. No building is
+  from the start. Ovens burn 0.025 wood per grain baked, only from wood beyond this season's and the next season's firewood
+  (in the harvest season, where a mill stands, the crews also count the grain being reaped). No building is
   paid for with a winter's firewood. simcheck's players build a bakehouse per ~100 folk and a mill per ~250 (`BREAD=0` off).
+- Bread in the Ledger (2026-12-01): a 'Bread and pottage, last year' section (bar, folk fed on each, food lost to the pot,
+  mill and oven capacity, wood to the ovens, what held bread back) and a line under Millers/Bakers on the Jobs tab. The sim
+  notes it each season in `noteBread` (lastYear.millCap, bakeCap, breadFolk, potFolk, breadWhy: mills/ovens/hands/wood/grain).
 - More workshops (2026-12-01): weaving sheds, tanneries and smithies may be built as many times as wanted (only the granary
   stands alone). Several of a kind share the work: each in turn takes up to its usual crew, the last whatever is left, so a
   second only takes hands once the first is overworked. The Jobs crew is per building. One bloomery serves every smithy.
