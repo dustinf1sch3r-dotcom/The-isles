@@ -56,10 +56,11 @@ function addWorkNear(state, world, type) {
 // mode: 'start' as begun; 'none' no fields; 'add' fields and woodcutters' camps as needed;
 // 'all' like 'add' plus a quarry, a clay pit, a copper mine, a granary and the workshops, and in time a bloomery,
 // a bog pit and an iron mine; 'nocloth' like 'all' with no tannery
-// or weaving shed; 'noshops' like 'all' with no workshops at all; 'nocamp' the woodcutters' camp taken away.
+// or weaving shed; 'noshops' like 'all' with no workshops at all; 'nocamp' the woodcutters' camp taken away;
+// 'more' like 'all', building another weaving shed or smithy whenever those it has are all crewed near their most.
 function run(seed, years, mode0, start = 'farm', settleAt = -1) {
-  const mode = mode0 === 'nocloth' || mode0 === 'noshops' ? 'all' : mode0;
-  const shops = mode0 === 'all' ? ['smithy', 'tannery', 'weaver'] : mode0 === 'nocloth' ? ['smithy'] : [];
+  const mode = mode0 === 'nocloth' || mode0 === 'noshops' || mode0 === 'more' ? 'all' : mode0;
+  const shops = mode0 === 'all' || mode0 === 'more' ? ['smithy', 'tannery', 'weaver'] : mode0 === 'nocloth' ? ['smithy'] : [];
   const world = generateWorld(seed);
   const s = newSim(seed, world, start);
   const st = s.settlements[0];
@@ -97,6 +98,11 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
         if (st.store.stone >= 30 && !st.buildings.some(b => b.type === 'granary')) addWorkNear(s, world, 'granary');
         if (mode0 !== 'noshops' && !st.works.some(w => w.type === 'mine' && !w.spent)) addWorkNear(s, world, 'mine');
         for (const t of shops) if (y >= 5 && !st.buildings.some(b => b.type === t)) addWorkNear(s, world, t);
+        // another workshop of a kind once every one of that kind is crewed near its most (12)
+        for (const t of mode0 === 'more' ? ['weaver', 'smithy'] : []) {
+          const of = st.buildings.filter(b => b.type === t);
+          if (of.length && of.every(b => b.built && b.hands >= 11)) addWorkNear(s, world, t);
+        }
         // the smith's steps: a bloomery once allowed, a bog pit once it stands, an iron mine once unlocked
         const sm = st.buildings.find(b => b.type === 'smithy' && b.built);
         if (sm && !sm.bloom && bloomeryAllowed(st)) toggleWork(s, world, 'bloomery', sm.tile);
@@ -234,6 +240,27 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
   if (fa < fn * 0.9) fail('folk much fewer with workshops than without');
   if (!(cb / pb > ca / pa)) fail('cold deaths (per head) not higher without tannery and weaver');
   if (cu < cuSeeds) fail('copper tools not made on every seed with a mine');
+}
+
+// More workshops: a village that raises another weaving shed or smithy when those it has are overworked,
+// against the same keeping one of each. The work is shared out, so it should be as well clad and as well tooled.
+{
+  console.log('\nMore workshops, 100 years: more weaving sheds and smithies when overworked | one of each');
+  console.log('seed', pad('sheds'), pad('smiths'), pad('y100'), pad('clad70'), pad('cold'), pad('feMade'), '|', pad('y100'), pad('clad70'), pad('cold'), pad('feMade'));
+  let fm = 0, fa = 0, cm = 0, ca = 0, many = 0;
+  for (let seed = 1; seed <= 5; seed++) {
+    const m = run(seed, 100, 'more'), a = run(seed, 100, 'all');
+    const n = t => m.st.buildings.filter(b => b.type === t && b.built).length, fe = r => r.st.made ? r.st.made.fe : 0;
+    console.log(pad(seed, 4), pad(n('weaver')), pad(n('smithy')), pad(m.folk[100]), pad(m.cladOk), pad(m.cold), pad(fe(m)), '|', pad(a.folk[100]), pad(a.cladOk), pad(a.cold), pad(fe(a)));
+    fm += m.folk.slice(50).reduce((x, y) => x + y, 0) / 51; fa += a.folk.slice(50).reduce((x, y) => x + y, 0) / 51;
+    cm += m.cold; ca += a.cold;
+    if (n('weaver') > 1 || n('smithy') > 1) many++;
+    if (m.cladOk < a.cladOk - 5) fail(`more workshops seed ${seed}: well clad ${m.cladOk} years, against ${a.cladOk} with one of each`);
+  }
+  console.log(`mean folk over years 50-100: with more ${(fm / 5).toFixed(0)}, one of each ${(fa / 5).toFixed(0)}; cold deaths ${cm} against ${ca}; more than one raised on ${many} of 5 seeds`);
+  if (many < 3) fail('a second weaving shed or smithy raised on fewer than 3 seeds');
+  if (cm > ca) fail('more cold deaths with more workshops');
+  if (fm < fa * 0.95) fail('folk fewer with more workshops');
 }
 
 // Iron: the bloomery, bog iron, then the iron mine.

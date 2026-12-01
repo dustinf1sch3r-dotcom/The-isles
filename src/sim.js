@@ -483,7 +483,8 @@ export function whyNotWork(state, world, type, tile) {
     if (fieldAt(tile)) return 'Fields lie there.';
     if (siteAt(st, world, tile)) return 'Something stands there.';
     if (state.start !== 'farm' && d < YARD) return 'Too near the huts.';
-    if (!['longhouse', 'mill', 'bakehouse'].includes(type) && st.buildings.some(b => b.type === type)) return 'There is one already.';
+    // only the granary stands alone; there may be several of every other building
+    if (type === 'granary' && st.buildings.some(b => b.type === type)) return 'There is one already.';
     if (!groundFree(state, world, tile)) return world.tiles[tile] === 2 ? 'Woods stand there.' : world.depositAt[tile] >= 0 ? 'Bare rock there.' : 'Houses or a road stand there.';
     if (WORKSHOPS.includes(type)) { // a yard of three tiles by two, all open ground
       for (const j of [tile - 1, tile + 1, tile - N - 1, tile - N, tile - N + 1, tile]) {
@@ -517,7 +518,7 @@ export function whyNotWork(state, world, type, tile) {
     const sm = siteAt(st, world, tile);
     if (!sm || sm.type !== 'smithy') return 'Tap the smithy to build a bloomery by it.';
     if (!sm.built) return 'The smithy is not yet raised.';
-    if (sm.bloom) return 'There is one already.';
+    if (sm.bloom || st.buildings.some(b => b.bloom)) return 'There is one already.';
     return null;
   }
   const kind = WORK_DEPOSIT[type], dep = world.depositAt[tile];
@@ -1231,19 +1232,27 @@ function stepSettlement(state, st, world) {
   const spare = () => Math.max(0, st.store.wood - fuelKeep);
   const SHOP_ORDER = ['smithy', 'weaver', 'tannery'];
   const shops = st.buildings.filter(q => WORKSHOPS.includes(q.type)).sort((a, c) => SHOP_ORDER.indexOf(a.type) - SHOP_ORDER.indexOf(c.type));
+  // Several of a kind share the work: each takes up to its usual crew in turn, the last of them whatever is left.
+  const shopsLeft = {}, workLeft = {};
+  for (const q of shops) if (q.built) shopsLeft[q.type] = (shopsLeft[q.type] || 0) + 1;
+  const bloomAll = hasBloomery(st); // one bloomery serves every smithy
   for (const bd of shops) {
     bd.hands = 0; bd.resting = 0;
     if (!bd.built) continue;
     if (bd.type !== 'smithy' && clothFull) { bd.resting = 1; continue; }
     const sf = SHOP_SEASON[bd.type][season];
     // the smithy: charcoal wanted for the ore in hand (iron first, when there is a bloomery), then plain tools when short
-    const bloom = bd.type === 'smithy' && bd.bloom && bd.bloom.built;
+    const bloom = bd.type === 'smithy' && bloomAll;
     const feCoal = bloom ? Math.floor(st.store.ironore / 2) * 4 : 0, cuCoal = Math.floor(st.store.copper / 2) * 2;
     const work = bd.type === 'tannery' ? st.store.hides / 2 : bd.type === 'weaver' ? st.store.wool / 3
       : (Math.min(Math.max(0, feCoal + cuCoal - st.store.charcoal), spare() / 3)
         + Math.max(0, Math.min(toolNeed * 6 - toolsHeld(), spare(), st.store.stone))) / 4;
     // hands to do it all, the ones past the usual crew bringing in half
-    const base = SHOP_CREW[bd.type], w = work / sf, all = w <= base ? w : base + 2 * (w - base);
+    const base = SHOP_CREW[bd.type];
+    if (workLeft[bd.type] == null) workLeft[bd.type] = work / sf;
+    const last = --shopsLeft[bd.type] === 0, w = last ? workLeft[bd.type] : Math.min(workLeft[bd.type], base);
+    workLeft[bd.type] -= w;
+    const all = w <= base ? w : base + 2 * (w - base);
     const most = Math.min(MAX_CREW, Math.ceil(all * 2) / 2);
     bd.siteRef = site(bd.type, bd, Math.min(lim(bd.type), most), most);
   }
@@ -1369,7 +1378,7 @@ function stepSettlement(state, st, world) {
   for (const x of raising) {
     const bd = x.ref, got = eff(x.h, BUILD_HANDS) / BUILD_HANDS;
     bd.progress += got; bd.raised = Math.min(1, got);
-    if (bd.progress >= 0.999) { bd.built = true; bd.progress = 1; say(s, `${when}. The ${SHOP_WORDS[bd.type] || bd.type} is raised.`); }
+    if (bd.progress >= 0.999) { bd.built = true; bd.progress = 1; const more = st.buildings.some(q => q !== bd && q.type === bd.type && q.built); say(s, `${when}. ${more ? 'Another' : 'The'} ${SHOP_WORDS[bd.type] || bd.type} is raised.`); }
   }
 
   // Workshops come before the gathering works, so raw goods in store are worked up first.
@@ -1385,7 +1394,7 @@ function stepSettlement(state, st, world) {
       const n = Math.min(st.store.wool / 2, h * 1.5 * sf);
       st.store.wool -= n * 2; st.store.cloth += n;
     } else {
-      const bloom = bd.bloom && bd.bloom.built;
+      const bloom = bloomAll;
       const feCoal = bloom ? Math.floor(st.store.ironore / 2) * 4 : 0, cuCoal = Math.floor(st.store.copper / 2) * 2;
       // plain tools first, as many as are short, so that no wood goes to the charcoal while the folk lack tools
       // (stone wanted for a building already ordered is kept back)
