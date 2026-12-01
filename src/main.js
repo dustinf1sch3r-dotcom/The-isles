@@ -568,7 +568,7 @@ if (mill) {
   millMeshes.push(sails);
 }
 
-const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes });
+const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes, tint: seasons.uniforms.uGround });
 
 // --- Camera: centre (cx, cy) in data coords, scale = screen (CSS) px per art px ---
 const cam = { cx: world.village.x, cy: world.village.y, scale: 1 };
