@@ -2,12 +2,14 @@
 // Exits non-zero if a target or the determinism checks fail.
 import { generateWorld } from '../src/world.js';
 import { network, nearestOn, trackTiles } from '../src/tracks.js';
-import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, toggleWork, bestCampTile, canCoppice, toggleCoppice,
+import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, toggleWork, bestCampTile, canCoppice, toggleCoppice, canPasture, togglePasture,
   bloomeryAllowed, hasBloomery, ironMineAllowed, setStewards, stewardsNeeded, setAim } from '../src/sim.js';
 // STEWARDS=0 runs the 'all' player with no stewards (the board in its default order)
 const STEWARDS = process.env.STEWARDS !== '0';
 // COPPICE=0 runs the 'all' player without planting coppice
 const COPPICE = process.env.COPPICE !== '0';
+// PASTURE=0 runs the 'all' player without hedging pastures
+const PASTURE = process.env.PASTURE !== '0';
 
 let bad = 0;
 const fail = m => { bad++; console.log('FAIL', m); };
@@ -28,6 +30,15 @@ function addCoppiceNear(state, world) {
   for (let i = 0; i < N * N; i++) if (canCoppice(state, world, i)) cand.push([Math.hypot(i % N - vx, Math.floor(i / N) - vy), i]);
   cand.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   for (const [, i] of cand) if (toggleCoppice(state, world, i)) return true;
+  return false;
+}
+
+// Hedge a pasture on the nearest open ground that will take one.
+function addPastureNear(state, world) {
+  const st = state.settlements[0], N = world.N, vx = st.x / world.TILE, vy = st.y / world.TILE, cand = [];
+  for (let i = 0; i < N * N; i++) if (canPasture(state, world, i)) cand.push([Math.hypot(i % N - vx, Math.floor(i / N) - vy), i]);
+  cand.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (const [, i] of cand) if (togglePasture(state, world, i)) return true;
   return false;
 }
 
@@ -68,6 +79,8 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
       if (st.store.wood < folkOf(st) * 0.5 && st.works.filter(w => w.type === 'wood').length < 2 + folkOf(st) / 40) addWorkNear(s, world, 'wood');
       // and plants a coppice when wood runs short, about one for every sixty folk
       if (mode === 'all' && COPPICE && y >= 5 && st.store.wood < folkOf(st) * 0.6 && (st.coppices || []).length < Math.ceil(folkOf(st) / 60)) addCoppiceNear(s, world);
+      // and hedges a pasture when clothing runs short, about one for every thirty folk
+      if (mode === 'all' && PASTURE && y >= 5 && st.store.clothing + st.store.cloth + st.store.leather < folkOf(st) * 0.2 && (st.pastures || []).length < Math.ceil(folkOf(st) / 30)) addPastureNear(s, world);
       for (const w of st.works.filter(w => w.type === 'wood' && w.cleared)) { st.works.splice(st.works.indexOf(w), 1); addWorkNear(s, world, 'wood'); }
       if (mode === 'all' && y >= 3) {
         if (!st.works.some(w => w.type === 'quarry')) addWorkNear(s, world, 'quarry');
@@ -172,6 +185,8 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
     // once folk pass ~300 the four camps can no longer keep every hearth lit: the woods are the limit
     if (r.woodColdYears > 15) fail(`all seed ${seed}: ${r.woodColdYears} years of cold deaths with firewood short`);
     { const m = Math.round(r.folk.slice(90).reduce((a, c) => a + c, 0) / 11); if (m < 200) fail(`all seed ${seed}: folk (mean of years 90-100) ${m}`); } // one year swings with late famines
+    // pastures keep the flocks growing with the village, so folk stay clad
+    if (PASTURE && r.cladOk < 85) fail(`all seed ${seed}: well clad only ${r.cladOk} years of 100`);
   }
   console.log('\nStarting fields with the woodcutters\' camp taken away, 50 years (against the same with the camp)');
   console.log('seed', pad('camp'), pad('nocamp'), pad('cold'), pad('cyears'));
@@ -200,9 +215,10 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1] of sce
     fa += a.folk.slice(50).reduce((x, y) => x + y, 0) / 51; fn += n.folk.slice(50).reduce((x, y) => x + y, 0) / 51;
     ca += a.cold; cb += b.cold; pa += a.folk.reduce((x, y) => x + y, 0); pb += b.folk.reduce((x, y) => x + y, 0);
     if (mined) { cuSeeds++; if (made) cu++; }
-    // once folk pass ~300 the herd's hides and wool fall short: well clad for the first forty years or so
-    if (a.cladOk < 40) fail(`workshops seed ${seed}: well clad only ${a.cladOk} years of 100`);
-    if (!(b.cladMin < 0.5)) fail(`no tannery or weaver seed ${seed}: clad never fell`);
+    // with pastures hedged as the village grows, folk stay well clad nearly all the century
+    if (a.cladOk < (PASTURE ? 85 : 40)) fail(`workshops seed ${seed}: well clad only ${a.cladOk} years of 100`);
+    // without the weaving shed and tannery, homespun wastes the wool and hides and folk go worse clad
+    if (!(b.cladMin < 0.5 || b.cladOk < a.cladOk)) fail(`no tannery or weaver seed ${seed}: clad no worse than with them`);
   }
   console.log(`mean folk over years 50-100: with workshops ${(fa / 5).toFixed(0)}, without ${(fn / 5).toFixed(0)}; cold deaths with ${ca} (${(ca / pa * 1000).toFixed(1)} a thousand folk-years), without tannery and weaver ${cb} (${(cb / pb * 1000).toFixed(1)}); copper tools on ${cu} of ${cuSeeds} seeds with a mine`);
   // the workshops' worth shows in clothing and tools, not much in numbers while wood and the herd hold growth back

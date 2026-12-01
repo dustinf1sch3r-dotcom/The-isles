@@ -177,7 +177,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       return { n: bs.length, fits: bs.every(r => r.left >= bar.left && r.right <= bar.right && r.top >= bar.top && r.bottom <= bar.bottom), hint: document.querySelector('.workspane .hint').textContent, on: document.querySelector('.worksrow .btn.on')?.dataset.work };
     });
     console.log('works row', JSON.stringify(rowFit));
-    if (rowFit.n !== 11 || !rowFit.fits) fail('work buttons not all inside the panel');
+    if (rowFit.n !== 12 || !rowFit.fits) fail('work buttons not all inside the panel');
     if (rowFit.on !== 'wood' || !/woodcutters/.test(rowFit.hint)) fail('works choice not shown');
     await w.page.screenshot({ path: path.join(out, 'o-works-row.png') });
     await w.page.click('.worksrow .btn[data-work="tannery"]');
@@ -518,7 +518,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       return { n: bs.length, fits: bs.every(r => r.left >= bar.left && r.right <= bar.right && r.top >= bar.top && r.bottom <= bar.bottom), names: [...row.querySelectorAll('.btn')].filter(b => b.offsetParent).map(b => b.textContent).slice(-3), hint: document.querySelector('.workspane .hint').textContent };
     });
     console.log('iron works row', JSON.stringify(ironRow));
-    if (ironRow.n !== 14 || !ironRow.fits || ironRow.names.join() !== 'Bloomery,Bog pit,Iron mine') fail('iron choices missing or not inside the panel');
+    if (ironRow.n !== 15 || !ironRow.fits || ironRow.names.join() !== 'Bloomery,Bog pit,Iron mine') fail('iron choices missing or not inside the panel');
     await fe.page.screenshot({ path: path.join(out, 'v3-works-row-iron.png') });
     // the bloomery, ordered by tapping the smithy, then a bog pit and an iron mine; ten years
     const ironSet = await fe.page.evaluate(s => {

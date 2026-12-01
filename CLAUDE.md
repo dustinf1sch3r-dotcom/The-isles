@@ -10,8 +10,8 @@ households, families or named folk. Three starts: farming village, fishing hamle
 band (hunts over its grounds, may settle and found a village). `?start=farm|fish|band` skips
 the choice, `?seed=N` picks another map.
 
-Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice).
-Next on the roadmap: trade. In flight: PR #46 (villagers at work on the map when zoomed in).
+Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks.
+Next on the roadmap: trade. In flight: PR #46 (villagers at work on the map when zoomed in), the pasture PR.
 
 ## Tech
 
@@ -50,7 +50,7 @@ Next on the roadmap: trade. In flight: PR #46 (villagers at work on the map when
 1. Weather (spring); felled woods regrow (stumps, saplings, trees after ~40 years).
 2. Hands: labour from age bands Babes, Children, Grown, Older, Elders (labour 0/0.3/1/1/0.3).
 3. Tools wear (iron, then copper, then plain); worn tools slow every field and work.
-4. Fields (sow, tend, reap), herd, fishing.
+4. Fields (sow, tend, reap), herd, pastures (hedging, stocking in spring), fishing.
 5. The jobs board (`st.jobs`, see `boardOf`): stewards are taken first (elders, then older, then grown).
    Every site says what it could take (fields, herd, dock, big builds, workshops, works); stewards give
    out their share of hands (1 steward per 40 folk) by `stewardPlan` (fields and herd, then locked rows,
@@ -98,6 +98,12 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   pasture too). Its Jobs row (wood need, crew 3) plants it, tends it spring to autumn (it grows only as far as it is
   tended), then cuts it in turn: a tile first at 8 years of growth, then every 10, a tenth of the coppice a year,
   40 wood a tile. Cutting stops only when the wood store is twice its plenty. Art: drawFields' coppice layer in art.js.
+- Pasture (2026-12-01): an uneven ~12-tile strip (key P, Works tab) on open grass, competing with fields and coppice.
+  Its Flocks row (cloth need, crew 2 a pasture) hedges it (0.3 hand-seasons and 1 wood a tile), then keeps it (1 shepherd per
+  6 beasts). Stocked from the common herd, 3 beasts each spring, plus lambs; bears ~8 (0.7 a tile, the common grass 0.05).
+  Autumn cull to 80% of what it bears: surplus first restocks pastures still filling, then hides and meat. Wool in summer.
+  Untended flocks lose beasts in winter. Flocks keep their hands when food is short. The common herd stays as it was.
+  simcheck's 'all' player hedges one per 30 folk when clothing runs short; `PASTURE=0` runs it without.
 - Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in.
 
 ## Art and text
@@ -109,7 +115,7 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Layout: map on the left, a side panel on the right (Works, Jobs and Ledger tabs) that never covers the map; top bar
   over the map with folk, stores, season, speeds and Menu.
 - Mouse: wheel zooms at the cursor, left-drag pans, left-click places or tells what is there, right-click stops placing.
-  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, F field, R rations, WASD/arrows pan, +/- zoom,
+  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, F field, C coppice, P pasture, R rations, WASD/arrows pan, +/- zoom,
   Esc the game menu (Resume, Save to three slots, Load, New game, Settings, Help). Every button's tooltip names its key.
 - Play is balanced for long sittings: 8x for quiet years, and the clock pauses itself on great events (a building
   raised, the smith's steps, fever, hunger deaths, rags, no firewood, a work worked out, the end), unless turned off in Settings.

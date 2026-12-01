@@ -563,12 +563,12 @@ const HEDGE = ['#5c6a3a', '#54623a', '#66733f', '#75823f', '#46542f'].map(hex); 
 const BUSH = ['#3f4f2c', '#4b5c32', '#6c7c46', '#7c8a4c'].map(hex);            // rim, body, lit, top light
 const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
-export function drawFields(world, plots, season, c0, territory, coppices) {
+export function drawFields(world, plots, season, c0, territory, coppices, pastures) {
   const c = c0 || canvas(SIZE, SIZE)[0];
   const g = c.getContext('2d');
   g.clearRect(0, 0, SIZE, SIZE);
   if (territory) drawTerritory(g, world, territory.x, territory.y, territory.r);
-  if (!plots.length && !(coppices && coppices.length)) return c;
+  if (!plots.length && !(coppices && coppices.length) && !(pastures && pastures.length)) return c;
   const R = RES, W = SIZE * R, F = TILE * R, img = g.getImageData(0, 0, W, W), d = img.data;
   const pal = FIELD_PAL[season], tones = pal.t.map(hex), row = hex(pal.row), fleck = hex(pal.fleck), hi = hex(pal.hi);
   const put = (i, r, gg, b, a = 255) => { d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = a; };
@@ -681,6 +681,7 @@ export function drawFields(world, plots, season, c0, territory, coppices) {
     }
   }
   if (coppices) for (const cp of coppices) drawCoppice(d, W, cp, season);
+  if (pastures) for (const pa of pastures) drawPasture(d, W, pa, season);
   g.putImageData(img, 0, 0);
   return c;
 }
@@ -782,6 +783,81 @@ function drawCoppice(d, W, cp, season) {
       set(FX, FY, col);
     }
     if (season === 3) { set(SX, SY, COP_BARK); set(SX + 1, SY, COP_BARK); }
+  }
+}
+
+// Pasture: short grazed sward inside a hedge, tussocks and worn sheep-paths, a little wattle fold in one corner.
+// Grass by season: [body, light, dark tussock, path].
+const PAS_GRASS = [
+  ['#7d9548', '#8aa250', '#647838', '#a39a6a'],   // spring
+  ['#78904a', '#86a052', '#617636', '#a09868'],   // summer
+  ['#93924e', '#a29f58', '#76743e', '#a8996a'],   // autumn
+  ['#9ea283', '#b4b89c', '#80846a', '#a49c84'],   // winter, frosted
+].map(p => p.map(hex));
+const PAS_WEED = [hex('#4a5a2c'), hex('#7d6a8a'), hex('#5f6e38')];
+const WATTLE = [hex('#6b5638'), hex('#8a7048'), hex('#4c3c27')];
+function drawPasture(d, W, pa, season) {
+  const R = RES, F = TILE * R, own = new Set(pa.tiles), G = PAS_GRASS[season];
+  const hedged = Math.max(0, Math.min(1, pa.hedged || 0)), done = hedged >= 1, wild = (pa.tended ?? 1) < 0.5;
+  const set = (FX, FY, col, a = 255) => { if (FX < 0 || FY < 0 || FX >= W || FY >= W) return; const i = (FY * W + FX) * 4; d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a; };
+  const shade = (FX, FY, f) => { if (FX < 0 || FY < 0 || FX >= W || FY >= W) return; const i = (FY * W + FX) * 4; if (!d[i + 3]) return; d[i] *= f; d[i + 1] *= f; d[i + 2] *= f; };
+  const ca = Math.cos(pa.ang || 0), sa = Math.sin(pa.ang || 0);
+  // the centre of the plot, for sharing out the hedge as it goes up (by angle round the middle)
+  let mx = 0, my = 0; for (const t of pa.tiles) { mx += (t % N) * TILE + 8; my += Math.floor(t / N) * TILE + 8; }
+  mx /= pa.tiles.length; my /= pa.tiles.length;
+  const a0 = hash(pa.id, 51) * 6.283;
+  const hedgeHere = (wx, wy) => done || ((((Math.atan2(wy - my, wx - mx) - a0) / 6.283) % 1 + 1) % 1) < hedged;
+  // the fold: the outer corner tile nearest the upper left
+  let fold = -1, fs = 1e9;
+  for (const t of pa.tiles) { const o = [t - 1, t + 1, t - N, t + N].filter(q => !own.has(q)).length; if (o >= 2) { const sc = (t % N) + Math.floor(t / N); if (sc < fs) { fs = sc; fold = t; } } }
+  for (const tile of pa.tiles) {
+    const tx = tile % N, ty = Math.floor(tile / N), X = tx * TILE, Y = ty * TILE;
+    const oL = !own.has(tile - 1) || tx === 0, oR = !own.has(tile + 1) || tx === N - 1, oU = !own.has(tile - N), oD = !own.has(tile + N);
+    for (let fy = 0; fy < F; fy++) for (let fx = 0; fx < F; fx++) {
+      const FX = X * R + fx, FY = Y * R + fy, wx = (FX + 0.5) / R, wy = (FY + 0.5) / R, x = wx - X, y = wy - Y;
+      const wob = 1.2 + 0.5 * Math.sin(wx * 0.37 + wy * 0.23 + pa.id);
+      let inX = Infinity, inY = Infinity;
+      if (oL) inX = x - wob; if (oR) inX = Math.min(inX, TILE - x - wob);
+      if (oU) inY = y - wob; if (oD) inY = Math.min(inY, TILE - y - wob);
+      let inside = Math.min(inX, inY);
+      if (inX < 3 && inY < 3) inside = 3 - Math.hypot(3 - Math.max(inX, -3), 3 - Math.max(inY, -3));
+      if (inside < 0) continue;
+      const n = hash(FX, FY, 71);
+      if (inside < 1.2) {   // the hedge, or wattle hurdles where it is still going up
+        if (!hedgeHere(wx, wy)) continue;
+        if (inside < 0.4 && n < 0.35) continue;
+        const s = ((FX + FY) % 3 + 3) % 3, col = inside < 0.4 ? HEDGE[4] : s === 0 ? HEDGE[hash(FX >> 1, FY >> 1, 73) < 0.5 ? 3 : 2] : s === 1 ? HEDGE[0] : HEDGE[1];
+        set(FX, FY, col, 235);
+        continue;
+      }
+      if (!done) continue;   // the grass inside is the open grass until the hedge is closed
+      const g = lowNoise(wx, wy, 3, pa.id + 31);
+      let col = n < 0.12 ? G[1] : G[0];
+      if (g > 0.74 && hash(FX >> 1, FY >> 1, 75) < 0.5) col = G[2];                 // tussocks the beasts leave
+      const u = wx * ca + wy * sa, v = -wx * sa + wy * ca;                            // paths trodden along the lie
+      const path = Math.abs(((v + 2.5 * Math.sin(u * 0.15 + pa.id)) % 9 + 9) % 9 - 4.5);
+      if (path < 0.35 && lowNoise(wx, wy, 6, pa.id + 33) > 0.35) col = G[3];
+      if (season === 3 && n > 0.9) col = G[1].map(q => Math.min(255, q + 18));      // rime
+      set(FX, FY, col);
+      if (inside < 2 && (inX <= inY ? oL && x < 8 : oU && y < 8)) shade(FX, FY, 0.85); // the hedge's shade on the upper and left sides
+    }
+  }
+  // rank weeds and thistles when left untended
+  if (done && wild) for (const tile of pa.tiles) for (let k = 0; k < 3; k++) {
+    if (hash(tile, k, 77) < 0.45) continue;
+    const SX = ((tile % N) * TILE + 3 + hash(tile, k, 78) * 10) * R | 0, SY = (Math.floor(tile / N) * TILE + 3 + hash(tile, k, 79) * 10) * R | 0;
+    shade(SX + 1, SY + 1, 0.7); shade(SX + 2, SY + 1, 0.7);
+    set(SX, SY, PAS_WEED[0]); set(SX + 1, SY, PAS_WEED[2]); set(SX - 1, SY, PAS_WEED[2]); set(SX, SY - 1, PAS_WEED[0]);
+    if (season === 1 || season === 2) set(SX, SY - 2, PAS_WEED[1]);
+  }
+  // the fold: a small square pen of wattle hurdles in a corner, lit top-left, shadow down-right
+  if (done && fold >= 0) {
+    const X = ((fold % N) * TILE + 3) * R, Y = (Math.floor(fold / N) * TILE + 3) * R, S = 6 * R;
+    for (let k = 0; k <= S; k++) { shade(X + S + 1, Y + k + 1, 0.7); shade(X + k + 1, Y + S + 1, 0.7); }
+    for (let k = 0; k <= S; k++) {
+      if (!(k > S / 2 - 2 && k < S / 2 + 2)) set(X + k, Y + S, WATTLE[k % 3 === 0 ? 2 : 0]);   // a gap for the gate
+      set(X + k, Y, WATTLE[k % 3 === 0 ? 2 : 1]); set(X, Y + k, WATTLE[k % 3 === 0 ? 2 : 1]); set(X + S, Y + k, WATTLE[k % 3 === 0 ? 2 : 0]);
+    }
   }
 }
 

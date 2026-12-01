@@ -305,7 +305,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       }
       // herders out on the grass past the fields
       if (st.herd > 0) {
-        const fields = new Set([...st.fields, ...(st.coppices || []).flatMap(c => c.tiles)]), cx = hx / T, cy = hy / T;
+        const fields = new Set([...st.fields, ...(st.coppices || []).flatMap(c => c.tiles), ...(st.pastures || []).flatMap(p => p.tiles)]), cx = hx / T, cy = hy / T;
         let best = null, bs = 1e9;
         for (let ty = Math.floor(cy) - 16; ty <= cy + 16; ty++) for (let tx = Math.floor(cx) - 16; tx <= cx + 16; tx++) {
           const j = ty * N + tx;
@@ -315,6 +315,12 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         }
         if (best) add('herd', st.herd / 12, i => { const s = spotNear(best[0], best[1], 10, 30, i) || best; return { pose: 'idle', x: s[0], y: s[1], wander: { cx: s[0], cy: s[1], r: 16 }, sheep: 3 }; });
       }
+      // a shepherd with the flock inside each hedged pasture
+      const folds = (st.pastures || []).filter(p => p.hedged >= 1 && p.flock > 0 && p.hands > 0 && p.tiles.length);
+      if (folds.length) add('flocks', folds.length, i => {
+        const p = folds[i % folds.length], tl = p.tiles[Math.floor(p.tiles.length / 2)], x = (tl % N) * T + 8, y = Math.floor(tl / N) * T + 8;
+        return { pose: 'idle', x, y, wander: { cx: x, cy: y, r: 8 }, sheep: Math.min(6, Math.ceil(p.flock / 2)), sheepR: 10 };
+      });
       // the folk about the houses: children at play, elders, mothers with babes, a few going to and fro
       const about = (st.bands[1] + st.bands[4]) * 0.8 + st.bands[0] * 0.2 + (st.bands[2] + st.bands[3]) * (winter ? 0.2 : 0.1);
       const R = town ? world.village.r * 0.55 : 60;
@@ -355,7 +361,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         }
         figs.push(f);
         byJob[j.name] = (byJob[j.name] || 0) + 1;
-        if (f.sheep) for (let s = 0; s < f.sheep && sheep < SHEEP; s++, sheep++) figs.push({ job: 'sheep', key: 'sheep:' + sheep, id: 1000 + sheep, pose: 'sheep', ...(([x, y]) => ({ x, y }))(spotNear(f.x + (s - 1) * 7, f.y + 6, 4, 20, s) || [f.x, f.y]), row: 0, rate: 0.7, ph: hash(sheep, 12) * 10, face: 1, path: null, len: 0, t0: t, wander: { cx: f.wander.cx, cy: f.wander.cy, r: 22, slow: 1 } });
+        if (f.sheep) for (let s = 0; s < f.sheep && sheep < SHEEP; s++, sheep++) figs.push({ job: 'sheep', key: 'sheep:' + sheep, id: 1000 + sheep, pose: 'sheep', ...(([x, y]) => ({ x, y }))(spotNear(f.x + (s - 1) * 7, f.y + 6, 4, 20, s) || [f.x, f.y]), row: 0, rate: 0.7, ph: hash(sheep, 12) * 10, face: 1, path: null, len: 0, t0: t, wander: { cx: f.wander.cx, cy: f.wander.cy, r: f.sheepR || 22, slow: 1 } });
       }
     });
 
