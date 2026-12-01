@@ -515,7 +515,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     const ironRow = await fe.page.evaluate(() => {
       const row = document.querySelector('.worksrow'), bar = document.querySelector('.panel').getBoundingClientRect();
       const bs = [...row.querySelectorAll('.btn')].filter(b => b.offsetParent).map(b => b.getBoundingClientRect());
-      return { n: bs.length, fits: bs.every(r => r.left >= bar.left && r.right <= bar.right && r.top >= bar.top && r.bottom <= bar.bottom), names: [...row.querySelectorAll('.btn')].filter(b => b.offsetParent).map(b => b.textContent).slice(-3), hint: document.querySelector('.workspane .hint').textContent };
+      return { n: bs.length, fits: bs.every(r => r.left >= bar.left && r.right <= bar.right && r.top >= bar.top && r.bottom <= bar.bottom), names: [...row.querySelectorAll('.btn')].filter(b => b.offsetParent).map(b => (b.querySelector('.nm') || b).textContent).slice(-3), hint: document.querySelector('.workspane .hint').textContent };
     });
     console.log('iron works row', JSON.stringify(ironRow));
     if (ironRow.n !== 17 || !ironRow.fits || ironRow.names.join() !== 'Bloomery,Bog pit,Iron mine') fail('iron choices missing or not inside the panel');
