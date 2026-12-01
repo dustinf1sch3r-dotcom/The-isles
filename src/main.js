@@ -71,7 +71,7 @@ let choosing = false;
 if (!sim) { sim = newSim(seed, world, urlStart || 'farm'); sim.site = site; choosing = !urlStart; }
 
 // Fields overlay, redrawn only when the season or the fields change.
-const fieldCanvas = drawFields(world, sim.settlements[0].plots, sim.season, null, null, sim.settlements[0].coppices, sim.settlements[0].pastures);
+const fieldCanvas = drawFields(world, sim.settlements[0].plots, sim.season, null, null, sim.settlements[0].coppices, sim.settlements[0].pastures, { iso: ISO });
 const fieldTex = toTexture(fieldCanvas);
 const fieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldTex, 'ground'));
 fieldMesh.position.set(SIZE / 2, SIZE / 2, 0);
@@ -102,7 +102,7 @@ function refreshFields() {
   }
   fieldKey = key;
   const terr = st.kind === 'band' ? { x: world.village.x, y: world.village.y, r: (TERRITORY_R + 1.5) * world.TILE } : null;
-  drawFields(world, st.plots, sim.season, fieldCanvas, terr, st.coppices, st.pastures);
+  drawFields(world, st.plots, sim.season, fieldCanvas, terr, st.coppices, st.pastures, { iso: ISO });
   fieldTex.needsUpdate = true;
 }
 
@@ -460,7 +460,7 @@ function refreshLook() {
     const paths = farm ? [] : settlementPaths(world, st);
     const bent = farm ? fixRoads().bent : new Map();
     const old = ground.material.map;
-    ground.material.map = toTexture(drawGround(world, { town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? (lastFoot = footpaths(st, cottages, bent)) : [], bent }));
+    ground.material.map = toTexture(drawGround(world, { iso: ISO, town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? (lastFoot = footpaths(st, cottages, bent)) : [], bent }));
     ground.material.needsUpdate = true;
     if (old) old.dispose();
   }
