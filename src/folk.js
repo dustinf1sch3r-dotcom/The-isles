@@ -44,6 +44,15 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   const shoreAt = y => coastX[Math.max(0, Math.min(N - 1, Math.floor(y / T)))] * T;
   const onDock = (x, y) => !!dockObj && Math.abs(y - dockObj.y) < 5 && x >= dockObj.x - dockObj.size / 2 - 2 && x <= dockObj.x + dockObj.size / 2 - 2;
   const wet = (x, y) => tileAt(x, y) === WATER && !onDock(x, y);
+  // iso: those on the dock stand on its raised deck (stepping up over its first px), the rower sits on the boat's floor
+  const DZ = opts.dockZ || 0, BOAT_FLOOR = 0.6;
+  const liftAt = (x, y) => {
+    if (!DZ || !dockObj) return 0;
+    if (boatObj && Math.hypot(x - (boatObj.x - 2), y - (boatObj.y + 3)) < 3) return BOAT_FLOOR;
+    if (Math.abs(y - dockObj.y) >= 6) return 0;
+    const x0 = dockObj.x - dockObj.size / 2, x1 = x0 + dockObj.size;
+    return x > x1 ? 0 : x >= x0 + 1 ? DZ : x > x0 - 3 ? DZ * (x - x0 + 3) / 4 : 0;
+  };
   // a straight walk from a to b that never leaves dry land
   const dryLine = (ax, ay, bx, by) => { for (let u = 0.2; u < 1; u += 0.2) if (wet(ax + (bx - ax) * u, ay + (by - ay) * u)) return false; return !wet(bx, by); };
   // bend a path so it keeps to the land: anyone starting on the water (the boat) steps onto the dock first,
@@ -605,7 +614,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       // a little taller so the tilted camera shows it in its true shape; the feet stay on the ground point
       M[o] = face * ISO_R; M[o + 1] = face * ISO_R; M[o + 4] = 0; M[o + 5] = 0; M[o + 6] = ISO_UP;
       M[o + 8] = ISO_R; M[o + 9] = -ISO_R; M[o + 10] = 0;
-      M[o + 12] = x; M[o + 13] = SIZE - y;
+      M[o + 12] = x; M[o + 13] = SIZE - y; M[o + 14] = liftAt(x, y);
     } else { M[o] = face; M[o + 5] = 1; M[o + 12] = Math.round(x); M[o + 13] = SIZE - Math.round(y); }
     cell[i * 2] = col; cell[i * 2 + 1] = FOLK_ROWS - 1 - row;
   }
