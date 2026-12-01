@@ -3,13 +3,14 @@
 // No DOM, no RNG: everything follows from the land. Numbers are first guesses, in the shape of the rough
 // village in docs/phase1-trade-plan.md (section 2), so the first neighbour can be started from a site.
 import { W, H, T, DEPOSIT_KINDS } from './gen.js';
+import { wayBetween } from './ways.js';
 
 export const REACH = 10;          // tiles: about a day's walk; everything inside is the village's own land
 export const DIG_REACH = 22;      // tiles: folk walk further to a quarry or a mine; deposits past REACH count half
 export const FOLK_MIN = 30, FOLK_MAX = 90;
 export const TRADE_REACH = 48;    // tiles: villages further apart than this do not trade
 export const SEA_REACH = 64;      // by boat, coast to coast
-export const NB_ROAD = 60, NB_SEA = 80;
+export const NB_ROAD = 60, NB_SEA = 80;   // straight-line checks only (proto/region/check.mjs); neighbours go by ways.js travel days
 const HOME_TILES = (96 / (2 * 10)) ** 2;   // home-map tiles in one region tile (homeland.js SCALE squared)   // how far the first neighbour may be, on foot and by boat
 
 // What a village wants of each good from its land, per land measure (see `supply`). 1 = enough.
@@ -150,10 +151,9 @@ function tradeLinks(g) {
 
 // How far one site is from another for trade: on foot on the same isle, by boat (a little further) coast to coast.
 const isleOf = (g, s) => g.isle[s.y * W + s.x];
-function wayTo(g, h, o, sea = true) {
-  const d = Math.hypot(o.x - h.x, o.y - h.y);
-  if (isleOf(g, h) === isleOf(g, o) && d <= NB_ROAD) return d;
-  return sea && h.sea && o.sea && d <= NB_SEA ? d * 1.3 : Infinity;   // boats cross the sea, not from a lake
+function wayTo(g, h, o, sea = true) {   // travel days by the way worked out over land or sea (ways.js)
+  const w = wayBetween(g, g.sites.indexOf(h), g.sites.indexOf(o), sea);
+  return w ? w.days : Infinity;
 }
 const NB_KIND = { farm: 'hill', fish: 'wood', band: 'farm' };
 
@@ -168,9 +168,12 @@ export function neighbourFor(g, i, start, sea = true) {
   const pool = ofKind.length ? ofKind : cands;
   pool.sort((p, q) => ofKind.length ? wayTo(g, h, S[p], sea) - wayTo(g, h, S[q], sea) : lack(q) - lack(p) || wayTo(g, h, S[p], sea) - wayTo(g, h, S[q], sea));
   if (!pool.length) return null;
-  const o = S[pool[0]];
+  const o = S[pool[0]], w = wayBetween(g, i, pool[0], sea);
+  // the bearing toward the route about 12 tiles out, so the home road leaves the way the way goes
+  const out = w.pts.find(p => Math.hypot(p[0] - h.x, p[1] - h.y) >= 12) || w.pts[w.pts.length - 1];
   return { site: pool[0], byKind: ofKind.length > 0, tiles: Math.round(Math.hypot(o.x - h.x, o.y - h.y)),
-    way: isleOf(g, o) === isleOf(g, h) && Math.hypot(o.x - h.x, o.y - h.y) <= NB_ROAD ? 'road' : 'sea', ang: Math.atan2(o.y - h.y, o.x - h.x) };
+    way: w.by, by: w.by, days: w.days, fords: w.fords.map(f => f.name), pass: w.pass ? w.pass.name : null, pts: w.pts,
+    ang: Math.atan2(out[1] - h.y, out[0] - h.x) };
 }
 
 // Where each start begins, by the land (world-design section 1), and its first neighbour.
@@ -193,7 +196,7 @@ function pickStarts(g) {
     const nb = neighbourFor(g, st.site, st.start);
     st.neighbour = nb ? nb.site : -1;
     st.byKind = nb ? nb.byKind : false;
-    if (nb) { st.way = nb.way; st.tiles = nb.tiles; }
+    if (nb) { st.way = nb.way; st.tiles = nb.tiles; st.days = nb.days; st.fords = nb.fords; st.pass = nb.pass; }
   }
   return starts;
 }

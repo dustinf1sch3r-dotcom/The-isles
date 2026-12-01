@@ -12,7 +12,53 @@ export const TRADE_YEAR = 12;     // trade opens from this year (P3)
 export const FOOT_LOAD = 12;      // measures a carrier takes on foot
 export const BOAT_LOAD = 60, BOAT_HANDS = 4;   // a boat and its four take sixty
 export const RESETTLE = 10;       // years before a new household group settles where a neighbour died out
-const LOSS = { road: 0.2, sea: 1 / 3 };   // perishables lost on the way
+export const CARRY_DAYS = 20;    // days a carrier is spared for carrying in a season
+const TRIPS_MAX = { road: 6, sea: 4 };
+const WEAR_YEARS = 15;            // years of runs that wear an old track into a road
+// Days one way: the way's own days (old saves: 3 by road, 2 by sea), less up to a quarter as the track wears into a road.
+export function daysOf(nb) {
+  if (!nb) return 3;
+  const d = nb.days || (nb.way === 'sea' ? 2 : 3);
+  if (nb.way === 'sea') return d;
+  return Math.max(1, Math.round(d * (1 - 0.25 * Math.min(1, (nb.used || 0) / WEAR_YEARS))));
+}
+// Round trips a carrier (or boat) makes in a season; a way longer than a season takes two (one trip over two seasons).
+export const tripsOf = nb => clamp(Math.floor(CARRY_DAYS / (2 * daysOf(nb))), 1, TRIPS_MAX[nb && nb.way === 'sea' ? 'sea' : 'road']);
+export const twoSeasons = nb => 2 * daysOf(nb) > CARRY_DAYS;
+// Perishables spoil by the days on the way: the share that keeps.
+const keepOf = nb => Math.pow(0.95, daysOf(nb));
+// Why the way is shut this season, or null.
+export function shutWhy(nb, season) {
+  if (!nb) return null;
+  if (nb.way === 'sea') return season === 3 ? 'No boats go out in winter.' : null;
+  if (season === 3 && nb.pass) return `Last winter: snow shut ${nb.pass}.`;
+  if (season === 0 && nb.fords && nb.fords.length) return `Last spring: ${nb.fords[0]} ran too high to cross.`;
+  return null;
+}
+const NUMW = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const numWord = n => NUMW[n] || String(n);
+const list = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a[0];
+// The way to a neighbour in words: "four days' walk by the old track, over Hartford and through Grey Gap".
+export function wayWords(nb) {
+  if (!nb) return '';
+  const d = daysOf(nb), dw = d === 1 ? "a day" : `${numWord(d)} days`;
+  if (nb.way === 'sea') return `${dw} by boat`;
+  const worn = (nb.used || 0) >= WEAR_YEARS;
+  let s = `${dw}' walk ${worn ? 'by the trodden road' : 'by the old track'}`.replace("a day' ", "a day's ");
+  const bits = [];
+  if (nb.fords && nb.fords.length) bits.push('over ' + list(nb.fords));
+  if (nb.pass) bits.push('through ' + nb.pass);
+  if (bits.length) s += ', ' + bits.join(' and ');
+  return s;
+}
+// When runs wait for the season, in one short line, or null.
+export function waitWords(nb) {
+  if (!nb || nb.way === 'sea') return nb ? 'No boats go out in winter.' : null;
+  const w = [];
+  if (nb.pass) w.push(`no runs in winter while snow shuts ${nb.pass}`);
+  if (nb.fords && nb.fords.length) w.push(`none in spring while ${list(nb.fords)} ${nb.fords.length > 1 ? 'run' : 'runs'} high`);
+  return w.length ? w.join('; ')[0].toUpperCase() + w.join('; ').slice(1) + '.' : null;
+}
 const PERISH = { fish: 1, meat: 1, milk: 1, wild: 1 };
 // (a function: sim.js imports this file, so its lists are not ready while this one loads)
 export const tradeGoods = () => [...GOODS, ...MATERIALS];
@@ -99,9 +145,9 @@ export function about(state, st, run) {
   const nb = neighbourOf(state, run.to);
   if (!nb || nb.dead) return 0;
   const n = Math.min(run.n, sendable(state, st, run.give));
-  const loss = PERISH[run.give] ? 1 - LOSS[nb.way] : 1;
+  const k = keepOf(nb), loss = PERISH[run.give] ? k : 1;
   const o = offer(nb, run.give, n * loss, run.get);
-  return Math.round(o.back * (PERISH[run.get] ? 1 - LOSS[nb.way] : 1));
+  return Math.round(o.back * (PERISH[run.get] ? k : 1));
 }
 
 export const neighbourOf = (state, id) => (state.neighbours || []).find(n => n.id === id) || null;
@@ -109,15 +155,19 @@ export const neighbourOf = (state, id) => (state.neighbours || []).find(n => n.i
 // Hands a run asks for this season: one carrier for twelve on foot; a boat and four for sixty by sea.
 export function carriersFor(nb, n, season) {
   if (!nb || n <= 0) return 0;
-  if (nb.way === 'sea') return season === 3 ? 0 : Math.ceil(n / BOAT_LOAD) * BOAT_HANDS;
-  return Math.ceil(n / (FOOT_LOAD * (season === 3 ? 0.5 : 1)));
+  if (shutWhy(nb, season)) return 0;
+  return Math.ceil(n / loadOf(nb, season)) * (nb.way === 'sea' ? BOAT_HANDS : 1);
 }
+// What one carrier (by sea, one boat) takes in a season over this way.
+export const loadOf = (nb, season) => nb.way === 'sea' ? BOAT_LOAD * tripsOf(nb) : FOOT_LOAD * tripsOf(nb) * (season === 3 ? 0.5 : 1);
+// Carriers still away on a two-season way, held this season.
+const heldNow = state => { const T = state.trade; return T && T.heldAt === state.year * 4 + state.season ? T.held || 0 : 0; };
 const due = (run, season) => run.when.includes(season);
 // All the carriers the runs due this season ask for (the Carriers row's want).
 export function carryWant(state, st, season) {
   const T = state.trade;
   if (!T || !T.open) return 0;
-  let n = 0;
+  let n = heldNow(state);
   for (const r of T.runs) if (due(r, season)) n += carriersFor(neighbourOf(state, r.to), Math.min(r.n, sendable(state, st, r.give)), season);
   return n;
 }
@@ -128,19 +178,21 @@ export function runTrade(state, st, hands) {
   if (!T || !T.open) return hands;
   const season = state.season, when = `${SEASONS[season]}, year ${state.year}`;
   const y = st.year; y.tradeIn = y.tradeIn || {}; y.tradeOut = y.tradeOut || {};
+  hands = Math.max(0, hands - heldNow(state));
   for (const r of T.runs) {
     if (!due(r, season)) continue;
     const nb = neighbourOf(state, r.to), word = SEASONS[season].toLowerCase();
     if (!nb || nb.dead) { r.last = `Last ${word}: no one at ${nb ? nb.name : 'the far end'} to trade with.`; continue; }
-    if (nb.way === 'sea' && season === 3) { r.last = 'No boats go out in winter.'; continue; }
+    const shut = shutWhy(nb, season);
+    if (shut) { r.last = shut; r.wait = state.year; continue; }
     const can = Math.min(r.n, sendable(state, st, r.give));
     if (can <= 0) { r.last = `Last ${word}: no ${GOOD_NAMES[r.give]} to spare${T.keep[r.give] || (POOL[r.give] === 'food' && T.keep.food) ? ' (kept)' : ''}.`; r.dry = 0; continue; }
     const ask = carriersFor(nb, can, season), h = Math.min(hands, ask);
     hands -= h;
-    const load = nb.way === 'sea' ? Math.floor(h / BOAT_HANDS) * BOAT_LOAD : h * FOOT_LOAD * (season === 3 ? 0.5 : 1);
+    const load = nb.way === 'sea' ? Math.floor(h / BOAT_HANDS) * loadOf(nb, season) : h * loadOf(nb, season);
     const send = Math.min(can, load);
     if (send <= 0) { r.last = `Last ${word}: no carriers to spare.`; continue; }
-    const loss = 1 - LOSS[nb.way];
+    const loss = keepOf(nb);
     const arrive = PERISH[r.give] ? send * loss : send;
     const o = offer(nb, r.give, arrive, r.get, false);
     if (o.took <= 0) {
@@ -152,10 +204,21 @@ export function runTrade(state, st, hands) {
     const sent = Math.min(send, PERISH[r.give] ? o.took / loss : o.took);
     st.store[r.give] -= sent;
     const got = PERISH[r.get] ? o.back * loss : o.back;
-    st.store[r.get] += got;
     r.dry = 0;
+    nb.ranYear = state.year;
+    y.tradeOut[r.give] = (y.tradeOut[r.give] || 0) + sent;
+    if (twoSeasons(nb)) {
+      // the way is longer than a season: what comes back arrives next season, and the carriers are away till then
+      (T.pending = T.pending || []).push({ run: r.id, to: nb.id, get: r.get, n: got, hands: h, year: state.year, season });
+      const next = state.year * 4 + season + 1;
+      if (T.heldAt !== next) { T.heldAt = next; T.held = 0; }
+      T.held += h;
+      r.last = `Last ${word}: sent ${Math.round(sent)} ${GOOD_NAMES[r.give]}; the carriers are still on the way back.`;
+      continue;
+    }
+    st.store[r.get] += got;
     r.last = `Last ${word}: sent ${Math.round(sent)} ${GOOD_NAMES[r.give]}, came back with ${Math.round(got)} ${GOOD_NAMES[r.get]}.`;
-    y.tradeOut[r.give] = (y.tradeOut[r.give] || 0) + sent; y.tradeIn[r.get] = (y.tradeIn[r.get] || 0) + got;
+    y.tradeIn[r.get] = (y.tradeIn[r.get] || 0) + got;
   }
   return hands;
 }
@@ -200,7 +263,8 @@ export function firstNeighbour(state, world, start) {
   let o;
   if (reg) {
     const r = reg.rough;
-    o = { ...r, id: 1, name: reg.name, kind: reg.kind, way: reg.way, seed: state.seed, site: reg.site, tiles: reg.tiles, ang: reg.ang };
+    o = { ...r, id: 1, name: reg.name, kind: reg.kind, way: reg.way, seed: state.seed, site: reg.site, tiles: reg.tiles, ang: reg.ang,
+      days: reg.days, fords: reg.fords, pass: reg.pass };
   } else {
     const kind = { farm: 'hill', fish: 'wood', band: 'farm' }[start] || 'hill';
     const name = NAMES[(state.seed >>> 0) % NAMES.length];
@@ -211,6 +275,7 @@ export function firstNeighbour(state, world, start) {
   nb.way = o.way; nb.site = o.site ?? null; nb.tiles = o.tiles ?? null;
   nb.edge = edgeFor(world, nb.way, o.ang, o.site);
   nb.bearing = nb.bearing || 0;
+  wayDefaults(nb, o);
   return nb;
 }
 
@@ -237,11 +302,21 @@ export function newTrade() {
   return { open: false, openedYear: null, runs: [], keep: { tools: true, coppertools: true, irontools: true, food: true }, log: [], ask: null };
 }
 
+// The way's days, fords and pass (older saves and the old map have none: 3 days by road, 2 by sea, no fords, no pass).
+function wayDefaults(nb, o) {
+  if (!(nb.days >= 1)) nb.days = o.days >= 1 ? Math.round(o.days) : nb.way === 'sea' ? 2 : 3;
+  if (!Array.isArray(nb.fords)) nb.fords = Array.isArray(o.fords) ? o.fords.slice() : [];
+  if (nb.pass === undefined) nb.pass = o.pass ?? null;
+  if (nb.used == null) nb.used = 0;
+}
+
 // Called from newSim and upgrade: every game has its neighbour and the trade state (P9).
 export function ensureNeighbours(state, world) {
   if (!state.trade) state.trade = newTrade();
   if (!state.neighbours || !state.neighbours.length) state.neighbours = world ? [firstNeighbour(state, world, state.start || 'farm')] : [];
-  state.v = Math.max(state.v || 1, 2);
+  for (const nb of state.neighbours || []) wayDefaults(nb, nb.origin || {});
+  if (!state.trade.pending) state.trade.pending = [];
+  state.v = Math.max(state.v || 1, 3);
   return state;
 }
 
@@ -249,6 +324,33 @@ export function ensureNeighbours(state, world) {
 export function stepNeighbours(state, world, say) {
   const T = state.trade || (state.trade = newTrade());
   const st = state.settlements[0], when = `${SEASONS[state.season]}, year ${state.year}`;
+  // goods from a two-season run come home at the end of the next season (its carriers held through it)
+  const now = state.year * 4 + state.season;
+  if (T.pending && T.pending.length) {
+    const word = SEASONS[state.season].toLowerCase();
+    for (const p of T.pending) {
+      if (p.year * 4 + p.season >= now) continue;
+      if (st) {
+        st.store[p.get] = (st.store[p.get] || 0) + p.n;
+        const y = st.year; y.tradeIn = y.tradeIn || {}; y.tradeIn[p.get] = (y.tradeIn[p.get] || 0) + p.n;
+      }
+      const r = T.runs.find(q => q.id === p.run), nb = neighbourOf(state, p.to);
+      if (r) r.last = `Last ${word}: the carriers came home from ${nb ? nb.name : 'the far end'} with ${Math.round(p.n)} ${GOOD_NAMES[p.get]}.`;
+    }
+    T.pending = T.pending.filter(p => p.year * 4 + p.season >= now);
+  }
+  // a year in which runs went wears the track (bumped once, after the winter's runs)
+  if (state.season === 3) for (const nb of state.neighbours || []) {
+    if (nb.ranYear === state.year && nb.wornYear !== state.year) {
+      nb.wornYear = state.year;
+      nb.used = (nb.used || 0) + 1;
+      if (nb.way !== 'sea' && nb.used === WEAR_YEARS) {
+        const line = `The track to ${nb.name} is worn into a road.`;
+        T.log.push({ year: state.year, in: {}, out: {}, note: line });
+        say(`${when}. ${line}`);
+      }
+    }
+  }
   for (const nb of state.neighbours || []) {
     if (nb.dead) {
       if (!nb.deadTold) { nb.deadTold = state.year; say(`${when}. No smoke rises from ${nb.name}. Those who lived there are dead or gone.`); }
