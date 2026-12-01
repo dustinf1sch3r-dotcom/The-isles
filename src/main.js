@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
-import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears } from './sim.js';
+import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX } from './sim.js';
 import { makeUI } from './ui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
@@ -1153,7 +1153,7 @@ function coppiceWords(c) {
 // What a pasture looks like to the folk: hedged or not, and its flock.
 function pastureWords(p) {
   if (p.hedged < 1) return `A pasture of ${p.tiles.length} acres. Being hedged.`;
-  const of = `A pasture of ${p.tiles.length} acres`, bears = pastureBears(p);
+  const of = `A pasture of ${p.tiles.length} acres`, bears = pastureBears(p, grassX(sim.settlements[0], world));
   if (!p.flock) return `${of}, hedged. It waits for lambs from the herd.`;
   if (p.tended < 0.5) return `${of}. ${p.flock} beasts, untended: they stray and sicken.`;
   return `${of}. ${p.flock} beasts${p.flock < bears * 0.75 ? `, filling toward ${bears}` : ''}.`;
@@ -1206,6 +1206,7 @@ refresh();
 window.__isles = {
   startMap: () => startScreen(),
   sim: () => sim,
+  climate: () => world.climate || null,
   waymark: () => (sim.neighbours && sim.neighbours[0] ? waymarkAt(world, sim.neighbours[0]) : null),
   begin: start => begin(start),
   choosing: () => choosing,

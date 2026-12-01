@@ -341,7 +341,7 @@ export function generateWorld(seed, land = null) {
   if (land) keepRoadsOffWater(roads, stopsRoad); else keepRoadsAshore({ roads, coastX });
 
   const out = { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, buildable, bare, ploughFarm, ploughBare, homeCover, homeSlots, houseCount: houseOrder.length, deposits, depositAt, mix, village: { x: cx, y: cy, r: villageR }, dock: hasDock ? { x: shoreX, y: dockY, dir } : null };
-  if (land) Object.assign(out, { soil: land.soil, rock, moor: land.moor, wkind: land.wkind, site: land.site, regionSeed: land.regionSeed, neighbours: land.neighbours });
+  if (land) Object.assign(out, { soil: land.soil, rock, moor: land.moor, wkind: land.wkind, site: land.site, regionSeed: land.regionSeed, neighbours: land.neighbours, climate: land.climate });
   return out;
 }
 

@@ -1,5 +1,6 @@
 // The region map, drawn in code: the 'Land' look of proto/region, with villages, names and the three
 // marked starts. Also the start screen built on it, where the player picks where and how to begin.
+import { climateOf, climateLines } from './region/climate.js';
 import { W, H, T } from './region/gen.js';
 import { KIND_WORDS, GOOD_WORDS } from './region/sites.js';
 import { waysOf, wayBetween, wordsFor } from './region/ways.js';
@@ -316,6 +317,7 @@ export function makeStartMap(opts) {
       else side.append(h('p', 'sub', `Land for ${KIND_WORDS[s.kind]}`));
       if (st) side.append(h('p', '', `Land for ${KIND_WORDS[s.kind]}.`));
       side.append(h('p', '', `Such land keeps about ${s.folk} folk.`));
+      { const c = climateOf(g, picked); side.append(h('p', '', `Weather: ${c.name.toLowerCase()}. ${climateLines(c).join(' ')}`)); }
       // a marked start is sure of wood, stone and clay (and copper when its neighbour has none): not short of them
       const added = st ? homeOf(picked).added : [];
       side.append(h('p', '', `Plenty: ${list(s.plenty)}.`), h('p', '', `Short: ${list(s.short.filter(k => !added.some(a => a.startsWith(k))))}.`));

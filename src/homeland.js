@@ -5,6 +5,7 @@
 import { makeRng, valueNoise } from './rand.js';
 import { W as RW, H as RH, T, DEPOSIT_KINDS as RDK, RIVER_FLOW, generateRegion } from './region/gen.js';
 import { REACH, profileSites, neighbourFor } from './region/sites.js';
+import { climateOf } from './region/climate.js';
 
 const N = 96;
 export const SCALE = N / (2 * REACH);           // home tiles per region tile
@@ -197,7 +198,7 @@ export function homeLand(g, siteIndex) {
     const nb = (k === 'band' && neighbourFor(g, siteIndex, k, false)) || neighbourFor(g, siteIndex, k, seaDock);
     if (!nb) continue;
     const o = g.sites[nb.site];
-    neighbours[k] = { ...nb, name: o.name, kind: o.kind, folk: o.folk, plenty: o.plenty.slice(), short: o.short.slice(), rough: JSON.parse(JSON.stringify(o.rough)) };
+    neighbours[k] = { ...nb, climate: climateOf(g, nb.site), name: o.name, kind: o.kind, folk: o.folk, plenty: o.plenty.slice(), short: o.short.slice(), rough: JSON.parse(JSON.stringify(o.rough)) };
   }
-  return { site: siteIndex, regionSeed: g.seed, start: start ? start.start : null, tiles, wkind, soil, rock, moor, high, centre, plan, added, towards, dock, neighbours };
+  return { site: siteIndex, regionSeed: g.seed, climate: climateOf(g, siteIndex), start: start ? start.start : null, tiles, wkind, soil, rock, moor, high, centre, plan, added, towards, dock, neighbours };
 }

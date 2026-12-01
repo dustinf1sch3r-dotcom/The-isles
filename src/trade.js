@@ -27,12 +27,19 @@ export const tripsOf = nb => clamp(Math.floor(CARRY_DAYS / (2 * daysOf(nb))), 1,
 export const twoSeasons = nb => 2 * daysOf(nb) > CARRY_DAYS;
 // Perishables spoil by the days on the way: the share that keeps.
 const keepOf = nb => Math.pow(0.95, daysOf(nb));
-// Why the way is shut this season, or null.
-export function shutWhy(nb, season) {
+// Why the way is shut this season, or null. The climate (Dustin 2026-12-01): snow shuts a pass in winter only where the
+// pass is cold enough, and in autumn too where it is coldest; fords run high every spring but in a dry year, and in an
+// autumn of rains where the ford country is wet; gales keep the boats in. Without st (the Trade tab) the usual seasons.
+export const PASS_SNOW = 0.3, PASS_EARLY = 0.75, FORD_RAINS = 0.4;
+const coldOf = nb => nb.passCold ?? 1;   // older saves and the old map: every pass shuts in winter, as before
+export function shutWhy(nb, season, st = null) {
   if (!nb) return null;
-  if (nb.way === 'sea') return season === 3 ? 'No boats go out in winter.' : null;
-  if (season === 3 && nb.pass) return `Last winter: snow shut ${nb.pass}.`;
-  if (season === 0 && nb.fords && nb.fords.length) return `Last spring: ${nb.fords[0]} ran too high to cross.`;
+  if (nb.way === 'sea') return season === 3 ? 'No boats go out in winter.' : st && st.storm ? `Last ${SEASONS[season].toLowerCase()}: gales kept the boats in.` : null;
+  if (nb.pass && season === 3 && coldOf(nb) >= PASS_SNOW) return `Last winter: snow shut ${nb.pass}.`;
+  if (nb.pass && season === 2 && coldOf(nb) >= PASS_EARLY) return `Last autumn: early snow shut ${nb.pass}.`;
+  const fords = nb.fords && nb.fords.length;
+  if (fords && season === 0 && !(st && st.dry)) return `Last spring: ${nb.fords[0]} ran too high to cross.`;
+  if (fords && season === 2 && st && st.wetAutumn && (nb.fordWet || 0) >= FORD_RAINS) return `Last autumn: the rains ran ${nb.fords[0]} too high to cross.`;
   return null;
 }
 const NUMW = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
@@ -55,8 +62,10 @@ export function wayWords(nb) {
 export function waitWords(nb) {
   if (!nb || nb.way === 'sea') return nb ? 'No boats go out in winter.' : null;
   const w = [];
-  if (nb.pass) w.push(`no runs in winter while snow shuts ${nb.pass}`);
-  if (nb.fords && nb.fords.length) w.push(`none in spring while ${list(nb.fords)} ${nb.fords.length > 1 ? 'run' : 'runs'} high`);
+  if (nb.pass && coldOf(nb) >= PASS_EARLY) w.push(`no runs in autumn or winter while snow shuts ${nb.pass}`);
+  else if (nb.pass && coldOf(nb) >= PASS_SNOW) w.push(`no runs in winter while snow shuts ${nb.pass}`);
+  const many = nb.fords && nb.fords.length > 1 ? 'run' : 'runs';
+  if (nb.fords && nb.fords.length) w.push(`none in spring while ${list(nb.fords)} ${many} high (but in a dry year)${(nb.fordWet || 0) >= FORD_RAINS ? ', nor after autumn rains' : ''}`);
   return w.length ? w.join('; ')[0].toUpperCase() + w.join('; ').slice(1) + '.' : null;
 }
 const PERISH = { fish: 1, meat: 1, milk: 1, wild: 1 };
@@ -153,9 +162,9 @@ export function about(state, st, run) {
 export const neighbourOf = (state, id) => (state.neighbours || []).find(n => n.id === id) || null;
 
 // Hands a run asks for this season: one carrier for twelve on foot; a boat and four for sixty by sea.
-export function carriersFor(nb, n, season) {
+export function carriersFor(nb, n, season, st = null) {
   if (!nb || n <= 0) return 0;
-  if (shutWhy(nb, season)) return 0;
+  if (shutWhy(nb, season, st)) return 0;
   return Math.ceil(n / loadOf(nb, season)) * (nb.way === 'sea' ? BOAT_HANDS : 1);
 }
 // What one carrier (by sea, one boat) takes in a season over this way.
@@ -168,7 +177,7 @@ export function carryWant(state, st, season) {
   const T = state.trade;
   if (!T || !T.open) return 0;
   let n = heldNow(state);
-  for (const r of T.runs) if (due(r, season)) n += carriersFor(neighbourOf(state, r.to), Math.min(r.n, sendable(state, st, r.give)), season);
+  for (const r of T.runs) if (due(r, season)) n += carriersFor(neighbourOf(state, r.to), Math.min(r.n, sendable(state, st, r.give)), season, st);
   return n;
 }
 
@@ -183,11 +192,11 @@ export function runTrade(state, st, hands) {
     if (!due(r, season)) continue;
     const nb = neighbourOf(state, r.to), word = SEASONS[season].toLowerCase();
     if (!nb || nb.dead) { r.last = `Last ${word}: no one at ${nb ? nb.name : 'the far end'} to trade with.`; continue; }
-    const shut = shutWhy(nb, season);
+    const shut = shutWhy(nb, season, st);
     if (shut) { r.last = shut; r.wait = state.year; continue; }
     const can = Math.min(r.n, sendable(state, st, r.give));
     if (can <= 0) { r.last = `Last ${word}: no ${GOOD_NAMES[r.give]} to spare${T.keep[r.give] || (POOL[r.give] === 'food' && T.keep.food) ? ' (kept)' : ''}.`; r.dry = 0; continue; }
-    const ask = carriersFor(nb, can, season), h = Math.min(hands, ask);
+    const ask = carriersFor(nb, can, season, st), h = Math.min(hands, ask);
     hands -= h;
     const load = nb.way === 'sea' ? Math.floor(h / BOAT_HANDS) * loadOf(nb, season) : h * loadOf(nb, season);
     const send = Math.min(can, load);
@@ -266,7 +275,7 @@ export function firstNeighbour(state, world, start) {
   if (reg) {
     const r = reg.rough;
     o = { ...r, id: 1, name: reg.name, kind: reg.kind, way: reg.way, seed: state.seed, site: reg.site, tiles: reg.tiles, ang: reg.ang,
-      days: reg.days, fords: reg.fords, pass: reg.pass };
+      days: reg.days, fords: reg.fords, pass: reg.pass, passCold: reg.passCold, fordWet: reg.fordWet, climate: reg.climate };
   } else {
     const kind = { farm: 'hill', fish: 'wood', band: 'farm' }[start] || 'hill';
     const name = NAMES[(state.seed >>> 0) % NAMES.length];
@@ -309,6 +318,8 @@ function wayDefaults(nb, o) {
   if (!(nb.days >= 1)) nb.days = o.days >= 1 ? Math.round(o.days) : nb.way === 'sea' ? 2 : 3;
   if (!Array.isArray(nb.fords)) nb.fords = Array.isArray(o.fords) ? o.fords.slice() : [];
   if (nb.pass === undefined) nb.pass = o.pass ?? null;
+  if (nb.passCold === undefined && o.passCold !== undefined) nb.passCold = o.passCold;
+  if (nb.fordWet === undefined && o.fordWet !== undefined) nb.fordWet = o.fordWet;
   if (nb.used == null) nb.used = 0;
 }
 
@@ -316,7 +327,12 @@ function wayDefaults(nb, o) {
 export function ensureNeighbours(state, world) {
   if (!state.trade) state.trade = newTrade();
   if (!state.neighbours || !state.neighbours.length) state.neighbours = world ? [firstNeighbour(state, world, state.start || 'farm')] : [];
-  for (const nb of state.neighbours || []) wayDefaults(nb, nb.origin || {});
+  for (const nb of state.neighbours || []) {
+    // saves from before the climate: the region site's weather, from the world made again
+    const reg = world && world.neighbours && Object.values(world.neighbours).find(r => r.site === nb.site && nb.site != null);
+    if (reg && nb.climate === undefined) { nb.climate = reg.climate || null; if (nb.origin) Object.assign(nb.origin, { climate: reg.climate, passCold: reg.passCold, fordWet: reg.fordWet }); }
+    wayDefaults(nb, reg ? { ...nb.origin, passCold: reg.passCold, fordWet: reg.fordWet } : nb.origin || {});
+  }
   if (!state.trade.pending) state.trade.pending = [];
   state.v = Math.max(state.v || 1, 3);
   return state;

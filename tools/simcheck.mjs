@@ -77,6 +77,8 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
   const shops = mode0 === 'all' || mode0 === 'more' ? ['smithy', 'tannery', 'weaver'] : mode0 === 'nocloth' ? ['smithy'] : [];
   const world = onRegion ? regionWorld(seed, start) : generateWorld(seed);
   const s = newSim(seed, world, start);
+  // in the far north (climate) settling to farm fails: this player keeps the band hunting there, as a player would
+  if (onRegion && start === 'band' && world.climate && world.climate.cold > 0.75) settleAt = -1;
   const st = s.settlements[0];
   if (mode === 'none') st.fields.length = 0;
   if (mode === 'nocamp') st.works.length = 0;

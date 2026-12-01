@@ -20,6 +20,7 @@
 import { layTrack, pruneTracks, trackTiles, wayNear, footprint, dropHiddenJoins, buildingBox, boxOf, boxesMeet, boxPoints, boxTiles, lineNearBox } from './tracks.js';
 import { HOUSE_SIZES } from './world.js';
 import { carryWant, runTrade, stepNeighbours, ensureNeighbours } from './trade.js';
+import { climateX } from './region/climate.js';
 
 export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
 export const RATIONS = ['Lean', 'Careful', 'Full'];
@@ -450,7 +451,9 @@ export const coppiceRipe = (c, i) => c.planted >= 1 && c.ages[i] >= (c.cuts[i] ?
 // --- Pasture ---
 export const pastureAt = (st, tile) => (st.pastures || []).find(c => c.tiles.includes(tile)) || null;
 export const pastureTiles = st => (st.pastures || []).flatMap(c => c.tiles);
-export const pastureBears = p => Math.round(p.tiles.length * PASTURE_BEASTS);
+export const pastureBears = (p, gx = 1) => Math.round(p.tiles.length * PASTURE_BEASTS * gx);
+// The climate's hand on the grass this year: rain grows it, a dry year thins it (Dustin 2026-12-01). The band's game grazes it too.
+export const grassX = (st, world) => climateX(world && world.climate).graze * (st.dry ? 0.7 : 1);
 export const flocksOf = st => (st.pastures || []).reduce((a, p) => a + p.flock, 0);
 export function canPasture(state, world, tile) { return !whyNotPasture(state, world, tile); }
 export function whyNotPasture(state, world, tile) {
@@ -1229,26 +1232,34 @@ function stepSettlement(state, st, world) {
   const folk = folkOf(st);
 
   // Weather, once a year in spring.
+  // The climate tilts it (Dustin 2026-12-01): more wet springs in the wet west, dry years in the dry east; the old map as before.
+  const cx = climateX(world && world.climate);
   if (season === 0) {
     const r = rand(s);
-    if (r < 0.1) { st.weather = 0.45 + rand(s) * 0.15; say(s, `${when}. A cold, wet spring. The fields will be thin this year.`); }
+    if (r < cx.wetSpring) { st.weather = 0.45 + rand(s) * 0.15; say(s, `${when}. A cold, wet spring. The fields will be thin this year.`); }
     else if (r > 0.92) { st.weather = 1.25 + rand(s) * 0.1; say(s, `${when}. A mild, kind spring. The fields promise well.`); }
     else st.weather = 0.85 + rand(s) * 0.3;
+    st.dry = cx.drySummer > 0 && r >= cx.wetSpring && rand(s) < cx.drySummer;
+    if (st.dry) { st.weather *= 0.67; say(s, `${when}. A dry spring, and no rain in sight. The streams run low; the fields and the grass will thirst.`); }
     // felled woods grow back: stumps, then saplings, then trees after forty years
     for (const k in st.felled) if (s.year - st.felled[k] >= 40) delete st.felled[k];
     if (world && st.kind !== 'band') st.woods = standingWoods(st, world);
     if (st.kind !== 'band') pruneTracks(st);
   }
+  // Gales in autumn and winter keep the boats ashore; autumn rains in the wet west run the rivers high.
+  st.storm = season >= 2 && cx.storm > 0 && rand(s) < cx.storm;
+  if (st.storm && (st.dockHands || 0) > 0) say(s, `${when}. Gales off the sea. The boats stayed ashore half the season.`);
+  st.wetAutumn = season === 2 && cx.wetAutumn > 0 && rand(s) < cx.wetAutumn;
 
   // Hands to work.
   let hands = b.reduce((a, n, i) => a + n * LABOUR[i], 0);
   const take = want => { const h = Math.min(hands, Math.max(0, want)); hands -= h; return h; };
 
   if (st.kind === 'band') {
-    const got = bandSeason(s, st, hands, when);
+    const got = bandSeason(s, st, hands, when, grassX(st, world));
     st.store.hides += got * 0.065;
     // a band gathers its own firewood as it goes
-    st.store.wood = Math.min(10, st.store.wood + folk * FUEL[season] * 1.1);
+    st.store.wood = Math.min(10, st.store.wood + folk * (COOK + HEAT[season] * cx.heat) * 1.1);
     // hides sewn into clothing at the fire, as wanted
     const sew = Math.min(st.store.hides, Math.max(0, folk * CLOTH_WEAR * 4 - st.store.clothing));
     st.store.hides -= sew; st.store.clothing += sew;
@@ -1290,17 +1301,18 @@ function stepSettlement(state, st, world) {
   const ovenWood = () => Math.max(0, st.store.wood - folk * FUEL[season] * 2) / OVEN_WOOD;
   const breadWant = Math.max(0, Math.min(st.store.grain, ovenWood(), needOf(st) * RATION_SHARE[s.ration] - ['milk', 'fish', 'meat', 'wild'].reduce((a, g) => a + st.store[g], 0)));
   // with no mill, two grind by hand querns at half the pace; with no bakehouse, one bakes at a hearth oven
-  millRate = mills ? MILL_RATE : MILL_RATE / 2;
+  millRate = mills ? MILL_RATE * cx.mill : MILL_RATE / 2;   // the wind turns the sails faster in the windy west
   millSite = site('mill', null, Math.min(mills ? mills * MILL_CREW : QUERNS, Math.ceil(breadWant / millRate * 2) / 2));
   bakeSite = site('bake', null, Math.min(ovens ? ovens * BAKE_CREW : 1, Math.ceil(breadWant / BAKE_RATE * 2) / 2));
   // Herd: grows in spring toward what the pasture bears.
-  const cap = Math.max(4, (st.pasture - st.fields.length - coppiceTiles(st).length - pastureTiles(st).length) * COMMON_BEASTS);
+  const gx = grassX(st, world);
+  const cap = Math.max(4, (st.pasture - st.fields.length - coppiceTiles(st).length - pastureTiles(st).length) * COMMON_BEASTS * gx);
   if (season === 0) st.herd = Math.min(cap * 1.15, st.herd + binom(s, Math.round(st.herd), 0.3));
   const herdSite = site('herd', null, st.herd / 12);
   // Pastures: hedging first (not in winter), then the flock is stocked from the herd and lambs in spring.
   const flockSites = [];
   for (const p of st.pastures || []) {
-    const n = p.tiles.length, bears = pastureBears(p);
+    const n = p.tiles.length, bears = pastureBears(p, gx);
     if (p.hedged >= 1 && season === 0) {
       const take = Math.min(PASTURE_STOCK, Math.max(0, bears - p.flock), Math.max(0, Math.floor(st.herd - 4)));
       st.herd -= take; p.flock += take;
@@ -1465,7 +1477,7 @@ function stepSettlement(state, st, world) {
 
   // Flocks: hedging, then keeping. Milk in spring and summer, wool in summer, the cull in autumn:
   // beasts past what a pasture bears go first to pastures still filling, the rest to the knife.
-  const filling = season === 2 ? flockSites.map(x => x.ref).filter(p => p.hedged >= 1 && p.flock < Math.round(pastureBears(p) * 0.8)) : [];
+  const filling = season === 2 ? flockSites.map(x => x.ref).filter(p => p.hedged >= 1 && p.flock < Math.round(pastureBears(p, gx) * 0.8)) : [];
   for (const x of flockSites) {
     const p = x.ref, n = p.tiles.length;
     let h = x.h;
@@ -1483,9 +1495,9 @@ function stepSettlement(state, st, world) {
     if (season <= 1) st.store.milk += p.flock * 0.2 * care;
     if (season === 1) { const w = p.flock * 0.5 * care; st.store.wool += w; st.year.wool = (st.year.wool || 0) + w; }
     if (season === 2) {
-      let kill = Math.max(0, p.flock - Math.round(pastureBears(p) * 0.8));
+      let kill = Math.max(0, p.flock - Math.round(pastureBears(p, gx) * 0.8));
       p.flock -= kill;
-      for (const q of filling) { const m = Math.min(kill, Math.round(pastureBears(q) * 0.8) - q.flock); if (m > 0) { q.flock += m; kill -= m; } } st.store.meat += kill * 2; st.store.hides += kill;
+      for (const q of filling) { const m = Math.min(kill, Math.round(pastureBears(q, gx) * 0.8) - q.flock); if (m > 0) { q.flock += m; kill -= m; } } st.store.meat += kill * 2; st.store.hides += kill;
       st.year.hidesBeasts = (st.year.hidesBeasts || 0) + kill;
     }
     if (season === 3 && care < 1) {
@@ -1497,7 +1509,7 @@ function stepSettlement(state, st, world) {
   }
 
   // Fishing.
-  if (fishSite) st.store.fish += eff(fishSite.h, st.dockHands) * (st.fishRate || 1) * FISH[season] * (0.8 + rand(s) * 0.4);
+  if (fishSite) st.store.fish += eff(fishSite.h, st.dockHands) * (st.fishRate || 1) * FISH[season] * (st.storm ? 0.5 : 1) * (0.8 + rand(s) * 0.4);
 
   // No works, workshops or building while food is short (counting what the fields, herd and boats have
   // brought in so far this season), and only once folk have already gone short: those hands go foraging.
@@ -1666,7 +1678,7 @@ function stepSettlement(state, st, world) {
 
   // Harvest.
   if (season === 2 && st.sown) {
-    const h = Math.round(st.sown * FIELD_YIELD * soilFactor(st, world) * st.weather * reapCover * toolX * (0.9 + rand(s) * 0.2));
+    const h = Math.round(st.sown * FIELD_YIELD * soilFactor(st, world) * cx.grain * st.weather * reapCover * toolX * (0.9 + rand(s) * 0.2));
     st.store.grain += h;
     st.last.harvest = h; st.year.harvest += h;
     say(s, `${when}. The harvest is in: ${h} measures of grain.`);
@@ -1720,7 +1732,7 @@ function stepSettlement(state, st, world) {
   if (clad > 0.8) st.told.rags = 0;
 
   // Firewood: the cooking fires come first, then warmth. Too little for cooking breeds sickness; too little for warmth, cold.
-  const cookNeed = folk * COOK, heatNeed = folk * HEAT[season] * (1 - 0.25 * clad);
+  const cookNeed = folk * COOK, heatNeed = folk * HEAT[season] * cx.heat * (1 - 0.25 * clad);
   const cooked = Math.min(cookNeed, st.store.wood);
   st.store.wood -= cooked;
   const warmed = Math.min(heatNeed, st.store.wood);
@@ -1826,7 +1838,7 @@ export function toggleField(state, world, tile) {
   return true;
 }
 // A wandering season: move to the best ground, then hunt, gather and fish there.
-function bandSeason(s, st, hands, when) {
+function bandSeason(s, st, hands, when, gx = 1) {
   const sites = st.sites;
   let best = st.site, bs = -1;
   sites.forEach((q, i) => {
@@ -1841,7 +1853,7 @@ function bandSeason(s, st, hands, when) {
   const q = sites[st.site];
   q.stays++;
   st.x = q.x; st.y = q.y;
-  const got = BAND_K * q.rich * q.val * BAND_FOOD[s.season] * st.weather * (1 - Math.exp(-hands / 6)) * (0.85 + rand(s) * 0.3);
+  const got = BAND_K * q.rich * q.val * BAND_FOOD[s.season] * st.weather * gx * (1 - Math.exp(-hands / 6)) * (0.85 + rand(s) * 0.3);
   st.store.meat += got * 0.45; st.store.wild += got * 0.55;
   if (q.coast) st.store.fish += Math.min(4, hands * 0.2) * FISH[s.season];
   for (const z of sites) z.rich = Math.round(Math.min(1, z === q ? z.rich - 0.16 : z.rich + 0.05) * 1000) / 1000;

@@ -1,4 +1,5 @@
 // The bars and the ledger, drawn over the map.
+import { climateLines } from './region/climate.js';
 import { CAMP_THIN, SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed,
   boardOf, yearYield, COPPICE_FIRST, moveJob, setCrew, toggleLock, setStewards, setAim, asNeeded, maxCrew, stewardsNeeded, FOLK_PER_STEWARD } from './sim.js';
 import { GOOD_NAMES as TGOOD, BASE, STEPS, about as aboutRun, addRun, stopRun, setRun, toggleKeep, bearingWord, carriersFor, plentyShort, roughFolk, wayWords, waitWords } from './trade.js';
@@ -338,6 +339,18 @@ export function makeUI(view, on) {
     const goods = band ? ['meat', 'wild', 'fish'] : GOODS;
     const nb0 = state.neighbours && state.neighbours[0];
     if (nb0) sheet.append(h('p', 'sub', nb0.dead ? `Neighbours: ${nb0.name} stands empty.` : `Neighbours: ${nb0.name}, about ${aboutFolk(nb0)} folk, ${KIND_FOLK[nb0.kind] || 'folk'}.`));
+    // the climate (Dustin 2026-12-01): what kind of weather this land has, and this year's
+    const cl = on.climate && on.climate();
+    if (cl && cl.region) {
+      sheet.append(h('h3', '', 'Weather'));
+      sheet.append(h('p', '', `${cl.name}. ${climateLines(cl).join(' ')}`));
+      const yr = [];
+      if (st.weather != null && st.weather < 0.65 && !st.dry) yr.push('a cold, wet spring');
+      else if (st.weather > 1.2) yr.push('a kind spring');
+      if (st.dry) yr.push('a dry year: thin grain and thin grass');
+      if (yr.length) sheet.append(h('p', 'sub', `This year: ${yr.join('; ')}.`));
+      if (nb0 && nb0.climate && nb0.climate.name) sheet.append(h('p', 'sub', `At ${nb0.name}: ${nb0.climate.name.toLowerCase()}.`));
+    }
     table('Stores', goods.map(g => [GOOD_NAMES[g], Math.round(st.store[g]), dif(g), g]).concat(band
       ? [['Camp grounds known', st.sites.length], ['Game here', ['Scarce', 'Thin', 'Fair', 'Good', 'Plenty'][Math.min(4, Math.floor(st.sites[st.site].rich * st.sites[st.site].val * 6))]]]
       : [['Beasts in the herd', Math.round(st.herd), dif('herd')]].concat(st.pastures?.length ? [['Beasts in the pastures', st.pastures.reduce((a, p) => a + p.flock, 0), dif('flock')]] : [], [['Fields', st.fields.length]])), !!chg);

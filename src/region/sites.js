@@ -4,6 +4,7 @@
 // village in docs/phase1-trade-plan.md (section 2), so the first neighbour can be started from a site.
 import { W, H, T, DEPOSIT_KINDS } from './gen.js';
 import { wayBetween, NEAR_DAYS } from './ways.js';
+import { passCold, fordWet } from './climate.js';
 
 export const REACH = 10;          // tiles: about a day's walk; everything inside is the village's own land
 export const DIG_REACH = 22;      // tiles: folk walk further to a quarry or a mine; deposits past REACH count half
@@ -173,6 +174,7 @@ export function neighbourFor(g, i, start, sea = true) {
   const out = w.pts.find(p => Math.hypot(p[0] - h.x, p[1] - h.y) >= 12) || w.pts[w.pts.length - 1];
   return { site: pool[0], byKind: ofKind.length > 0, tiles: Math.round(Math.hypot(o.x - h.x, o.y - h.y)),
     way: w.by, by: w.by, days: w.days, fords: w.fords.map(f => f.name), pass: w.pass ? w.pass.name : null, pts: w.pts,
+    passCold: w.pass ? passCold(g, w.pass.x, w.pass.y) : 0, fordWet: w.fords.reduce((m, f) => Math.max(m, fordWet(g, f.x, f.y)), 0),
     ang: Math.atan2(out[1] - h.y, out[0] - h.x) };
 }
 
