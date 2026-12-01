@@ -10,7 +10,7 @@ households, families or named folk. Three starts: farming village, fishing hamle
 band (hunts over its grounds, may settle and found a village). `?start=farm|fish|band` skips
 the choice, `?seed=N` picks another map.
 
-Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement.
+Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board.
 Next on the roadmap: trade. In flight: PR #46 (villagers at work on the map when zoomed in).
 
 ## Tech
@@ -51,11 +51,15 @@ Next on the roadmap: trade. In flight: PR #46 (villagers at work on the map when
 2. Hands: labour from age bands Babes, Children, Grown, Older, Elders (labour 0/0.3/1/1/0.3).
 3. Tools wear (iron, then copper, then plain); worn tools slow every field and work.
 4. Fields (sow, tend, reap), herd, fishing.
-5. Big builds (granary, longhouse, workshops, bloomery): paid from store, raised spring/summer
-   by 8 hands, found before works get hands.
-6. Workshops before gathering works, so raw goods get worked up first. Order: smithy, weaving
-   shed, tannery. Works then take crews in the order they were set; none while food is short;
-   a work rests when its store is full.
+5. The jobs board (`st.jobs`, see `boardOf`): stewards are taken first (elders, then older, then grown).
+   Every site says what it could take (fields, herd, dock, big builds, workshops, works); stewards give
+   out their share of hands (1 steward per 40 folk) by `stewardPlan` (fields and herd, then locked rows,
+   then rows by how short their need runs and the chosen aim, up to 12 a site), the rest go down the
+   board in the player's order at the player's crews. Hands past a site's usual crew bring in half.
+   Idle hands forage. When food is short (after fields, herd and boats) no works, workshops or building.
+6. Then production: fields, herd, fishing, big builds raised (spring/summer), workshops (smithy,
+   weaving shed, tannery) before the gathering works. Children and elders go to the weaving shed
+   first; the smithy and tannery take grown hands only. A work rests when its store is full.
 7. Clothing for a year's wear (cloth, then leather, else homemade and wasteful); foraging.
 8. Harvest, eating (perishables first, then grain at the ration: Lean/Careful/Full), pots, spoiling.
 9. Clothing wear, firewood (cooking first, then warmth), births, deaths (age, childbirth,
@@ -81,6 +85,14 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Copper tools +25% to fields, woods and quarry; iron +40% and last longest. Iron takes two ore and
   four charcoal per bar. Bog iron comes before mined iron.
 - The band gathers wood and hides only and sews its own clothing at camp until it settles.
+- Jobs board (2026-12-01): a Jobs tab (J), one row per kind of job with order, crew per site (max 12)
+  and lock. Stewards are a job the player sets (start at 0, never assigned on their own); 1 per 40 folk,
+  elders first; too few and they look after only that share of hands. Aims: Fill needs (a year of food
+  and firewood, two years of clothing, tools for every hand, building stone), Food, Wood and building,
+  Crafts. Locked rows are never touched by stewards.
+- Growth is uncapped (2026-12-01): simcheck keeps floors only for tended villages; left-alone villages
+  still level off. simcheck's 'all' player keeps the stewards it needs; `STEWARDS=0 node tools/simcheck.mjs`
+  runs it without (seed 3 then hits the 4-camp wood wall).
 - Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in.
 
 ## Art and text
@@ -89,10 +101,10 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Player text: plain, short, in period, no modern words.
 - Desktop first (since 2026-11-30): played on a laptop, target 1440x900, must work 1280x720 to 1920x1080.
   Phone is parked: it must still load without errors, but its layout is not checked or designed for.
-- Layout: map on the left, a side panel on the right (Works and Ledger tabs) that never covers the map; top bar
+- Layout: map on the left, a side panel on the right (Works, Jobs and Ledger tabs) that never covers the map; top bar
   over the map with folk, stores, season, speeds and Menu.
 - Mouse: wheel zooms at the cursor, left-drag pans, left-click places or tells what is there, right-click stops placing.
-  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, L Ledger, F field, R rations, WASD/arrows pan, +/- zoom,
+  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, F field, R rations, WASD/arrows pan, +/- zoom,
   Esc the game menu (Resume, Save to three slots, Load, New game, Settings, Help). Every button's tooltip names its key.
 - Play is balanced for long sittings: 8x for quiet years, and the clock pauses itself on great events (a building
   raised, the smith's steps, fever, hunger deaths, rags, no firewood, a work worked out, the end), unless turned off in Settings.
