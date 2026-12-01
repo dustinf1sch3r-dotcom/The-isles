@@ -230,7 +230,9 @@ export function suggestRun(state, st, to) {
   // what we hold past our want that they would value most; what they can spare that we want most
   const ours = all.filter(g => sendable(state, st, g) >= 5 && scarcity(nb, g) >= 0.7);
   const give = ours.sort((a, b) => worth(nb, b) / worth(st, b) - worth(nb, a) / worth(st, a))[0] || 'grain';
-  const theirs = all.filter(g => g !== give && spareOf(nb, g) >= 3);
+  // what they can spare, and of that what we are short of (when we are short of anything they have)
+  const spare = all.filter(g => g !== give && spareOf(nb, g) >= 3), short = spare.filter(g => shareOf(st, g) < 1);
+  const theirs = short.length ? short : spare;
   const get = theirs.sort((a, b) => worth(st, b) / worth(nb, b) - worth(st, a) / worth(nb, a))[0] || (give === 'wool' ? 'grain' : 'wool');
   return { give, get };
 }

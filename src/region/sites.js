@@ -3,7 +3,7 @@
 // No DOM, no RNG: everything follows from the land. Numbers are first guesses, in the shape of the rough
 // village in docs/phase1-trade-plan.md (section 2), so the first neighbour can be started from a site.
 import { W, H, T, DEPOSIT_KINDS } from './gen.js';
-import { wayBetween } from './ways.js';
+import { wayBetween, NEAR_DAYS } from './ways.js';
 
 export const REACH = 10;          // tiles: about a day's walk; everything inside is the village's own land
 export const DIG_REACH = 22;      // tiles: folk walk further to a quarry or a mine; deposits past REACH count half
@@ -153,7 +153,7 @@ function tradeLinks(g) {
 const isleOf = (g, s) => g.isle[s.y * W + s.x];
 function wayTo(g, h, o, sea = true) {   // travel days by the way worked out over land or sea (ways.js)
   const w = wayBetween(g, g.sites.indexOf(h), g.sites.indexOf(o), sea);
-  return w ? w.days : Infinity;
+  return w && w.days <= NEAR_DAYS ? w.days : Infinity;   // first neighbours are near; the far ways are drawn but not chosen
 }
 const NB_KIND = { farm: 'hill', fish: 'wood', band: 'farm' };
 

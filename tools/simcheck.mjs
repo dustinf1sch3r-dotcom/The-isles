@@ -5,7 +5,7 @@ import { regionOf, homeLand } from '../src/homeland.js';
 import { network, nearestOn, trackTiles } from '../src/tracks.js';
 import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, toggleWork, bestCampTile, canCoppice, toggleCoppice, canPasture, togglePasture,
   bloomeryAllowed, hasBloomery, ironMineAllowed, setStewards, stewardsNeeded, setAim } from '../src/sim.js';
-import { suggestRun, addRun, sendable, spareOf } from '../src/trade.js';
+import { suggestRun, addRun, sendable, spareOf, shareOf } from '../src/trade.js';
 import { roughFolk } from '../src/rough.js';
 // STEWARDS=0 runs the 'all' player with no stewards (the board in its default order)
 const STEWARDS = process.env.STEWARDS !== '0';
@@ -138,11 +138,11 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
       // ragged folk send for clothing first: hides, wool, leather or cloth, whichever the neighbour has most to spare
       if (st.clad < 0.7) { const c = ['clothing', 'cloth', 'leather', 'hides', 'wool'].map(g => [g, spareOf(s.neighbours[0], g)]).sort((a, b) => b[1] - a[1])[0]; if (c[1] >= 5 && c[0] !== one.give) one.get = c[0]; }
       const n1 = Math.min(48, Math.round(sendable(s, st, one.give) * 0.3));
-      if (n1 >= 6) addRun(s, st, 1, one.give, one.get, n1, [2]);
+      if (n1 >= 6 && shareOf(st, one.get) < 1) addRun(s, st, 1, one.give, one.get, n1, [2]);   // only for what we are short of
       // and the hamlet sends the summer's catch for hides or wool when its folk go thin (the plan's fish-for-hides run)
       if (start === 'fish' && st.clad < 0.8) { const nb = s.neighbours[0], c = ['hides', 'wool', 'leather', 'cloth'].sort((a, b) => spareOf(nb, b) - spareOf(nb, a))[0]; if (spareOf(nb, c) >= 5) addRun(s, st, 1, 'fish', c, 36, [1]); }
       const two = suggestRun(s, st, 1);
-      if (two.give !== one.give && two.get !== one.get) { const n2 = Math.min(36, Math.round(sendable(s, st, two.give) * 0.2)); if (n2 >= 6) addRun(s, st, 1, two.give, two.get, n2, [0]); }
+      if (two.give !== one.give && two.get !== one.get) { const n2 = Math.min(36, Math.round(sendable(s, st, two.give) * 0.2)); if (n2 >= 6 && shareOf(st, two.get) < 1) addRun(s, st, 1, two.give, two.get, n2, [0]); }
     }
     for (let q = 0; q < 4; q++) {
       if (st.kind === 'band') {

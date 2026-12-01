@@ -14,12 +14,14 @@ export const FORD_FLOW = 450;      // rivers draining more than this have no for
 export const FORD_COST = 2;        // a crossing adds this
 export const PASS_H = 0.3;         // ground above this height on a road is a pass (the moor and high ground band)
 export const DAY_TILES = 10;       // plain tiles walked in a day
-export const ROAD_DAYS = 9;        // the furthest a village is reached by road
+export const ROAD_DAYS = 14;       // the furthest a village is reached by road (over 10 days a run takes two seasons)
+export const NEAR_DAYS = 9;        // a first neighbour is chosen from those this near (by road or boat)
 export const SEA_DAYS = 5;         // the furthest a village is reached by boat (about the old straight-line reach of 80 tiles)
 export const BOAT_TILES = 30;      // sea tiles rowed or sailed in a day
 export const OPEN_SEA = 8;         // sea tiles further than this from land are open water and count double
 export const LOAD_DAYS = 1;        // a day to load and unload a boat
-const SHORE_REACH = 5;             // how far from a village its boats may put out
+const SHORE_REACH = 10;            // how far from a village its boats may put out (as far as sites.js counts it a sea village)
+const HOME_REACH = 2;              // folk always have a way out of their own village: crags and big rivers this near are passable
 const SHARE_NAME = 3;              // crossings this close share one name
 
 const FORD_WORDS = ['Hart', 'Ash', 'Bram', 'Hol', 'Wal', 'Ald', 'Sal', 'Thet', 'Sedge', 'Cran', 'Dur', 'Ell',
@@ -61,11 +63,17 @@ function makeHeap(n) {
 
 // Cost of stepping onto each land tile on foot (Infinity: no way).
 function groundCosts(g) {
-  const c = new Float32Array(N);
+  const c = new Float32Array(N), home = new Uint8Array(N);
+  for (const s of g.sites) for (let y = s.y - HOME_REACH; y <= s.y + HOME_REACH; y++) for (let x = s.x - HOME_REACH; x <= s.x + HOME_REACH; x++)
+    if (x >= 0 && y >= 0 && x < W && y < H) home[y * W + x] = 1;
   for (let i = 0; i < N; i++) {
-    if (!g.land[i] || g.lake[i] || g.slope[i] > STEEP || (g.river[i] && g.flow[i] > FORD_FLOW)) { c[i] = Infinity; continue; }
+    if (!g.land[i] || g.lake[i]) { c[i] = Infinity; continue; }
     const t = g.terrain[i];
     let k = t === T.SAND ? SAND : t === T.MOOR ? MOOR : t === T.BOG ? BOG : t === T.HIGH ? HIGH : PLAIN;
+    if (g.slope[i] > STEEP || (g.river[i] && g.flow[i] > FORD_FLOW)) {
+      if (!home[i]) { c[i] = Infinity; continue; }
+      k = Math.max(k, HIGH);   // the village's own path down the crag, or its own crossing of the big river
+    }
     if (g.forest[i] > 0.5) k *= WOODS;
     c[i] = k;
   }
@@ -129,7 +137,7 @@ export function waysOf(g) {
     return name;
   };
 
-  const ways = [], byPair = new Map();
+  const ways = [], byPair = new Map(), roadOnly = new Map();   // roadOnly: the road where boats are quicker
   const key = (a, b) => a < b ? a * 1000 + b : b * 1000 + a;
   const at = s => s.y * W + s.x;
 
@@ -176,25 +184,31 @@ export function waysOf(g) {
     if (!shores[a].length) continue;
     search(shores[a], sea, seaLimit, dist, prev, heap, ++stamp, mark, null);
     for (let b = a + 1; b < S.length; b++) {
-      if (!shores[b].length || byPair.has(key(a, b))) continue;
+      if (!shores[b].length) continue;
       let best = -1;
       for (const j of shores[b]) if (mark[j] === stamp && (best < 0 || dist[j] < dist[best])) best = j;
       if (best < 0 || dist[best] > seaLimit) continue;
       const c = dist[best], path = trace(prev, best);
       const pts = [[S[a].x, S[a].y], ...thin(path), [S[b].x, S[b].y]];
       const w = { a, b, by: 'sea', days: Math.max(1, Math.round(c / BOAT_TILES + LOAD_DAYS)), cost: Math.round(c * 10) / 10, pts, fords: [], pass: null };
-      ways.push(w); byPair.set(key(a, b), w);
+      const road = byPair.get(key(a, b));
+      if (road && road.days <= w.days) continue;   // boats only where they are quicker than the road
+      if (road) roadOnly.set(key(a, b), road);
+      if (road) ways[ways.indexOf(road)] = w; else ways.push(w);
+      byPair.set(key(a, b), w);
     }
   }
-  const res = { list: ways, byPair, key };
+  const res = { list: ways, byPair, roadOnly, key };
   if (S.every(s => s.sea !== undefined)) g._ways = res;   // boats need profileSites' sea flags: cache only once they are set
   return res;
 }
 
 // The way from site a to site b (pts run from a), or null. sea false: only a road.
 export function wayBetween(g, a, b, sea = true) {
-  const ws = waysOf(g), w = ws.byPair.get(ws.key(a, b));
-  if (!w || (!sea && w.by === 'sea')) return null;
+  const ws = waysOf(g), k = ws.key(a, b);
+  let w = ws.byPair.get(k);
+  if (w && !sea && w.by === 'sea') w = ws.roadOnly.get(k);
+  if (!w) return null;
   return w.a === a ? w : { ...w, a, b: w.a, pts: w.pts.slice().reverse() };
 }
 

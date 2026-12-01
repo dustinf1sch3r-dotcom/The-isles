@@ -1,7 +1,7 @@
 // node proto/region/check.mjs : checks the region generator over seeds 1..8.
 import { generateRegion, components, DEPOSIT_KINDS, W, H } from '../../src/region/gen.js';
 import { profileSites } from '../../src/region/sites.js';
-import { ROAD_DAYS, SEA_DAYS } from '../../src/region/ways.js';
+import { NEAR_DAYS } from '../../src/region/ways.js';
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
 let fails = 0;
@@ -35,7 +35,7 @@ for (const seed of SEEDS) {
   if (new Set(g.starts.map(st => st.site)).size !== g.starts.length) fail(seed, 'two starts share a site');
   for (const st of g.starts) {
     if (!(st.neighbour >= 0)) { fail(seed, `${st.start} start has no neighbour`); continue; }
-    if (!(st.days >= 1 && st.days <= (st.way === 'sea' ? SEA_DAYS : ROAD_DAYS))) fail(seed, `${st.start} start neighbour ${st.days} days off by ${st.way}`);
+    if (!(st.days >= 1 && st.days <= NEAR_DAYS)) fail(seed, `${st.start} start neighbour ${st.days} days off by ${st.way}`);
   }
   if (hash(g) !== hash(generateRegion(seed))) fail(seed, 'not deterministic');
 
