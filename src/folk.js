@@ -173,7 +173,15 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aCell;')
       .replace('#include <uv_vertex>', `#include <uv_vertex>\nvMapUv = (uv + aCell) * vec2(${(1 / FOLK_COLS).toFixed(8)}, ${(1 / FOLK_ROWS).toFixed(8)});`);
+    // the folk take most of the year's light from the ground they stand on: warm in autumn, grey in winter
+    if (opts.tint) {
+      sh.uniforms.uGround = opts.tint;
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uGround;')
+        .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= mix(vec3(1.0), uGround, 0.75);');
+    }
   };
+  mat.customProgramCacheKey = () => 'folk' + (opts.tint ? '-tint' : '');
   const mesh = new THREE.InstancedMesh(geo, mat, MAX);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false; mesh.renderOrder = order; mesh.visible = false;
@@ -238,6 +246,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     doors = homes.map(h => [h.x, h.y + (h.size ? 7 : 6)]).sort((a, b) => Math.hypot(a[0] - hx, a[1] - hy) - Math.hypot(b[0] - hx, b[1] - hy)).slice(0, 40);
     const HOME = town ? world.village.r * 0.6 : st.kind === 'band' ? 30 : 50;
     const jobs = []; // [name, hands, place(i, n) -> fig fields]
+    // the band dresses in hides; a village in dyed wool, the elders about the houses
+    const lookFor = (job, id) => { const h = hash(id, 9, st.x | 0); return st.kind === 'band' ? 6 + Math.floor(h * 2) : Math.floor(h * (job === 'home' ? 6 : 5)); };
     const add = (name, hands, place) => { if (hands > 0.01) jobs.push({ name, hands, place }); };
 
     if (st.kind === 'band') {
@@ -247,7 +257,9 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         const a = (i / n) * 6.28 + hash(i, 5) * 1.5;
         let cx = hx + Math.cos(a) * 40, cy = hy + Math.sin(a) * 40;
         if (!dryLine(hx, hy, cx, cy)) { cx = hx; cy = hy; }
-        return { pose: 'idle', x: hx, y: hy, wander: { cx, cy, r: 90, far: 1 } };
+        // they gather round the hearth, not in it, before setting out
+        const s = spotNear(hx + Math.cos(a) * 15, hy + 5 + Math.sin(a) * 10, 3, 14, i) || [hx, hy];
+        return { pose: 'idle', x: s[0], y: s[1], wander: { cx, cy, r: 90, far: 1 } };
       });
       // gatherers in the nearest woods
       let wx = hx, wy = hy, bd = 1e9;
@@ -346,7 +358,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         const id = figs.length;
         f.job = j.name; f.id = id;
         // grown folk at work; at home the elders too
-        f.look = Math.floor(hash(id, 9, st.x | 0) * (j.name === 'home' ? FOLK_LOOKS : FOLK_LOOKS - 1));
+        f.look = lookFor(j.name, id);
         f.row = folkRow(f.look, OUTFIT[j.name] || 0, winter, ragged);
         f.rate = f.pose === 'row' ? 1.3 : f.pose === 'loom' ? 1.6 : 2 + hash(id, 4) * 1.2;
         f.ph = hash(id, 6) * 10;
@@ -355,6 +367,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         const p = prev.get(f.key);
         if (p && !p.o.used && Math.abs(p.f.x - f.x) < 1 && Math.abs(p.f.y - f.y) < 1 && p.f.pose === f.pose) {
           for (const k of ['id', 'ph', 'fromDoor', 'path', 'len', 't0', 'loop', 'loopT0', 'wander', 'look']) f[k] = p.f[k];
+          if ((f.look >= 6) !== (st.kind === 'band')) f.look = lookFor(j.name, id); // settled folk take to wool
           f.row = folkRow(f.look, OUTFIT[j.name] || 0, winter, ragged);
           f.carried = true; p.o.used = true;
         }
@@ -404,7 +417,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         const [dx, dy] = o.home ? [o.x, o.y] : door(figs.length + 7);
         const r = o.home ? { path: [[o.x, o.y]], len: 0 } : route(o.x, o.y, dx, dy);
         figs.push({ job: o.job, id: 2000 + figs.length, pose: o.job === 'sheep' ? 'sheep' : 'walk', x: dx, y: dy, path: r.path, len: r.len, t0: t, gone: true, key: 'gone:' + figs.length,
-          row: folkRow(o.look ?? Math.floor(hash(figs.length, 9) * (FOLK_LOOKS - 1)), OUTFIT[o.job] || 0, winter, ragged), look: o.look, rate: 2, ph: 0, face: 1 });
+          row: folkRow(o.look ?? lookFor(o.job, figs.length), OUTFIT[o.job] || 0, winter, ragged), look: o.look, rate: 2, ph: 0, face: 1 });
       }
     }
     // wanderers set off from where they arrive, each in its own time

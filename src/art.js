@@ -1882,7 +1882,7 @@ const EMB_S = ['#3a1c10', '#7a3418', '#a8481e', '#c8582a', '#e08a3a', '#f0b860']
 export const FOLK_CELL = [8, 10];
 export const FOLK_FRAMES = 4;
 export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep'];
-export const FOLK_LOOKS = 6;      // 0-4 grown folk, 5 an elder; even looks wear a tunic, odd a long kirtle
+export const FOLK_LOOKS = 8;      // 0-4 grown folk in dyed wool, 5 an elder, 6-7 the band in hides
 export const FOLK_OUTFITS = ['plain', 'hat', 'apron', 'cap', 'spear'];
 export const FOLK_COLS = FOLK_POSES.length * FOLK_FRAMES, FOLK_ROWS = 2 * 2 * FOLK_OUTFITS.length * FOLK_LOOKS;
 export const folkRow = (look, outfit, winter, ragged) => (((ragged ? 2 : 0) + (winter ? 1 : 0)) * FOLK_OUTFITS.length + outfit) * FOLK_LOOKS + look;
@@ -1891,15 +1891,17 @@ const FW = 16, FH = 20;            // a cell in fine pixels
 const LOOKS = [
   // garb, dye [main, trim], winter dye, cloak, hair, hose, coif
   { kirtle: 0, dye: ['#b8a27a', '#7e6a48'], wdye: ['#8a7858', '#5c4c34'], cloak: '#6a5640', hair: '#4a3222', hose: '#7a6448' },
-  { kirtle: 1, dye: ['#9a4c32', '#6a3222'], wdye: ['#743a28', '#4e281c'], cloak: '#5a4a3c', hair: '#b8955a', hose: '#6e5a3e' },
-  { kirtle: 0, dye: ['#5e7896', '#3e5068'], wdye: ['#4a5c74', '#323e50'], cloak: '#5e5246', hair: '#2a2220', hose: '#6c6450' },
-  { kirtle: 1, dye: ['#7c8a72', '#56604e'], wdye: ['#5e6a58', '#40483c'], cloak: '#6e5a44', hair: '#6a4a2e', hose: '#7a6a4c', coif: '#e4dcc8' },
+  { kirtle: 1, dye: ['#94503a', '#663626'], wdye: ['#703c2c', '#4c2a1e'], cloak: '#5a4a3c', hair: '#b8955a', hose: '#6e5a3e' },
+  { kirtle: 0, dye: ['#66788a', '#465260'], wdye: ['#4e5a68', '#363e48'], cloak: '#5e5246', hair: '#2a2220', hose: '#6c6450' },
+  { kirtle: 1, dye: ['#7c8a72', '#56604e'], wdye: ['#5e6a58', '#40483c'], cloak: '#6e5a44', hair: '#6a4a2e', hose: '#7a6a4c', coif: '#dcd2bc' },
   { kirtle: 0, dye: ['#8a6a48', '#5e4630'], wdye: ['#6a5238', '#483626'], cloak: '#545a52', hair: '#7a4228', hose: '#646050' },
   { kirtle: 0, dye: ['#8e8670', '#625c4c'], wdye: ['#6e6856', '#4c4838'], cloak: '#5c4e40', hair: '#b4b0a6', hose: '#6a5e48', elder: 1 },
+  { kirtle: 0, dye: ['#a8885e', '#6e5236'], wdye: ['#8a6c48', '#5a4430'], cloak: '#7a6046', hair: '#3e2a1c', hose: '#8a6c4a' },
+  { kirtle: 1, dye: ['#8a6a46', '#5a4228'], wdye: ['#725638', '#4a3622'], cloak: '#6a5a46', hair: '#5a3a24', hose: '#7a5e40' },
 ];
 const RAGGED = '#8c8470';
 const SKIN = '#c99a72', SKIN_L = '#d8ad86', SKIN_D = '#a87c58';
-const HANDLE = '#7a5634', METAL = '#b4b4a8', METAL_D = '#76766c';
+const HANDLE = '#7a5634', METAL = '#aeaa9c', METAL_D = '#727064';
 const STRAW = '#d8c07a', STRAW_D = '#b09a58', LEATHER = '#6a4a30', LEATHER_D = '#4e3622', CAP = '#7a3a2c', SHOE = '#2e241a';
 
 const rgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
@@ -2109,7 +2111,7 @@ function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
 function drawSheepFigure(fr, winter) {
   const px = new Array(FW * FH).fill(null);
   const set = (x, y, c) => { if (x >= 0 && y >= 0 && x < FW && y < FH) px[y * FW + x] = c; };
-  const w = winter ? '#cfc6b2' : '#e2dccb', wd = winter ? '#aea690' : '#c4bca6', wl = winter ? '#ddd4c0' : '#f0eadb', head = '#3a3026', leg = '#3a3026';
+  const w = winter ? '#c8beaa' : '#d8d0bc', wd = winter ? '#a89e88' : '#b8ae98', wl = winter ? '#d6ccb8' : '#e6decb', head = '#3a3026', leg = '#3a3026';
   const by = 10;
   // legs
   const legs = fr === 2 ? [[4, 0], [6, 1], [9, 1], [11, 0]] : fr === 3 ? [[4, 1], [6, 0], [9, 0], [11, 1]] : [[4, 0], [6, 0], [9, 0], [11, 0]];
@@ -2143,7 +2145,7 @@ export function drawFolkSheet() {
       for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < cwF && Y < chF && px[Y * cwF + X]) { n = px[Y * cwF + X]; break; } }
       if (!n) continue;
       const v = RGB(n);
-      D[o] = Math.round(v[0] * 0.32 + 14); D[o + 1] = Math.round(v[1] * 0.3 + 10); D[o + 2] = Math.round(v[2] * 0.28 + 6); D[o + 3] = 200;
+      D[o] = Math.round(v[0] * 0.28 + 30); D[o + 1] = Math.round(v[1] * 0.26 + 20); D[o + 2] = Math.round(v[2] * 0.22 + 10); D[o + 3] = 185;
     }
   };
   for (let row = 0; row < FOLK_ROWS; row++) {
