@@ -10,11 +10,13 @@ Design doc for the next big phase. No code yet. Written 2026-12-01.
 2. **Prominence.** Your **standing** comes from your folk, your hold on trade, and the villages that owe
    you allegiance. It earns three titles in turn: **Local Lord**, **Petty King**, **King**.
 3. **Other villages are living villages.** They grow, starve, trade and found new villages on the same
-   rules as yours, run in less detail. No war at first.
+   rules as yours, run in less detail. They trade, and they can also make war.
 4. **The view.** You start zoomed in on your own village, as now, with the wider world dim at the edges.
    Trade opens around year 20 to 30, once you have a surplus and a dock or a cart track out. Then you can
    zoom out to a region map of villages, routes and goods. Your home village stays in full detail; villages
    sworn to you are run through stewards and orders, not tile by tile.
+5. **Geography decides** soil fertility and where deposits lie (section 1).
+6. **War comes early**, as a second way to allegiance beside trade, and is more than raiding (section 4).
 
 Everything below is a proposal built on those four answers. Numbers are first guesses to be tuned.
 
@@ -64,6 +66,43 @@ Names in play would be made up per seed in a plain, old-sounding style (for exam
 The three starts stay, and each picks a fitting region: the farming village in the southern lowland, the
 fishing hamlet on the fen coast or the western isle, the wandering band in the middle woods or hills.
 The start chooses a spot with what that start needs to live, and lacks at least two things it will want later.
+
+### Geography decides soil and deposits (settled 2026-12-01)
+
+The land is generated first (height, rivers, rain, warmth), and soil and deposits are read off it, never
+scattered by chance.
+
+**Soil, tile by tile.** Every land tile has a fertility worked out from:
+
+- **Height and slope.** River valleys and lowland plains are rich; hill slopes and moor are thin and stony,
+  better for sheep than grain.
+- **Water.** Ground along rivers is the best. Bog and fen are poor for grain until drained (a later work),
+  but good grazing.
+- **North and south.** The north has a shorter growing season and colder winters: lower yields, more
+  firewood burned, herds that need more winter fodder.
+- **East and west.** The west is wetter: better grass, worse grain. The east is drier and better for grain.
+
+A field's yield comes from the soil under it, so where you plough matters. Soil shows as a soft change in
+the drawn ground (dark, deep earth against pale, stony ground), never as icons. Clicking a tile names it:
+"Good deep soil", "Thin and stony", "Wet ground".
+
+**Crops.** One grain stock for now; soil and climate shape its yield. Crop kinds (wheat in the south, oats
+and barley in the north and on hills) come later.
+
+**Deposits follow the rock and water:**
+
+| Deposit | Found in |
+|---|---|
+| Stone | hills and high ground, sea cliffs |
+| Copper | old hard rock in the hills |
+| Iron rock | the high north |
+| Bog iron | wet low ground, fens and bogs |
+| Clay | along rivers and in valleys |
+| Salt | flat, sheltered coasts (salt pans) |
+| Peat | bog and moor (with the world map) |
+
+**On today's map:** phase 2 gives the 96x96 trial map a soil layer and rivers, and simcheck gets growth
+targets for good ground and for poor ground.
 
 ---
 
@@ -157,7 +196,7 @@ herd, wood, crafts) and a **bearing towards you** (from wary to sworn).
 - Send out daughter villages when crowded (this is how the world fills up over centuries).
 - Turn to a stronger neighbour in hard times. That is where allegiance comes from.
 
-### How allegiance works (without war)
+### How allegiance is won by trade and care
 
 A village's bearing towards you rises when you:
 
@@ -175,8 +214,47 @@ When the bearing is high enough the village **swears to you**. A sworn village:
 It can **break away** if neglected: no relief in a hunger year, tribute set too high, or a rival great
 village courting it. That keeps a large holding from running itself.
 
-Other great villages gather sworn villages by the same rules, so there are rival lords to outgrow, even
-without war.
+Other great villages gather sworn villages by the same rules, so there are rival lords to outgrow.
+
+### War: the other way to allegiance (settled 2026-12-01: early, more than raiding)
+
+War arrives with allegiance (phase 5), not after King. It is counted in aggregate like everything else:
+no named warriors, no battle screen.
+
+**The levy.** A Levy row on the Jobs board calls grown hands to arms. Every hand in the levy is a hand
+out of the fields, so a summer war costs a harvest. A small standing **war band** can be kept later,
+fed from the store all year.
+
+**Arms.** The smithy makes **spears and shields** (wood and copper, later iron). Arms work like tools:
+a levy with iron arms is worth far more than one with sharpened sticks. Leather and cloth count as
+padding. This gives the iron age and the tannery a second purpose.
+
+**What a war is for.** The player declares a war with an aim, and the aim sets the terms of peace:
+
+| Aim | If won |
+|---|---|
+| Raid | Carry off goods from their store; they hate you, others fear you |
+| Tribute | They pay a share each autumn for some years, without swearing |
+| Submission | They swear to you by force (low bearing, quick to break away unless held) |
+| Land | You take a deposit, wood or stretch of coast from them |
+
+**How it plays out.** A war runs over seasons. Each campaigning season (spring to autumn, never winter)
+the two sides' strength is compared: levy size x arms x food in hand x home ground (defenders gain;
+a palisade or wall gains more). Losses fall on the grown band as deaths. A side that runs short of food
+or loses most of its levy sues for peace. The result is told in a few plain lines, and the clock pauses.
+
+**Defence.** Palisade, then stone wall, as big builds. Sworn villages can be called to send levies, and
+expect you to come when they are attacked: failing them is the quickest way to lose them.
+
+**The world goes to war too.** Living villages and rival lords raid and fight each other and you. Sea
+raiders strike coasts from phase 5. A strong neighbour can demand your tribute.
+
+**Costs that keep war from being the easy road.** Lost hands and harvests; villages taken by force break
+away more easily; every village that hears of it trusts you less in trade; a long war brings hunger
+and sickness. Trade and care stay the cheaper path for most of the game; war is faster and riskier.
+
+**Balance check.** worldcheck runs a trading player and a warring player on the same seeds: both should
+reach Local Lord, and the warring one should lose more folk getting there.
 
 ### Standing and titles
 
@@ -245,7 +323,8 @@ Mouse wheel zooms out through all three. A new key (M) jumps to the region map.
 - Sworn villages are run by orders, not by hand.
 - Trade runs are standing orders, not one-off trips.
 - The clock already pauses itself on great events. New ones: a village swears or breaks away, a boat is
-  lost, hunger in a sworn village, a rival takes a title, you take a title.
+  lost, hunger in a sworn village, war declared on you or a sworn village, a battle's end, peace, a rival
+  takes a title, you take a title.
 - 8x speed for quiet years stays the main tool for long play.
 
 ### When things open up
@@ -254,13 +333,13 @@ Mouse wheel zooms out through all three. A new key (M) jumps to the region map.
 |---|---|
 | 0 to 20 | Your village only, as now. Neighbours are names at the map edge. |
 | 20 to 30 | First trade run with a neighbour (needs surplus and a dock or cart track). Region view opens. |
-| 40 to 80 | More partners, boats across the sea, first sworn village. |
+| 40 to 80 | More partners, boats across the sea, first sworn village; war and the levy open. |
 | 60 to 100 | Local Lord. |
 | 150 or so | Petty King. |
 | 250+ | King. |
 
-A full game to King is long. That fits "balanced for long sittings", but the doc's open question 3 asks
-whether a faster game setting is wanted.
+A full game to King is long. That fits "balanced for long sittings". The pace is kept as it is and looked
+at again once allegiance is playable (settled 2026-12-01).
 
 ---
 
@@ -307,8 +386,10 @@ whether a faster game setting is wanted.
    texture; home art as now.
 8. **Determinism.** More villages means more chances of using `Math.random` by mistake. Guard: rough
    villages draw from the seeded RNG only; worldcheck tests it.
-9. **Scope creep.** War, religion, law, coin, towns all want in. Guard: the roadmap below does trade and
-   allegiance first and leaves war for last.
+9. **Scope creep.** War, religion, law, coin, towns all want in. Guard: war is kept in aggregate (levy,
+   arms, seasons, terms) with no battle screen; religion waits; law, towns and coin come with the titles.
+11. **War swamps trade.** If fighting is cheaper than trading, nobody trades. Guard: war costs harvests,
+    hands and trust; worldcheck compares a trading and a warring player.
 10. **Copying.** The isles must not trace the real British Isles' coasts or use real names. The generator
     shapes them from noise around a broad layout only.
 
@@ -322,25 +403,32 @@ Each phase is its own thread and PR, with screenshots and Dustin's OK before mer
    sea. Trade runs as standing orders, a Carriers row on the Jobs board, worth by scarcity, Keep marks.
    This proves the rough sim and trade on a small scale. The fishing hamlet's hides problem gets its fix
    here (fish for hides).
-2. **Scarcity.** Deposits by region on the trial map (seeds that lack stone or copper), salt as a new good,
-   the Ledger's "we lack" line.
-3. **The world map.** Generate the two islands at low detail, region view and the M key, your home patch
-   placed inside it, 12 to 20 rough villages, `isles3` saves, worldcheck.
+2. **Geography and scarcity.** On the trial map: rivers, a soil layer that sets each field's yield,
+   deposits read off the land (seeds that lack stone or copper), salt pans and salt as a new good, the
+   Ledger's "we lack" line, simcheck targets for good and poor ground.
+3. **The world map.** Generate the two islands at low detail with height, rivers, rain and warmth, region
+   view and the M key, your home patch placed inside it, 12 to 20 rough villages, peat, `isles3` saves,
+   worldcheck.
 4. **Living villages.** Villages trade with each other, grow, starve, send out daughter villages.
-5. **Allegiance and Local Lord.** Bearing, swearing, tribute, orders, breaking away, the first title.
+5. **Allegiance, war and Local Lord.** Bearing, swearing, tribute, orders, breaking away; the levy, arms,
+   palisades, wars with aims and terms, sea raiders; the first title.
 6. **Petty King and King.** Laws, roads between villages, towns, then coin and markets.
-7. **Later.** Raiders and war, more isles, visiting sworn villages in full detail.
+7. **Later.** Standing war bands, stone walls and keeps, crop kinds, draining bogs, more isles.
 
 ---
 
-## 10. Open questions for later phases
+## 10. Settled questions (Dustin, 2026-12-01)
 
-Not needed now; asked when their phase starts, each with a suggested pick.
-
-1. **Should the neighbour in phase 1 be off the map edge or on the map?** Suggest off the edge (a marker
-   and a road out), so the 96x96 map and its balance stay as they are.
-2. **Is salt the one new good, or are there more (peat, timber grades, tin)?** Suggest salt only for now;
-   peat when the world map comes.
-3. **Is a faster game wanted (title in fewer years)?** Suggest no for now; revisit after phase 5 play.
-4. **Do sworn villages ever get full-detail visits?** Suggest not until play shows a need.
-5. **When does war come?** Suggest after King, or as raiders from the sea after phase 5.
+1. **The first neighbour** sits off the map edge: a marker and a road or sea lane out, so the 96x96 map
+   and its balance stay as they are.
+2. **New goods:** salt only for now; peat with the world map.
+3. **Pace:** titles keep the pace above; looked at again after allegiance is playable.
+4. **Sworn villages** are not visited in full detail; they stay drawn villages on the region map unless
+   play shows a need.
+5. **War** comes early, with allegiance in phase 5, and is more than raiding (section 4).
+6. **Fertility** comes from the land: river valleys and plains rich, hills thin, bogs poor until drained,
+   the north shorter-seasoned, the west wetter.
+7. **Soil is tile by tile**, shown in the drawn ground and named on a click.
+8. **Deposits follow geology** (section 1's table).
+9. **One grain stock** for now; crop kinds later.
+10. **Soil and rivers reach today's map in phase 2**, with simcheck targets for good and poor ground.
