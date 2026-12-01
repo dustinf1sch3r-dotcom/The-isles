@@ -11,7 +11,7 @@ band (hunts over its grounds, may settle and found a village). `?start=farm|fish
 the choice, `?seed=N` picks another map.
 
 Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks.
-Next on the roadmap: trade. In flight: PR #46 (villagers at work on the map when zoomed in), the pasture PR.
+Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: PR #46 (villagers at work on the map when zoomed in), PR #63 (pasture and flocks).
 
 ## Tech
 
@@ -105,6 +105,10 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   Untended flocks lose beasts in winter. Flocks keep their hands when food is short. The common herd stays as it was.
   simcheck's 'all' player hedges one per 30 folk when clothing runs short; `PASTURE=0` runs it without.
 - Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in.
+- Villagers are side-on (a view from above was tried and dropped), with no outline, shaded like the roofs, and they
+  cast a shadow down and to the right like the houses (worked out in the folk shader). Clothes show the work (straw hat
+  in the fields, apron at the smithy and tannery, cap at the boats, spear for hunters), hoods and cloaks in winter, the
+  band in hides. Workshop crews stand at fixed STATIONS in `src/folk.js`, where the work is drawn in art.js.
 
 ## Art and text
 

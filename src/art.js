@@ -2051,94 +2051,290 @@ function smithy(put, cx, cy, b) {
 }
 const EMB_S = ['#3a1c10', '#7a3418', '#a8481e', '#c8582a', '#e08a3a', '#f0b860'].map(hex);
 
-// --- Folk: tiny working figures, one sheet of 6x8 cells ---
-// Columns are poses (two frames each); rows are clothing: five dyes, then the same for winter,
-// then all ten again worn ragged. Figures face right; the tool is on the right.
-export const FOLK_CELL = [6, 8];
-export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep'];
-export const FOLK_COLS = FOLK_POSES.length * 2, FOLK_ROWS = 20;
-const FOLK_PX = {
-  walk: [['......', '..h...', '..s...', '.ccc..', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
-    ['......', '..h...', '..s...', '.ccc..', '.ccc..', '.cdc..', '..l...', '.zzz..']],
-  hoe: [['....m.', '..h.t.', '..s.t.', '.ccct.', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
-    ['......', '......', '..h...', '.ccs..', '.ccct.', '.cdc.t', '.l.l.m', '.zzz..']],
-  reap: [['......', '......', '...h..', '..ccs.', '.ccc.m', '.cdc..', '.l.l..', '.zzz..'],
-    ['......', '......', '...h..', '..cs..', '.ccc..', '.cdcm.', '.l.lm.', '.zzz..']],
-  axe: [['...mm.', '..ht..', '..st..', '.ccc..', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
-    ['......', '..h...', '..s...', '.ccctm', '.ccc.m', '.cdc..', '.l.l..', '.zzz..']],
-  pick: [['..mmm.', '..ht..', '..st..', '.ccc..', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
-    ['......', '......', '..h...', '.ccst.', '.ccc.t', '.cdc.m', '.l.lmm', '.zzz..']],
-  hammer: [['......', '..h.m.', '..s.t.', '.ccct.', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
-    ['......', '..h...', '..s...', '.ccc..', '.ccctm', '.cdc.m', '.l.l..', '.zzz..']],
-  scrape: [['......', '......', '..h...', '.cccs.', '.ccc.x', '.cdcxx', '.l.lxx', '.zzz..'],
-    ['......', '......', '...h..', '.ccs..', '.ccc.x', '.cdcxx', '.l.lxx', '.zzz..']],
-  loom: [['.....o', '..h..o', '..s.yo', '.cccyo', '.ccc.o', '.cdc.o', '.l.l.o', '.zzz..'],
-    ['.....o', '..h..o', '..s..o', '.ccsyo', '.ccc.o', '.cdc.o', '.l.l.o', '.zzz..']],
-  row: [['......', '......', '......', '..h...', '..s...', '.ccct.', '.ccc.t', '......'],
-    ['......', '......', '......', '..h...', '..s...', 'tccc..', 't.cc..', '......']],
-  idle: [['......', '..h...', '..s...', '.ccc..', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
-    ['......', '...h..', '...s..', '.ccc..', '.ccc..', '.cdc..', '.l.l..', '.zzz..']],
-  child: [['......', '......', '......', '..h...', '.ccc..', '.cdc..', '.l.l..', '.zzz..'],
-    ['......', '......', '......', '..h...', '.ccc..', '.cdc..', '..l...', '.zzz..']],
-  sheep: [['......', '......', '......', '......', '.www..', 'kwwww.', '.wwww.', '.l..l.'],
-    ['......', '......', '......', '......', '..www.', '.wwww.', 'kwwww.', '.l..l.']],
+// --- Folk: small working figures, one sheet of cells ---
+// Each cell is 8 x 10 world pixels, drawn in fine pixels (16 x 20) straight into the sheet, feet one world
+// pixel above the cell's foot. Columns are poses, four frames each; rows are a look (garb, dye and hair),
+// an outfit for the work (straw hat, leather apron, cap, spear), winter (hood and cloak) and rags.
+// Figures face right; the tool is in the front hand. Each has a thin dark edge and a soft shadow at the feet.
+export const FOLK_CELL = [10, 12];
+export const FOLK_FOOT = 2.5;     // world px from the cell's foot up to where the feet stand
+export const FOLK_FRAMES = 4;
+// hammer, scrape and loom bring their own block, hide or loom; the bare forms are for a workshop, where the anvil,
+// the drying frames and the loom are drawn already
+export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep', 'hammerBare', 'scrapeBare', 'loomBare'];
+export const FOLK_LOOKS = 8;      // 0-4 grown folk in dyed wool, 5 an elder, 6-7 the band in hides
+export const FOLK_OUTFITS = ['plain', 'hat', 'apron', 'cap', 'spear'];
+export const FOLK_COLS = FOLK_POSES.length * FOLK_FRAMES, FOLK_ROWS = 2 * 2 * FOLK_OUTFITS.length * FOLK_LOOKS;
+export const folkRow = (look, outfit, winter, ragged) => (((ragged ? 2 : 0) + (winter ? 1 : 0)) * FOLK_OUTFITS.length + outfit) * FOLK_LOOKS + look;
+
+const FW = 20, FH = 24;            // a cell in fine pixels; figures are drawn on a 16 x 20 frame set 2 in from the left
+const LOOKS = [
+  // garb, dye [main, trim], winter dye, cloak, hair, hose, coif
+  { kirtle: 0, dye: ['#b8a27a', '#7e6a48'], wdye: ['#8a7858', '#5c4c34'], cloak: '#6a5640', hair: '#4a3222', hose: '#7a6448' },
+  { kirtle: 1, dye: ['#94503a', '#663626'], wdye: ['#703c2c', '#4c2a1e'], cloak: '#5a4a3c', hair: '#b8955a', hose: '#6e5a3e' },
+  { kirtle: 0, dye: ['#66788a', '#465260'], wdye: ['#4e5a68', '#363e48'], cloak: '#5e5246', hair: '#2a2220', hose: '#6c6450' },
+  { kirtle: 1, dye: ['#7c8a72', '#56604e'], wdye: ['#5e6a58', '#40483c'], cloak: '#6e5a44', hair: '#6a4a2e', hose: '#7a6a4c', coif: '#dcd2bc' },
+  { kirtle: 0, dye: ['#8a6a48', '#5e4630'], wdye: ['#6a5238', '#483626'], cloak: '#545a52', hair: '#7a4228', hose: '#646050' },
+  { kirtle: 0, dye: ['#8e8670', '#625c4c'], wdye: ['#6e6856', '#4c4838'], cloak: '#5c4e40', hair: '#b4b0a6', hose: '#6a5e48', elder: 1 },
+  { kirtle: 0, dye: ['#a8885e', '#6e5236'], wdye: ['#8a6c48', '#5a4430'], cloak: '#7a6046', hair: '#3e2a1c', hose: '#8a6c4a' },
+  { kirtle: 1, dye: ['#8a6a46', '#5a4228'], wdye: ['#725638', '#4a3622'], cloak: '#6a5a46', hair: '#5a3a24', hose: '#7a5e40' },
+];
+const RAGGED = '#8c8470';
+const SKIN = '#c99a72', SKIN_L = '#d8ad86', SKIN_D = '#a87c58';
+const HANDLE = '#7a5634', METAL = '#aeaa9c', METAL_D = '#727064';
+const STRAW = '#d8c07a', STRAW_D = '#b09a58', LEATHER = '#6a4a30', LEATHER_D = '#4e3622', CAP = '#7a3a2c', SHOE = '#2e241a';
+
+const rgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const shadeHex = (h, d) => '#' + rgb(h).map(q => Math.max(0, Math.min(255, Math.round(q + d))).toString(16).padStart(2, '0')).join('');
+const mixHex = (a, b, u) => { const A = rgb(a), B = rgb(b); return '#' + A.map((q, i) => Math.round(q + (B[i] - q) * u).toString(16).padStart(2, '0')).join(''); };
+
+// The poses, frame by frame, in fine pixels on the 16 x 20 cell. lean: shoulders and head forward;
+// drop: shoulders and head lower (bending); sit: the whole figure lower, no legs (in the boat).
+// feet: [back, front] as [x, y] (y 16 on the ground); hands: [back, front] or null (hanging);
+// tool: [kind, butt, end]; prop: something set beside the worker.
+const STAND = { feet: [[5, 16], [8, 16]] };
+const POSES = {
+  walk: [
+    { feet: [[6, 16], [7, 16]], hands: [[6, 11], [9, 11]] },                       // passing, both feet down (stands too)
+    { feet: [[4, 16], [9, 16]], hands: [[7, 10], [9, 11]], swing: -1 },             // front foot out, front arm back
+    { feet: [[7, 15], [7, 16]], hands: [[6, 11], [10, 11]] },                       // passing, back foot lifted
+    { feet: [[9, 16], [4, 16]], hands: [[4, 10], [11, 10]], swing: 1 },             // back foot out, front arm forward
+  ],
+  hoe: [
+    { feet: STAND.feet, hands: [[9, 4], [10, 3]], tool: ['hoe', [8, 7], [12, 0]] },
+    { lean: 1, feet: STAND.feet, hands: [[10, 6], [11, 6]], tool: ['hoe', [8, 4], [14, 9]] },
+    { lean: 2, drop: 1, feet: STAND.feet, hands: [[11, 9], [12, 10]], tool: ['hoe', [9, 6], [14, 15]] },
+    { lean: 1, drop: 1, feet: STAND.feet, hands: [[10, 10], [11, 11]], tool: ['hoe', [8, 8], [13, 16]] },
+  ],
+  reap: [
+    { lean: 2, drop: 2, feet: STAND.feet, hands: [[10, 12], [12, 9]], tool: ['sickle', [12, 10], [13, 8]] },
+    { lean: 2, drop: 2, feet: STAND.feet, hands: [[10, 12], [13, 11]], tool: ['sickle', [13, 12], [14, 10]] },
+    { lean: 2, drop: 3, feet: STAND.feet, hands: [[10, 13], [12, 13]], tool: ['sickle', [12, 14], [14, 14]] },
+    { lean: 2, drop: 3, feet: STAND.feet, hands: [[11, 13], [10, 12]], tool: ['sickle', [10, 13], [11, 14]] },
+  ],
+  axe: [
+    { lean: -1, feet: STAND.feet, hands: [[7, 3], [8, 2]], tool: ['axe', [9, 4], [5, 0]] },
+    { feet: STAND.feet, hands: [[9, 3], [10, 3]], tool: ['axe', [9, 5], [12, 0]] },
+    { lean: 2, drop: 1, feet: STAND.feet, hands: [[11, 9], [12, 9]], tool: ['axe', [10, 7], [15, 12]] },
+    { lean: 1, feet: STAND.feet, hands: [[10, 8], [11, 7]], tool: ['axe', [9, 9], [14, 4]] },
+  ],
+  pick: [
+    { lean: -1, feet: STAND.feet, hands: [[7, 3], [8, 2]], tool: ['pick', [9, 5], [6, 0]] },
+    { feet: STAND.feet, hands: [[9, 3], [10, 3]], tool: ['pick', [9, 5], [12, 0]] },
+    { lean: 2, drop: 2, feet: STAND.feet, hands: [[11, 10], [12, 10]], tool: ['pick', [10, 8], [14, 15]] },
+    { lean: 1, drop: 1, feet: STAND.feet, hands: [[10, 9], [11, 8]], tool: ['pick', [9, 10], [14, 6]] },
+  ],
+  hammer: [
+    { lean: 1, feet: STAND.feet, hands: [[11, 12], [11, 5]], tool: ['hammer', [11, 6], [11, 2]], prop: 'block' },
+    { lean: 1, feet: STAND.feet, hands: [[11, 12], [12, 7]], tool: ['hammer', [12, 7], [14, 4]], prop: 'block' },
+    { lean: 2, drop: 1, feet: STAND.feet, hands: [[11, 12], [12, 10]], tool: ['hammer', [12, 10], [14, 12]], prop: 'block' },
+    { lean: 1, feet: STAND.feet, hands: [[11, 12], [11, 8]], tool: ['hammer', [11, 9], [13, 7]], prop: 'block' },
+  ],
+  scrape: [
+    { lean: 2, drop: 2, feet: STAND.feet, hands: [[11, 11], [12, 10]], tool: ['scraper', [12, 10], [13, 11]], prop: 'hide' },
+    { lean: 2, drop: 2, feet: STAND.feet, hands: [[11, 12], [12, 12]], tool: ['scraper', [12, 12], [13, 13]], prop: 'hide' },
+    { lean: 2, drop: 3, feet: STAND.feet, hands: [[11, 13], [13, 14]], tool: ['scraper', [13, 14], [14, 15]], prop: 'hide' },
+    { lean: 2, drop: 2, feet: STAND.feet, hands: [[11, 12], [12, 12]], tool: ['scraper', [12, 12], [13, 13]], prop: 'hide' },
+  ],
+  loom: [
+    { feet: STAND.feet, hands: [[10, 9], [11, 5]], prop: 'loom' },
+    { feet: STAND.feet, hands: [[10, 9], [11, 7]], prop: 'loom' },
+    { feet: STAND.feet, hands: [[10, 8], [11, 9]], prop: 'loom' },
+    { feet: STAND.feet, hands: [[10, 9], [11, 7]], prop: 'loom' },
+  ],
+  row: [
+    { sit: 3, hands: [[10, 12], [11, 12]], tool: ['oar', [8, 10], [15, 18]] },
+    { sit: 3, lean: 1, hands: [[11, 13], [12, 13]], tool: ['oar', [9, 11], [15, 17]] },
+    { sit: 3, lean: -1, hands: [[9, 12], [10, 12]], tool: ['oar', [7, 10], [12, 19]] },
+    { sit: 3, hands: [[9, 12], [10, 11]], tool: ['oar', [7, 9], [13, 19]] },
+  ],
+  idle: [
+    { feet: STAND.feet },
+    { feet: STAND.feet, hands: [[7, 11], [8, 11]] },
+    { feet: STAND.feet, look: -1 },
+    { feet: STAND.feet },
+  ],
 };
-const FOLK_DYES = [['#b09464', '#806a44'], ['#9a4c30', '#6c3020'], ['#5e7896', '#44566e'], ['#7c8a80', '#58645a'], ['#d8cba6', '#a89a78']];
-const FOLK_WINTER = [['#7a6446', '#54442e'], ['#6c3a2a', '#4a261c'], ['#46546c', '#323c4e'], ['#58625a', '#3e4640'], ['#a09276', '#766a52']];
-export function drawFolkSheet() {
-  const [cw, ch] = FOLK_CELL, [c, g] = canvas(FOLK_COLS * cw, FOLK_ROWS * ch), put = painter(g);
-  const f = (x, y, col) => put(x, y, col, 0.5);
-  const skin = '#c99a72', skinL = '#d8ad86', skinD = '#a87c58', hair = '#3a2a1c', hairL = '#54402a';
-  const leg = '#4e3e2a', legW = '#3a2e22', handle = '#6a4a2a', handleL = '#8a6640', metal = '#a8a89c', metalL = '#d0d0c4', metalD = '#76766c';
-  const sh = (h, d) => css(hex(h).map(q => Math.max(0, Math.min(255, q + d))));
-  for (let row = 0; row < FOLK_ROWS; row++) {
-    const v = row % 5, winter = (row % 10) >= 5, ragged = row >= 10;
-    const [cl, dk] = (winter ? FOLK_WINTER : FOLK_DYES)[v];
-    const clL = sh(cl, 16), clD = sh(cl, -18);
-    FOLK_POSES.forEach((pose, p) => FOLK_PX[pose].forEach((px, f0) => {
-      const ox = (p * 2 + f0) * cw, oy = row * ch;
-      const at = (x, y) => (px[y] && px[y][x]) || '.';
-      const body = k => k === 'c' || k === 'd' || k === 's';
-      px.forEach((line, y) => [...line].forEach((k, x) => {
-        const X = ox + x, Y = oy + y, R = at(x + 1, y), Lf = at(x - 1, y), U = at(x, y - 1), Dn = at(x, y + 1);
-        if (k === 'h') {               // the head: hair or hood on top, a lit face below, the back of the head in shade
-          const top = winter ? dk : hair;
-          f(X, Y, winter ? sh(dk, 14) : hairL); f(X + 0.5, Y, top);
-          f(X, Y + 0.5, skinL); f(X + 0.5, Y + 0.5, winter ? dk : skin);
-        } else if (k === 's') {        // neck and shoulders
-          f(X, Y, skin); f(X + 0.5, Y, skinD);
-          f(X, Y + 0.5, Lf === 'c' || Dn === 'c' ? clL : skin); f(X + 0.5, Y + 0.5, Dn === 'c' ? cl : skinD);
-        } else if (k === 'c') {
-          if (ragged && y >= 5 && (x + v) % 2 === 0) { f(X, Y, cl); return; } // a torn hem, half a pixel left
-          // the tunic: lit on its left edge, shaded on its right, arms as a darker fold at the sides
-          const l = Lf !== 'c' && Lf !== 'd', r = R !== 'c' && R !== 'd';
-          f(X, Y, l ? clL : cl); f(X + 0.5, Y, r ? clD : cl);
-          f(X, Y + 0.5, l ? (y === 3 || y === 4 ? skin : cl) : cl); f(X + 0.5, Y + 0.5, r ? (y === 4 ? skinD : clD) : (Dn === '.' ? clD : cl));
-        } else if (k === 'd') {        // belt and the shade between the legs
-          if (ragged) { f(X, Y + 0.5, skinD); return; }
-          f(X, Y, dk); f(X + 0.5, Y, dk); f(X, Y + 0.5, cl); f(X + 0.5, Y + 0.5, clD);
-        } else if (k === 'l') {
-          const lc = pose === 'sheep' ? '#3a3026' : ragged ? skin : winter ? legW : leg;
-          f(X, Y, lc); f(X + 0.5, Y, pose === 'sheep' ? lc : ragged ? skinD : sh(lc, -10)); f(X, Y + 0.5, lc);
-          if (pose !== 'sheep') f(X + 0.5, Y + 0.5, '#2a2018');   // a shoe
-        } else if (k === 't') {        // a thin shaft, a hand where it meets the body
-          const diag = (R === 't' || Lf === 't') && U !== 't' && Dn !== 't';
-          if (diag) { f(X, Y + 0.5, handle); f(X + 0.5, Y + 0.5, handle); f(X, Y, handleL); }
-          else { f(X, Y, handleL); f(X, Y + 0.5, handle); f(X + 0.5, Y + 0.5, handle); }
-          if (body(Lf) || body(U)) f(X, Y, skinL);
-          else if (body(R) || body(Dn)) f(X + 0.5, Y + 0.5, skin);
-        } else if (k === 'm') {        // iron or stone head of the tool, lit on top
-          f(X, Y, metalL); f(X + 0.5, Y, metal); f(X, Y + 0.5, metal); f(X + 0.5, Y + 0.5, metalD);
-        } else if (k === 'x') { f(X, Y, '#d6b88a'); f(X + 0.5, Y, '#c8a878'); f(X, Y + 0.5, '#c8a878'); f(X + 0.5, Y + 0.5, '#b89566'); }
-        else if (k === 'o') { f(X, Y, '#6e5030'); f(X + 0.5, Y, '#5a3e24'); f(X, Y + 0.5, '#5a3e24'); f(X + 0.5, Y + 0.5, '#4a3220'); }
-        else if (k === 'y') { f(X, Y, '#e6dcc4'); f(X + 0.5, Y, '#d8ccb0'); f(X, Y + 0.5, '#c8bc9e'); f(X + 0.5, Y + 0.5, '#d8ccb0'); }
-        else if (k === 'w') {          // fleece in little curls
-          const w = winter ? '#cfc6b2' : '#e2dccb', wd = winter ? '#b0a894' : '#c8c0ac', wl = winter ? '#ddd4c0' : '#efe9da';
-          f(X, Y, U === 'w' ? w : wl); f(X + 0.5, Y, w); f(X, Y + 0.5, (x + y) % 2 ? wd : w); f(X + 0.5, Y + 0.5, Dn === 'w' ? w : wd);
-        } else if (k === 'k') { f(X, Y, '#3a3026'); f(X + 0.5, Y, '#4a3e32'); f(X, Y + 0.5, '#3a3026'); f(X + 0.5, Y + 0.5, '#2a221a'); }
-        else if (k === 'z') { g.fillStyle = 'rgba(30,25,15,0.3)'; g.fillRect(X, Y, 1, 0.5); g.fillStyle = 'rgba(30,25,15,0.18)'; g.fillRect(X + 0.5, Y + 0.5, 1, 0.5); }
-      }));
-    }));
+POSES.child = POSES.walk;
+for (const k of ['hammer', 'scrape', 'loom']) POSES[k + 'Bare'] = POSES[k].map(f => ({ ...f, prop: null }));
+
+function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
+  const px = new Array(FW * FH).fill(null);
+  const set = (x, y, c) => { x = Math.round(x) + 2; y = Math.round(y) + 1; if (x >= 0 && y >= 0 && x < FW && y < FH && c) px[y * FW + x] = c; };
+  const line = (x0, y0, x1, y1, c, from = 0) => {
+    const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) || 1;
+    for (let k = from; k <= n; k++) set(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, c);
+  };
+  const L = LOOKS[look], child = pose === 'child';
+  const P = POSES[pose][fr];
+  const sit = P.sit || 0, lean = P.lean || 0, drop = P.drop || 0;
+  // the build: a grown body is 16 fine pixels tall (a head of 4), a child's 11 (a head of 4)
+  const headTop = (child ? 8 : 2) + sit, shY = (child ? 12 : 6) + sit, hipY = (child ? 14 : 12) + sit;
+  const S = (child ? 0.5 : 1);
+  let [cl, dk] = winter && !ragged ? L.wdye : L.dye;
+  if (ragged) { cl = mixHex(cl, RAGGED, 0.55); dk = mixHex(dk, RAGGED, 0.4); }
+  const clL = shadeHex(cl, 18), clD = shadeHex(cl, -22), hose = ragged ? SKIN_D : winter ? shadeHex(L.hose, -12) : L.hose, hoseD = shadeHex(hose, -16);
+  const cloaked = winter && !ragged && !child;
+  const cloak = L.cloak, cloakL = shadeHex(cloak, 14), cloakD = shadeHex(cloak, -18);
+  const torsoX = r => 6 + Math.round(lean * (hipY - r) / Math.max(1, hipY - shY - drop)); // left edge of the body at row r
+  const top = shY + drop, hx = torsoX(top);
+  const kirtle = L.kirtle && !child;
+  const shoe = ragged ? SKIN_D : SHOE;
+
+  // arms: from the shoulder to the hand, a sleeve and a hand
+  const arm = (sx, sy, hand, c) => { if (!hand) return; line(sx, sy, hand[0], hand[1], c); set(hand[0], hand[1], SKIN); };
+  const hands = P.hands || [[hx - 1, top + (child ? 3 : 5)], [hx + 4, top + (child ? 3 : 5)]];
+  const sleeve = cloaked ? cloak : cl, sleeveD = cloaked ? cloakD : clD;
+  const shift = h => h && (child ? [h[0], h[1] + 6] : h);
+  const hB = shift(hands[0]), hF = shift(hands[1]);
+
+  // tool behind the body when raised behind the head
+  const tool = P.tool;
+  const drawTool = () => {
+    if (!tool) return;
+    const [kind, a, b] = tool, dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1, ux = dx / n, uy = dy / n;
+    if (kind === 'oar') { line(a[0], a[1], b[0], b[1], '#8a6a44'); set(b[0], b[1], '#6a5034'); set(b[0] - 1, b[1], '#6a5034'); return; }
+    line(a[0], a[1], b[0], b[1], HANDLE);
+    // the side the head turns to: downward, or forward when the shaft runs down
+    let pxv = -uy, pyv = ux; if (pyv < 0 || (Math.abs(pyv) < 0.3 && pxv < 0)) { pxv = -pxv; pyv = -pyv; }
+    const bx = b[0], by = b[1];
+    if (kind === 'hoe') { set(bx + pxv, by + pyv, METAL); set(bx + 2 * pxv, by + 2 * pyv, METAL_D); }
+    else if (kind === 'axe') { set(bx, by, METAL_D); set(bx + pxv, by + pyv, METAL); set(bx + pxv - ux, by + pyv - uy, METAL); set(bx - pxv, by - pyv, METAL_D); }
+    else if (kind === 'pick') { set(bx, by, METAL_D); set(bx + pxv, by + pyv, METAL); set(bx - pxv, by - pyv, METAL); set(bx + 2 * pxv - ux, by + 2 * pyv - uy, METAL_D); set(bx - 2 * pxv - ux, by - 2 * pyv - uy, METAL_D); }
+    else if (kind === 'hammer') { set(bx, by, METAL_D); set(bx + pxv, by + pyv, METAL); set(bx - pxv, by - pyv, METAL_D); set(bx + ux, by + uy, METAL); }
+    else if (kind === 'sickle') { set(bx + ux, by + uy, METAL); set(bx + ux + 1, by + uy + 1, METAL); set(bx + 1, by + 2, METAL_D); }
+    else if (kind === 'scraper') { set(bx, by, METAL); set(bx + 1, by, METAL_D); }
+  };
+  const behind = tool && tool[2][0] < hx + 1;
+  // props set beside the worker, drawn first
+  if (P.prop === 'block') { for (let x = 12; x <= 15; x++) for (let y = 13; y <= 16; y++) set(x, y, y === 13 ? '#8a7054' : x === 15 ? '#4e3c2a' : '#6a5440'); }
+  if (P.prop === 'hide') { line(15, 8, 15, 16, '#5a4028'); for (let y = 10; y <= 16; y++) for (let x = 12; x <= 14; x++) set(x, y, (x + y) % 3 ? '#c8a878' : '#b89566'); line(12, 9, 15, 9, '#5a4028'); }
+  if (P.prop === 'loom') { line(13, 1, 13, 16, '#6a4a2c'); line(15, 0, 15, 16, '#5a3e24'); line(13, 1, 15, 0, '#6a4a2c'); for (let y = 3; y <= 12; y++) set(14, y, y % 2 ? '#e2d6b8' : '#cfc2a0'); line(12, 13, 15, 13, '#6a4a2c'); }
+  if (behind) drawTool();
+  // the back arm, behind the body
+  arm(hx, top + 1, hB, sleeveD);
+  // legs: from the hip to the foot, two pixels wide; the back leg in shade
+  if (!sit) {
+    const feet = P.feet || STAND.feet;
+    const leg = (hipX, f, c) => {
+      const fx = f[0], fy = child ? f[1] : f[1];
+      line(hipX, hipY, fx, fy, c); line(hipX + 1, hipY, fx + 1, fy, c);
+      set(fx, fy + 1, shoe); set(fx + 1, fy + 1, shoe); if (!ragged) set(fx + 2, fy + 1, shadeHex(SHOE, 10));
+    };
+    const fB = feet[0], fF = feet[1];
+    leg(6, fB, kirtle ? hoseD : hoseD);
+    leg(8, fF, hose);
   }
+  // the body: a tunic to the knee, or a kirtle to the ankle
+  for (let r = top; r <= hipY; r++) {
+    const x0 = torsoX(r);
+    for (let x = x0; x <= x0 + 3; x++) set(x, r, x === x0 ? clL : x === x0 + 3 ? clD : cl);
+  }
+  const beltY = hipY - 2;
+  if (!child && !sit) for (let x = torsoX(beltY); x <= torsoX(beltY) + 3; x++) set(x, beltY, dk);
+  if (!sit && !child) {
+    // the hem, below the hip
+    const hemTo = kirtle ? 16 : hipY + 1;
+    const fF = (P.feet || STAND.feet)[1][0], fB = (P.feet || STAND.feet)[0][0];
+    for (let r = hipY + 1; r <= hemTo; r++) {
+      const u = (r - hipY) / Math.max(1, hemTo - hipY);
+      const x0 = kirtle ? Math.round(6 - u * 1.2 + (fB < 5 ? -u : 0)) : 6, x1 = kirtle ? Math.round(9 + u * 1.2 + (fF > 8 || fB > 8 ? u : 0)) : 9;
+      for (let x = x0; x <= x1; x++) {
+        if (ragged && r === hemTo && (x + look) % 2 === 0) continue; // torn
+        set(x, r, x === x0 ? clL : x === x1 || r === hemTo ? clD : cl);
+      }
+    }
+  } else if (child) { for (let x = 6; x <= 9; x++) set(x, hipY + 1, x === 9 ? clD : cl); }
+  if (ragged) { set(torsoX(top + 2) + 2, top + 2, clD); set(torsoX(top + 4) + 1, top + 4, shadeHex(cl, -30)); }
+  // the apron: leather down the front
+  if (outfit === 2 && !child) for (let r = top + 2; r <= hipY + 1; r++) { const x0 = torsoX(Math.min(r, hipY)) + 1; set(x0 + 1, r, LEATHER); set(x0 + 2, r, r > hipY ? LEATHER_D : LEATHER); if (r > top + 3) set(x0, r, LEATHER_D); }
+  // the cloak over the shoulders in winter
+  if (cloaked) for (let r = top; r <= top + 3; r++) { const x0 = torsoX(r) - (r > top ? 1 : 0), x1 = torsoX(r) + 3 + (r > top ? 1 : 0); for (let x = x0; x <= x1; x++) set(x, r, x === x0 ? cloakL : x === x1 || r === top + 3 ? cloakD : cloak); }
+  // the head: a round head, the face to the right, hair, coif, hat or hood on top
+  const hX = hx + (lean > 0 ? 1 : 0), hY = headTop + drop;
+  const hair = L.hair, hairD = shadeHex(hair, -20);
+  const H = (x, y, c) => set(hX + x, hY + y, c);
+  const face = P.look === -1 ? -1 : 1; // looking back over the shoulder
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+    if ((y === 0 || y === 3) && (x === 0 || x === 3)) continue;
+    const fx = face > 0 ? x : 3 - x;
+    H(x, y, y === 3 ? (fx === 1 ? SKIN_D : SKIN) : fx >= 2 ? (fx === 2 ? SKIN_L : SKIN) : SKIN_D);
+  }
+  const back = face > 0 ? 0 : 3, back2 = face > 0 ? 1 : 2;
+  const hood = cloaked && outfit !== 3;
+  if (hood) {
+    H(1, -1, cloakL); H(2, -1, cloak); H(0, 0, cloakL); H(1, 0, cloak); H(2, 0, cloak); H(3, 0, cloakD);
+    H(back, 1, cloak); H(back2, 1, cloakD); H(back, 2, cloakD); H(back, 3, cloakD); H(back2, 3, cloakD);
+    H(-1 * (face > 0 ? 1 : -1) + (face > 0 ? 0 : 3), 2, cloakD);
+  } else {
+    const hc = L.coif && !ragged ? L.coif : hair, hcD = L.coif && !ragged ? shadeHex(L.coif, -26) : hairD;
+    H(1, 0, hc); H(2, 0, hc); H(back, 1, hcD); H(back2, 1, hc); H(face > 0 ? 2 : 1, 0, hc);
+    if (!L.coif || ragged) { H(back, 2, hairD); }
+    if (L.coif && !ragged) { H(back, 2, hcD); H(back, 3, hcD); }
+    if (L.kirtle && !L.coif && !child) { H(back, 3, hairD); set(hx, top, hairD); set(hx, top + 1, hairD); } // long hair down the back
+    if (outfit === 1 && !winter) { H(-1, 1, STRAW_D); H(4, 1, STRAW_D); for (let x = 0; x < 4; x++) H(x, 1, x < 2 ? STRAW : STRAW_D); H(1, 0, STRAW); H(2, 0, STRAW); H(1, -1, STRAW); H(2, -1, STRAW_D); }
+    if (outfit === 3) { H(0, 0, CAP); H(1, 0, shadeHex(CAP, 16)); H(2, 0, CAP); H(3, 0, shadeHex(CAP, -14)); H(back, 1, shadeHex(CAP, -14)); H(1, -1, CAP); }
+  }
+  if (outfit === 3 && cloaked) { H(0, 0, CAP); H(1, 0, shadeHex(CAP, 16)); H(2, 0, CAP); H(1, -1, CAP); }
+  // the front arm and the tool, over the body
+  arm(hx + 3, top + 1, hF, sleeve);
+  if (!P.hands) set(hF[0], hF[1] - 1, sleeve);
+  if (!behind) drawTool();
+  if (hF && tool && tool[0] !== 'oar') set(hF[0], hF[1], SKIN_L);
+  // a hunter's spear, upright in the front hand when walking or standing
+  if (outfit === 4 && (pose === 'walk' || pose === 'idle') && !child) {
+    const sx = Math.min(15, hF[0] + 1);
+    line(sx, 0, sx, 17, HANDLE); set(sx, 0, METAL); set(sx, 1, METAL_D); set(hF[0], hF[1], SKIN_L);
+  }
+  return px;
+}
+
+function drawSheepFigure(fr, winter) {
+  const px = new Array(FW * FH).fill(null);
+  const set = (x, y, c) => { x += 2; y += 1; if (x >= 0 && y >= 0 && x < FW && y < FH) px[y * FW + x] = c; };
+  const w = winter ? '#c8beaa' : '#d8d0bc', wd = winter ? '#a89e88' : '#b8ae98', wl = winter ? '#d6ccb8' : '#e6decb', head = '#3a3026', leg = '#3a3026';
+  const by = 10;
+  // legs
+  const legs = fr === 2 ? [[4, 0], [6, 1], [9, 1], [11, 0]] : fr === 3 ? [[4, 1], [6, 0], [9, 0], [11, 1]] : [[4, 0], [6, 0], [9, 0], [11, 0]];
+  for (const [x, o] of legs) { set(x + o, by + 5, leg); set(x + o, by + 6, leg); }
+  // the fleece in curls
+  for (let y = 0; y < 5; y++) for (let x = 3; x <= 12; x++) {
+    if ((y === 0 || y === 4) && (x === 3 || x === 12)) continue;
+    set(x, by + y, y === 0 ? wl : y === 4 ? wd : (x + y) % 3 === 0 ? wd : (x + y) % 3 === 1 ? wl : w);
+  }
+  // the head: up, or down at the grass
+  const hy = fr === 1 ? by + 3 : by;
+  set(13, hy, head); set(14, hy, head); set(13, hy + 1, head); set(14, hy + 1, '#4a3e32'); set(15, hy + 1, head); set(13, hy - 1, '#2a221a');
+  return px;
+}
+
+export function drawFolkSheet() {
+  const cwF = FW, chF = FH, W = FOLK_COLS * cwF, Hh = FOLK_ROWS * chF;
+  const [c, g] = canvas(W / RES, Hh / RES);
+  const img = g.createImageData(W, Hh), D = img.data;
+  const cache = new Map(), RGB = h => { let v = cache.get(h); if (!v) cache.set(h, v = rgb(h)); return v; };
+  const blit = (px, ox, oy) => {
+    const at = (x, y) => x >= 0 && y >= 0 && x < cwF && y < chF && px[y * cwF + x];
+    for (let y = 0; y < chF; y++) for (let x = 0; x < cwF; x++) {
+      const k = px[y * cwF + x]; if (!k) continue;
+      const v = RGB(k), o = ((oy + y) * W + ox + x) * 4;
+      let m = 1, add = 0;
+      if (!at(x, y + 1)) m *= 0.8; else if (!at(x + 1, y)) m *= 0.9;
+      if (!at(x, y - 1)) add = 8;
+      D[o] = Math.min(255, v[0] * m + add); D[o + 1] = Math.min(255, v[1] * m + add); D[o + 2] = Math.min(255, v[2] * m + add * 0.7); D[o + 3] = 255;
+    }
+  };
+  for (let row = 0; row < FOLK_ROWS; row++) {
+    const look = row % FOLK_LOOKS, outfit = Math.floor(row / FOLK_LOOKS) % FOLK_OUTFITS.length, wr = Math.floor(row / (FOLK_LOOKS * FOLK_OUTFITS.length));
+    const winter = wr % 2 === 1, ragged = wr >= 2;
+    FOLK_POSES.forEach((pose, p) => {
+      for (let fr = 0; fr < FOLK_FRAMES; fr++) {
+        const ox = (p * FOLK_FRAMES + fr) * cwF, oy = row * chF;
+        if (pose === 'sheep') { blit(drawSheepFigure(fr, winter), ox, oy); continue; }
+        blit(drawFolkFigure(pose, fr, look, outfit, winter, ragged), ox, oy);
+      }
+    });
+  }
+  g.putImageData(img, 0, 0);
   return c;
 }
