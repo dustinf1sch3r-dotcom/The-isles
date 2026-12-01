@@ -781,7 +781,7 @@ function loadSlot(n) {
 }
 // great events stop the clock, if the player wishes it
 const GREAT = [[/ is raised\./, 'Raised'], [/first copper|first iron|Copper blades|Iron blades|ready to build a bloomery|break the hard red stone/, 'The smith'],
-  [/Fever came/, 'Fever'], [/A hard winter|Lean days/, 'Hunger'], [/go in rags/, 'Cold'], [/not wood enough/, 'Firewood'], [/is worked out/, 'Worked out'],
+  [/Fever came/, 'Fever'], [/A hard winter|Lean days/, 'Hunger'], [/go in rags/, 'Cold'], [/not wood enough/, 'Firewood'], [/woods by the camp grow thin/, 'Thin woods'], [/is worked out/, 'Worked out'],
   [/is no more|stands empty/, 'The end']];
 const PERIOD = 6;
 let acc = 0;

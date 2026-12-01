@@ -47,7 +47,8 @@
   .panel .tab + .tab { border-left: 1px solid #b9a77c; }
   .panel .tab:hover { background: #e2d3b0; }
   .panel .tab.on { background: #efe5cc; font-weight: bold; }
-  .panel .pbody { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 14px; }
+  /* the gutter keeps a classic scroll bar off the numbers; the wider right padding clears an overlay one (as on a Mac) */
+  .panel .pbody { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 10px 20px 14px 12px; scrollbar-gutter: stable; scrollbar-width: thin; }
   .workspane { display: flex; flex-direction: column; gap: 6px; }
   .workspane .btn { width: 100%; text-align: left; }
   .btn.ration { display: flex; justify-content: space-between; align-items: baseline; padding: 9px 10px; }
@@ -55,7 +56,14 @@
   .btn.ration.on small { color: #e0d2b0; }
   .btn.settle { background: #6b4a2b; color: #f3ead3; }
   .worksrow { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; }
-  .worksrow .btn.pick { min-height: 30px; padding: 6px 10px; font-size: 15px; box-shadow: none; }
+  .worksrow .btn.pick { min-height: 30px; padding: 4px 10px 5px; font-size: 15px; box-shadow: none; display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; }
+  .worksrow .btn.pick .what { font-size: 12px; font-style: italic; color: #6b5236; }
+  .worksrow .btn.pick.on .what { color: #e0d2b0; }
+  .worktip { position: fixed; display: none; z-index: 4; width: 250px; box-sizing: border-box; padding: 8px 11px 4px; pointer-events: none;
+    background: #f6eedb; border: 1px solid #b9a77c; border-radius: 3px; box-shadow: 0 2px 8px rgba(40, 25, 10, .25);
+    font: 14px/1.35 Georgia, "Times New Roman", serif; color: #3b2a18; }
+  .worktip strong { display: block; font-size: 15px; margin-bottom: 3px; }
+  .worktip p { margin: 0 0 5px; }
   .workspane .hint, .workspane .note { margin: 8px 0 0; font: italic 14px/1.35 Georgia, serif; color: #5d4630; }
   .ledger .sheet { -webkit-user-select: text; user-select: text; }
   .ledger .shead { display: flex; justify-content: space-between; align-items: center; }
@@ -64,6 +72,11 @@
   .ledger .sub { margin: 4px 0; font-style: italic; color: #5d4630; }
   .rows { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; }
   .rows .n { text-align: right; font-variant-numeric: tabular-nums; }
+  .rows.chg { grid-template-columns: 1fr auto 4.2em; align-items: baseline; }
+  .rows .hd { font-size: 12px; font-style: italic; color: #5d4630; }
+  .rows .d { font-size: 14px; color: #8a7a5c; }
+  .rows .d.up { color: #3d6b28; }
+  .rows .d.down { color: #a3341f; }
   .ledger canvas.spark { width: 100%; height: 60px; image-rendering: pixelated; display: block; }
   .ledger .chron p { margin: 0 0 5px; }
   .jobs .btn.small { min-height: 26px; padding: 3px 8px; box-shadow: none; }
@@ -82,6 +95,9 @@
   .jobgrid .c em { font-size: 13px; color: #5d4630; }
   .jobgrid .cn { min-width: 1.9em; text-align: center; font-size: 13px; }
   .jobgrid .lock { min-width: 0; }
+  .jobgrid .camp { grid-column: 2 / -1; font-size: 12px; font-style: italic; color: #5d4630; padding-left: 8px; }
+  .jobgrid .camp.thin { color: #9a2a1a; }
+  .jobs .sub.warn { color: #9a2a1a; }
   .jobgrid .jn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .start { display: none; position: fixed; inset: 0; z-index: 5; background: rgba(40, 28, 15, .35); align-items: center; justify-content: center;
     font: 15px/1.35 Georgia, "Times New Roman", serif; }

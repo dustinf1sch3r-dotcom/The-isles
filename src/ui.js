@@ -1,6 +1,6 @@
 // The bars and the ledger, drawn over the map.
-import { SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed,
-  boardOf, moveJob, setCrew, toggleLock, setStewards, setAim, asNeeded, maxCrew, stewardsNeeded, FOLK_PER_STEWARD } from './sim.js';
+import { CAMP_THIN, SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed,
+  boardOf, yearYield, COPPICE_FIRST, moveJob, setCrew, toggleLock, setStewards, setAim, asNeeded, maxCrew, stewardsNeeded, FOLK_PER_STEWARD } from './sim.js';
 
 const GOOD_NAMES = { grain: 'Grain', fish: 'Fish', meat: 'Meat', milk: 'Milk', wild: 'Wild food' };
 const MAT_NAMES = [['wood', 'Wood'], ['stone', 'Stone'], ['clay', 'Clay'], ['copper', 'Copper ore'], ['hides', 'Hides'], ['wool', 'Wool'],
@@ -34,6 +34,49 @@ const HINTS = {
   bogpit: 'Click rusty bog ground to dig for bog iron; click a pit to close it.',
   ironmine: 'Click red-streaked rock to sink an iron mine; click a mine to close it.',
 };
+// The Works tab: a line under each work, and a fuller word on hover with what it costs and roughly yields.
+const ABOUT = {
+  field: 'Wheat for bread and pottage.', coppice: 'Hazel and willow, cut for poles.', pasture: 'A walled flock of sheep.',
+  wood: 'Fells the woods for timber and firing.', quarry: 'Cuts stone for building and tools.', claypit: 'Clay for pots, smithy and building.',
+  mine: 'Copper ore for the smith.', granary: 'Keeps grain dry and from the rats.', longhouse: 'A great hall that roofs many.',
+  mill: 'Grinds grain to flour.', bakehouse: 'Bakes flour into bread.', tannery: 'Tans hides into leather.', weaver: 'Weaves wool into cloth.',
+  smithy: 'Tools, charcoal and copper.', bloomery: 'Smelts iron from ore.', bogpit: 'Bog iron from wet ground.', ironmine: 'Iron ore from red rock.',
+};
+const KEYS = { field: 'F', coppice: 'C', pasture: 'P' };
+const about = n => n >= 10 ? Math.round(n / 5) * 5 : Math.max(1, Math.round(n));
+const TOOLED = new Set(['field', 'wood', 'quarry', 'claypit']);
+function yieldWords(st, k) {
+  const y = yearYield(st, k);
+  const crew = y && y.crew ? ` with ${y.crew} hands` : '';
+  switch (k) {
+    case 'field': return `About ${about(y.n)} grain a year after the seed is kept, enough to feed ${Math.round(y.n / 4)} folk. Hands come as the season asks.`;
+    case 'coppice': return `About ${about(y.n)} wood a year${crew} once grown. First cut after ${COPPICE_FIRST} years, then a tenth of it each year.`;
+    case 'pasture': return `Once full, about ${about(y.n)} wool and ${about(y.milk)} milk a year${crew}, and ${y.cull} beasts each autumn for hides and meat. Stocked from the herd.`;
+    case 'wood': return `About ${about(y.n)} wood a year${crew}, while trees stand near. Felled woods grow back in about forty years.`;
+    case 'quarry': return `About ${about(y.n)} stone a year${crew}. Stone hardly ever runs out.`;
+    case 'claypit': return `About ${about(y.n)} clay a year${crew}. The bank wears thin in time.`;
+    case 'mine': return `About ${about(y.n)} copper ore a year${crew}. The vein thins as it is worked.`;
+    case 'bogpit': return `About ${about(y.n)} iron ore a year${crew}. The bog wears thin in time.`;
+    case 'ironmine': return `About ${about(y.n)} iron ore a year${crew}. The seam wears thin in time.`;
+    case 'granary': return `Grain in store loses about ${Math.round(y.lost * 100)} parts in a hundred a year, not ${Math.round(y.lostBare * 100)}.`;
+    case 'longhouse': return `Roof for ${y.room} folk.`;
+    case 'mill': return `About ${about(y.n)} grain ground a year${crew}: flour for about ${about(y.feeds)} folk. Bread feeds in full, unground grain only three parts in four.`;
+    case 'bakehouse': return `About ${about(y.n)} grain baked a year${crew}: bread for about ${about(y.feeds)} folk. The oven burns wood.`;
+    case 'tannery': return `About ${about(y.n)} leather a year${crew}, from as many hides. Must stand near water.`;
+    case 'weaver': return `About ${about(y.n)} cloth a year${crew}, from twice as much wool. Children and elders work here too.`;
+    case 'smithy': return `About ${about(y.n)} tools or loads of charcoal a year${crew}. A tool takes a wood and a stone, charcoal three wood. Smelts copper ore into copper tools.`;
+    case 'bloomery': return 'Built by the smithy. Two iron ore and four charcoal make one iron, forged into iron tools.';
+  }
+  return '';
+}
+function tipFor(st, k) {
+  const lines = [ABOUT[k]];
+  if (BUILD_COST[k]) lines.push('Costs ' + costWords(k) + '.');
+  lines.push(yieldWords(st, k));
+  if (TOOLED.has(k)) lines.push(`Better tools bring more; this is with ${toolWords(st).toLowerCase()}.`);
+  if (KEYS[k]) lines.push(`Key ${KEYS[k]}.`);
+  return lines.filter(Boolean);
+}
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 export const KIND_WORDS = { village: 'Farming village', hamlet: 'Fishing hamlet', band: 'Wandering band' };
@@ -94,15 +137,28 @@ export function makeUI(view, on) {
   settleBtn.addEventListener('click', () => on.settle());
   const row = h('div', 'worksrow');
   const pickBtns = Object.entries(WORK_NAMES).map(([k, name]) => {
-    const b = h('button', 'btn pick', name);
+    const b = h('button', 'btn pick');
     b.dataset.work = k;
-    if (k === 'field') b.title = 'Field (F)';
-    if (k === 'coppice') b.title = 'Coppice (C)';
-    if (k === 'pasture') b.title = 'Pasture (P)';
+    b.append(h('span', 'nm', name + (KEYS[k] ? ` (${KEYS[k]})` : '')), h('small', 'what', ABOUT[k]));
     b.addEventListener('click', () => on.pick(k));
+    b.addEventListener('mouseenter', () => showTip(b, k));
+    b.addEventListener('mouseleave', hideTip);
     row.append(b);
     return [k, b];
   });
+  // the hover box, to the left of the panel over the edge of the map
+  const tip = h('div', 'worktip');
+  function showTip(b, k) {
+    if (!state) return;
+    tip.textContent = '';
+    tip.append(h('strong', '', WORK_NAMES[k]));
+    for (const l of tipFor(state.settlements[0], k)) tip.append(h('p', '', l));
+    tip.style.display = 'block';
+    const r = b.getBoundingClientRect(), p = panel.getBoundingClientRect();
+    tip.style.right = (window.innerWidth - p.left + 8) + 'px';
+    tip.style.top = Math.max(8, Math.min(window.innerHeight - tip.offsetHeight - 8, r.top + r.height / 2 - tip.offsetHeight / 2)) + 'px';
+  }
+  function hideTip() { tip.style.display = 'none'; }
   const bandNote = h('p', 'note', 'The band builds nothing while it wanders. Find good ground and settle.');
   const hint = h('p', 'hint', '');
   worksPane.append(rationBtn, settleBtn, row, bandNote, hint);
@@ -204,7 +260,7 @@ export function makeUI(view, on) {
   // a question with two answers (pulling down cottages), over the top of the map so the marks stay in view
   const query = h('div', 'query');
   view.append(top, banner, query);
-  document.body.append(panel, start, menu);
+  document.body.append(panel, tip, start, menu);
   for (const el of [top, panel, start, menu, banner, query]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
 
   let state = null, tab = 'works', lastUI = {};
@@ -219,22 +275,28 @@ export function makeUI(view, on) {
     sheet.append(head);
     sheet.append(h('p', 'sub', `${SEASONS[state.season]}, year ${state.year}. ${folkOf(st)} souls.`));
 
-    const table = (title, rows) => {
+    // a third column, when given, is the change over the last full year: green for more, red for less
+    const table = (title, rows, change = false) => {
       sheet.append(h('h3', '', title));
-      const t = h('div', 'rows');
-      for (const [a, b] of rows) { t.append(h('span', '', a), h('span', 'n', b)); }
+      const t = h('div', change ? 'rows chg' : 'rows');
+      if (change) t.append(h('span', 'hd', ''), h('span', 'hd n', 'In store'), h('span', 'hd n', 'Last year'));
+      for (const [a, b, c] of rows) {
+        t.append(h('span', '', a), h('span', 'n', b));
+        if (change) t.append(c == null || c === 0 ? h('span', 'n d', c === 0 ? '·' : '') : h('span', 'n d ' + (c > 0 ? 'up' : 'down'), (c > 0 ? '+' : '−') + Math.abs(c)));
+      }
       sheet.append(t);
     };
+    const chg = st.lastYear && st.lastYear.change, dif = k => chg ? chg[k] ?? null : null;
     const ages = [' (under 5)', ' (5 to 14)', ' (15 to 39)', ' (40 to 59)', ' (60 and over)'];
     const band = st.kind === 'band';
     table('Folk', st.bands.map((n, i) => [BAND_NAMES[i] + ages[i], n])
       .concat([['Clad', cladWords(st.clad == null ? 1 : st.clad)]], band ? [] : [['Tools', toolWords(st)]]));
     const goods = band ? ['meat', 'wild', 'fish'] : GOODS;
-    table('Stores', goods.map(g => [GOOD_NAMES[g], Math.round(st.store[g])]).concat(band
+    table('Stores', goods.map(g => [GOOD_NAMES[g], Math.round(st.store[g]), dif(g)]).concat(band
       ? [['Camp grounds known', st.sites.length], ['Game here', ['Scarce', 'Thin', 'Fair', 'Good', 'Plenty'][Math.min(4, Math.floor(st.sites[st.site].rich * st.sites[st.site].val * 6))]]]
-      : [['Beasts in the herd', Math.round(st.herd)]].concat(st.pastures?.length ? [['Beasts in the pastures', st.pastures.reduce((a, p) => a + p.flock, 0)]] : [], [['Fields', st.fields.length]])));
-    table('Goods', MAT_NAMES.filter(([k]) => !band || ['wood', 'hides', 'clothing'].includes(k)).map(([k, name]) => [name, Math.floor(st.store[k] || 0)])
-      .concat(band ? [] : [['Pots and jars', Math.floor(st.pots || 0)], ['Houses', st.houses]]));
+      : [['Beasts in the herd', Math.round(st.herd), dif('herd')]].concat(st.pastures?.length ? [['Beasts in the pastures', st.pastures.reduce((a, p) => a + p.flock, 0), dif('flock')]] : [], [['Fields', st.fields.length]])), !!chg);
+    table('Goods', MAT_NAMES.filter(([k]) => !band || ['wood', 'hides', 'clothing'].includes(k)).map(([k, name]) => [name, Math.floor(st.store[k] || 0), dif(k)])
+      .concat(band ? [] : [['Pots and jars', Math.floor(st.pots || 0), dif('pots')], ['Houses', st.houses]]), !!chg);
     if (!band) {
       const rows = (st.works || []).map(w => [WORK_LONG[w.type], (w.hands >= 0.5 ? `${Math.round(w.hands)} hand${Math.round(w.hands) === 1 ? "" : "s"}` : w.resting ? "enough in store" : "idle") + (w.type === 'wood' ? '' : `, ${leftWords(w).toLowerCase()}`)]);
       const unbuilt = b => {
@@ -315,10 +377,11 @@ export function makeUI(view, on) {
       build: (st.buildings || []).some(b => !b.built || b.bloom && !b.bloom.built),
     };
     for (const k of WORKSHOPS) has[k] = (st.buildings || []).some(b => b.type === k);
+    has.burners = !!st.coppices?.length && has.smithy;
     const sites = {};
     for (const w of st.works || []) sites[w.type] = (sites[w.type] || 0) + 1;
     const NAMES = { fields: 'Fields', mill: 'Millers', bake: 'Bakers', herd: 'Herd', flocks: 'Flocks', fish: 'Fishing', build: 'Building', smithy: 'Smithy', weaver: 'Weaving shed', tannery: 'Tannery',
-      wood: 'Woodcutters', coppice: 'Coppice', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine' };
+      wood: 'Woodcutters', coppice: 'Coppice', burners: 'Burners', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine' };
     jsheet.append(h('h3', '', 'The board'));
     const grid = h('div', 'jobgrid');
     grid.append(h('span', 'hd', ''), h('span', 'hd', 'Job'), h('span', 'hd n', 'Hands'), h('span', 'hd c', 'Crew'), h('span', 'hd', ''));
@@ -340,11 +403,20 @@ export function makeUI(view, on) {
       }
       const lock = btn(board.lock[k] ? 'Locked' : 'Lock', 'The stewards leave a locked job as you set it', () => toggleLock(st, k), 'tiny lock' + (board.lock[k] ? ' on' : ''));
       grid.append(mv, h('span', 'jn', NAMES[k]), h('span', 'n', String(Math.round(last.hands[k] || 0))), crew, lock);
+      // each camp: what a hand brought in last season (as in spring or autumn) and the trees left in reach
+      if (k === 'wood') (st.works || []).filter(w => w.type === 'wood').forEach((w, j) => {
+        const trees = w.standing ?? 0, thin = trees < CAMP_THIN;
+        const yieldW = (w.perHand ? `${w.perHand.toFixed(1)} a hand` : 'not yet worked') + (w.hands >= 0.5 ? '' : w.resting ? ', resting' : ', idle');
+        const line = h('span', 'camp' + (thin ? ' thin' : ''), `Camp ${j + 1}: ${yieldW}, ${trees ? trees + ' trees' : 'cleared'}${thin && trees ? ', thin' : ''}`);
+        line.title = thin ? 'Few trees left in reach: its cutters bring in less. Set a new camp in standing woods.' : 'Wood a hand brings in a spring or autumn, and the trees left in reach';
+        grid.append(h('span', '', ''), line);
+      });
       up.addEventListener('click', () => { const t = shown[i - 1]; while (board.order.indexOf(k) > board.order.indexOf(t)) moveJob(st, k, -1); drawJobs(); });
       dn.addEventListener('click', () => { const t = shown[i + 1]; while (board.order.indexOf(k) < board.order.indexOf(t)) moveJob(st, k, +1); drawJobs(); });
     });
     jsheet.append(grid);
     jsheet.append(h('p', 'sub', `Idle, foraging: ${Math.round(last.idle || 0)}`));
+    if (st.houseWood > 0) jsheet.append(h('p', 'sub warn', `Crowded. New houses wait for ${st.houseWood} more wood, past what is kept for the fires.`));
   }
 
   function render() {
@@ -353,6 +425,7 @@ export function makeUI(view, on) {
     const band = st.kind === 'band';
     for (const [k, b] of Object.entries(tabBtns)) b.classList.toggle('on', k === tab);
     worksPane.style.display = tab === 'works' ? '' : 'none';
+    if (tab !== 'works') hideTip();
     ledger.style.display = tab === 'ledger' ? '' : 'none';
     jobs.style.display = tab === 'jobs' ? '' : 'none';
     for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = (band || (LATER[k] && !LATER[k](st))) ? 'none' : ''; }
