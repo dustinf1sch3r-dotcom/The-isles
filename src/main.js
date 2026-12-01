@@ -9,7 +9,7 @@ import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
 import { placeOn, refusal, preview, STRIPS } from './place.js';
 import { drawTreeIso, drawTreeShadow } from './isoart.js';
-import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf, windmillTower, WINDMILL_TOP } from './blocks.js';
+import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf, windmillTower, WINDMILL_TOP, dockItems, DOCK_Z } from './blocks.js';
 import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
@@ -156,12 +156,18 @@ const byType = t => objs.filter(o => o.type === t);
 const dock = byType('dock')[0];
 dock.x = Math.round(dock.x); dock.y = Math.round(dock.y);
 const dockMesh = addLayer(drawDock(dock.size), [dock], 1, [1, -0.5]);
+if (ISO && dockMesh) dockMesh.visible = false;   // iso: the dock stands on posts as blocks (dockItems)
+const dockShore = world.coastX[Math.floor(dock.y / TILE)] * TILE;
 
 const boatData = byType('boat')[0];
 const boatTex = toTexture(drawBoat());
+// iso: each boat is a hull of blocks (blocks.js addHull), built once about the origin and copied for every boat
+const hullProto = ISO ? makeBlocks(THREE, scene, wy, m => seasons.patch(m, 'thing'), { group: true, atlasH: 256 }) : null;
+if (hullProto) { hullProto.set([{ shape: 'hull', x: 0, y: SIZE, rot: 0 }]); hullProto.show(false); }
 const boats = [[boatData.x, boatData.y, boatData.rot], [boatData.x + 12, boatData.y + 30, -0.25]].map(([x, y, rot], k) => {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(26, 12).translate(1, -1, 0), material(boatTex));
-  m.renderOrder = 2; scene.add(m);
+  const m = ISO ? hullProto.root.clone() : new THREE.Mesh(new THREE.PlaneGeometry(26, 12).translate(1, -1, 0), material(boatTex));
+  if (ISO) m.visible = true; else m.renderOrder = 2;
+  scene.add(m);
   return { m, x, y, rot, k };
 });
 
@@ -196,7 +202,7 @@ pool('boat', drawBoat(), 4, 2);
 // the farming village's new cottages, raised along its ways as it grows
 const GROW_CAP = 40;
 for (let v = 0; v < 5; v++) for (let t = 0; t < 3; t++) pool('grow' + v + '_' + t, drawHouse(...HOUSE_SIZES[v], t, THATCHED(v)), GROW_CAP);
-if (ISO) for (const [name, pl] of Object.entries(pools)) if (/^(hut|house|grow)/.test(name)) pl.mesh.visible = false;
+if (ISO) for (const [name, pl] of Object.entries(pools)) if (/^(hut|house|grow|boat)/.test(name)) pl.mesh.visible = false;
 const hearth = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), material(toTexture(drawHearth())));
 hearth.renderOrder = 3; scene.add(hearth);
 const flame = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), material(toTexture(drawFlame()), null));
@@ -478,7 +484,7 @@ function refreshLook() {
     if (old) old.dispose();
   }
   if (millMeshes) for (const m of millMeshes) m.visible = farm && !(ISO && m === millMeshes[0]);
-  if (dockMesh) dockMesh.visible = !band;
+  if (dockMesh) dockMesh.visible = !band && !ISO;
   hearth.visible = flame.visible = band;
   for (const m of smokes) m.visible = band;
   flame.position.set(st.x, wy(st.y) + 1, 0);
@@ -583,6 +589,7 @@ function refreshHouses() {
     if (/^house\d/.test(p.name)) ambientHouses.push({ x: p.x, y: p.y, rot: p.rot, variant: +p.name.slice(5) });
     Q.setFromAxisAngle(Z, -p.rot); M.compose(new THREE.Vector3(p.x, wy(p.y), 0), Q, S1);
     pl.mesh.setMatrixAt(used[p.name]++, M);
+    if (p.name === 'boat') propBlocks.push({ shape: 'hull', x: p.x, y: p.y, rot: p.rot });
     if (/^(hut|house)\d/.test(p.name)) { const v = +p.name.slice(-1); propBlocks.push({ x: p.x, y: p.y, rot: snapTurn(p.rot), kind: p.name.startsWith('hut') ? hutKind(v) : cottageKind(...HOUSE_SIZES[v], v, THATCHED(v)) }); }
   }
   // the new cottages beyond the first village, in the order they were raised
@@ -604,6 +611,7 @@ function refreshHouses() {
     list.push(...propBlocks);
     if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) list.push({ x: h.x, y: h.y, rot: houseFace.get('g' + h.x + ',' + h.y) ?? snapTurn(h.rot), door: doorOf('g' + h.x + ',' + h.y), kind: cottageKind(...HOUSE_SIZES[h.v], h.t, THATCHED(h.v)) });
     if (farm) list.push(...millBlocks);
+    if (st.kind !== 'band') list.push(...dockItems(dock, dockShore));
     homeBlocks = list;
     blocks.set([...homeBlocks, ...workBlocks]);
   }
@@ -727,7 +735,7 @@ function millsTurning(st) {
   return new Set(own.filter((m, i) => crew > i * MILL_CREW + 0.25).map(m => m.sails));
 }
 
-const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes, tint: seasons.uniforms.uGround, period: () => PERIOD / Math.max(1, ui.speed || 1), iso: ISO });
+const folk = makeFolk(THREE, scene, world, { dockZ: ISO ? DOCK_Z : 0, homes: () => shownHomes, tint: seasons.uniforms.uGround, period: () => PERIOD / Math.max(1, ui.speed || 1), iso: ISO });
 
 // --- Camera: centre (cx, cy) in data coords (on the ground). Flat: scale = screen (CSS) px per art px.
 // Isometric (?view=iso): the ground is a 2:1 diamond, the map's north-west corner at the top; scale is a zoom step,
