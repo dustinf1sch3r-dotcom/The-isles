@@ -1,8 +1,8 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
-import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
-import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
-import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears } from './sim.js';
+import { generateWorld, SIZE, N, TILE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
+import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
+import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears } from './sim.js';
 import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
@@ -111,6 +111,7 @@ function refreshWorks() {
   worksKey = key;
   drawWorks(world, st.kind === 'band' ? null : st, sim.year, worksCanvas);
   worksTex.needsUpdate = true;
+  refreshMills(st);
   refreshTrees();
 }
 
@@ -554,38 +555,65 @@ function refreshHouses() {
 for (let v = 0; v < 4; v++) for (let sb = 0; sb < TREE_SUBS; sb++) { const m = addLayer(drawTree(v, sb), objs.filter(o => o.type === 'tree' && o.variant === v && (Math.round(o.x * 7 + o.y * 13) % TREE_SUBS) === sb), 4); if (m) seasons.patch(m.material, 'tree'); }
 const trees = byType('tree');
 
-const mill = byType('windmill')[0];
-let sails = null, millMeshes = null;
-if (mill) {
-  millMeshes = [addLayer(drawWindmillBody(), [mill], 5)];
-  // The sails turn in an upright wheel on the south side of the cap. From above, each sail shows edge-on,
-  // longest when it lies level and gone to nothing when it points straight up or down; its shadow on the
-  // ground, cast down and to the right, shows the whole wheel turning.
-  const hubX = mill.x + 1, hubY = mill.y + 6;
-  const shadowMat = material(toTexture(drawSails()), null);
+// The sails of a windmill, turning in an upright wheel on the south side of its cap. From above, each sail shows
+// edge-on, longest when it lies level and gone to nothing when it points straight up or down; its shadow on the
+// ground, cast down and to the right, shows the whole wheel turning. (cx, cy) is the middle of the cap.
+const sailTex = { shadow: toTexture(drawSails()), blade: toTexture(drawSailBlade()) };
+function makeSails(cx, cy) {
+  const hubX = cx + SAIL_HUB[0], hubY = cy + SAIL_HUB[1], parts = [];
+  const shadowMat = material(sailTex.shadow, null);
   shadowMat.color.set(0x000000); shadowMat.opacity = 0.22;
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), shadowMat);
   shadow.matrixAutoUpdate = false; shadow.renderOrder = 4.9;
-  scene.add(shadow);
-  const bladeTex = toTexture(drawSailBlade());
+  parts.push(shadow);
   const blades = [0, 1, 2, 3].map(() => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(20, 5).translate(10, 0, 0), material(bladeTex));
-    m.position.set(hubX, wy(hubY), 0); m.renderOrder = 6; scene.add(m); return m;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(20, 5).translate(10, 0, 0), material(sailTex.blade));
+    m.position.set(hubX, wy(hubY), 0); m.renderOrder = 6; parts.push(m); return m;
   });
   const hub = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ color: 0x3e2a1a, depthTest: false }));
-  hub.position.set(hubX, wy(hubY), 0); hub.renderOrder = 6.1; scene.add(hub);
+  hub.position.set(hubX, wy(hubY), 0); hub.renderOrder = 6.1; parts.push(hub);
+  for (const m of parts) scene.add(m);
   const R = new THREE.Matrix4(), SH = new THREE.Matrix4();
-  sails = {
+  return {
+    a: 0,
     set(a) {
+      this.a = a;
       // the shadow: the wheel stands in the x-height plane; height falls on the ground as (+0.55 x, -0.4 y)
       SH.set(1, 0.55, 0, hubX + 6, 0, -0.4, 0, wy(hubY + 8), 0, 0, 1, 0, 0, 0, 0, 1);
       R.makeRotationZ(a);
       shadow.matrix.multiplyMatrices(SH, R);
       blades.forEach((m, k) => { m.scale.x = Math.cos(a + k * Math.PI / 2); });
     },
-    set visible(v) { shadow.visible = hub.visible = v; for (const m of blades) m.visible = v; },
+    set visible(v) { for (const m of parts) m.visible = v; },
+    dispose() { for (const m of parts) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } },
   };
+}
+const mill = byType('windmill')[0];
+let millMeshes = null;
+const mills = []; // every windmill's sails, the farm village's own first, then each mill raised: { sails, tile }
+if (mill) {
+  millMeshes = [addLayer(drawWindmillBody(), [mill], 5)];
+  const sails = makeSails(mill.x, mill.y);
+  sails.set(0);
   millMeshes.push(sails);
+  mills.push({ sails, tile: -1 });
+}
+// Raised mills get sails once built; their caps are drawn on the works canvas. Called from refreshWorks.
+function refreshMills(st) {
+  const want = (st && st.kind !== 'band' ? st.buildings || [] : []).filter(b => b.type === 'mill' && b.built).map(b => b.tile);
+  for (let i = mills.length - 1; i >= 0; i--) if (mills[i].tile >= 0 && !want.includes(mills[i].tile)) { mills[i].sails.dispose(); mills.splice(i, 1); }
+  for (const t of want) if (!mills.some(m => m.tile === t)) {
+    const sails = makeSails((t % N) * TILE + 8, Math.floor(t / N) * TILE + 8);
+    sails.set(t * 0.7); // each stands still at its own angle until worked
+    mills.push({ sails, tile: t });
+  }
+}
+// A mill's sails turn only while it has millers: the farm village's windmill first, then the others in turn,
+// each taking up to its full crew.
+function millsTurning(st) {
+  const crew = st && st.jobsLast ? st.jobsLast.hands.mill || 0 : 0;
+  const own = mills.filter(m => m.tile < 0 ? st && st.windmill : true);
+  return new Set(own.filter((m, i) => crew > i * MILL_CREW + 0.25).map(m => m.sails));
 }
 
 const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes, tint: seasons.uniforms.uGround });
@@ -1052,7 +1080,10 @@ function frame() {
     for (const k of held) { const d = PAN_KEYS[k]; if (d) { vx += d[0]; vy += d[1]; } }
     if (vx || vy) { cam.cx += vx * 600 * dt / cam.scale; cam.cy += vy * 600 * dt / cam.scale; applyCamera(); }
   }
-  if (sails) sails.set(-t * 0.5);
+  if (mills.length) {
+    const turning = millsTurning(sim.settlements[0]);
+    for (const m of mills) if (turning.has(m.sails)) m.sails.set(m.sails.a - dt * 0.5);
+  }
   for (const m of marks) m.material.opacity = 0.6 + 0.4 * Math.sin(t * 5); // the marked cottages pulse
   // the year drifts on through the season, not all at once at its turn
   seasons.set(yearPeek ?? sim.season + (choosing ? 0 : Math.min(1, acc / PERIOD)));
