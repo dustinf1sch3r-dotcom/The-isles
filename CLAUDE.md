@@ -45,7 +45,7 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
 - `src/ui.js` start screen, top bar (speeds, Menu), the side panel (Works and Ledger tabs), the Esc menu, banners, player wording.
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
 - `tools/` the check scripts above. `proto/region/` a standalone region-map prototype (not part of the game, not in sw.js):
-  `gen.js` makes the two isles from a seed, `node proto/region/check.mjs` checks it. `docs/phase1-trade-plan.md` the build plan for trade. `old/` the previous game: never touch it.
+  `gen.js` makes the two isles from a seed (rivers cut valleys, villages sited by livelihood, dense on rich lowland), `sites.js` gives each village its kind, size, plenty and short, rough-village numbers, likely trade, the three starts and their first neighbours; `node proto/region/check.mjs` checks it. `docs/phase1-trade-plan.md` the build plan for trade. `old/` the previous game: never touch it.
 
 ## Core sim loop (`stepSettlement` in sim.js, in this order each season)
 
