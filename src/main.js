@@ -7,7 +7,7 @@ import { makeUI } from './ui.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
-import { settlementPaths, footprint, nearestOn } from './tracks.js';
+import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
 const seed = Math.max(0, parseInt(params.get('seed') || '1', 10) || 1);
@@ -355,9 +355,19 @@ function fixRoads() {
 // way it can reach without crossing another cottage, joining a neighbour's path where that is nearer.
 // Drawn only; nothing in the game stands on them.
 const footHash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+// Once worn, a path is kept (st.foot, saved with the game) and never moves; a new cottage's path joins those already there.
 function footpaths(st, cottages, bent) {
+  const shownKeys = new Set(cottages.map(c => c.key));
+  const kept = (st.foot || []).filter(f => shownKeys.has(f.k)), have = new Map(kept.map(f => [f.k, f]));
+  let added = false;
   const ways = world.roads.map(r => ({ pts: resample(bent.get(r) || r.shown || r.pts, 3), w: r.w }))
-    .concat((st.tracks || []).map(t => ({ pts: resample(t.pts, 3), w: t.w || 3 })));
+    .concat((st.tracks || []).map(t => ({ pts: resample(t.pts, 3), w: t.w || 3 })))
+    .concat(kept.map(f => ({ pts: resample(f.pts, 3), w: 3.5 })));
+  // a path keeps off fields, coppice and pasture, and off every work and building as it stands
+  const T = world.TILE, N = world.N, planted = plantedTiles(st);
+  for (const w of st.works || []) for (const j of footprint(world, w)) planted.add(j);
+  const boxes = (st.buildings || []).map(b => boxOf(world, b));
+  const offGround = (x, y) => planted.has(Math.floor(y / T) * N + Math.floor(x / T)) || boxes.some(b => offBox(b, x, y) < 2);
   const P = world.plaza, out = [];
   // plaza rim, as a way too
   const rim = []; for (let k = 0; k <= 64; k++) rim.push([P.x + Math.cos(k / 64 * Math.PI * 2) * (P.r - 2), P.y + Math.sin(k / 64 * Math.PI * 2) * (P.r - 2)]);
@@ -372,6 +382,8 @@ function footpaths(st, cottages, bent) {
   const list = cottages.map(c => ({ c, g: edgeGap(c) })).sort((a, b) => a.g - b.g);
   let unlinked = 0;
   for (const { c, g } of list) {
+    const old = have.get(c.key);
+    if (old) { out.push({ pts: old.pts, w: 3.5 }); continue; } // worn already: it stays as it is
     if (g <= c.h / 2 + 2) continue; // its front stands on the way
     // every point of every way within reach, nearest first, that stands clear of the other cottages
     const cand = [];
@@ -381,7 +393,7 @@ function footpaths(st, cottages, bent) {
     let best = null;
     // first clear of the other cottages' walls and shadows; failing that, clear of their roofs at least
     for (const roof of [false, true]) {
-      const clear = (x, y) => cottages.every(o => o === c || offCottage(o, x, y, roof) > (roof ? 0.5 : 1.5));
+      const clear = (x, y) => !offGround(x, y) && cottages.every(o => o === c || offCottage(o, x, y, roof) > (roof ? 0.5 : 1.5));
       for (const [d, q] of cand.slice(0, 400)) {
         if (!clear(q[0], q[1])) continue;
         for (const bend of [(k - 0.5) * Math.min(10, d * 0.25), 0, (0.5 - k) * Math.min(10, d * 0.25) + Math.sign(0.5 - k) * 6]) {
@@ -394,10 +406,13 @@ function footpaths(st, cottages, bent) {
     }
     if (!best) { unlinked++; continue; }
     out.push({ pts: best, w: 3.5 });
+    const keptPts = best.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
+    kept.push({ k: c.key, pts: keptPts }); added = true;
     // later cottages may join it, away from its own doorstep
     ways.push({ pts: resample(best, 3).filter(p => offCottage(c, p[0], p[1]) > 3), w: 3.5 });
   }
   footpaths.unlinked = unlinked;
+  if (added || kept.length !== (st.foot || []).length) st.foot = kept;
   return out;
 }
 let groundKey = '';
@@ -475,6 +490,9 @@ function coreShown(st, n) {
     // a cottage also makes way for a field, work or building set on its empty slot
     const r = o.extra ? o.size / 2 + 2 : o.size / 2;
     if (lines.some(t => nearestOn(t.L, o.x, o.y).d < t.w / 2 + (o.extra ? r : o.size / 2))) return false;
+    // nor where a path worn to another cottage runs (once worn, a path stays)
+    const key = 'c' + houseRank.indexOf(o), c = asCottage(o);
+    if ((st.foot || []).some(f => f.k !== key && resample(f.pts).some(q => offCottage(c, q[0], q[1], true) < 0.5))) return false;
     for (let y = o.y - r; y <= o.y + r; y += r) for (let x = o.x - r; x <= o.x + r; x += r) if (taken.has(Math.floor(y / T) * world.N + Math.floor(x / T))) return false;
     return true;
   });
@@ -780,6 +798,7 @@ function withCottages(apply, what, done, refuseWhy) {
     const copy = JSON.parse(JSON.stringify(sim));
     if (spare) copy.spare = true;
     const ok = apply(copy);
+    if (copy.why) sim.why = copy.why;
     const after = new Set(cottagesOf(copy).map(c => c.key));
     return { ok, gone: before.filter(c => !after.has(c.key)) };
   };
@@ -866,8 +885,10 @@ function toggleWorkAt(type, tx, ty, say = false, exact = false) {
   const at = siteFor(sim);
   const apply = s => simToggleWork(s, world, type, siteFor(s));
   const done = () => { refreshWorks(); refreshFields(); saveSim(); refresh(); };
+  delete sim.why;
   const ok = say && !standing ? withCottages(apply, SAY_WHAT[type] || 'this', done, type) : (apply(sim) && (done(), true));
-  if (!ok && say) refuse(type, standing && type !== 'bloomery' ? 'It is raised. It stands.' : at < 0 && BUILDS.includes(type) && !/one already|first/.test(whyNotWork(sim, world, type, tile) || '') ? 'No room near there.' : whyNotWork(sim, world, type, tile) || 'Not here.');
+  const why = sim.why; delete sim.why;
+  if (!ok && say) refuse(type, why && at >= 0 ? why : standing && type !== 'bloomery' ? 'It is raised. It stands.' : at < 0 && BUILDS.includes(type) && !/one already|first/.test(whyNotWork(sim, world, type, tile) || '') ? 'No room near there.' : whyNotWork(sim, world, type, tile) || 'Not here.');
   return ok;
 }
 // A tap on the land, not setting anything: say what is there.

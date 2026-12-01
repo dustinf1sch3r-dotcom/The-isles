@@ -886,7 +886,7 @@ function drawCoppice(d, W, cp, season) {
   }
 }
 
-// Pasture: an even, close-cropped turf (no rows), clover and a few flowers, meandering sheep-tracks,
+// Pasture: an even, close-cropped turf (no rows), clover and a few flowers,
 // all inside a grey dry-stone wall (lit top-left, shadow down-right), with a small stone fold in one corner.
 // Grass by season: [body, light, dark, track, clover].
 const PAS_GRASS = [
@@ -948,9 +948,6 @@ function drawPasture(d, W, pa, season) {
       if (n > 0.93) col = G[1];
       // clover in small patches
       if (season < 3 && lowNoise(wx, wy, 3, pa.id + 37) > 0.72 && hash(FX >> 1, FY >> 1, 78) < 0.55) col = G[4];
-      // sheep-tracks: thin meandering contours of a slow noise, broken here and there
-      const tr = lowNoise(wx, wy, 13, pa.id + 33);
-      if (Math.abs(tr - 0.5) < 0.022 && lowNoise(wx, wy, 7, pa.id + 35) > 0.3) col = G[3];
       if (season === 3 && n > 0.88) col = G[1].map(q => Math.min(255, q + 20));      // rime
       // a few flowers, white and yellow, in spring and summer
       if (season < 2 && hash(FX, FY, 79) < 0.006) col = PAS_FLOWER[hash(FX, FY, 80) < 0.6 ? 0 : 1];
