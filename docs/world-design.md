@@ -250,8 +250,8 @@ expect you to come when they are attacked: failing them is the quickest way to l
 raiders strike coasts from phase 5. A strong neighbour can demand your tribute.
 
 **Costs that keep war from being the easy road.** Lost hands and harvests; villages taken by force break
-away more easily; every village that hears of it trusts you less in trade; a long war brings hunger
-and sickness. Trade and care stay the cheaper path for most of the game; war is faster and riskier.
+away more easily; a long war brings hunger and sickness. War does not sour trade: other villages
+keep trading with you whatever wars you wage (settled 2026-12-01). Trade and care stay the cheaper path for most of the game; war is faster and riskier.
 
 **Balance check.** worldcheck runs a trading player and a warring player on the same seeds: both should
 reach Local Lord, and the warring one should lose more folk getting there.
@@ -388,8 +388,8 @@ at again once allegiance is playable (settled 2026-12-01).
    villages draw from the seeded RNG only; worldcheck tests it.
 9. **Scope creep.** War, religion, law, coin, towns all want in. Guard: war is kept in aggregate (levy,
    arms, seasons, terms) with no battle screen; religion waits; law, towns and coin come with the titles.
-10. **War swamps trade.** If fighting is cheaper than trading, nobody trades. Guard: war costs harvests,
-    hands and trust; worldcheck compares a trading and a warring player.
+10. **War swamps trade.** If fighting is cheaper than trading, nobody trades. Guard: war costs harvests
+    and hands, and land taken by force is harder to hold; worldcheck compares a trading and a warring player.
 11. **Copying.** The isles must not trace the real British Isles' coasts or use real names. The generator
     shapes them from noise around a broad layout only.
 
