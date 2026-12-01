@@ -429,6 +429,54 @@ function paintSails(f, W, H) {
   }
   for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) if (x * x + y * y < 6) f(Math.round(cx + x), Math.round(cy + y), x + y < 0 ? FRAME_L : FRAME);
 }
+// ---- Yard props standing up: drying racks, the wool line, the loom (cards painted a fine pixel at a time) ----
+const CLEAR = 'rgba(0,0,0,0)';
+// a hide laced into a frame: the top pole, then the hide's rows [start, width] in world px from the left post
+function paintRack(rows, salt) {
+  const HAIR = hex('#dcc8a0'), HAIR2 = hex('#cbb085'), RAG = hex('#a88a5c'), LACE = hex('#4a3620');
+  return (f, W, H) => {
+    for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+      const x = fx / 2 - 0.5, y = fy / 2 - 1, r = rows[Math.floor(y)];
+      if (fy < 2) { f(fx, fy, fy === 0 ? hex('#8a6a46') : hex(fx % 6 ? '#6b4a2b' : '#5b3e24')); continue; }
+      if (!r || x < r[0] || x >= r[0] + r[1]) { f(fx, fy, CLEAR); continue; }
+      const edge = x < r[0] + 0.5 || x >= r[0] + r[1] - 0.5 || y >= rows.length - 0.5;
+      let col = edge ? ((fx + fy) % 3 === 0 ? LACE : RAG) : x + y * 2 < W / 2 ? HAIR : HAIR2;
+      if (!edge && hash(fx, fy, salt) < 0.12) col = sh(col, -12);
+      f(fx, fy, col);
+    }
+  };
+}
+// fleeces and a skein of yarn hung over a line between two posts (posts drawn as boxes)
+function paintWoolLine(f, W, H) {
+  const FL = hex('#e9e1c8'), FL2 = hex('#cbbf9e'), FL3 = hex('#f4eedc');
+  for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    let col = CLEAR;
+    if (fy === 0) col = hex('#7a5a36');
+    else if (fy < 6) {
+      for (const dx of [2, 10]) if (fx >= dx && fx < dx + 5 && !(fy === 5 && (fx === dx || fx === dx + 4))) {
+        const h = hash(fx, fy, 84); col = fy === 5 || fx === dx + 4 ? FL2 : h < 0.25 ? FL3 : h > 0.8 ? FL2 : FL;
+      }
+      if (fx >= 7 && fx < 10) col = (fx + fy) % 3 === 0 ? hex('#9a7d50') : hex('#b89a6a');
+    }
+    f(fx, fy, col);
+  }
+}
+// the loom: two uprights, a beam, the warp, and a band of checked cloth woven so far
+function paintLoom(f, W, H) {
+  const UPR = hex('#8b6a42'), UPRL = hex('#a8865a'), WARP = hex('#e6dcc0'), WARPD = hex('#bfb396');
+  const C1 = hex('#a0704c'), C2 = hex('#946446'), C3 = hex('#7e5438');
+  for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    let col = CLEAR;
+    if (fx < 2 || fx >= W - 2) col = fx % 2 ? UPR : UPRL;
+    else if (fy < 2) col = fy ? hex('#7a5a36') : UPRL;
+    else if (fy < 4) col = fx % 2 ? WARP : WARPD;
+    else if (fy === 4) col = hex('#c8b48c');
+    else if (fy < 7) col = ((fx >> 1) + (fy >> 1)) % 2 ? C1 : C2;
+    else if (fy === 7) col = C3;
+    else if (fy < H - 1 && fx % 2) col = WARPD;
+    f(fx, fy, col);
+  }
+}
 const MILL_ROOF = ['#7a6e60', '#8d8070', '#5e5448', '#4e4438'];
 export function bodiesOf(b, world) {
   const N = world.N, T = world.TILE || 16, cx = (b.tile % N) * T + 8, cy = Math.floor(b.tile / N) * T + 8;
@@ -450,7 +498,40 @@ export function bodiesOf(b, world) {
   }[b.type];
   if (!S) return out;
   const [dx, dy, L, D, wall, rise] = S;
-  if (!b.built) { frame(dx, dy, L, D, b.type === 'mill' ? 12 : wall + (b.type === 'granary' ? 2 : 0), rise); return out; }
+  // an upright card on the ground at (dx, dy), W wide along the yard's x
+  const card = (dx, dy, it) => { const [x, y] = at(dx, dy); out.push({ shape: 'card', rot: a, z0: 0, ...it, x, y }); };
+  const cone = (dx, dy, it) => { const [x, y] = at(dx, dy); out.push({ shape: 'cone', n: 10, ...it, x, y }); };
+  if (!b.built) {
+    frame(dx, dy, L, D, b.type === 'mill' ? 12 : wall + (b.type === 'granary' ? 2 : 0), rise);
+    if (b.paid) { // the stack of squared timber or dressed stone beside the frame (as art.js raising lays it)
+      const stone = b.type === 'granary' || b.type === 'smithy';
+      const [X0, Y0, LL] = { granary: [-6, -6, 13], mill: [-5, -5, 10], bakehouse: [-7, -5, 9], longhouse: [-19, -7, 38],
+        tannery: [-11, -9, 11], weaver: [-9, -9, 13], smithy: [-8, -9, 12] }[b.type];
+      for (let k = 0; k < 3; k++) box(X0 + LL + 5, Y0 + 3.75 + k * 2, { L: 6, D: 1.5, H: stone ? 1.2 : 1.4, mat: stone ? 'stone' : 'timber', top: stone ? '#b4b0a4' : '#a8865a' });
+    }
+    return out;
+  }
+  if (b.type === 'tannery') { // two drying racks: posts as timber, the hide laced into a card between them
+    for (const [fx0, fy0, rows, salt] of [[-11, 2, [[1, 5], [0, 7], [0, 7], [1, 6], [0, 6], [2, 3]], 76], [-1, 3, [[0, 5], [0, 6], [1, 5], [1, 4]], 77]]) {
+      const w = Math.max(...rows.map(r => r[0] + r[1])) + 1, Hh = rows.length + 2, base = fy0 + Hh;
+      for (const px of [fx0 + 0.5, fx0 + w + 1.5]) box(px, base, { L: 0.8, D: 0.8, H: Hh + 0.5, mat: 'timber' });
+      card(fx0 + 1 + w / 2, base, { W: w + 1, H: Hh, key: 'rack' + salt, paint: paintRack(rows, salt) });
+    }
+  } else if (b.type === 'weaver') {
+    for (const px of [6.5, 13.5]) box(px, 7, { L: 0.8, D: 0.8, H: 4.3, mat: 'timber' });
+    card(10, 7, { W: 7, H: 4, key: 'woolline', paint: paintWoolLine });
+    card(-2.5, -0.4, { W: 7.5, H: 4, key: 'loom', paint: paintLoom });
+    cone(-7, 7, { r0: 3.2, r1: 1.2, H: 2.2, mat: '#ddd3b6' });
+  } else if (b.type === 'smithy') {
+    cone(8, -5, { r0: 4.2, r1: 1.4, H: 3.4, mat: '#3a3028', n: 12 });               // the charcoal clamp
+    box(-3, 7.5, { L: 2, D: 2, H: 2, mat: 'timber', top: '#b39a6c' });               // the anvil's block
+    box(-3.3, 7.2, { L: 4, D: 1.3, H: 1.2, z0: 2, mat: '#7a7872', top: '#a4a29c', shadow: false });
+    box(2.5, 8.5, { L: 2.8, D: 2.8, H: 1.8, mat: '#6b4a2b', top: '#34506a' });          // the quench tub
+    if (b.bloom && b.bloom.built) {
+      cone(-15, 11, { r0: 3.2, r1: 1, H: 2, mat: '#3e3a34' });                         // the slag heap
+      box(-19.2, 5.2, { L: 3.5, D: 2, H: 1.2, mat: '#8a6a44', top: '#a8865a' });       // the bellows
+    }
+  } else if (b.type === 'bakehouse') box(-10.5, 1, { L: 3.5, D: 7, H: 2, mat: 'timber', top: '#b39a6c' }); // the oven wood
   if (b.type === 'granary') {
     house(dx, dy, { L, D, wall, rise, walls: 'stone', lift: 2 });
     for (const [sx, sy] of [[-5, -3], [5, -3], [-5, 3], [5, 3], [0, 0]]) box(dx + sx, dy + sy, { L: 1.6, D: 1.6, H: 2, mat: 'stone', shadow: false });

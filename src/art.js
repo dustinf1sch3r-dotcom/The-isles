@@ -1891,7 +1891,7 @@ function raising(put, x0, y0, L, D, b, stone) {
     if (stone) { if (hash(fx, fy >> 1, Y) < 0.85) F(X + fx, Y + fy, ST[(fy >> 2) % 2 ? 0 : 1]); }
     else F(X + fx, Y + fy, fy % 8 === 0 ? POST : CORD, fy % 8 === 0 ? 1 : 0.55);
   }
-  if (b.paid) for (let k = 0; k < 3; k++) { // a stack of squared timber, ends showing, or of dressed stone
+  if (b.paid && !ISO_BODY) for (let k = 0; k < 3; k++) { // a stack of squared timber, ends showing, or of dressed stone
     const sx = X + W + 2 * RES, sy = Y + (3 + k * 2) * RES;
     for (let fx = 0; fx < 6 * RES; fx++) {
       if (stone) { F(sx + fx, sy, fx % 5 === 4 ? ST[1] : shift(ST[2], 10)); F(sx + fx, sy + 1, fx % 5 === 4 ? ST[1] : ((fx + k) % 3 ? ST[2] : ST[0])); F(sx + fx, sy + 2, ST[1]); }
@@ -1991,7 +1991,7 @@ function bakehouse(put, cx, cy, b) {
   if (!b.built) { raising(put, x0, y0, L, D, b, false); return; }
   if (!ISO_BODY) bakeBody(put, cx, cy, P, F, L, D, x0, y0);
   // a stack of split oven wood against the west wall, ends showing
-  for (let c = 0; c < 2; c++) for (let k = 0; k < 4 - c; k++) logEnd(put, (x0 - 1) * RES - 3 - c * 4, (y0 + 3) * RES + k * 4 + c * 2, 1, cx + k + c * 5, c > 0);
+  if (!ISO_BODY) for (let c = 0; c < 2; c++) for (let k = 0; k < 4 - c; k++) logEnd(put, (x0 - 1) * RES - 3 - c * 4, (y0 + 3) * RES + k * 4 + c * 2, 1, cx + k + c * 5, c > 0);
 }
 function bakeBody(put, cx, cy, P, F, L, D, x0, y0) {
   boxShadow(put, x0 + 2, y0 + 2, L, D + 3, 0.32);
@@ -2121,8 +2121,8 @@ function tannery(put, cx, cy, b) {
       return col;
     });
   };
-  rack(cx - 11, cy + 2, [[1, 5], [0, 7], [0, 7], [1, 6], [0, 6], [2, 3]], 76);
-  rack(cx - 1, cy + 3, [[0, 5], [0, 6], [1, 5], [1, 4]], 77);
+  if (!ISO_BODY) rack(cx - 11, cy + 2, [[1, 5], [0, 7], [0, 7], [1, 6], [0, 6], [2, 3]], 76);
+  if (!ISO_BODY) rack(cx - 1, cy + 3, [[0, 5], [0, 6], [1, 5], [1, 4]], 77);
 }
 
 // The weaving shed: a small tiled shed open on the near side, the loom standing in the mouth with its warp and a
@@ -2160,6 +2160,16 @@ function weaveBody(put, cx, cy, x0, y0, L, D, F) {
 }
 function weaveYard(put, cx, cy, F, C1, C3) {
   const hx = cx + 6, hy = cy + 3, X = hx * RES, Y = hy * RES;
+  if (!ISO_BODY) weaveLine(F, X, Y);
+  // a heap of washed wool, cream and soft, in curls
+  const WOOL = ['#b5aa8a', '#cdc2a2', '#e2d9bd', '#f2ecd8'].map(hex);
+  if (!ISO_BODY) heap(put, cx - 7, cy + 7, 3.6, 2.6, 83, (l, d, gx, gy) => {
+    const curl = lowNoise(gx, gy, 1.6, 85) > 0.6;
+    return WOOL[Math.max(0, Math.min(3, (l > 0.4 ? 3 : l > -0.35 ? 2 : d > 0.8 ? 0 : 1) - (curl ? 1 : 0)))];
+  }, 0.4);
+  weaveCloth(F, cx, cy, C1, C3);
+}
+function weaveLine(F, X, Y) {
   for (let fy = 0; fy < 4 * RES; fy++) for (const x of [0, 7 * RES]) { F(X + x, Y + fy, hex('#6b4a2b')); F(X + x + 1, Y + fy, hex('#4a321e')); F(X + x + 2, Y + fy + 1, SHADE, 0.3); }
   for (let fx = 0; fx <= 7 * RES + 1; fx++) F(X + fx, Y, hex('#7a5a36'));
   const FL = hex('#e9e1c8'), FL2 = hex('#cbbf9e'), FL3 = hex('#f4eedc');
@@ -2173,12 +2183,8 @@ function weaveYard(put, cx, cy, F, C1, C3) {
     F(X + 3 * RES + 1 + fx, Y + fy, ((fx + fy) % 3 === 0) ? hex('#9a7d50') : hex('#b89a6a'));
     if (fy === 5) F(X + 3 * RES + 2 + fx, Y + fy + 1, SHADE, 0.3);
   }
-  // a heap of washed wool, cream and soft, in curls
-  const WOOL = ['#b5aa8a', '#cdc2a2', '#e2d9bd', '#f2ecd8'].map(hex);
-  heap(put, cx - 7, cy + 7, 3.6, 2.6, 83, (l, d, gx, gy) => {
-    const curl = lowNoise(gx, gy, 1.6, 85) > 0.6;
-    return WOOL[Math.max(0, Math.min(3, (l > 0.4 ? 3 : l > -0.35 ? 2 : d > 0.8 ? 0 : 1) - (curl ? 1 : 0)))];
-  }, 0.4);
+}
+function weaveCloth(F, cx, cy, C1, C3) {
   // lengths of finished cloth, folded and stacked by the loom
   const fx0 = (cx - 2) * RES, fy0 = (cy + 8) * RES;
   for (let k = 0; k < 3; k++) for (let fx = 0; fx < 7; fx++) { F(fx0 + fx, fy0 + k * 2 - 4, k === 1 ? hex('#c8b48c') : C1); F(fx0 + fx, fy0 + k * 2 - 3, k === 1 ? hex('#a8946c') : C3); }
@@ -2200,9 +2206,9 @@ function bloomery(put, cx, cy, b) {
     return;
   }
   // slag heap: glassy black lumps with a grey sheen, out to the side
-  heap(put, cx - 3, cy + 9, 3.8, 2.4, 103, (l, d, gx, gy) => hex(l > 0.6 ? '#8a847a' : l > 0.25 ? '#5a554e' : l > -0.2 ? '#3e3a34' : hash(gx, gy, 104) < 0.15 ? '#6a3a22' : '#2a2622'), 1.2);
+  if (!ISO_BODY) heap(put, cx - 3, cy + 9, 3.8, 2.4, 103, (l, d, gx, gy) => hex(l > 0.6 ? '#8a847a' : l > 0.25 ? '#5a554e' : l > -0.2 ? '#3e3a34' : hash(gx, gy, 104) < 0.15 ? '#6a3a22' : '#2a2622'), 1.2);
   if (!ISO_BODY) bloomFurnace(put, cx, cy, F);
-  bloomBellows(put, cx, cy, F);
+  if (!ISO_BODY) bloomBellows(put, cx, cy, F);
 }
 function bloomFurnace(put, cx, cy, F) {
   // the furnace: a round shaft, wider at the foot, the lit side to the upper left
@@ -2270,12 +2276,14 @@ function smithy(put, cx, cy, b) {
   // charcoal clamp: a low dark mound, turf patches on it, the near side catching a little light, a vent smoking
   const kx = cx + 8, ky = cy - 5;
   const CH = ['#24211d', '#2e2a25', '#3f3a33', '#5a554c'].map(hex), TURF = hex('#5f6a3c'), TURFD = hex('#4a5530');
+  if (!ISO_BODY) {
   heap(put, kx, ky, 4.6, 3.4, 93, (l, d, gx, gy) => {
     if (lowNoise(gx, gy, 4, 94) > 0.66 && d < 0.85) return l > 0 ? TURF : TURFD;
     return d > 0.86 ? CH[0] : CH[l > 0.45 ? 3 : l > -0.2 ? 2 : 1];
   }, 0.7);
   F(kx * RES - 2, ky * RES - 2, hex('#2a201a')); F(kx * RES - 1, ky * RES - 2, hex('#e08a3a'), 0.8); F(kx * RES - 1, ky * RES - 1, hex('#a8481e'), 0.8);
   for (let k = 0; k < 7; k++) F(kx * RES - 1 + Math.round(Math.sin(k * 0.8) * 1.2 + k * 0.3), ky * RES - 3 - k, hex('#c8c4b8'), 0.4 - k * 0.04);
+  }
   // the hut
   const GL = ['#1e1610', '#3a1c10', '#5a2a14', '#8a3c1c', '#c8702e', '#e08a3a'].map(hex);
   if (!ISO_BODY) {
@@ -2291,7 +2299,7 @@ function smithy(put, cx, cy, b) {
   // chimney stack at the gable, laid in stones, a glow in its throat and sparks
   const sx = x0 + L - 4, sy = y0 - 1;
   if (!ISO_BODY) smithyStack(put, sx, sy, F);
-  smithyYard(put, cx, cy, F);
+  if (!ISO_BODY) smithyYard(put, cx, cy, F);
 }
 function smithyStack(put, sx, sy, F) {
   boxShadow(put, sx + 1, sy + 1, 4, 5, 0.35);

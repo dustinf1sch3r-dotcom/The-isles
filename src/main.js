@@ -9,6 +9,7 @@ import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
+import { drawTreeIso, drawTreeShadow, TREES_ISO } from './isoart.js';
 import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf } from './blocks.js';
 import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.js';
 
@@ -498,6 +499,7 @@ function refreshTrees() {
     const tile = Math.floor(o.y / T) * N + Math.floor(o.x / T);
     const f = o.onDeposit || tile in felled || things.some(h => Math.abs(h.x - o.x) < h.w && Math.abs(h.y - o.y) < h.h) || onTrack(o);
     o.mesh.setMatrixAt(o.index, f ? HIDDEN : o.matrix); touched.add(o.mesh);
+    if (o.shade) { o.shade.mesh.setMatrixAt(o.shade.index, f ? HIDDEN : o.shade.matrix); touched.add(o.shade.mesh); }
   }
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
 }
@@ -594,7 +596,30 @@ function refreshHouses() {
   }
   for (const [name, pl] of Object.entries(pools)) { for (let i = used[name] || 0; i < pl.cap; i++) pl.mesh.setMatrixAt(i, HIDDEN); pl.mesh.instanceMatrix.needsUpdate = true; }
 }
-for (let v = 0; v < 4; v++) for (let sb = 0; sb < TREE_SUBS; sb++) { const m = addLayer(drawTree(v, sb), objs.filter(o => o.type === 'tree' && o.variant === v && (Math.round(o.x * 7 + o.y * 13) % TREE_SUBS) === sb), 4); if (m) seasons.patch(m.material, 'tree'); }
+// iso: trees stand up (drawTreeIso), each with a soft shadow laid on the ground to its east
+function addStanding(cv, items, order) {
+  if (!items.length) return null;
+  const [w, h] = sizeOf(cv), geo = new THREE.PlaneGeometry(w, h).translate(0, h / 2 - (cv.footY || 0), 0);
+  const mat = material(toTexture(cv)); mat.alphaTest = 0.5; mat.depthWrite = true; mat.transparent = false;
+  const mesh = new THREE.InstancedMesh(geo, mat, items.length);
+  const R = Math.SQRT1_2, UP = 1 / Math.cos(Math.PI / 6);
+  items.forEach((o, i) => {
+    const m = new THREE.Matrix4().set(R, 0, R, o.x, R, 0, -R, wy(o.y), 0, UP, 0, 0, 0, 0, 0, 1);
+    mesh.setMatrixAt(i, m); o.mesh = mesh; o.index = i; o.matrix = m;
+  });
+  mesh.renderOrder = order; mesh.frustumCulled = false; scene.add(mesh);
+  return mesh;
+}
+for (let v = 0; v < 4; v++) for (let sb = 0; sb < TREE_SUBS; sb++) {
+  const items = objs.filter(o => o.type === 'tree' && o.variant === v && (Math.round(o.x * 7 + o.y * 13) % TREE_SUBS) === sb);
+  if (ISO && items.length) {
+    const shades = items.map(o => ({ x: o.x + TREES_ISO[v].r * 0.9, y: o.y, rot: 0 }));
+    addLayer(drawTreeShadow(v), shades, 3.5, [0, 0]);
+    items.forEach((o, i) => { o.shade = shades[i]; });
+  }
+  const m = ISO ? addStanding(drawTreeIso(v, sb), items, 4) : addLayer(drawTree(v, sb), items, 4);
+  if (m) seasons.patch(m.material, 'tree');
+}
 const trees = byType('tree');
 
 const mill = byType('windmill')[0];
@@ -1199,7 +1224,7 @@ window.__isles = {
 // --- Loop ---
 const clock = new THREE.Clock();
 let yearPeek = null; // for the checks: hold the year at a set point
-const ambient = makeAmbient(THREE, scene, world, wy, material);
+const ambient = makeAmbient(THREE, scene, world, wy, material, { iso: ISO });
 let lastT = 0;
 function frame() {
   const t = clock.getElapsedTime();
