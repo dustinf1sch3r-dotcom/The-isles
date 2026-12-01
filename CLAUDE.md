@@ -13,7 +13,7 @@ region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no si
 Saves made before the region map (no `site`) load on the old seeded map; `?map=old` forces it (tools/shot.js uses it).
 
 Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put.
-Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: draft PR #64, a side branch not to merge yet (Dustin 2026-12-01): the region map prototype and the trade build plan in `docs/phase1-trade-plan.md` keep growing there. Isometric view (Dustin 2026-12-01, full isometric, all picks as suggested): built in 4 PRs stacked on the home map work, behind `?view=iso` until the last flips it on. A: camera, ground, input (done). B: buildings as 3D blocks with painted pixel walls and roofs, snapped to the two grid facings (done, src/blocks.js). C: trees, folk, sheep, smoke, birds, snow as upright cutouts. D: make it the default, drop the flat view.
+Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: draft PR #64, a side branch not to merge yet (Dustin 2026-12-01): the region map prototype and the trade build plan in `docs/phase1-trade-plan.md` keep growing there. Isometric view (Dustin 2026-12-01, full isometric, all picks as suggested): built in 4 PRs stacked on the home map work, behind `?view=iso` until the last flips it on. A: camera, ground, input (done). B: buildings as 3D blocks with painted pixel walls and roofs, snapped to the two grid facings (done, src/blocks.js). C: trees, folk, sheep, smoke, birds as upright cutouts (mostly done; snow on blocks and trees left). D: make it the default, drop the flat view.
 
 ## Tech
 
@@ -70,7 +70,11 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
   Homes, the windmill and the works' buildings stand up as blocks (`src/blocks.js`: house/box/cone/frame items in data coords,
   one merged mesh over one painted atlas, light from the west, shadows thrown down-right). drawWorks(..., { iso: true }) leaves
   out each building's standing body (ISO_BODY in art.js) and `bodiesOf(b)` gives its blocks; turns snap to the grid (`snapTurn`)
-  in the drawing only, the sim keeps its turns. Trees, folk, sheep and smoke still lie flat until PR C.
+  in the drawing only, the sim keeps its turns. Yard props (racks, clamp, anvil, stacks) are also blocks or painted cards (`card` items).
+  Folk and sheep stand as billboards (folk.js `place()`), trees are upright art from `src/isoart.js` (`drawTreeIso`, with
+  `drawTreeShadow` laid flat), smoke and birds are upright cards (ambient.js, z set). Cottage doors go on the wall where the
+  cottage's footpath leaves it (`door` on the house item). drawFields and drawGround take `{ iso }`: crop rows along a grid axis
+  shaded as ridges; water sits lower with an earth bank on its N and W shores. The flat view stays pixel-identical.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
   standalone region-map page (layers, hover), drawing from src/region; `node proto/region/check.mjs` checks the generator. `docs/phase1-trade-plan.md` the build plan for trade. `old/` the previous game: never touch it.
 
