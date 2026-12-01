@@ -1197,8 +1197,9 @@ export function settle(state, world) {
   st.kind = 'village'; st.name = 'The new village';
   st.dockHands = q.coast ? 6 : 0;
   st.houses = Math.ceil(folkOf(st) / HOUSE_ROOM) + 1;
-  // a band settling in cold country brings the beasts it followed: about one for every two folk (Dustin 2026-12-01)
-  st.herd = world && world.climate && world.climate.cold > 0.5 ? Math.max(8, Math.round(folkOf(st) / 2)) : 8;
+  // a band settling in cold country brings the beasts it followed: about two for every one of its folk (Dustin 2026-12-01);
+  // past what the grass bears, the first autumn's cull puts them by as meat
+  st.herd = world && world.climate && world.climate.cold > 0.5 ? Math.max(8, Math.round(folkOf(st) * 2)) : 8;
   st.store.grain += 40; st.store.wood = 20;
   st.fields = []; st.plots = [];
   st.settled = { year: state.year, season: state.season };

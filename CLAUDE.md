@@ -227,9 +227,9 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   ('Weather: ...') and in the Ledger ('Weather' section, this year's, the neighbour's).
   The band's game grazes too (band food x graze). The far north (Dustin 2026-12-01: lives by herds and boats, not grain):
   `northOf(c)` 0 below cold 0.5 to 1 at 0.9; grain x(1 - 0.6 north), food other than grain and wild keeps `keepCold` (half
-  the spoiling) in sim.js and rough.js; a band settling where cold > 0.5 brings about one beast per two folk. Moor already
-  grazes as open grass. A settled herding village there still starves (a beast feeds ~0.4 folk), so simcheck's region
-  player keeps a far-north band hunting (cold > 0.75) and hedges pastures instead of fields for any far-north village.
+  the spoiling) in sim.js and rough.js; a band settling where cold > 0.5 brings two beasts per folk (Dustin: a bigger herd;
+  the first autumn culls past what the grass bears). Moor already grazes as open grass. simcheck's region player in the far
+  north (cold > 0.75) hedges pastures instead of fields; seed 3's far-north band then holds at ~38 (a beast feeds ~0.4 folk).
 
 ## Art and text
 

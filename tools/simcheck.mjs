@@ -79,8 +79,6 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
   const s = newSim(seed, world, start);
   // the far north (climate): grain barely ripens, so this player lives by herds, pastures and boats, not fields
   const north = onRegion && world.climate && world.climate.cold > 0.75;
-  // a band there keeps hunting: a herd big enough to feed a village takes longer to raise than the band can wait
-  if (north && start === 'band') settleAt = -1;
   const st = s.settlements[0];
   if (mode === 'none') st.fields.length = 0;
   if (mode === 'nocamp') st.works.length = 0;
