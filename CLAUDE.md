@@ -12,8 +12,8 @@ the player picks a village site and a start, and the 96x96 home map is that site
 region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no site: that start's marked site).
 Saves made before the region map (no `site`) load on the old seeded map; `?map=old` forces it (tools/shot.js uses it).
 
-Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put.
-Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: draft PR #64, a side branch not to merge yet (Dustin 2026-12-01): the region map prototype and the trade build plan in `docs/phase1-trade-plan.md` keep growing there.
+Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1, draft PR on the region branch).
+Next on the roadmap: roads and travel between villages (fords, passes, travel time), then climate, then living neighbours that grow and shrink; the world plan is in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: draft PR #64, a side branch not to merge yet (Dustin 2026-12-01): the region map prototype and the trade build plan in `docs/phase1-trade-plan.md` keep growing there.
 
 ## Tech
 
@@ -46,6 +46,12 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
   Marked starts are sure of wood (700 tiles, 120 within 20 of home), stone, clay, and copper when the first neighbour has none
   (`land.added`). The village stands on the nearest ground dry for 9 (else 7, 5) tiles; a dock where open sea or lake lies E or W.
   `regionOf(seed)` caches the region (~0.5 s).
+- `src/rough.js` the neighbour as a rough village: numbers only (bands, store, acres, herd, flock, woods, deposits), one
+  season per `stepRough` with sim.js's own rates (imported, never copied), its own rng. `roughKinds()` the plan's table (old saves).
+- `src/trade.js` the first neighbour (`firstNeighbour`, from `world.neighbours[start]`, made in homeland.js by `neighbourFor`
+  in sites.js), worth by scarcity (`wantOf`, `scarcity`, `worth`), trade runs (`runTrade`, `carryWant`), keeps, hunger asks
+  (`answerAsk`), dying out and settling again (`stepNeighbours`). sim.js and rough.js import each other's files in a circle:
+  never use a sim.js import at the top level of trade.js or rough.js (make lists lazily, as `tradeGoods()`, `roughKinds()`).
 - `src/regionmap.js` the start screen: the region map (drawing taken from proto/region/view.js), sites to pick, the three
   marked starts, what each site has plenty of and lacks, and the start buttons (fishing needs a dock).
 - `src/sim.js` the settlement, one season per `step()`. No DOM; runs under node. All the tuning
@@ -160,6 +166,18 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   cast a shadow down and to the right like the houses (worked out in the folk shader). Clothes show the work (straw hat
   in the fields, apron at the smithy and tannery, cap at the boats, spear for hunters), hoods and cloaks in winter, the
   band in hides. Workshop crews stand at fixed STATIONS in `src/folk.js`, where the work is drawn in art.js.
+- Trade, phase 1 (Dustin 2026-12-01, plan picks P1-P10 in `docs/phase1-trade-plan.md`, plus): every site gets a first neighbour,
+  the nearest it can reach of the plan's kind (farm: hill herders, hamlet: woodland folk, band: farmers), else the one best for
+  what it lacks; boats only from a dock on the open sea. The neighbour starts from its region site's own profile (the plan's
+  table only on the old map). A run takes one season whatever the distance (travel time comes with roads and travel). Copper
+  comes as ore. A waymark (cairn and signpost) stands where the road toward the neighbour leaves the map, or by the dock for a
+  sea neighbour; tapping it names the neighbour. Trade opens from year 12 with a way out (no year of food needed: Dustin 2026-12-01, so a place can specialize and buy food in). Trade runs (Trade
+  tab, key T): send N of a good in chosen seasons for a good of theirs, back by its worth to them, piece by piece so worth
+  falls as its store fills. Carriers (Jobs row, as needed): one per 12 on foot (half in winter), a boat and 4 per 60 by sea
+  (none in winter); perishables lose a fifth by road, a third by sea. Kept: tools and a year of food. In its hunger years the
+  neighbour asks once (Give / Refuse card, clock pauses); Give raises its bearing (a word only until phase 5). A dead
+  neighbour is resettled small 10 years on. simcheck's trade section: the tended player with and without trade on 15 region
+  starts; `node tools/roughcheck.mjs` checks the rough village alone (40-250 folk at 100 years), determinism and speed.
 
 ## Art and text
 
@@ -170,7 +188,7 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Layout: map on the left, a side panel on the right (Works, Jobs and Ledger tabs) that never covers the map; top bar
   over the map with folk, stores, season, speeds and Menu.
 - Mouse: wheel zooms at the cursor, left-drag pans, left-click places or tells what is there, right-click stops placing.
-  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, F field, C coppice, P pasture, R rations, WASD/arrows pan, +/- zoom,
+  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, T Trade, F field, C coppice, P pasture, R rations, WASD/arrows pan, +/- zoom,
   Esc the game menu (Resume, Save to three slots, Load, New game, Settings, Help). Every button's tooltip names its key.
 - Play is balanced for long sittings: 8x for quiet years, and the clock pauses itself on great events (a building
   raised, the smith's steps, fever, hunger deaths, rags, no firewood, a work worked out, the end), unless turned off in Settings.

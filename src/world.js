@@ -97,10 +97,11 @@ export function generateWorld(seed, land = null) {
   };
   const a0 = rng.range(0, Math.PI);
   let mainAngles = [a0, a0 + Math.PI + rng.range(-0.35, 0.35), a0 + Math.PI / 2 + rng.range(-0.3, 0.3), a0 - Math.PI / 2 + rng.range(-0.3, 0.3)];
-  if (land) mainAngles = roadAngles(land, rng, cx, cy, stopsRoad);
-  for (const a of mainAngles) {
+  let toSite = [];
+  if (land) { mainAngles = roadAngles(land, rng, cx, cy, stopsRoad); toSite = roadAngles.to; }
+  for (const [k, a] of mainAngles.entries()) {
     const [ex, ey, sea] = toEdge(a);
-    roads.push({ kind: 'road', w: 9, pts: wobble(rng, cx, cy, ex, ey, 90, 22), sea });
+    roads.push({ kind: 'road', w: 9, pts: wobble(rng, cx, cy, ex, ey, 90, 22), sea, ang: a, ...(toSite[k] != null ? { to: toSite[k] } : {}) });
   }
 
   // Dock: due east from the village to the shore (on a region site: the nearest shore with open water east or west).
@@ -340,7 +341,7 @@ export function generateWorld(seed, land = null) {
   if (land) keepRoadsOffWater(roads, stopsRoad); else keepRoadsAshore({ roads, coastX });
 
   const out = { seed, N, TILE, SIZE, tiles, shade, coastX, roads, plaza, objects, farmable, buildable, bare, ploughFarm, ploughBare, homeCover, homeSlots, houseCount: houseOrder.length, deposits, depositAt, mix, village: { x: cx, y: cy, r: villageR }, dock: hasDock ? { x: shoreX, y: dockY, dir } : null };
-  if (land) Object.assign(out, { soil: land.soil, rock, moor: land.moor, wkind: land.wkind, site: land.site, regionSeed: land.regionSeed });
+  if (land) Object.assign(out, { soil: land.soil, rock, moor: land.moor, wkind: land.wkind, site: land.site, regionSeed: land.regionSeed, neighbours: land.neighbours });
   return out;
 }
 
@@ -349,7 +350,8 @@ export function generateWorld(seed, land = null) {
 function roadAngles(land, rng, cx, cy, stops) {
   const run = a => { let k = 0; for (; k < 60; k++) { const x = cx + Math.cos(a) * k * 8, y = cy + Math.sin(a) * k * 8;
     if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return 99; if (stops(Math.floor(x / TILE), Math.floor(y / TILE))) break; } return k; };
-  const angs = land.towards.map(q => q.ang).filter(a => run(a) >= 12);
+  const near = land.towards.filter(q => run(q.ang) >= 12), angs = near.map(q => q.ang);
+  roadAngles.to = near.map(q => q.to);   // which village each of the first roads heads for
   const gap = (a) => angs.length ? Math.min(...angs.map(b => Math.abs(((a - b + 3 * Math.PI) % (2 * Math.PI)) - Math.PI))) : Math.PI;
   while (angs.length < 4) {
     let best = null, bs = -1;

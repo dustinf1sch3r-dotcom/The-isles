@@ -5,6 +5,8 @@ import { regionOf, homeLand } from '../src/homeland.js';
 import { network, nearestOn, trackTiles } from '../src/tracks.js';
 import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, toggleWork, bestCampTile, canCoppice, toggleCoppice, canPasture, togglePasture,
   bloomeryAllowed, hasBloomery, ironMineAllowed, setStewards, stewardsNeeded, setAim } from '../src/sim.js';
+import { suggestRun, addRun, sendable, spareOf } from '../src/trade.js';
+import { roughFolk } from '../src/rough.js';
 // STEWARDS=0 runs the 'all' player with no stewards (the board in its default order)
 const STEWARDS = process.env.STEWARDS !== '0';
 // COPPICE=0 runs the 'all' player without planting coppice
@@ -61,6 +63,8 @@ function addWorkNear(state, world, type) {
 // 'more' like 'all', building another weaving shed or smithy whenever those it has are all crewed near their most.
 // The home map of a marked start on the region map (new games); the old seeded map otherwise (the targets below).
 let onRegion = false;
+// trading: the player sets trade runs once trade opens (the trade section below)
+let trading = false;
 const regionWorlds = new Map();
 function regionWorld(seed, start) {
   const k = seed + start;
@@ -125,6 +129,21 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
         }
       }
     }
+    // the trading player: each year two runs, our most spare good for what we lack most that they have, after harvest
+    if (trading && s.trade.open && st.kind !== 'band') {
+      s.trade.runs.length = 0;
+      // a fishing hamlet lives by its boats: it lets food go to buy what it lacks
+      if (start === 'fish') s.trade.keep.food = false;
+      const one = suggestRun(s, st, 1);
+      // ragged folk send for clothing first: hides, wool, leather or cloth, whichever the neighbour has most to spare
+      if (st.clad < 0.7) { const c = ['clothing', 'cloth', 'leather', 'hides', 'wool'].map(g => [g, spareOf(s.neighbours[0], g)]).sort((a, b) => b[1] - a[1])[0]; if (c[1] >= 5 && c[0] !== one.give) one.get = c[0]; }
+      const n1 = Math.min(48, Math.round(sendable(s, st, one.give) * 0.3));
+      if (n1 >= 6) addRun(s, st, 1, one.give, one.get, n1, [2]);
+      // and the hamlet sends the summer's catch for hides or wool when its folk go thin (the plan's fish-for-hides run)
+      if (start === 'fish' && st.clad < 0.8) { const nb = s.neighbours[0], c = ['hides', 'wool', 'leather', 'cloth'].sort((a, b) => spareOf(nb, b) - spareOf(nb, a))[0]; if (spareOf(nb, c) >= 5) addRun(s, st, 1, 'fish', c, 36, [1]); }
+      const two = suggestRun(s, st, 1);
+      if (two.give !== one.give && two.get !== one.get) { const n2 = Math.min(36, Math.round(sendable(s, st, two.give) * 0.2)); if (n2 >= 6) addRun(s, st, 1, two.give, two.get, n2, [0]); }
+    }
     for (let q = 0; q < 4; q++) {
       if (st.kind === 'band') {
         const site = st.sites[st.site], r0 = site.rich;
@@ -181,6 +200,45 @@ const scen = [
     console.log(pad(seed, 4), start.padEnd(5), marks.map(y => pad(r.folk[y])).join(''), pad(r.hunger), pad(r.hungryYears), pad(r.fields), pad(sx.toFixed(2)));
     if (r.folk[60] < 15) fail(`region ${start} seed ${seed}: the village died out`);
   }
+  onRegion = false;
+}
+// Trade with the first neighbour (docs/phase1-trade-plan.md section 6): the same tended player with and without trade
+// runs on each region start, seeds 1 to 5. Trade must not leave the villages worse off taken together, kept goods are
+// never sent, and the neighbours live.
+{
+  onRegion = true;
+  console.log('\nTrade with the first neighbour, tended, 60 years (mean folk of years 50-60, without | with trade)');
+  console.log('seed start  nb        without   with  clad  sent tools  nbFolk  runs');
+  let sumA = 0, sumB = 0, sentKept = 0;
+  const mean = r => Math.round(r.folk.slice(50).reduce((a, c) => a + c, 0) / 11);
+  for (let seed = 1; seed <= 5; seed++) for (const start of ['farm', 'fish', 'band']) {
+    const mode = start === 'band' ? 'add' : 'all', at = start === 'band' ? 5 : -1;
+    const a = run(seed, 60, mode, start, at);
+    trading = true; const b = run(seed, 60, mode, start, at); trading = false;
+    const log = b.s.trade.log, out = k => log.reduce((t, l) => t + (l.out[k] || 0), 0);
+    const kept = out('tools') + out('coppertools') + out('irontools');
+    sentKept += kept;
+    sumA += mean(a); sumB += mean(b);
+    const nb = b.s.neighbours[0];
+    console.log(pad(seed, 4), start.padEnd(5), nb.name.slice(0, 10).padEnd(10), pad(mean(a)), pad(mean(b)), pad(b.st.clad.toFixed(2)), pad(kept), pad(nb.dead ? 'dead' : roughFolk(nb), 7),
+      '  ' + log.slice(-1).map(l => Object.entries(l.out).map(([k, v]) => v + ' ' + k).join(', ') + ' -> ' + Object.entries(l.in).map(([k, v]) => v + ' ' + k).join(', ')).join(''));
+  }
+  console.log(`all starts: without ${sumA}, with trade ${sumB}`);
+  if (sumB < sumA * 0.97) fail('trade leaves the villages worse off');
+  if (sentKept) fail('kept goods were sent');
+  // determinism with a neighbour and trade runs: the same twice, and saved and resumed
+  const go = cut => {
+    const world = regionWorld(2, 'farm'); let s = newSim(2, world, 'farm');
+    for (let k = 0; k < 240; k++) {
+      if (k === cut) s = JSON.parse(JSON.stringify(s));
+      if (s.trade.open && !s.trade.runs.length) addRun(s, s.settlements[0], 1, null, null, 24, [0, 2]);
+      step(s, world);
+    }
+    return JSON.stringify(s);
+  };
+  const d1 = go(-1), d2 = go(-1), d3 = go(130);
+  console.log(`trade: same seed twice identical: ${d1 === d2}; saved and resumed identical: ${d1 === d3}`);
+  if (d1 !== d2 || d1 !== d3) fail('trade not deterministic or resume differs');
   onRegion = false;
 }
 // ONLY=region node tools/simcheck.mjs runs just the region starts
