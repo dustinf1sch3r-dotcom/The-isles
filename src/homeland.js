@@ -171,24 +171,30 @@ export function homeLand(g, siteIndex) {
     .map(q => ({ ang: Math.atan2(q.o.y - s.y, q.o.x - s.x), to: q.k }));
 
   // A dock where the sea or a lake is in reach, its water to the east or west (the pier runs out east-west).
-  let dock = null, dockD = 41;
-  const open = (i) => tiles[i] === 1 && (wkind[i] === WK.SEA || wkind[i] === WK.LAKE);
-  for (let ty = 6; ty < N - 6; ty++) for (let tx = 2; tx < N - 2; tx++) {
-    const i = ty * N + tx; if (tiles[i] === 1 || rock[i]) continue;
-    for (const dir of [1, -1]) {
-      let ok = true;
-      for (let k = 1; k <= 6 && ok; k++) for (let b = -2; b <= 2; b++) { const x = tx + dir * k; if (x < 0 || x >= N || !open((ty + b) * N + x)) { ok = false; break; } }
-      if (!ok) continue;
-      const d = dv(i);
-      if (d < dockD && d > 7) { dockD = d; dock = { tx, ty, dir }; }
+  // The open sea comes first (boats reach other villages from it); a lake only where no sea is in reach.
+  let dock = null;
+  for (const kinds of [[WK.SEA], [WK.LAKE]]) {
+    let dockD = 41;
+    const open = (i) => tiles[i] === 1 && kinds.includes(wkind[i]);
+    for (let ty = 6; ty < N - 6; ty++) for (let tx = 2; tx < N - 2; tx++) {
+      const i = ty * N + tx; if (tiles[i] === 1 || rock[i]) continue;
+      for (const dir of [1, -1]) {
+        let ok = true;
+        for (let k = 1; k <= 6 && ok; k++) for (let b = -2; b <= 2; b++) { const x = tx + dir * k; if (x < 0 || x >= N || !open((ty + b) * N + x)) { ok = false; break; } }
+        if (!ok) continue;
+        const d = dv(i);
+        if (d < dockD && d > 7) { dockD = d; dock = { tx, ty, dir }; }
+      }
     }
+    if (dock) break;
   }
 
   // The first neighbour for each start (trade plan P1): boats reach it only from a dock on the open sea.
   const seaDock = !!dock && wkind[dock.ty * N + dock.tx + dock.dir * 3] === WK.SEA;
   const neighbours = {};
   for (const k of ['farm', 'fish', 'band']) {
-    const nb = neighbourFor(g, siteIndex, k, seaDock);
+    // a band settles where it will and may have no boats: its neighbour is one it can walk to, where there is one
+    const nb = (k === 'band' && neighbourFor(g, siteIndex, k, false)) || neighbourFor(g, siteIndex, k, seaDock);
     if (!nb) continue;
     const o = g.sites[nb.site];
     neighbours[k] = { ...nb, name: o.name, kind: o.kind, folk: o.folk, plenty: o.plenty.slice(), short: o.short.slice(), rough: JSON.parse(JSON.stringify(o.rough)) };

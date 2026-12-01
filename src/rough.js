@@ -21,6 +21,7 @@ const ACRES_MAX = 1.2;         // acres grow to at most this times the start (mo
 const QUARRY = [['stone', 'quarry', 'stone', 150], ['clay', 'claypit', 'clay', 60], ['copper', 'mine', 'copper', 60],
   ['bogiron', 'bogpit', 'ironore', 60], ['ironrock', 'ironmine', 'ironore', 60]];  // deposit, work, store, plenty
 const SCRUB = 0.5;            // a hand's wood from scrub, hedges and driftwood, against standing woods
+const HUNT_HIDES = 0.8;      // hides a woodland hand brings in a season beside the wood
 const BLOOM_AFTER = 20;        // copper tools made before iron is dug and smelted (as BLOOMERY_AFTER)
 
 // how well a hand gathers wood: full in standing woods, less as they thin, scrub and hedges at worst
@@ -136,6 +137,9 @@ export function stepRough(state, nb) {
     nb.herd = Math.max(0, nb.herd - binom(nb, Math.round(nb.herd), 0.1));
     nb.flock = Math.max(0, nb.flock - binom(nb, Math.round(nb.flock), 0.15 * (1 - care)));
   }
+
+  // Woodland folk hunt as they go: deer and boar from the woods they work, hides they live by (plan: wood, hides +).
+  if (nb.kind === 'wood' && woodH > 0) { const hh = woodH * HUNT_HIDES * Math.min(1, nb.woods / 200); S.hides += hh; nb.yr.hides += hh; }
 
   // Fishing.
   if (boatH > 0) S.fish += boatH * FISH_RATE * FISH[season] * (0.8 + rand(nb) * 0.4);
@@ -328,12 +332,12 @@ function kindStart(kind, folk, acres, herd, flock, woods, pasture, deposits, lea
 // (made when first asked for: sim.js imports this file, so its numbers are not ready while this one loads)
 let kinds = null;
 export const roughKinds = () => kinds || (kinds = {
-  hill: kindStart('hill', 60, 6, 30, 120, 120, 600, { stone: 4000, copper: 800 },
+  hill: kindStart('hill', 60, 4, 30, 120, 120, 600, { stone: 4000, copper: 800 },
     { fields: 0.25, herd: 0.4, wood: 0.1, quarry: 0.15, crafts: 0.1 }, { stone: 30, ore: 10 }),
-  wood: kindStart('wood', 55, 8, 15, 20, 600, 150, { clay: 1500 },
+  wood: kindStart('wood', 55, 6, 15, 20, 600, 150, { clay: 1500 },
     { fields: 0.3, herd: 0.1, wood: 0.35, quarry: 0.05, crafts: 0.2 }, { hides: 40, clay: 20 }),
-  farm: kindStart('farm', 70, 14, 25, 40, 150, 400, { clay: 1000, stone: 1000 },
+  farm: kindStart('farm', 70, 9, 25, 40, 150, 400, { clay: 1000, stone: 1000 },
     { fields: 0.5, herd: 0.15, wood: 0.15, quarry: 0.05, crafts: 0.15 }, { stone: 30, clay: 20 }),
-  fish: kindStart('fish', 50, 3, 8, 10, 150, 120, {},
+  fish: kindStart('fish', 50, 2, 8, 10, 150, 120, {},
     { fields: 0.15, herd: 0.1, wood: 0.15, quarry: 0.05, crafts: 0.15, boats: 0.4 }),
 });

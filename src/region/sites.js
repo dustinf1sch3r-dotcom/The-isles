@@ -33,13 +33,13 @@ const round5 = v => Math.round(v / 5) * 5;
 
 // Count the land in reach of one site.
 function survey(g, s) {
-  const c = { plough: 0, ploughTiles: 0, graze: 0, woods: 0, fishWater: 0, river: 0, land: 0, dep: {} };
+  const c = { plough: 0, ploughTiles: 0, graze: 0, woods: 0, fishWater: 0, seaWater: 0, river: 0, land: 0, dep: {} };
   for (const k of DEPOSIT_KINDS.slice(1)) c.dep[k] = 0;
   const home = g.isle[s.y * W + s.x];
   for (let y = s.y - REACH; y <= s.y + REACH; y++) for (let x = s.x - REACH; x <= s.x + REACH; x++) {
     if (x < 0 || y < 0 || x >= W || y >= H || Math.hypot(x - s.x, y - s.y) > REACH + 0.5) continue;
     const i = y * W + x;
-    if (!g.land[i]) { if (g.landD[i] <= 4) c.fishWater++; continue; }
+    if (!g.land[i]) { if (g.landD[i] <= 4) { c.fishWater++; c.seaWater++; } continue; }
     if (g.lake[i]) { c.fishWater += 0.6; continue; }
     if (g.isle[i] !== home) continue;   // land across the water is not ours
     c.land++;
@@ -72,7 +72,7 @@ function supply(c) {
 // The rough village's starting numbers (phase 1 plan, section 2), from the land.
 function rough(kind, folk, c, sup) {
   const share = [0.12, 0.18, 0.4, 0.2, 0.1], bands = share.map(p => Math.round(folk * p));
-  const acres = Math.max(2, Math.min(Math.round(c.ploughTiles * 0.35), Math.round(folk * { farm: 0.2, hill: 0.1, wood: 0.14, fish: 0.07 }[kind])));
+  const acres = Math.max(2, Math.min(Math.round(c.ploughTiles * 0.35), Math.round(folk * { farm: 0.13, hill: 0.07, wood: 0.1, fish: 0.05 }[kind])));   // acres are plots of ~12 tiles: a farm of 70 has 9, as ours
   const herd = Math.round(Math.min(c.graze * 0.25 + 4, folk * (kind === 'hill' ? 0.5 : 0.3)));
   const flock = Math.round(Math.min(c.graze * 1.2, folk * (kind === 'hill' ? 2 : 0.6)));
   const dep = {
@@ -116,7 +116,7 @@ export function profileSites(g) {
     const short = [...NEEDED.filter(k => sup[k] < 0.5 && !(k === 'grain' && sup.fish >= 1)),
       ...RARE.filter(k => sup[k] === 0 && !(k === 'salt' && sup.fish < 0.5))]
       .sort((a, b) => sup[a] - sup[b]).slice(0, 3);
-    Object.assign(s, { kind, folk, reach: c, supply: sup, plenty, short, coast: c.fishWater > 8,
+    Object.assign(s, { kind, folk, reach: c, supply: sup, plenty, short, coast: c.fishWater > 8, sea: c.seaWater > 8,
       rough: rough(kind, folk, c, sup) });
   }
   g.links = tradeLinks(g);
@@ -131,7 +131,7 @@ function tradeLinks(g) {
     const A = S[a], B = S[b], d = Math.hypot(A.x - B.x, A.y - B.y);
     const sameIsle = g.isle[A.y * W + A.x] === g.isle[B.y * W + B.x];
     const bySea = !sameIsle || d > TRADE_REACH;
-    if (bySea && !(A.coast && B.coast && d <= SEA_REACH)) continue;
+    if (bySea && !(A.sea && B.sea && d <= SEA_REACH)) continue;
     if (!bySea && d > TRADE_REACH) continue;
     // what each could send the other: its plenty the other's short, or simply much more of it
     const gives = (X, Y) => Object.keys(X.supply).filter(k => X.supply[k] >= 1.2 && (Y.short.includes(k) || Y.supply[k] < 0.35))
@@ -153,7 +153,7 @@ const isleOf = (g, s) => g.isle[s.y * W + s.x];
 function wayTo(g, h, o, sea = true) {
   const d = Math.hypot(o.x - h.x, o.y - h.y);
   if (isleOf(g, h) === isleOf(g, o) && d <= NB_ROAD) return d;
-  return sea && h.coast && o.coast && d <= NB_SEA ? d * 1.3 : Infinity;
+  return sea && h.sea && o.sea && d <= NB_SEA ? d * 1.3 : Infinity;   // boats cross the sea, not from a lake
 }
 const NB_KIND = { farm: 'hill', fish: 'wood', band: 'farm' };
 

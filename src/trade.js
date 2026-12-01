@@ -1,7 +1,7 @@
 // Trade with the neighbour (docs/phase1-trade-plan.md, sections 2-4). Pure logic: no DOM; runs under node.
 //
 // The first neighbour is a rough village (src/rough.js) off the map edge, at the end of a road or across the water.
-// Trade opens from year 12 once the village holds a year of food and has a way out. The player sets trade runs as
+// Trade opens from year 12 once the village has a way out. The player sets trade runs as
 // standing orders: send N of a good, in the chosen seasons, for a good of theirs. Carriers (a Jobs row) take the
 // hands each run asks; the neighbour sends back by what the two goods are worth to it, which is set by how short of
 // each it is. Kept goods are never sent. In its hunger years the neighbour asks for food once.
@@ -262,8 +262,9 @@ export function stepNeighbours(state, world, say) {
     }
     stepRough(state, nb);
   }
-  // Trade opens from year 12 with a year of food in store and a way out (P3).
-  if (!T.open && st && st.kind !== 'band' && state.year >= TRADE_YEAR && storeTotal(st) >= needOf(st) * 4) {
+  // Trade opens from year 12 with a way out (Dustin 2026-12-01: no year of food needed, so a place can live by
+  // other goods and buy its food in).
+  if (!T.open && st && st.kind !== 'band' && state.year >= TRADE_YEAR) {
     const nb = (state.neighbours || []).find(n => !n.dead && (n.way === 'road' || (world && world.dock && st.dockHands > 0)));
     if (nb) {
       T.open = true; T.openedYear = state.year;

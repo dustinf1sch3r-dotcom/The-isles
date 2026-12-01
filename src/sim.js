@@ -1222,6 +1222,7 @@ export function step(state, world) {
 }
 
 function stepSettlement(state, st, world) {
+  let carryRef = null; // the carriers' site, set where the hands are given out, used when the goods go
   let millSite = null, bakeSite = null, millRate = 0; // set where the hands are given out, used when the folk eat
   const s = state, season = s.season, when = `${SEASONS[season]}, year ${s.year}`;
   const b = st.bands;
@@ -1314,6 +1315,7 @@ function stepSettlement(state, st, world) {
   const fishSite = st.dockHands ? site('fish', null, lim('fish'), maxCrew(st, 'fish')) : null;
   // Carriers: as many as the trade runs due this season ask for (none until trade opens).
   const carrySite = state.settlements[0] === st && state.trade && state.trade.open ? site('carry', null, carryWant(state, st, season)) : null;
+  carryRef = carrySite;
 
   // Big works: paid for when the store holds enough, raised in spring or summer by their crew.
   const raising = [];
@@ -1436,8 +1438,6 @@ function stepSettlement(state, st, world) {
   for (const x of sites) tally[x.row] = (tally[x.row] || 0) + x.h;
   st.jobsLast = { hands: tally, idle: hands, stewards, stewardLab, managed, needed: stewardsNeeded(st) };
 
-  // Trade runs go out with their carriers (away the whole season); carriers not wanted after all forage.
-  if (carrySite) hands += runTrade(state, st, carrySite.h);
 
   // Fields.
   let reapCover = 0;
@@ -1672,6 +1672,9 @@ function stepSettlement(state, st, world) {
     say(s, `${when}. The harvest is in: ${h} measures of grain.`);
   }
   }
+
+  // Trade runs: the carriers set out with the season's goods, the catch and the harvest among them (away the whole season).
+  if (carryRef) runTrade(state, st, carryRef.h);
 
   // Eating: perishables first, in full; then grain at the chosen ration. Seed for next spring is never eaten.
   const need = needOf(st);

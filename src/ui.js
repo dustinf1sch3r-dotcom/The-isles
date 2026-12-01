@@ -12,7 +12,11 @@ const whenWords = w => w.length >= 4 ? 'Every season' : w.map(i => SEASON_WORD[i
 const listGoods = o => Object.entries(o || {}).filter(([, n]) => n > 0).map(([g, n]) => `${Math.round(n)} ${TGOOD[g] || g}`).join(', ');
 // a few looks of the Trade tab and the neighbour's ask (the rest comes from the Jobs tab's)
 const TRADE_CSS = `
-  .trade .trow { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; margin-top: 8px; font-size: 14px; }
+  .trade .trow { margin-top: 10px; font-size: 14px; border-left: 2px solid #c9b78f; padding-left: 6px; }
+  .trade .tline { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; white-space: nowrap; }
+  .trade .tline + .tline { margin-top: 3px; }
+  .trade .tline .about { color: #5d4630; font-style: italic; }
+  .trade .tline .carry { flex: 1; color: #5d4630; }
   .trade .trow .btn { min-width: 0; }
   .trade .last { margin: 1px 0 0 4px; font-size: 12px; font-style: italic; color: #5d4630; }
   .trade .keep { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 14px; }
@@ -520,8 +524,11 @@ export function makeUI(view, on) {
       });
       const c = carriersFor(to, r.n, r.when.length >= 4 ? 0 : r.when[0]);
       const x = btn('x', 'Stop this trade run', () => stopRun(state, r.id), 'tiny stop');
-      row.append(amt, give, h('span', '', 'for'), getB, h('span', '', `(about ${aboutRun(state, st, r)})`), h('span', '', '·'), when, h('span', '', '·'),
-        h('span', '', to && to.way === 'sea' ? `${Math.ceil(c / 4)} boat${Math.ceil(c / 4) === 1 ? '' : 's'}, ${c} carriers` : `${c} carrier${c === 1 ? '' : 's'}`), h('span', '', '·'), x);
+      // two lines a run: what goes for what, then when, who carries it, and the stop
+      const what = h('div', 'tline'), how = h('div', 'tline');
+      what.append(amt, give, h('span', '', 'for'), getB, h('span', 'about', (n => n > 0 ? `about ${n}` : 'none')(aboutRun(state, st, r))));
+      how.append(when, h('span', 'carry', to && to.way === 'sea' ? `${Math.ceil(c / 4)} boat${Math.ceil(c / 4) === 1 ? '' : 's'}, ${c} carriers` : `${c} carrier${c === 1 ? '' : 's'}`), x);
+      row.append(what, how);
       row.dataset.run = r.id;
       tsheet.append(row);
       if (r.last) tsheet.append(h('p', 'last', r.last));

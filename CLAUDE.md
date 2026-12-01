@@ -171,7 +171,7 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   what it lacks; boats only from a dock on the open sea. The neighbour starts from its region site's own profile (the plan's
   table only on the old map). A run takes one season whatever the distance (travel time comes with roads and travel). Copper
   comes as ore. A waymark (cairn and signpost) stands where the road toward the neighbour leaves the map, or by the dock for a
-  sea neighbour; tapping it names the neighbour. Trade opens from year 12 with a year of food and a way out. Trade runs (Trade
+  sea neighbour; tapping it names the neighbour. Trade opens from year 12 with a way out (no year of food needed: Dustin 2026-12-01, so a place can specialize and buy food in). Trade runs (Trade
   tab, key T): send N of a good in chosen seasons for a good of theirs, back by its worth to them, piece by piece so worth
   falls as its store fills. Carriers (Jobs row, as needed): one per 12 on foot (half in winter), a boat and 4 per 60 by sea
   (none in winter); perishables lose a fifth by road, a third by sea. Kept: tools and a year of food. In its hunger years the
