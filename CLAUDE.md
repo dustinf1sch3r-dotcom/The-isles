@@ -82,6 +82,10 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   four charcoal per bar. Bog iron comes before mined iron.
 - The band gathers wood and hides only and sews its own clothing at camp until it settles.
 - Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in.
+- Villagers are side-on (a view from above was tried and dropped), with no outline, shaded like the roofs, and they
+  cast a shadow down and to the right like the houses (worked out in the folk shader). Clothes show the work (straw hat
+  in the fields, apron at the smithy and tannery, cap at the boats, spear for hunters), hoods and cloaks in winter, the
+  band in hides. Workshop crews stand at fixed STATIONS in `src/folk.js`, where the work is drawn in art.js.
 
 ## Art and text
 
