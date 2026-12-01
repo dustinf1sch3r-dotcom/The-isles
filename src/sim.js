@@ -546,7 +546,7 @@ export function nearestSpot(state, world, type, tile, reach = 2) {
 // The village picks where a building goes: near the tap, fronting a road or track, by its neighbours.
 const SITE_REACH = 5;
 // how far (tiles) the middle of each building likes to stand from the way it fronts
-const SITE_FRONT = { granary: 1.1, longhouse: 1.3, tannery: 1.7, weaver: 1.7, smithy: 1.7 };
+const SITE_FRONT = { granary: 1.1, mill: 1.2, bakehouse: 1.1, longhouse: 1.3, tannery: 1.7, weaver: 1.7, smithy: 1.7 };
 const siteHash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 // the middle of a building standing on a tile, in world units
 function buildingMid(world, type, tile) {

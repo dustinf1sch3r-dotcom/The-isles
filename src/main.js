@@ -437,7 +437,7 @@ function refreshTrees() {
   if (st.kind !== 'band') {
     for (const w of st.works || []) things.push({ x: (w.tile % N + 0.5) * T, y: (Math.floor(w.tile / N) + 0.5) * T, w: w.type === 'wood' ? 18 : 14, h: 14 });
     for (const b of st.buildings || []) {
-      const shop = b.type !== 'longhouse' && b.type !== 'granary';
+      const shop = !['longhouse', 'granary', 'mill', 'bakehouse'].includes(b.type);
       things.push({ x: (b.tile % N + 0.5) * T, y: (Math.floor(b.tile / N) + (shop ? 0 : 0.5)) * T, w: b.type === 'longhouse' ? 26 : shop ? 20 : 13, h: shop ? 16 : 13 });
       if (b.bloom) things.push({ x: (b.tile % N + 0.5) * T - 12, y: Math.floor(b.tile / N) * T + 2, w: 10, h: 12 });
     }
@@ -768,7 +768,7 @@ const GREAT = [[/ is raised\./, 'Raised'], [/first copper|first iron|Copper blad
 const PERIOD = 6;
 let acc = 0;
 // A refused tap says why, in the banner.
-const WORK_NAME = { field: 'No field', coppice: 'No coppice', pasture: 'No pasture', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary',
+const WORK_NAME = { field: 'No field', coppice: 'No coppice', pasture: 'No pasture', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary', mill: 'No mill', bakehouse: 'No bakehouse',
   longhouse: 'No longhouse', tannery: 'No tannery', weaver: 'No weaving shed', smithy: 'No smithy', bloomery: 'No bloomery', bogpit: 'No bog pit', ironmine: 'No iron mine' };
 function refuse(type, why) { bars.banner(WORK_NAME[type] || 'Not here', why); }
 // Setting something that would pull cottages down: first try it on a copy and see which cottages go.
@@ -802,7 +802,7 @@ function withCottages(apply, what, done, refuseWhy) {
   });
   return true;
 }
-const SAY_WHAT = { field: 'this field', coppice: 'this coppice', pasture: 'this pasture', wood: 'the woodcutters', quarry: 'the quarry', claypit: 'the clay pit', mine: 'the copper mine', granary: 'the granary',
+const SAY_WHAT = { field: 'this field', coppice: 'this coppice', pasture: 'this pasture', wood: 'the woodcutters', quarry: 'the quarry', claypit: 'the clay pit', mine: 'the copper mine', granary: 'the granary', mill: 'the mill', bakehouse: 'the bakehouse',
   longhouse: 'the longhouse', tannery: 'the tannery', weaver: 'the weaving shed', smithy: 'the smithy', bloomery: 'the bloomery', bogpit: 'the bog pit', ironmine: 'the iron mine' };
 // Red marks over the cottages that would go.
 const markTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d');
@@ -847,7 +847,7 @@ function togglePastureAt(tx, ty, say = false) {
   if (!ok && say) refuse('pasture', whyNotPasture(sim, world, tile0) || 'No room for a pasture there.');
   return ok;
 }
-const BUILDS = ['granary', 'longhouse', 'tannery', 'weaver', 'smithy'];
+const BUILDS = ['granary', 'longhouse', 'mill', 'bakehouse', 'tannery', 'weaver', 'smithy'];
 function toggleWorkAt(type, tx, ty, say = false, exact = false) {
   if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return false;
   const tile = ty * world.N + tx;
@@ -876,7 +876,7 @@ function tellAbout(tx, ty) {
   const st = sim.settlements[0], tile = ty * world.N + tx, dep = world.depositAt[tile];
   let title = null, line = null;
   const w = st.kind === 'band' ? null : siteAt(st, world, tile);
-  const SHOP_SAY = { tannery: ['Tannery', 'The tannery. Hides become leather here.'], weaver: ['Weaving shed', 'The weaving shed. Wool becomes cloth here.'],
+  const SHOP_SAY = { mill: ['Mill', 'The mill. Grain is ground to flour here.'], bakehouse: ['Bakehouse', 'The bakehouse. Flour is baked into bread here; the oven eats wood.'], tannery: ['Tannery', 'The tannery. Hides become leather here.'], weaver: ['Weaving shed', 'The weaving shed. Wool becomes cloth here.'],
     smithy: ['Smithy', 'The smithy. Ore and charcoal become copper here.'] };
   if (w && w.built && w.type === 'smithy' && w.bloom) [title, line] = w.bloom.built ? ['Smithy and bloomery', 'The smithy and its bloomery. Ore and charcoal become copper and iron here.']
     : ['Smithy', 'The smithy. A bloomery is to be built by it.'];

@@ -1310,6 +1310,8 @@ export function drawWorks(world, st, year, c0) {
     const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8, a = b.rot || 0;
     if (b.type === 'granary') turned(a, cx, cy, p => granary(p, cx, cy, b));
     else if (b.type === 'longhouse') turned(a, cx, cy, p => longhouse(p, cx, cy, b));
+    else if (b.type === 'mill') turned(a, cx, cy, p => postMill(p, cx, cy, b));
+    else if (b.type === 'bakehouse') turned(a, cx, cy, p => bakehouse(p, cx, cy, b));
     // a workshop's yard is its tile and the tiles beside and above it
     else if (b.type === 'tannery') turned(a, cx, cy - 8, p => tannery(p, cx, cy - 8, b));
     else if (b.type === 'weaver') turned(a, cx, cy - 8, p => weavingShed(p, cx, cy - 8, b));
@@ -1784,6 +1786,74 @@ function granary(put, cx, cy, b) {
   doorFine(put, (x0 + 6) * RES, (y0 + D) * RES, 3, 4);
   for (let fx = 0; fx < L * RES; fx++) for (let k = 0; k < RES; k++) F(x0 * RES + fx, (y0 + D + 2) * RES + k, [20, 16, 10], k === 0 ? 0.6 : 0.4);
   for (const x of [1, 6, 11]) staddle(put, (x0 + x) * RES, (y0 + D + 2) * RES);
+}
+// The post mill: a square weatherboarded body on its post, a tail-pole behind, four lattice sails with cloth across.
+function postMill(put, cx, cy, b) {
+  const F = put.fine, x0 = cx - 5, y0 = cy - 5;
+  if (!b.built) { raising(put, x0, y0, 10, 8, b, false); return; }
+  const X = x0 * RES, Y = y0 * RES, W = 10 * RES;
+  const BD = ['#8d8070', '#7a6e60', '#9a8d7b'].map(hex), GAP = hex('#4e4438'), LITE = hex('#b3a690');
+  const POLE = hex('#5b3e24'), POLEL = hex('#7a5634'), FRAME = hex('#6b5034'), CLOTH = hex('#ddd3bb'), CLOTHD = hex('#c2b69c');
+  // the tail-pole reaching back from the body down to the ground, a cartwheel at its foot
+  for (let k = 0; k < 12; k++) { F(X + W / 2, Y + W + k, k % 3 ? POLE : POLEL); F(X + W / 2 + 1, Y + W + k, POLEL); F(X + W / 2 + 2, Y + W + k + 1, SHADE, 0.3); }
+  for (let k = -2; k <= 3; k++) F(X + W / 2 + k, Y + W + 12, POLE);
+  // shadow, then the body in horizontal boards, lit top-left, darker down-right
+  for (let fy = 0; fy < W; fy++) for (let fx = 0; fx < W; fx++) F(X + fx + 4, Y + fy + 5, SHADE, 0.32);
+  for (let fy = 0; fy < W; fy++) for (let fx = 0; fx < W; fx++) {
+    let col = fy % 3 === 2 ? GAP : BD[Math.floor(hash(fy / 3 | 0, fx >> 2, cx) * 3)];
+    if (fy % 3 === 0) col = shift(col, 10);
+    if (fx === 0 || fy === 0) col = LITE; else if (fx === W - 1 || fy === W - 1) col = shift(col, -30); else if (fx + fy > W * 1.2) col = shift(col, -12);
+    F(X + fx, Y + fy, col);
+  }
+  doorFine(put, X + W / 2 - 1, Y + W - 4, 4, 4);
+  // four sails from the hub at the front of the body, each a stock with a lattice of cloth to one side
+  const hx = X + W / 2, hy = Y + 2;
+  for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    for (let k = 2; k < 17; k++) {
+      const sx = hx + dx * k, sy = hy + dy * k;
+      F(sx + 2, sy + 3, SHADE, 0.22);
+      F(sx, sy, FRAME); F(sx + dx, sy, FRAME);
+      if (k > 4) for (let w = 1; w <= 3; w++) { // cloth on one side of the stock (turning the same way round)
+        const px = sx + dy * w, py = sy - dx * w;
+        const col = w === 3 || k % 4 === 0 ? FRAME : w === 1 ? CLOTH : CLOTHD;
+        F(px, py, col); F(px + dx, py, col);
+      }
+    }
+  }
+  for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) F(hx + x, hy + y, x + y < 0 ? POLEL : POLE);
+}
+
+// The bakehouse: a little cottage under red tile, a cob oven humped onto its end, a chimney, and a stack of oven wood.
+function bakehouse(put, cx, cy, b) {
+  const P = tileRoof(cx * 5 + cy * 3), F = put.fine;
+  const L = 9, D = 7, x0 = cx - 7, y0 = cy - 5;
+  if (!b.built) { raising(put, x0, y0, L, D, b, false); return; }
+  boxShadow(put, x0 + 2, y0 + 2, L, D + 3, 0.32);
+  // the oven: a dome of daubed clay on the east end, lit top-left, sooty mouth facing down
+  const OX = (x0 + L + 2) * RES + 2, OY = (y0 + D) * RES - 1, R = 6;
+  const CL = ['#c98f52', '#b97d45', '#a66a38', '#8a5530'].map(hex);
+  for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) { const d = Math.hypot(x, y * 1.1); if (d < R + 0.5) F(OX + x + 3, OY + y + 4, SHADE, 0.3); }
+  for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
+    const d = Math.hypot(x, y * 1.1); if (d >= R + 0.3) continue;
+    const l = (x + y) / R + d / R * 0.6;
+    let col = CL[Math.max(0, Math.min(3, Math.round(l + 1)))];
+    if (hash(OX + x, OY + y, 3) < 0.1) col = shift(col, -12);
+    F(OX + x, OY + y, col);
+  }
+  for (let y = 0; y < 4; y++) for (let x = -2; x <= 2; x++) F(OX + x, OY + R - 3 + y, y === 0 ? hex('#3a2416') : x === 0 && y > 1 ? hex('#a8461e') : hex('#1e140c'));
+  for (let x = -3; x <= 3; x++) F(OX + x, OY + R - 4, hex('#5a5550'), 0.7); // soot over the mouth
+  roofFine(put, x0, y0, L, D, P, cx * 3 + cy);
+  // daub wall and door below the eaves
+  const DAUB = hex('#cdb98e'), FOOT = hex('#a8936a');
+  for (let fx = 0; fx < L * RES; fx++) for (let fy = 0; fy < 2 * RES; fy++) F(x0 * RES + fx, (y0 + D) * RES + fy, fy === 2 * RES - 1 ? FOOT : fy === 0 ? shift(DAUB, -24) : DAUB);
+  doorFine(put, (x0 + 3) * RES, (y0 + D) * RES, 3, 4);
+  // a stone chimney at the oven end of the ridge, with a wisp of smoke
+  const chx = (x0 + L - 3) * RES, chy = (y0 + 2) * RES;
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 4; x++) F(chx + x, chy + y, y < 2 && x > 0 && x < 3 ? hex('#24180e') : hex(x === 0 || y === 0 ? '#b2aea2' : (x + y) % 3 ? '#9a968a' : '#7e7b72'));
+  F(chx + 4, chy + 2, SHADE, 0.35); F(chx + 4, chy + 3, SHADE, 0.35); F(chx + 4, chy + 4, SHADE, 0.35);
+  for (let k = 0; k < 7; k++) F(chx + 1 + Math.round(Math.sin(k * 0.9) + k * 0.4), chy - 2 - k, hex('#d8d4c8'), 0.45 - k * 0.05);
+  // a stack of split oven wood against the west wall, ends showing
+  for (let c = 0; c < 2; c++) for (let k = 0; k < 4 - c; k++) logEnd(put, (x0 - 1) * RES - 3 - c * 4, (y0 + 3) * RES + k * 4 + c * 2, 1, cx + k + c * 5, c > 0);
 }
 // A staddle stone: a round cap, lit on its upper left, on a tapering foot. Fine coordinates of the cap's top left.
 function staddle(put, fx, fy) {
