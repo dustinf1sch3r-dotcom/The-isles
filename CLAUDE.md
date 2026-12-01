@@ -12,6 +12,7 @@ the choice, `?seed=N` picks another map.
 
 Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread, more workshops, wood/stone/tools pass, roads fixed and buildings where tapped.
 Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: see the in-flight memory note.
+Isometric view (Dustin 2026-12-01): the default since PR 'iso on main'; `?view=flat` keeps the old top-down view for now.
 
 ## Tech
 
@@ -50,6 +51,24 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
   which reads the sim's own rates). Ledger: Stores and Goods show 'Last year', the change over the last full year, from `lastYear.change`
   (sim notes `lastYear.stores` each winter).
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
+  Isometric (`?view=iso`): the camera looks from the south-east, 30 degrees up, so a tile is a 2:1 diamond with the map's
+  north-west corner at the top. `cam.scale` is then a zoom step (`isoSteps()`: whole map, 0.5, 1-4); at zoom 1 an art px across
+  the ground is 2 screen px wide. From zoom 1 up the canvas draws at 1/zoom size and is shown blown up with whole pixels
+  (image-rendering: pixelated), and the centre snaps to whole canvas px, so pixels stay crisp and still while panning.
+  All screen <-> ground sums go through `offData`/`offScreen`/`dataAt` (shot.js checks them against the GPU, `screenGL`).
+  Homes, the windmill and the works' buildings stand up as blocks (`src/blocks.js`: house/box/cone/frame items in data coords,
+  one merged mesh over one painted atlas, light from the west, shadows thrown down-right). drawWorks(..., { iso: true }) leaves
+  out each building's standing body (ISO_BODY in art.js) and `bodiesOf(b)` gives its blocks; turns snap to the grid (`snapTurn`)
+  in the drawing only, the sim keeps its turns. Yard props (racks, clamp, anvil, stacks) are also blocks or painted cards (`card` items).
+  Folk and sheep stand as billboards (folk.js `place()`), trees are upright art from `src/isoart.js` (`drawTreeIso`, with
+  `drawTreeShadow` laid flat), smoke and birds are upright cards (ambient.js, z set). Cottage doors go on the wall where the
+  cottage's footpath leaves it (`door` on the house item). Doors (Dustin 2026-12-01): in iso each cottage turns square with its
+  front toward the nearest road, lane or green (`houseFace` in footpaths(), only a half turn from its snapped turn) and its
+  footpath is laid from that door (kept paths carry `d: 1`; older ones are laid again once); a road to the N or W leaves the door
+  out of sight (Dustin's pick). Trees (Dustin: like the mockup) are clumps of leaves with lit caps, shaded rims and seams, pines
+  ragged tiers. Upright cutouts (trees, folk) take their foot's depth (`footDepth`), so walls hide them whole, and stay in three's
+  transparent list so they draw after the ground layers. drawFields and drawGround take `{ iso }`: crop rows along a grid axis
+  shaded as ridges; water sits lower with an earth bank on its N and W shores. The flat view stays pixel-identical.
 - `tools/` the two check scripts above. `old/` the previous game: never touch it.
 
 ## Core sim loop (`stepSettlement` in sim.js, in this order each season)

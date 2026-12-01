@@ -89,7 +89,7 @@ export function coastField(world) {
     return b + (nz(px, py, 9) - 0.5) * 0.5 + (nz(px + 500, py, 4) - 0.5) * 0.22;
   };
 }
-function paintTerrain(g, world, rng) {
+function paintTerrain(g, world, rng, iso = false) {
   const { tiles, shade } = world, T = TILE;
   const nz = smallNoise(world.seed * 31 + 5);
   const cl = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -156,6 +156,25 @@ function paintTerrain(g, world, rng) {
   const X0 = new Int32Array(W), XU = new Float64Array(W);
   for (let f = 0; f < W; f++) { const p = Math.max(0, (f + 0.5) / RES - 0.5), p0 = Math.min(G - 2, p | 0); X0[f] = p0; XU[f] = p - p0; }
   const WL = WATER_T.length - 1, FL = FOREST_T.length - 1;
+  // Iso: the water lies a little below the grass, so where land is to the north or west of it (the far side,
+  // seen from the south-east) a thin earthen bank shows: a dark lip at the top, earth, then damp earth at the foot.
+  const wFine = (fx, fy) => {
+    if (fx < 0) fx = 0; if (fy < 0) fy = 0;
+    const x0 = X0[fx], u = XU[fx], y0 = X0[fy], vv = XU[fy], j = y0 * G + x0;
+    return Wg[j] * (1 - u) * (1 - vv) + Wg[j + 1] * u * (1 - vv) + Wg[j + G] * (1 - u) * vv + Wg[j + G + 1] * u * vv;
+  };
+  const BANK = [hex('#5a4630'), hex('#8a7048'), hex('#9a8055'), hex('#7a6342'), hex('#5f5038')].map(c => (pack(c), c));
+  const isoBank = (fx, fy, th) => {
+    const BW = 5;   // fine px: 2.5 world px of bank
+    for (let s = 1; s <= BW; s++) {
+      if (wFine(fx - s, fy) <= 0.5 || wFine(fx, fy - s) <= 0.5) {
+        if (s === 1) return BANK[0];
+        if (s === BW) return th < 0.5 ? BANK[4] : null;
+        return s === 2 ? BANK[th < 0.7 ? 2 : 1] : s === 3 ? BANK[1] : BANK[th < 0.5 ? 3 : 1];
+      }
+    }
+    return null;
+  };
   for (let fy = 0; fy < W; fy++) {
     const y0 = X0[fy], vv = XU[fy], row = y0 * G, b4 = (fy & 3) * 4;
     for (let fx = 0; fx < W; fx++) {
@@ -164,11 +183,13 @@ function paintTerrain(g, world, rng) {
     const a00 = (1 - u) * (1 - vv), a10 = u * (1 - vv), a01 = (1 - u) * vv, a11 = u * vv;
     const i = (fy * W + fx) * 4, th = BAYER[b4 + (fx & 3)];
     const w = Wg[j00] * a00 + Wg[j10] * a10 + Wg[j01] * a01 + Wg[j11] * a11;
+    if (w > 0.5 && iso) { const bc = isoBank(fx, fy, th); if (bc) { set(i, bc); continue; } }
     if (w > 0.5) {
       // water: shallow and lighter near the shore, deeper and darker out to sea, banded with a dither
       const dd = Dg[j00] * a00 + Dg[j10] * a10 + Dg[j01] * a01 + Dg[j11] * a11;
-      const k = cl(dd * 1.15 + th * 1.0 - 0.5, 0, WL) | 0;
+      const k = cl(dd * 1.15 + th * 1.0 - 0.5 + (iso ? 0.9 : 0), 0, WL) | 0;
       let col = WATER_T[k];
+      if (iso) { if (w < 0.6 && th < 0.5) col = FOAM_D; set(i, col); continue; }   // sunk a little: a thin wash where it laps
       if (w < 0.56) col = th < 0.6 ? FOAM : FOAM_D;            // a broken line of foam where it laps
       else if (w < 0.64 && th < 0.35) col = FOAM_D;
       set(i, col); continue;
@@ -217,7 +238,7 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
   const [c, g] = canvas(SIZE, SIZE);
 
   // the terrain is painted once per map and kept; later redraws (new tracks) only copy it
-  if (!world._terrain) { const [tc, tg] = canvas(SIZE, SIZE); paintTerrain(tg, world, makeRng(world.seed * 7 + 3)); world._terrain = tc; }
+  if (!world._terrain) { const [tc, tg] = canvas(SIZE, SIZE); paintTerrain(tg, world, makeRng(world.seed * 7 + 3), !!opts.iso); world._terrain = tc; }
   // the village's back lanes and the footpaths to its cottages are laid in with the roads, one dirt, so they
   // run into each other cleanly where they meet
   const minor = (opts.tracks || []).filter(r => r.lane).concat(opts.foot || []);
@@ -673,7 +694,10 @@ const HEDGE = ['#5c6a3a', '#54623a', '#66733f', '#75823f', '#46542f'].map(hex); 
 const BUSH = ['#3f4f2c', '#4b5c32', '#6c7c46', '#7c8a4c'].map(hex);            // rim, body, lit, top light
 const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
-export function drawFields(world, plots, season, c0, territory, coppices, pastures) {
+// opts.iso: for the isometric view, the crop rows run straight along a tile axis (every 2 world px, so they
+// stay clean lines on the diamond) and are shaded as ridges lit from the screen's left (world west and south).
+export function drawFields(world, plots, season, c0, territory, coppices, pastures, opts = {}) {
+  const iso = !!opts.iso;
   const c = c0 || canvas(SIZE, SIZE)[0];
   const g = c.getContext('2d');
   g.clearRect(0, 0, SIZE, SIZE);
@@ -693,6 +717,7 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
     for (let k = 0; k < wobT.length; k++) { const t = (k + 0.5) / R; wobT[k] = 2.1 + 0.8 * Math.sin(t * 0.21 + ph) + 0.45 * Math.sin(t * 0.53 + ph * 2); }
     const lowLit = ca - sa > 0;   // which side of a ridge faces the upper left
     const reapedP = hash(p.id, 9) * 0.3 + 0.3;
+    const alongX = Math.abs(ca) >= Math.abs(sa);   // iso: rows along tile x (else along tile y)
     for (const tile of p.tiles) {
       const tx = tile % N, ty = Math.floor(tile / N), X = tx * TILE, Y = ty * TILE;
       const oL = !own.has(tile - 1) || tx === 0, oR = !own.has(tile + 1) || tx === N - 1, oU = !own.has(tile - N), oD = !own.has(tile + N);
@@ -719,6 +744,9 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
             if (hash(Math.floor(wx / 4), Math.floor(wy / 4), p.id) < 0.05 && hash(FX, FY) < 0.02) bushes.push([FX, FY]);
             continue;
           }
+          if (iso) { isoCrop(d, i, p, alongX, wx, wy, FX, FY, season, tones, row, fleck, hi, shift, reapedP, inside, stooks);
+            if (inside < 2.3 && ((inX <= inY && sx > 0) || (inY < inX && sy > 0) || (inX < 2 && sx > 0) || (inY < 2 && sy > 0))) shade(i, inside < 1.8 ? 0.76 : 0.87);
+            continue; }
           const v = -wx * sa + wy * ca, u = wx * ca + wy * sa;   // across and along the strips
           const strip = Math.floor(v / 6), wf = Math.floor((v - strip * 6) * R); // fine pixel across the strip, 0..11
           const vf = Math.floor(v * R), uf = Math.floor(u * R);
@@ -794,6 +822,48 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
   if (pastures) for (const pa of pastures) drawPasture(d, W, pa, season);
   g.putImageData(img, 0, 0);
   return c;
+}
+
+// One fine pixel of crop in the iso view. Rows every 2 world px (4 fine) along one tile axis; across a row:
+// trough, the face turned from the light, the crest, the face turned to it. The light comes from the screen's
+// left, which is world -x (west) and +y (south): rows along x show their +y face lit, rows along y their -x face.
+function isoCrop(d, i, p, alongX, wx, wy, FX, FY, season, tones, row, fleck, hi, shift, reapedP, inside, stooks) {
+  const R = RES, v = alongX ? wy : wx, u = alongX ? wx : wy;
+  const vf = Math.floor(v * R), uf = Math.floor(u * R);
+  const ph = ((vf % 4) + 4) % 4;
+  // role: 0 lit face, 1 crest, 2 shaded face, 3 trough
+  const k = alongX ? [3, 2, 1, 0][ph] : [3, 0, 1, 2][ph];
+  const strip = Math.floor(v / 6);
+  const base = tones[Math.floor(hash(strip, p.id) * 3)];
+  let r = base[0] + shift, gg = base[1] + shift, b = base[2] + shift;
+  const n = hash(FX, FY, 5), add = (a, c2, e) => { r += a; gg += c2; b += e; }, to = (c2, s = shift) => { r = c2[0] + s; gg = c2[1] + s; b = c2[2] + s; };
+  if (season === 0) {          // bare furrows, first green along the crests
+    if (k === 0) add(14, 12, 8); else if (k === 2) add(-10, -9, -7); else if (k === 3) to(row);
+    if (k === 1 && (uf % 3 === 0) && hash(uf, vf >> 2, p.id) < 0.7) to(hash(uf, vf, 2) < 0.35 ? hi : fleck, 0);
+    else if (n < 0.02) add(6, 5, 4);
+  } else if (season === 1) {   // green wheat standing in rows
+    const t = (hash(uf >> 1, vf >> 2, p.id) - 0.5) * 8;
+    if (k === 0) { add(12 + t, 12 + t, 6 + t); if (n < 0.06) to(hi, 0); }
+    else if (k === 1) add(4 + t * 0.5, 4 + t * 0.5, 2 + t * 0.5);
+    else if (k === 2) add(-12, -11, -7);
+    else to(row);
+  } else if (season === 2) {
+    if (hash(strip, p.id, 9) < reapedP) {   // reaped: stubble lines, stooks down the middle of the strip
+      to(STUBBLE);
+      if (k === 2 || k === 3 || (k === 0 && hash(uf >> 1, vf, 4) < 0.3)) to(STUBBLE_D);
+      const vm = v - strip * 6;
+      if (vm >= 2.5 && vm < 3 && ((uf % (11 * R)) + 11 * R) % (11 * R) === 5 && inside > 2.6 && hash(strip, Math.floor(u / 11), p.id) < 0.7) stooks.set(p.id + ',' + strip + ',' + Math.floor(u / 11), [FX, FY]);
+    } else if (k === 0) { if (hash(uf, vf, p.id) < 0.4) to(hi, 0); else add(8, 7, 3); }   // ripe heads catching the light
+    else if (k === 1) add(2, 2, 1);
+    else if (k === 2) add(-16, -15, -9);
+    else to(row);
+  } else {                     // winter: stubble ends in rows, bare earth showing through
+    if (lowNoise(wx, wy, 3.5, p.id + 21) + (hash(FX >> 1, FY >> 1, 23) - 0.5) * 0.12 < 0.3) { to(hi); if (n < 0.15) add(-6, -6, -5); }
+    else if (k === 3) to(row);
+    else if (k === 0 && hash(uf >> 1, vf >> 2, p.id) < 0.55) to(fleck, 0);
+    else if (k === 2) add(-7, -7, -6);
+  }
+  d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = 255;
 }
 
 // Coppice: low stools of hazel and willow in loose rows along the plot's lie, each tile at its own growth.
@@ -1186,7 +1256,11 @@ function lowNoise(x, y, cell, salt) {
   return a + (b - a) * su + (c - a) * sv + (a - b - c + d) * su * sv;
 }
 
-export function drawWorks(world, st, year, c0) {
+// The isometric view stands the buildings' bodies up as blocks (src/blocks.js): drawWorks then paints only what lies
+// on the ground about them (yards, pits, stacks), and turns each building square to the grid as the blocks are.
+let ISO_BODY = false;
+export function drawWorks(world, st, year, c0, opts = {}) {
+  ISO_BODY = !!opts.iso;
   const c = c0 || canvas(SIZE, SIZE)[0];
   const g = c.getContext('2d');
   g.clearRect(0, 0, SIZE, SIZE);
@@ -1409,6 +1483,7 @@ export function drawWorks(world, st, year, c0) {
   const turned = makeTurned(put, fine);
   for (const b of (st && st.buildings) || []) drawBuilding(turned, b);
   g.putImageData(img, 0, 0);
+  ISO_BODY = false;
   return c;
 }
 
@@ -1453,7 +1528,7 @@ function makeTurned(put, fine) {
 }
 // One building, at its tile, turned.
 function drawBuilding(turned, b, still) {
-    const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8, a = b.rot || 0;
+    const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8, a = ISO_BODY ? Math.round((b.rot || 0) / (Math.PI / 2)) * (Math.PI / 2) : b.rot || 0;
     if (b.type === 'granary') turned(a, cx, cy, p => granary(p, cx, cy, b));
     else if (b.type === 'longhouse') turned(a, cx, cy, p => longhouse(p, cx, cy, b));
     else if (b.type === 'mill') turned(0, cx, cy, p => windmill(p, cx, cy, b, still)); // round, sails always to the south
@@ -1469,6 +1544,7 @@ function drawBuilding(turned, b, still) {
 // cover. ghost = { buildings, works, fields, coppice, pasture, tracks } (as src/place.js preview's add).
 // Returns { canvas, x, y, w, h } in world pixels, or null when there is nothing to draw.
 export function drawGhost(world, ghost) {
+  ISO_BODY = false;
   const box = [Infinity, Infinity, -Infinity, -Infinity];
   const grow = (x, y, r) => { box[0] = Math.min(box[0], x - r); box[1] = Math.min(box[1], y - r); box[2] = Math.max(box[2], x + r); box[3] = Math.max(box[3], y + r); };
   const tileMid = t => [(t % N + 0.5) * TILE, (Math.floor(t / N) + 0.5) * TILE];
@@ -1964,7 +2040,7 @@ function raising(put, x0, y0, L, D, b, stone) {
     if (stone) { if (hash(fx, fy >> 1, Y) < 0.85) F(X + fx, Y + fy, ST[(fy >> 2) % 2 ? 0 : 1]); }
     else F(X + fx, Y + fy, fy % 8 === 0 ? POST : CORD, fy % 8 === 0 ? 1 : 0.55);
   }
-  if (b.paid) for (let k = 0; k < 3; k++) { // a stack of squared timber, ends showing, or of dressed stone
+  if (b.paid && !ISO_BODY) for (let k = 0; k < 3; k++) { // a stack of squared timber, ends showing, or of dressed stone
     const sx = X + W + 2 * RES, sy = Y + (3 + k * 2) * RES;
     for (let fx = 0; fx < 6 * RES; fx++) {
       if (stone) { F(sx + fx, sy, fx % 5 === 4 ? ST[1] : shift(ST[2], 10)); F(sx + fx, sy + 1, fx % 5 === 4 ? ST[1] : ((fx + k) % 3 ? ST[2] : ST[0])); F(sx + fx, sy + 2, ST[1]); }
@@ -1973,7 +2049,7 @@ function raising(put, x0, y0, L, D, b, stone) {
     }
     if (!stone) { F(sx + 6 * RES, sy, hex('#d6b67c')); F(sx + 6 * RES, sy + 1, hex('#c6a36a')); F(sx + 6 * RES, sy + 2, hex('#a8874f')); }
   }
-  if (p <= 0) return;
+  if (p <= 0 || ISO_BODY) return;
   // walls rising (stone) or posts and sills (timber)
   const post = (fx, fy) => { F(fx, fy, POSTL); F(fx + 1, fy, POST); F(fx, fy + 1, POST); F(fx + 1, fy + 1, POST); F(fx + 2, fy + 1, SHADE, 0.35); F(fx + 1, fy + 2, SHADE, 0.35); F(fx + 2, fy + 2, SHADE, 0.2); };
   if (stone) {
@@ -2011,6 +2087,7 @@ function granary(put, cx, cy, b) {
     if (b.paid) for (const [x, y] of [[2, 2], [L - 3, 2], [2, D - 1], [L - 3, D - 1], [6, 5]]) staddle(put, (x0 + x) * RES, (y0 + y) * RES);
     return;
   }
+  if (ISO_BODY) return;
   boxShadow(put, x0 + 2, y0 + 2, L, D + 5, 0.32);
   roofFine(put, x0, y0, L, D, P, cx * 3 + cy);
   // stone wall below the eaves with a small planked door, then the dark gap under the floor and the staddles
@@ -2024,6 +2101,7 @@ function granary(put, cx, cy, b) {
 function windmill(put, cx, cy, b, still) {
   const F = put.fine;
   if (!b.built) { raising(put, cx - 6, cy - 6, 12, 10, b, false); return; }
+  if (ISO_BODY) return;
   const X = cx * RES, Y = cy * RES;
   windmillCap((dx, dy, col, a) => F(X + dx, Y + dy, col, a));
   if (!still) return;
@@ -2047,6 +2125,11 @@ function bakehouse(put, cx, cy, b) {
   const P = tileRoof(cx * 5 + cy * 3), F = put.fine;
   const L = 9, D = 7, x0 = cx - 7, y0 = cy - 5;
   if (!b.built) { raising(put, x0, y0, L, D, b, false); return; }
+  if (!ISO_BODY) bakeBody(put, cx, cy, P, F, L, D, x0, y0);
+  // a stack of split oven wood against the west wall, ends showing
+  if (!ISO_BODY) for (let c = 0; c < 2; c++) for (let k = 0; k < 4 - c; k++) logEnd(put, (x0 - 1) * RES - 3 - c * 4, (y0 + 3) * RES + k * 4 + c * 2, 1, cx + k + c * 5, c > 0);
+}
+function bakeBody(put, cx, cy, P, F, L, D, x0, y0) {
   boxShadow(put, x0 + 2, y0 + 2, L, D + 3, 0.32);
   // the oven: a dome of daubed clay on the east end, lit top-left, sooty mouth facing down
   const OX = (x0 + L + 2) * RES + 2, OY = (y0 + D) * RES - 1, R = 6;
@@ -2071,8 +2154,6 @@ function bakehouse(put, cx, cy, b) {
   for (let y = 0; y < 5; y++) for (let x = 0; x < 4; x++) F(chx + x, chy + y, y < 2 && x > 0 && x < 3 ? hex('#24180e') : hex(x === 0 || y === 0 ? '#b2aea2' : (x + y) % 3 ? '#9a968a' : '#7e7b72'));
   F(chx + 4, chy + 2, SHADE, 0.35); F(chx + 4, chy + 3, SHADE, 0.35); F(chx + 4, chy + 4, SHADE, 0.35);
   for (let k = 0; k < 7; k++) F(chx + 1 + Math.round(Math.sin(k * 0.9) + k * 0.4), chy - 2 - k, hex('#d8d4c8'), 0.45 - k * 0.05);
-  // a stack of split oven wood against the west wall, ends showing
-  for (let c = 0; c < 2; c++) for (let k = 0; k < 4 - c; k++) logEnd(put, (x0 - 1) * RES - 3 - c * 4, (y0 + 3) * RES + k * 4 + c * 2, 1, cx + k + c * 5, c > 0);
 }
 // A staddle stone: a round cap, lit on its upper left, on a tapering foot. Fine coordinates of the cap's top left.
 function staddle(put, fx, fy) {
@@ -2089,6 +2170,7 @@ function longhouse(put, cx, cy, b) {
   const ex = x => Math.max(0, Math.abs(x - L / 2) - (L / 2 - 4));
   const inside = (x, y) => Math.hypot(ex(x) / 4, (y - D / 2) / (D / 2)) < 1;
   if (!b.built) { raising(put, x0, y0, L, D - 2, b, false); return; }
+  if (ISO_BODY) return;
   shadowFine(put, x0 + 2, y0 + 3, 0, 0, L, D, inside, 0.32);
   roofFine(put, x0, y0, L, D, P, cx * 3 + cy, inside, ex);
   // wall below the eaves: pale daub between dark posts, a planked door
@@ -2133,10 +2215,12 @@ function tannery(put, cx, cy, b) {
     const f = Math.hypot(x / 13, y / 10.5) + (lowNoise(cx + x, cy + y, 3, 71) - 0.5) * 0.35;
     if (f < 1) put(cx + x, cy + y, hex('#8a7f55'), Math.min(0.55, (1 - f) * 1.3));
   }
-  boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 3, 0.3);
-  shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 72);
-  plankWall(put, x0 + 1, y0 + D, L - 2, 2, 73);
-  doorFine(put, (x0 + 5) * RES - 1, (y0 + D) * RES, 4, 4, '#2e2014');
+  if (!ISO_BODY) {
+    boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 3, 0.3);
+    shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 72);
+    plankWall(put, x0 + 1, y0 + D, L - 2, 2, 73);
+    doorFine(put, (x0 + 5) * RES - 1, (y0 + D) * RES, 4, 4, '#2e2014');
+  }
   // soaking pits: sunk vats lined with planks, the liquor brown and still, a sheen where the sky is in it, a hide soaking
   const RIML = hex('#8d6a43'), RIMD = hex('#5e4429'), LIP = hex('#33281a'), LIQ = hex('#4e3d22'), LIQ2 = hex('#5a4628'), SHEEN = hex('#7d6a45'), HIDE = hex('#a88a5c');
   const pit = (px, py, w, h, salt) => {
@@ -2173,8 +2257,8 @@ function tannery(put, cx, cy, b) {
       return col;
     });
   };
-  rack(cx - 11, cy + 2, [[1, 5], [0, 7], [0, 7], [1, 6], [0, 6], [2, 3]], 76);
-  rack(cx - 1, cy + 3, [[0, 5], [0, 6], [1, 5], [1, 4]], 77);
+  if (!ISO_BODY) rack(cx - 11, cy + 2, [[1, 5], [0, 7], [0, 7], [1, 6], [0, 6], [2, 3]], 76);
+  if (!ISO_BODY) rack(cx - 1, cy + 3, [[0, 5], [0, 6], [1, 5], [1, 4]], 77);
 }
 
 // The weaving shed: a small tiled shed open on the near side, the loom standing in the mouth with its warp and a
@@ -2186,6 +2270,12 @@ function weavingShed(put, cx, cy, b) {
     const f = Math.hypot(x / 12.5, y / 10) + (lowNoise(cx + x, cy + y, 3, 81) - 0.5) * 0.35;
     if (f < 1) put(cx + x, cy + y, hex('#8f8a5a'), Math.min(0.45, (1 - f) * 1.2));
   }
+  const C1 = hex('#a0704c'), C3 = hex('#7e5438');
+  if (!ISO_BODY) weaveBody(put, cx, cy, x0, y0, L, D, F);
+  // a line between two posts with fleeces and skeins hung over it
+  weaveYard(put, cx, cy, F, C1, C3);
+}
+function weaveBody(put, cx, cy, x0, y0, L, D, F) {
   boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 4, 0.3);
   shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 82);
   // the open side: deep shade under the eaves, a post at each corner
@@ -2203,8 +2293,19 @@ function weavingShed(put, cx, cy, b) {
   }
   for (let fx = 2; fx < 7 * RES; fx++) F(lx + fx, ly + 4, hex('#c8b48c')); // the weft just beaten up
   for (let fx = 0; fx < 9 * RES; fx++) { F(lx + fx + 1, ly + 4 * RES, SHADE, 0.35); F(lx + fx + 1, ly + 4 * RES + 1, SHADE, 0.18); }
-  // a line between two posts with fleeces and skeins hung over it
+}
+function weaveYard(put, cx, cy, F, C1, C3) {
   const hx = cx + 6, hy = cy + 3, X = hx * RES, Y = hy * RES;
+  if (!ISO_BODY) weaveLine(F, X, Y);
+  // a heap of washed wool, cream and soft, in curls
+  const WOOL = ['#b5aa8a', '#cdc2a2', '#e2d9bd', '#f2ecd8'].map(hex);
+  if (!ISO_BODY) heap(put, cx - 7, cy + 7, 3.6, 2.6, 83, (l, d, gx, gy) => {
+    const curl = lowNoise(gx, gy, 1.6, 85) > 0.6;
+    return WOOL[Math.max(0, Math.min(3, (l > 0.4 ? 3 : l > -0.35 ? 2 : d > 0.8 ? 0 : 1) - (curl ? 1 : 0)))];
+  }, 0.4);
+  weaveCloth(F, cx, cy, C1, C3);
+}
+function weaveLine(F, X, Y) {
   for (let fy = 0; fy < 4 * RES; fy++) for (const x of [0, 7 * RES]) { F(X + x, Y + fy, hex('#6b4a2b')); F(X + x + 1, Y + fy, hex('#4a321e')); F(X + x + 2, Y + fy + 1, SHADE, 0.3); }
   for (let fx = 0; fx <= 7 * RES + 1; fx++) F(X + fx, Y, hex('#7a5a36'));
   const FL = hex('#e9e1c8'), FL2 = hex('#cbbf9e'), FL3 = hex('#f4eedc');
@@ -2218,12 +2319,8 @@ function weavingShed(put, cx, cy, b) {
     F(X + 3 * RES + 1 + fx, Y + fy, ((fx + fy) % 3 === 0) ? hex('#9a7d50') : hex('#b89a6a'));
     if (fy === 5) F(X + 3 * RES + 2 + fx, Y + fy + 1, SHADE, 0.3);
   }
-  // a heap of washed wool, cream and soft, in curls
-  const WOOL = ['#b5aa8a', '#cdc2a2', '#e2d9bd', '#f2ecd8'].map(hex);
-  heap(put, cx - 7, cy + 7, 3.6, 2.6, 83, (l, d, gx, gy) => {
-    const curl = lowNoise(gx, gy, 1.6, 85) > 0.6;
-    return WOOL[Math.max(0, Math.min(3, (l > 0.4 ? 3 : l > -0.35 ? 2 : d > 0.8 ? 0 : 1) - (curl ? 1 : 0)))];
-  }, 0.4);
+}
+function weaveCloth(F, cx, cy, C1, C3) {
   // lengths of finished cloth, folded and stacked by the loom
   const fx0 = (cx - 2) * RES, fy0 = (cy + 8) * RES;
   for (let k = 0; k < 3; k++) for (let fx = 0; fx < 7; fx++) { F(fx0 + fx, fy0 + k * 2 - 4, k === 1 ? hex('#c8b48c') : C1); F(fx0 + fx, fy0 + k * 2 - 3, k === 1 ? hex('#a8946c') : C3); }
@@ -2245,7 +2342,11 @@ function bloomery(put, cx, cy, b) {
     return;
   }
   // slag heap: glassy black lumps with a grey sheen, out to the side
-  heap(put, cx - 3, cy + 9, 3.8, 2.4, 103, (l, d, gx, gy) => hex(l > 0.6 ? '#8a847a' : l > 0.25 ? '#5a554e' : l > -0.2 ? '#3e3a34' : hash(gx, gy, 104) < 0.15 ? '#6a3a22' : '#2a2622'), 1.2);
+  if (!ISO_BODY) heap(put, cx - 3, cy + 9, 3.8, 2.4, 103, (l, d, gx, gy) => hex(l > 0.6 ? '#8a847a' : l > 0.25 ? '#5a554e' : l > -0.2 ? '#3e3a34' : hash(gx, gy, 104) < 0.15 ? '#6a3a22' : '#2a2622'), 1.2);
+  if (!ISO_BODY) bloomFurnace(put, cx, cy, F);
+  if (!ISO_BODY) bloomBellows(put, cx, cy, F);
+}
+function bloomFurnace(put, cx, cy, F) {
   // the furnace: a round shaft, wider at the foot, the lit side to the upper left
   for (let y = 0; y < 12; y++) for (let x = -6; x <= 6; x++) put(cx + x + 2, cy - 5 + y + 2, SHADE, Math.abs(x) < 5 - y * 0.15 ? 0.3 : 0);
   const CL = ['#5a4330', '#7a5d42', '#937452', '#a88a64', '#b89a72'].map(hex);
@@ -2284,6 +2385,8 @@ function bloomery(put, cx, cy, b) {
   const arch = [[1, 0, 0], [2, 0, 0], [0, 1, 0], [1, 1, 2], [2, 1, 3], [3, 1, 0], [0, 2, 1], [1, 2, 4], [2, 2, 5], [3, 2, 1], [0, 3, 1], [1, 3, 3], [2, 3, 4], [3, 3, 2]];
   for (const [x, y, c] of arch) F(AX + x - 1, AY + y, EMB[c]);
   F(AX, AY + 4, EMB[4], 0.5); F(AX + 1, AY + 4, EMB[3], 0.45); F(AX + 1, AY + 5, EMB[2], 0.3);
+}
+function bloomBellows(put, cx, cy, F) {
   const BX = (cx - 9) * RES, BY = (cy + 2) * RES;
   const BL = ['#a8865a', '#8a6a44', '#6b5034', '#4a321e', '#c4a272'].map(hex);
   for (let y = 0; y < 5; y++) for (let x = 0; x < 7; x++) {
@@ -2309,23 +2412,32 @@ function smithy(put, cx, cy, b) {
   // charcoal clamp: a low dark mound, turf patches on it, the near side catching a little light, a vent smoking
   const kx = cx + 8, ky = cy - 5;
   const CH = ['#24211d', '#2e2a25', '#3f3a33', '#5a554c'].map(hex), TURF = hex('#5f6a3c'), TURFD = hex('#4a5530');
+  if (!ISO_BODY) {
   heap(put, kx, ky, 4.6, 3.4, 93, (l, d, gx, gy) => {
     if (lowNoise(gx, gy, 4, 94) > 0.66 && d < 0.85) return l > 0 ? TURF : TURFD;
     return d > 0.86 ? CH[0] : CH[l > 0.45 ? 3 : l > -0.2 ? 2 : 1];
   }, 0.7);
   F(kx * RES - 2, ky * RES - 2, hex('#2a201a')); F(kx * RES - 1, ky * RES - 2, hex('#e08a3a'), 0.8); F(kx * RES - 1, ky * RES - 1, hex('#a8481e'), 0.8);
   for (let k = 0; k < 7; k++) F(kx * RES - 1 + Math.round(Math.sin(k * 0.8) * 1.2 + k * 0.3), ky * RES - 3 - k, hex('#c8c4b8'), 0.4 - k * 0.04);
+  }
   // the hut
-  boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 4, 0.32);
-  shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 95);
-  stoneWall(put, x0, y0 + D, L, 3, 96);
-  // the forge door, the fire's light spilling out of it onto the ground
-  const DX = (x0 + 4) * RES, DY = (y0 + D) * RES, GL = ['#1e1610', '#3a1c10', '#5a2a14', '#8a3c1c', '#c8702e', '#e08a3a'].map(hex);
-  for (let fy = 0; fy < 5; fy++) for (let fx = 0; fx < 4; fx++) F(DX + fx, DY + fy, fy < 2 ? GL[0] : fy === 2 ? GL[fx === 1 || fx === 2 ? 3 : 1] : GL[fx === 1 || fx === 2 ? 4 : 2]);
-  for (let fy = 0; fy < 5; fy++) { F(DX - 1, DY + fy, hex('#b2aea2')); F(DX + 4, DY + fy, hex('#6e6b62')); }
+  const GL = ['#1e1610', '#3a1c10', '#5a2a14', '#8a3c1c', '#c8702e', '#e08a3a'].map(hex);
+  if (!ISO_BODY) {
+    boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 4, 0.32);
+    shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 95);
+    stoneWall(put, x0, y0 + D, L, 3, 96);
+    // the forge door, the fire's light spilling out of it onto the ground
+    const DX = (x0 + 4) * RES, DY = (y0 + D) * RES;
+    for (let fy = 0; fy < 5; fy++) for (let fx = 0; fx < 4; fx++) F(DX + fx, DY + fy, fy < 2 ? GL[0] : fy === 2 ? GL[fx === 1 || fx === 2 ? 3 : 1] : GL[fx === 1 || fx === 2 ? 4 : 2]);
+    for (let fy = 0; fy < 5; fy++) { F(DX - 1, DY + fy, hex('#b2aea2')); F(DX + 4, DY + fy, hex('#6e6b62')); }
+  }
   fineFill(put, x0 + 4, y0 + D + 3, -2, -0.5, 4, 2.5, (x, y) => { const f = Math.hypot((x - 1) / 2.8, y / 2); return f < 1 ? [...GL[f < 0.4 ? 5 : 4], (1 - f) * 0.45] : null; });
   // chimney stack at the gable, laid in stones, a glow in its throat and sparks
   const sx = x0 + L - 4, sy = y0 - 1;
+  if (!ISO_BODY) smithyStack(put, sx, sy, F);
+  if (!ISO_BODY) smithyYard(put, cx, cy, F);
+}
+function smithyStack(put, sx, sy, F) {
   boxShadow(put, sx + 1, sy + 1, 4, 5, 0.35);
   fineFill(put, sx, sy, 0, 0, 4, 5, (x, y, gx, gy) => {
     const fx = Math.floor(x * RES), fy = Math.floor(y * RES);
@@ -2340,6 +2452,8 @@ function smithy(put, cx, cy, b) {
     const d = Math.min(Math.hypot(x - 1.5, y + 1) / 2.2, Math.hypot(x - 4, y + 3.5) / 2) + (lowNoise(gx, gy, 2, 99) - 0.5) * 0.3;
     return d < 1 ? [...hex(d < 0.45 ? '#dcd8cc' : d < 0.75 ? '#c8c4b8' : '#b8b4a8'), 0.55 - d * 0.35] : null;
   });
+}
+function smithyYard(put, cx, cy, F) {
   // the anvil on its block: a lit face, a horn to the left, a dark waist; and a quench tub of staves and a hoop
   const AX = (cx - 5) * RES, AY = (cy + 6) * RES;
   logEnd(put, AX + 4, AY + 3, 2, 99, true);
