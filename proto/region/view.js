@@ -1,0 +1,313 @@
+// Draws the region map prototype. Test page for looking at, not for play.
+import { generateRegion, W, H, T, DEPOSIT_KINDS } from './gen.js';
+
+const P = 3; // art pixels per tile in the drawn map
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const mapEl = document.getElementById('map');
+const $ = id => document.getElementById(id);
+
+const LAYERS = ['Land', 'Height', 'Rain', 'Warmth', 'Soil', 'Deposits', 'Regions', 'Sites'];
+let layer = 'Land', g = null, cache = {}, view = { s: 3, ox: 0, oy: 0 }, hover = -1;
+
+const hex = s => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const ramp = (stops, t) => {
+  t = Math.max(0, Math.min(1, t)) * (stops.length - 1);
+  const k = Math.min(stops.length - 2, Math.floor(t));
+  return mix(stops[k], stops[k + 1], t - k);
+};
+const hash = (x, y, k = 0) => {
+  let n = Math.imul(x * 374761393 + y * 668265263 + k * 2246822519, 1274126177) >>> 0;
+  n = Math.imul(n ^ (n >>> 13), 1103515245) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+};
+const C = Object.fromEntries(Object.entries({
+  g1: '#8e985a', g2: '#a3a866', g3: '#7f8a50', f1: '#3e5a34', f2: '#4a673c', f3: '#33492c',
+  sea: '#3d6c9c', deep: '#315780', shal: '#4f7fa8', foam: '#c4cfc2', sand: '#b8a874', sand2: '#a99a68',
+  moor: '#857a55', heather: '#7a6650', high: '#8e8b7c', high2: '#77746a', bog: '#5c5e3a', pool: '#4a6a78',
+  lake: '#46739f', river: '#4a79a8', up: '#9a9266', paper: '#e9ddc1', ink: '#3b2a18',
+  rich: '#3a2a1a', poor: '#d6caa6', bogsoil: '#6b6b3a',
+}).map(([k, v]) => [k, hex(v)]));
+const REGION_TINT = ['#d8b45a', '#5a9a8e', '#3f6e3a', '#a0785a', '#8a8fa8', '#6f8a3a', '#b0606a'].map(hex);
+
+// ---- per-tile shading -------------------------------------------------------------------
+function shadeOf(i) {
+  const x = i % W, y = (i / W) | 0;
+  const hv = (xx, yy) => Math.max(0, g.h[Math.min(H - 1, Math.max(0, yy)) * W + Math.min(W - 1, Math.max(0, xx))]);
+  const d = (hv(x - 1, y - 1) - hv(x + 1, y + 1)) + 0.5 * (hv(x - 1, y) - hv(x + 1, y)) + 0.5 * (hv(x, y - 1) - hv(x, y + 1));
+  return 1 + Math.max(-0.32, Math.min(0.26, d * 3.2));
+}
+
+function landPixel(i, px, py, gx, gy) {
+  const t = g.terrain[i], n = hash(gx, gy), h = g.h[i];
+  if (t === T.SEA) {
+    const d = g.landD[i] === 255 ? 15 : g.landD[i];
+    if (d === 1) {
+      // foam on the side facing land
+      const x = i % W, y = (i / W) | 0;
+      const L = (dx, dy) => g.land[(y + dy) * W + x + dx];
+      const edge = (px === 0 && L(-1, 0)) || (px === P - 1 && L(1, 0)) || (py === 0 && L(0, -1)) || (py === P - 1 && L(0, 1));
+      if (edge && n > 0.35) return C.foam;
+      return mix(C.shal, C.sea, n * 0.4);
+    }
+    return mix(C.sea, C.deep, Math.min(1, (d - 1) / 9) * 0.9 + n * 0.08);
+  }
+  if (t === T.LAKE) return mix(C.lake, C.deep, 0.12 * n);
+  let c;
+  if (t === T.SAND) c = n > 0.7 ? C.sand2 : C.sand;
+  else if (t === T.BOG) { const m = hash(gx >> 1, gy >> 1, 7); c = m > 0.8 ? C.pool : n > 0.9 ? hex('#7d7c4c') : mix(C.bog, hex('#545637'), hash(gx, gy, 2) * 0.6); }
+  else if (t === T.MOOR) c = n > 0.6 ? C.heather : mix(C.moor, C.g3, Math.max(0, 0.36 - h) * 2);
+  else if (t === T.HIGH) c = n > 0.7 ? C.high2 : C.high;
+  else {
+    c = mix(C.g1, C.g2, 0.3 + (n - 0.5) * 0.5 + (0.5 - g.rain[i]) * 0.6);
+    c = mix(c, C.g3, Math.max(0, g.fert[i] - 0.6) * 0.9);
+    c = mix(c, C.up, Math.max(0, Math.min(1, (h - 0.14) / 0.16)) * 0.6);
+  }
+  const f = g.forest[i];
+  if (f && t !== T.BOG) {
+    const m = hash(gx >> 1, gy >> 1, 3), thr = f === 2 ? 0.12 : 0.55;
+    if (m > thr) c = (px + py) % 3 === 2 && hash(gx, gy, 4) > 0.4 ? C.f3 : mix(C.f1, C.f2, hash(gx, gy, 5));
+  } else if (f && t === T.BOG && hash(gx, gy, 6) > 0.75) c = C.f1;
+  c = mix(c, [140, 140, 130], Math.max(0, 0.45 - g.warm[i]) * 0.5);
+  if (g.river[i]) { /* rivers are drawn as lines afterwards */ }
+  const s = shadeOf(i);
+  return [c[0] * s, c[1] * s, c[2] * s];
+}
+
+function seaFlat(i) {
+  const d = g.landD[i] === 255 ? 15 : g.landD[i];
+  return mix([96, 122, 150], [64, 88, 118], Math.min(1, d / 10));
+}
+
+function tileColour(i, name) {
+  if (!g.land[i]) return seaFlat(i);
+  if (g.lake[i]) return [104, 140, 172];
+  const s = shadeOf(i), sh = c => [c[0] * s, c[1] * s, c[2] * s];
+  if (name === 'Height') return sh(ramp([hex('#6f8f4e'), hex('#a9a26a'), hex('#8a7356'), hex('#bdb5a6'), hex('#efeae0')], g.h[i] / 0.75));
+  if (name === 'Rain') return sh(ramp([hex('#dcc996'), hex('#a8b48a'), hex('#5b86a8'), hex('#2f5582')], g.rain[i]));
+  if (name === 'Warmth') return sh(ramp([hex('#6d86a6'), hex('#b8c0b0'), hex('#d9b56a'), hex('#c98a4a')], g.warm[i]));
+  if (name === 'Soil') {
+    if (g.terrain[i] === T.BOG) return sh(C.bogsoil);
+    return sh(ramp([C.poor, hex('#a8906a'), hex('#6b4e30'), C.rich], g.fert[i] * 1.1));
+  }
+  return [255, 0, 255];
+}
+
+const MARK = {
+  stone: [hex('#55524d'), hex('#c8c4ba')], copper: [hex('#4f9a80'), hex('#6c7a54')],
+  ironrock: [hex('#8a4428'), hex('#5c3a2a')], bogiron: [hex('#a2602c'), hex('#5f6440')],
+  clay: [hex('#a65a3c'), hex('#c07a52')], salt: [hex('#f4f1e8'), hex('#d6d2c4')], peat: [hex('#3a281a'), hex('#4c3624')],
+};
+const DEP_WORDS = {
+  stone: ['Stone', 'Good stone in the rock'], copper: ['Copper', 'Copper in the old hard rock'],
+  ironrock: ['Iron rock', 'Iron rock in the high ground'], bogiron: ['Bog iron', 'Bog iron in the wet ground'],
+  clay: ['Clay', 'Clay by the water'], salt: ['Salt pans', 'Salt pans on the flat shore'], peat: ['Peat', 'Peat to cut for the fire'],
+};
+
+// ---- the drawn map, one per layer, cached ------------------------------------------------
+function build(name) {
+  const c = document.createElement('canvas'); c.width = W * P; c.height = H * P;
+  const x2 = c.getContext('2d'), img = x2.createImageData(W * P, H * P), d = img.data;
+  const flat = !['Land', 'Deposits', 'Regions', 'Sites'].includes(name);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, tc = flat ? tileColour(i, name) : null;
+    for (let py = 0; py < P; py++) for (let px = 0; px < P; px++) {
+      const gx = x * P + px, gy = y * P + py;
+      let c = tc || landPixel(i, px, py, gx, gy);
+      if (name === 'Deposits' && g.land[i]) c = mix(c, C.paper, 0.35);
+      if (name === 'Regions' && g.land[i] && g.region[i] >= 0) c = mix(c, REGION_TINT[g.region[i]], 0.3);
+      if (name === 'Deposits' && g.deposit[i]) {
+        const k = DEPOSIT_KINDS[g.deposit[i]], hn = hash(gx, gy, 9);
+        if (hn > 0.2 || (px === 1 && py === 1)) c = MARK[k][hn > 0.82 ? 1 : 0];
+      }
+      const o = (gy * W * P + gx) * 4;
+      d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
+    }
+  }
+  if (name === 'Regions') { // a soft line where regions meet
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x; if (!g.land[i]) continue;
+      const r = g.region[i];
+      const edgeR = g.land[i + 1] && g.region[i + 1] !== r, edgeD = g.land[i + W] && g.region[i + W] !== r;
+      const dot = (gx, gy) => { const o = (gy * W * P + gx) * 4; d[o] *= 0.55; d[o + 1] *= 0.5; d[o + 2] *= 0.45; };
+      if (edgeR) for (let py = 0; py < P; py++) if ((y * P + py) % 2 === 0) dot(x * P + P - 1, y * P + py);
+      if (edgeD) for (let px = 0; px < P; px++) if ((x * P + px) % 2 === 0) dot(x * P + px, y * P + P - 1);
+    }
+  }
+  x2.putImageData(img, 0, 0);
+  // rivers: from each river tile to the tile it drains into, wider downstream
+  x2.lineCap = 'round';
+  const col = flat ? (name === 'Rain' ? '#1f3f66' : '#3f6f9e') : '#4a79a8';
+  for (const [lo, hi, wdt] of [[0, 90, 1], [90, 300, 2], [300, 1e9, 3]]) {
+    x2.strokeStyle = col; x2.lineWidth = wdt; x2.beginPath();
+    for (let i = 0; i < W * H; i++) {
+      if (!g.river[i] || g.flow[i] < lo || g.flow[i] >= hi) continue;
+      const p = g.parent[i]; if (p < 0) continue;
+      x2.moveTo((i % W + 0.5) * P, (((i / W) | 0) + 0.5) * P);
+      x2.lineTo((p % W + 0.5) * P, (((p / W) | 0) + 0.5) * P);
+    }
+    x2.stroke();
+  }
+  return c;
+}
+
+// ---- screen ------------------------------------------------------------------------------
+function fit() {
+  const r = mapEl.getBoundingClientRect();
+  cv.width = Math.max(100, r.width); cv.height = Math.max(100, r.height);
+  const s = Math.min(cv.width / W, cv.height / H);
+  view = { s, ox: (cv.width - W * s) / 2, oy: (cv.height - H * s) / 2 };
+}
+
+function label(text, x, y, size, opts = {}) {
+  ctx.font = `${opts.italic ? 'italic ' : ''}${size}px Georgia, serif`;
+  ctx.textAlign = opts.align || 'center'; ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(233,221,193,0.85)';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = opts.color || '#3b2a18'; ctx.fillText(text, x, y);
+}
+
+function drawVillage(x, y, s, seed) {
+  const n = 3 + (seed % 3), u = Math.max(2.5, s * 1.1);
+  for (let k = 0; k < n; k++) {
+    const a = k * 2.4 + seed, r = k ? u * 1.3 : 0;
+    const hx = Math.round(x + Math.cos(a) * r), hy = Math.round(y + Math.sin(a) * r * 0.7);
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(hx - u + 1, hy - u * 0.2 + 1, u * 2, u * 1.2);
+    ctx.fillStyle = '#d9cfb3'; ctx.fillRect(hx - u, hy - u * 0.2, u * 2, u * 1.2);
+    ctx.fillStyle = k % 2 ? '#8a5a3a' : '#a47a42';
+    ctx.beginPath(); ctx.moveTo(hx - u - 1, hy); ctx.lineTo(hx, hy - u * 1.1); ctx.lineTo(hx + u + 1, hy); ctx.closePath(); ctx.fill();
+  }
+}
+
+const LEAN = { farm: 'farming', fish: 'fishing', herd: 'herding', wood: 'the woods', crafts: 'crafts' };
+
+function draw() {
+  if (!g) return;
+  ctx.fillStyle = '#2b4a6c'; ctx.fillRect(0, 0, cv.width, cv.height);
+  const art = cache[layer] || (cache[layer] = build(layer));
+  ctx.imageSmoothingEnabled = view.s * P < P * 1.0 ? true : false;
+  ctx.drawImage(art, view.ox, view.oy, W * view.s, H * view.s);
+  const sx = x => view.ox + (x + 0.5) * view.s, sy = y => view.oy + (y + 0.5) * view.s;
+
+  if (layer === 'Regions') for (const r of g.regions) {
+    label(r.name, sx(r.x), sy(r.y) - 7, 17, { italic: true });
+    label(r.label, sx(r.x), sy(r.y) + 10, 11);
+  }
+  if (layer === 'Sites') for (const [k, st] of g.sites.entries()) {
+    drawVillage(sx(st.x), sy(st.y), view.s, k + 1);
+    label(st.name, sx(st.x) + view.s * 2.6 + 4, sy(st.y) - 2, 13, { align: 'left' });
+    label(LEAN[st.leaning], sx(st.x) + view.s * 2.6 + 4, sy(st.y) + 11, 10, { align: 'left', italic: true, color: '#5a4630' });
+  }
+  // today's map, 96 by 96, for scale
+  const home = g.sites[0];
+  const bx = Math.max(0, Math.min(W - 96, home.x - 48)), by = Math.max(0, Math.min(H - 96, home.y - 48));
+  ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(59,42,24,0.9)';
+  ctx.strokeRect(view.ox + bx * view.s, view.oy + by * view.s, 96 * view.s, 96 * view.s);
+  ctx.setLineDash([]);
+  label("Today's map", view.ox + (bx + 48) * view.s, view.oy + by * view.s + 10, 11, { italic: true });
+
+  if (hover >= 0) {
+    ctx.strokeStyle = '#fff6e0'; ctx.lineWidth = 1;
+    ctx.strokeRect(view.ox + (hover % W) * view.s, view.oy + ((hover / W) | 0) * view.s, view.s, view.s);
+  }
+}
+
+// ---- words for a tile --------------------------------------------------------------------
+const pct = v => Math.round(v * 100);
+function soilWords(i) {
+  if (g.terrain[i] === T.BOG) return 'Wet ground: poor for grain, good grazing';
+  const f = g.fert[i];
+  return f > 0.68 ? 'Good deep soil' : f > 0.5 ? 'Fair soil' : f > 0.32 ? 'Light soil' : 'Thin and stony';
+}
+function describe(i) {
+  const x = i % W, y = (i / W) | 0, out = [];
+  if (!g.land[i]) {
+    const d = g.landD[i];
+    out.push(`<b>${d <= 2 ? 'Shallow water by the shore' : d > 10 ? 'Deep sea' : 'Open sea'}</b>`);
+  } else if (g.lake[i]) out.push('<b>A lake</b>', 'Fresh water, fish and reeds');
+  else {
+    const t = g.terrain[i];
+    const ground = { [T.BOG]: 'Bog', [T.MOOR]: 'Moor', [T.HIGH]: 'High rough ground', [T.SAND]: 'Sand and shingle', [T.PLAIN]: g.h[i] < 0.12 ? 'Low open ground' : 'Rising ground' }[t];
+    out.push(`<b>${ground}</b>`, soilWords(i));
+    if (g.forest[i]) out.push(g.forest[i] === 2 ? 'Thick woods' : 'Open woods');
+    if (g.river[i]) out.push(g.flow[i] > 300 ? 'A broad river' : 'A river runs here');
+    const dk = DEPOSIT_KINDS[g.deposit[i]]; if (dk) out.push(`<b>${DEP_WORDS[dk][1]}</b>`);
+    const h = g.h[i], r = g.rain[i], w = g.warm[i];
+    out.push(`Height: ${h < 0.1 ? 'low' : h < 0.25 ? 'gentle' : h < 0.45 ? 'hilly' : 'high'} (${pct(h)})`);
+    out.push(`Rain: ${r > 0.7 ? 'very wet' : r > 0.5 ? 'wet' : r > 0.35 ? 'middling' : 'dry'} (${pct(r)})`);
+    out.push(`Warmth: ${w > 0.7 ? 'mild' : w > 0.5 ? 'fair' : w > 0.3 ? 'cool' : 'cold'} (${pct(w)})`);
+    const reg = g.regions.find(q => q.id === g.region[i]);
+    if (reg) out.push(`In <b>${reg.name}</b>, ${reg.label.toLowerCase()}`);
+  }
+  const s = g.sites.find(q => Math.abs(q.x - x) <= 2 && Math.abs(q.y - y) <= 2);
+  if (s) out.push(`<b>${s.name}</b>: a village site that leans to ${LEAN[s.leaning]}`);
+  out.push(`<span class="note">Tile ${x}, ${y}</span>`);
+  return out.join('<br>');
+}
+
+function legend() {
+  const L = $('legend'); let html = '';
+  const sw = (c, t) => `<div><span class="sw" style="background:${c}"></span>${t}</div>`;
+  if (layer === 'Deposits') for (const k of DEPOSIT_KINDS.slice(1)) {
+    const n = g.clusters.filter(c => c.kind === k).length;
+    html += sw(`rgb(${MARK[k][0].join(',')})`, `${DEP_WORDS[k][0]} (${n})`);
+  }
+  if (layer === 'Soil') html = sw('#3a2a1a', 'Good deep soil') + sw('#a8906a', 'Light soil') + sw('#d6caa6', 'Thin and stony') + sw('#6b6b3a', 'Bog');
+  if (layer === 'Regions') for (const r of g.regions) html += sw(`rgb(${REGION_TINT[r.id].join(',')})`, `${r.name}: ${r.label}`);
+  if (layer === 'Land') html = sw('#9a9f60', 'Grass') + sw('#46623a', 'Woods') + sw('#857a55', 'Moor') + sw('#8e8b7c', 'High rough ground') + sw('#5f6440', 'Bog') + sw('#4a79a8', 'River and lake');
+  if (layer === 'Height') html = sw('#6f8f4e', 'Low') + sw('#8a7356', 'Hills') + sw('#efeae0', 'Heights');
+  if (layer === 'Rain') html = sw('#dcc996', 'Dry') + sw('#5b86a8', 'Wet');
+  if (layer === 'Warmth') html = sw('#6d86a6', 'Cold') + sw('#d9b56a', 'Warm');
+  if (layer === 'Sites') for (const s of g.sites) html += `<div>${s.name}, <i>${LEAN[s.leaning]}</i></div>`;
+  L.innerHTML = html;
+}
+
+function setLayer(n) {
+  layer = n;
+  for (const b of $('layers').children) b.classList.toggle('on', b.textContent === n);
+  legend(); draw();
+}
+
+function load(seed) {
+  seed = Math.max(1, Math.floor(seed) || 1);
+  $('seed').value = seed;
+  const u = new URL(location.href); u.searchParams.set('seed', seed); history.replaceState(null, '', u);
+  const t0 = performance.now();
+  g = generateRegion(seed); cache = {};
+  let land = 0; for (const v of g.land) land += v;
+  $('about').textContent = `Seed ${seed}: ${Math.round(land / (W * H) * 100)} parts in a hundred are land; ` +
+    `${g.regions.length} regions, ${g.sites.length} village sites. Made in ${Math.round(performance.now() - t0)} ms.`;
+  setLayer(layer);
+}
+
+for (const n of LAYERS) {
+  const b = document.createElement('button'); b.textContent = n; b.onclick = () => setLayer(n);
+  $('layers').appendChild(b);
+}
+$('go').onclick = () => load(+$('seed').value);
+$('seed').onkeydown = e => { if (e.key === 'Enter') load(+$('seed').value); };
+$('new').onclick = () => load(1 + Math.floor((Date.now() % 100000)));
+
+// zoom and pan
+let drag = null;
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const k = e.deltaY < 0 ? 1.25 : 0.8, ns = Math.max(1, Math.min(24, view.s * k)), r = ns / view.s;
+  view.ox = e.offsetX - (e.offsetX - view.ox) * r; view.oy = e.offsetY - (e.offsetY - view.oy) * r; view.s = ns;
+  draw();
+}, { passive: false });
+cv.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, ox: view.ox, oy: view.oy }; cv.classList.add('drag'); });
+addEventListener('mouseup', () => { drag = null; cv.classList.remove('drag'); });
+cv.addEventListener('mousemove', e => {
+  if (drag) { view.ox = drag.ox + e.clientX - drag.x; view.oy = drag.oy + e.clientY - drag.y; }
+  const tx = Math.floor((e.offsetX - view.ox) / view.s), ty = Math.floor((e.offsetY - view.oy) / view.s);
+  const i = tx >= 0 && ty >= 0 && tx < W && ty < H ? ty * W + tx : -1;
+  if (i !== hover) { hover = i; $('tile').innerHTML = i >= 0 ? describe(i) : 'Hold the mouse over the land.'; }
+  draw();
+});
+addEventListener('resize', () => { fit(); draw(); });
+
+fit();
+const q = new URLSearchParams(location.search);
+const l = q.get('layer'); if (l && LAYERS.includes(l)) layer = l;
+load(+q.get('seed') || 1);
