@@ -3,12 +3,15 @@
 import { drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_FRAMES, FOLK_COLS, FOLK_ROWS, FOLK_LOOKS, FOLK_FOOT, folkRow, toTexture } from './art.js';
 import { SIZE, WATER, FOREST } from './world.js';
 
-const CAP = 110, SHEEP = 16, PER = 1;
+const CAP = 110, SHEEP = 140, PER = 1;
 const SHOW0 = 1.2, SHOW1 = 1.7; // camera scale: none below, all by
 const WALK = 16, AMBLE = 5;
 // the round of a working day: hours at the work, then home a while, the walk both ways between (seconds)
 const AT_WORK = 24, AT_HOME = 7;
 const COMMUTE = new Set(['field', 'wood', 'quarry', 'claypit', 'mine', 'tannery', 'weaver', 'smithy', 'fish']); // art px a second
+// a sheep's row: its coat by its number (about 1 in 6 brown, 1 in 10 black), its wool by the season
+// (shaggy in spring before the shearing, shorn in summer and autumn, thick in winter); rows are folkRow(coat, wool)
+const sheepRow = (n, season) => { const h = hash(n, 31); return folkRow(h < 0.1 ? 2 : h < 0.27 ? 1 : 0, season === 0 ? 0 : season === 3 ? 2 : 1, false, false); };
 const POSE = Object.fromEntries(FOLK_POSES.map((p, i) => [p, i * FOLK_FRAMES]));
 // what each work wears: a straw hat in the fields, a leather apron at the forge and the tannery, a cap at the boats, a spear for the hunt
 const OUTFIT = { field: 1, smithy: 2, tannery: 2, fish: 3, hunt: 4 };
@@ -372,7 +375,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       const folds = (st.pastures || []).filter(p => p.hedged >= 1 && p.flock > 0 && p.hands > 0 && p.tiles.length);
       if (folds.length) add('flocks', folds.length, i => {
         const p = folds[i % folds.length], tl = p.tiles[Math.floor(p.tiles.length / 2)], x = (tl % N) * T + 8, y = Math.floor(tl / N) * T + 8;
-        return { pose: 'idle', x, y, wander: { cx: x, cy: y, r: 8 }, sheep: Math.min(6, Math.ceil(p.flock / 2)), sheepR: 10 };
+        return { pose: 'idle', x, y, wander: { cx: x, cy: y, r: 8 }, sheep: Math.min(10, p.flock), sheepR: 10 };
       });
       // the folk about the houses: children at play, elders, mothers with babes, a few going to and fro
       const about = (st.bands[1] + st.bands[4]) * 0.8 + st.bands[0] * 0.2 + (st.bands[2] + st.bands[3]) * (winter ? 0.2 : 0.1);
@@ -417,7 +420,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         }
         figs.push(f);
         byJob[j.name] = (byJob[j.name] || 0) + 1;
-        if (f.sheep) for (let s = 0; s < f.sheep && sheep < SHEEP; s++, sheep++) figs.push({ job: 'sheep', key: 'sheep:' + sheep, id: 1000 + sheep, pose: 'sheep', ...(([x, y]) => ({ x, y }))(spotNear(f.x + (s - 1) * 7, f.y + 6, 4, 20, s) || [f.x, f.y]), row: folkRow(0, 0, winter, false), rate: 0.7, ph: hash(sheep, 12) * 10, face: 1, path: null, len: 0, t0: t, wander: { cx: f.wander.cx, cy: f.wander.cy, r: f.sheepR || 22, slow: 1 } });
+        if (f.sheep) for (let s = 0; s < f.sheep && sheep < SHEEP; s++, sheep++) figs.push({ job: 'sheep', key: 'sheep:' + sheep, id: 1000 + sheep, pose: 'sheep', ...(([x, y]) => ({ x, y }))(spotNear(f.x + (s - 1) * 7, f.y + 6, 4, 20, s) || [f.x, f.y]), row: sheepRow(sheep, season), rate: 0.7, ph: hash(sheep, 12) * 10, face: 1, path: null, len: 0, t0: t, wander: { cx: f.wander.cx, cy: f.wander.cy, r: f.sheepR || 22, slow: 1 } });
       }
     });
 
@@ -461,7 +464,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         const [dx, dy] = o.home ? [o.x, o.y] : door(figs.length + 7);
         const r = o.home ? { path: [[o.x, o.y]], len: 0 } : route(o.x, o.y, dx, dy);
         figs.push({ job: o.job, id: 2000 + figs.length, pose: o.job === 'sheep' ? 'sheep' : 'walk', x: dx, y: dy, path: r.path, len: r.len, t0: t, gone: true, key: 'gone:' + figs.length,
-          row: folkRow(o.look ?? lookFor(o.job, figs.length), OUTFIT[o.job] || 0, winter, ragged), look: o.look, rate: 2, ph: 0, face: 1 });
+          row: o.job === 'sheep' ? sheepRow(o.id, season) : folkRow(o.look ?? lookFor(o.job, figs.length), OUTFIT[o.job] || 0, winter, ragged), look: o.look, rate: 2, ph: 0, face: 1 });
       }
     }
     // wanderers set off from where they arrive, each in its own time

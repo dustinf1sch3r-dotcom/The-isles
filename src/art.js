@@ -554,8 +554,9 @@ export function drawBoat() {
 // upper left and shadowed on the other; the hedge is leafy clumps that cast a little shade down-right.
 const FIELD_PAL = [
   { t: ['#6f5a39', '#675335', '#76603e'], row: '#4e3e28', fleck: '#7f8f4a', hi: '#9aa95c' },    // spring: dark earth, first green
-  { t: ['#7c8949', '#748247', '#838e4f'], row: '#5d6a39', fleck: '#8e9a58', hi: '#99a462' },    // summer: green corn
-  { t: ['#b39a58', '#a98f50', '#b9a161'], row: '#8d7744', fleck: '#8a7140', hi: '#d2bb74' },    // autumn: ripe, with stooks
+  { t: ['#7c8949', '#748247', '#838e4f'], row: '#5d6a39', fleck: '#8e9a58', hi: '#b4a95c' },    // summer: green wheat, heads turning gold
+  // autumn: ripe wheat, warm gold (the autumn ground tint in seasons.js warms it further), with stooks
+  { t: ['#d2bb5c', '#cab255', '#d8c266'], row: '#97793a', fleck: '#8a7140', hi: '#ead68c' },
   { t: ['#a39474', '#9b8c6c', '#a99a7b'], row: '#887a5a', fleck: '#c3b693', hi: '#857458' },    // winter: stubble, bare earth
 ];
 const STUBBLE = hex('#c8b885'), STUBBLE_D = hex('#a89769'); // reaped strips in autumn
@@ -623,7 +624,7 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
             else if (k === 3) { r = row[0] + shift + 6; gg = row[1] + shift + 5; b = row[2] + shift + 4; }
             if (wf >= 2 && k === 1 && (uf % 3 === 0) && hash(uf, vf >> 2, p.id) < 0.7) { const c2 = hash(uf, vf, 2) < 0.35 ? hi : fleck; r = c2[0]; gg = c2[1]; b = c2[2]; }
             else if (n < 0.02) { r += 6; gg += 5; b += 4; }
-          } else if (season === 1) { // corn in rows: lit tops, body, dark gap; a little grain along each row
+          } else if (season === 1) { // wheat in rows: lit tops, body, dark gap; a little grain along each row
             k = ((vf % 3) + 3) % 3; if (!lowLit) k = 2 - k;
             const t = (hash(uf >> 1, vf, p.id) - 0.5) * 8;
             if (wf < 1) { r = row[0] + shift; gg = row[1] + shift; b = row[2] + shift; }
@@ -786,62 +787,80 @@ function drawCoppice(d, W, cp, season) {
   }
 }
 
-// Pasture: short grazed sward inside a hedge, tussocks and worn sheep-paths, a little wattle fold in one corner.
-// Grass by season: [body, light, dark tussock, path].
+// Pasture: an even, close-cropped turf (no rows), clover and a few flowers, meandering sheep-tracks,
+// all inside a grey dry-stone wall (lit top-left, shadow down-right), with a small stone fold in one corner.
+// Grass by season: [body, light, dark, track, clover].
 const PAS_GRASS = [
-  ['#7d9548', '#8aa250', '#647838', '#a39a6a'],   // spring
-  ['#78904a', '#86a052', '#617636', '#a09868'],   // summer
-  ['#93924e', '#a29f58', '#76743e', '#a8996a'],   // autumn
-  ['#9ea283', '#b4b89c', '#80846a', '#a49c84'],   // winter, frosted
+  ['#5e8540', '#6b9248', '#507537', '#a29d70', '#78a64e'],   // spring, lush
+  ['#5a7f3e', '#678b46', '#4d7036', '#a49c6c', '#73a04b'],   // summer
+  ['#6f7f3a', '#7c8c42', '#616f33', '#a6996a', '#7c8c42'],   // autumn, duller
+  ['#8a9868', '#9eaa7e', '#78865e', '#a8a28c', '#94a272'],   // winter, frosted turf (the winter tint cools it further)
 ].map(p => p.map(hex));
+const PAS_FLOWER = [hex('#ece8d6'), hex('#e2cc5a')];
 const PAS_WEED = [hex('#4a5a2c'), hex('#7d6a8a'), hex('#5f6e38')];
-const WATTLE = [hex('#6b5638'), hex('#8a7048'), hex('#4c3c27')];
+const STONE = ['#8a877c', '#7c7a71', '#96928a', '#b4b0a4', '#55524b', '#6c6a62'].map(hex); // body x3, lit, joint, shade
 function drawPasture(d, W, pa, season) {
   const R = RES, F = TILE * R, own = new Set(pa.tiles), G = PAS_GRASS[season];
   const hedged = Math.max(0, Math.min(1, pa.hedged || 0)), done = hedged >= 1, wild = (pa.tended ?? 1) < 0.5;
   const set = (FX, FY, col, a = 255) => { if (FX < 0 || FY < 0 || FX >= W || FY >= W) return; const i = (FY * W + FX) * 4; d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a; };
   const shade = (FX, FY, f) => { if (FX < 0 || FY < 0 || FX >= W || FY >= W) return; const i = (FY * W + FX) * 4; if (!d[i + 3]) return; d[i] *= f; d[i + 1] *= f; d[i + 2] *= f; };
-  const ca = Math.cos(pa.ang || 0), sa = Math.sin(pa.ang || 0);
-  // the centre of the plot, for sharing out the hedge as it goes up (by angle round the middle)
+  // the centre of the plot, for sharing out the wall as it goes up (by angle round the middle)
   let mx = 0, my = 0; for (const t of pa.tiles) { mx += (t % N) * TILE + 8; my += Math.floor(t / N) * TILE + 8; }
   mx /= pa.tiles.length; my /= pa.tiles.length;
   const a0 = hash(pa.id, 51) * 6.283;
-  const hedgeHere = (wx, wy) => done || ((((Math.atan2(wy - my, wx - mx) - a0) / 6.283) % 1 + 1) % 1) < hedged;
+  const wallHere = (wx, wy) => done || ((((Math.atan2(wy - my, wx - mx) - a0) / 6.283) % 1 + 1) % 1) < hedged;
   // the fold: the outer corner tile nearest the upper left
   let fold = -1, fs = 1e9;
   for (const t of pa.tiles) { const o = [t - 1, t + 1, t - N, t + N].filter(q => !own.has(q)).length; if (o >= 2) { const sc = (t % N) + Math.floor(t / N); if (sc < fs) { fs = sc; fold = t; } } }
+  const wall = new Set();
+  // one stone of the wall: cells of 3x2 fine pixels in courses, each stone its own grey, lit top-left, a dark joint down-right
+  const stone = (FX, FY, salt) => {
+    const cy = Math.floor(FY / 2), off = (cy % 2) * 1 + Math.floor(hash(cy, salt, 5) * 2), cx = Math.floor((FX + off) / 3);
+    const lx = FX + off - cx * 3, ly = FY - cy * 2, h = hash(cx, cy, salt);
+    if (lx === 2 && (ly === 1 || h < 0.5)) return STONE[4];
+    if (ly === 1 && lx === 1) return STONE[5];
+    if (lx === 0 && ly === 0) return STONE[3];
+    return STONE[h < 0.4 ? 0 : h < 0.75 ? 1 : 2];
+  };
   for (const tile of pa.tiles) {
     const tx = tile % N, ty = Math.floor(tile / N), X = tx * TILE, Y = ty * TILE;
     const oL = !own.has(tile - 1) || tx === 0, oR = !own.has(tile + 1) || tx === N - 1, oU = !own.has(tile - N), oD = !own.has(tile + N);
     for (let fy = 0; fy < F; fy++) for (let fx = 0; fx < F; fx++) {
       const FX = X * R + fx, FY = Y * R + fy, wx = (FX + 0.5) / R, wy = (FY + 0.5) / R, x = wx - X, y = wy - Y;
-      const wob = 1.2 + 0.5 * Math.sin(wx * 0.37 + wy * 0.23 + pa.id);
+      const wob = 0.9 + 0.35 * Math.sin(wx * 0.29 + wy * 0.17 + pa.id);
       let inX = Infinity, inY = Infinity;
       if (oL) inX = x - wob; if (oR) inX = Math.min(inX, TILE - x - wob);
       if (oU) inY = y - wob; if (oD) inY = Math.min(inY, TILE - y - wob);
       let inside = Math.min(inX, inY);
-      if (inX < 3 && inY < 3) inside = 3 - Math.hypot(3 - Math.max(inX, -3), 3 - Math.max(inY, -3));
+      if (inX < 2 && inY < 2) inside = 2 - Math.hypot(2 - Math.max(inX, -2), 2 - Math.max(inY, -2));
       if (inside < 0) continue;
       const n = hash(FX, FY, 71);
-      if (inside < 1.2) {   // the hedge, or wattle hurdles where it is still going up
-        if (!hedgeHere(wx, wy)) continue;
-        if (inside < 0.4 && n < 0.35) continue;
-        const s = ((FX + FY) % 3 + 3) % 3, col = inside < 0.4 ? HEDGE[4] : s === 0 ? HEDGE[hash(FX >> 1, FY >> 1, 73) < 0.5 ? 3 : 2] : s === 1 ? HEDGE[0] : HEDGE[1];
-        set(FX, FY, col, 235);
+      if (inside < 1.5) {   // the dry-stone wall, only the share built so far
+        if (!wallHere(wx, wy)) continue;
+        if (inside < 0.25 && hash(FX >> 1, FY >> 1, 72) < 0.5) continue;  // ragged foot
+        set(FX, FY, stone(FX, FY, pa.id)); wall.add(FY * W + FX);
         continue;
       }
-      if (!done) continue;   // the grass inside is the open grass until the hedge is closed
-      const g = lowNoise(wx, wy, 3, pa.id + 31);
-      let col = n < 0.12 ? G[1] : G[0];
-      if (g > 0.74 && hash(FX >> 1, FY >> 1, 75) < 0.5) col = G[2];                 // tussocks the beasts leave
-      const u = wx * ca + wy * sa, v = -wx * sa + wy * ca;                            // paths trodden along the lie
-      const path = Math.abs(((v + 2.5 * Math.sin(u * 0.15 + pa.id)) % 9 + 9) % 9 - 4.5);
-      if (path < 0.35 && lowNoise(wx, wy, 6, pa.id + 33) > 0.35) col = G[3];
-      if (season === 3 && n > 0.9) col = G[1].map(q => Math.min(255, q + 18));      // rime
+      if (inside < 2.1 && hash(FX >> 1, FY >> 1, 74) < 0.04 && wallHere(wx, wy)) { set(FX, FY, STONE[hash(FX, FY, 76) < 0.5 ? 2 : 3]); wall.add(FY * W + FX); continue; } // a stone fallen out of line
+      if (!done) continue;   // the grass inside is the open grass until the wall is closed
+      // even turf: a soft mottle, no rows
+      const g = lowNoise(wx, wy, 5, pa.id + 31) + (n - 0.5) * 0.25;
+      let col = g > 0.68 ? G[1] : g < 0.3 ? G[2] : G[0];
+      if (n > 0.93) col = G[1];
+      // clover in small patches
+      if (season < 3 && lowNoise(wx, wy, 3, pa.id + 37) > 0.72 && hash(FX >> 1, FY >> 1, 78) < 0.55) col = G[4];
+      // sheep-tracks: thin meandering contours of a slow noise, broken here and there
+      const tr = lowNoise(wx, wy, 13, pa.id + 33);
+      if (Math.abs(tr - 0.5) < 0.022 && lowNoise(wx, wy, 7, pa.id + 35) > 0.3) col = G[3];
+      if (season === 3 && n > 0.88) col = G[1].map(q => Math.min(255, q + 20));      // rime
+      // a few flowers, white and yellow, in spring and summer
+      if (season < 2 && hash(FX, FY, 79) < 0.006) col = PAS_FLOWER[hash(FX, FY, 80) < 0.6 ? 0 : 1];
       set(FX, FY, col);
-      if (inside < 2 && (inX <= inY ? oL && x < 8 : oU && y < 8)) shade(FX, FY, 0.85); // the hedge's shade on the upper and left sides
     }
   }
+  // the wall throws a little shadow down-right onto what lies beyond it
+  for (const k of wall) { const FX = k % W, FY = (k - FX) / W;
+    for (const [ox, oy] of [[1, 1], [1, 2], [2, 1]]) { const q = (FY + oy) * W + FX + ox; if (!wall.has(q)) shade(FX + ox, FY + oy, 0.78); } }
   // rank weeds and thistles when left untended
   if (done && wild) for (const tile of pa.tiles) for (let k = 0; k < 3; k++) {
     if (hash(tile, k, 77) < 0.45) continue;
@@ -850,13 +869,14 @@ function drawPasture(d, W, pa, season) {
     set(SX, SY, PAS_WEED[0]); set(SX + 1, SY, PAS_WEED[2]); set(SX - 1, SY, PAS_WEED[2]); set(SX, SY - 1, PAS_WEED[0]);
     if (season === 1 || season === 2) set(SX, SY - 2, PAS_WEED[1]);
   }
-  // the fold: a small square pen of wattle hurdles in a corner, lit top-left, shadow down-right
+  // the fold: a small square pen of stone in a corner, a gap for the gate on its lower side
   if (done && fold >= 0) {
     const X = ((fold % N) * TILE + 3) * R, Y = (Math.floor(fold / N) * TILE + 3) * R, S = 6 * R;
-    for (let k = 0; k <= S; k++) { shade(X + S + 1, Y + k + 1, 0.7); shade(X + k + 1, Y + S + 1, 0.7); }
-    for (let k = 0; k <= S; k++) {
-      if (!(k > S / 2 - 2 && k < S / 2 + 2)) set(X + k, Y + S, WATTLE[k % 3 === 0 ? 2 : 0]);   // a gap for the gate
-      set(X + k, Y, WATTLE[k % 3 === 0 ? 2 : 1]); set(X, Y + k, WATTLE[k % 3 === 0 ? 2 : 1]); set(X + S, Y + k, WATTLE[k % 3 === 0 ? 2 : 0]);
+    const pen = (FX, FY) => { const c = stone(FX, FY, pa.id + 9); set(FX, FY, c); };
+    for (let k = -1; k <= S + 2; k++) { shade(X + S + 2, Y + k + 1, 0.72); shade(X + k + 1, Y + S + 2, 0.72); }
+    for (let k = 0; k <= S + 1; k++) for (let w = 0; w < 2; w++) {
+      if (!(k > S / 2 - 2 && k < S / 2 + 2)) pen(X + k, Y + S + w);   // the gate gap
+      pen(X + k, Y + w); pen(X + w, Y + k); pen(X + S + w, Y + k);
     }
   }
 }
@@ -2289,22 +2309,45 @@ function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
   return px;
 }
 
-function drawSheepFigure(fr, winter) {
+// A sheep side-on, facing right, lit from the top left like the folk. coat: 0 off-white, 1 brown, 2 black;
+// wool: 0 shaggy (spring, before the shearing), 1 shorn (summer and autumn), 2 thick (winter).
+// Frames: 0 standing, 1 head down at the grass, 2-3 walking.
+export const SHEEP_COATS = 3, SHEEP_WOOLS = 3;
+const SHEEP_PAL = [
+  [['#ece5d3', '#d8cfba', '#b7ac94', '#9c907a'], ['#e6d9c4', '#d2c2aa', '#b4a38a', '#9a8a72']],   // off-white: fleece, shorn
+  [['#a3805c', '#8a6a4a', '#6e5339', '#5a432e'], ['#b08e70', '#977657', '#7a5d43', '#634a34']],   // brown
+  [['#5a544d', '#45403a', '#332f2b', '#262320'], ['#6a625a', '#544d46', '#403a34', '#2f2a26']],   // black
+];
+function drawSheepFigure(fr, coat, wool) {
   const px = new Array(FW * FH).fill(null);
   const set = (x, y, c) => { x += 2; y += 1; if (x >= 0 && y >= 0 && x < FW && y < FH) px[y * FW + x] = c; };
-  const w = winter ? '#c8beaa' : '#d8d0bc', wd = winter ? '#a89e88' : '#b8ae98', wl = winter ? '#d6ccb8' : '#e6decb', head = '#3a3026', leg = '#3a3026';
-  const by = 10;
-  // legs
-  const legs = fr === 2 ? [[4, 0], [6, 1], [9, 1], [11, 0]] : fr === 3 ? [[4, 1], [6, 0], [9, 0], [11, 1]] : [[4, 0], [6, 0], [9, 0], [11, 0]];
-  for (const [x, o] of legs) { set(x + o, by + 5, leg); set(x + o, by + 6, leg); }
-  // the fleece in curls
-  for (let y = 0; y < 5; y++) for (let x = 3; x <= 12; x++) {
-    if ((y === 0 || y === 4) && (x === 3 || x === 12)) continue;
-    set(x, by + y, y === 0 ? wl : y === 4 ? wd : (x + y) % 3 === 0 ? wd : (x + y) % 3 === 1 ? wl : w);
+  const shorn = wool === 1, shaggy = wool === 0, thick = wool === 2;
+  const [L, B, D, DD] = SHEEP_PAL[coat][shorn ? 1 : 0];
+  const face = coat === 2 ? '#1e1a16' : '#2e261e', faceL = coat === 2 ? '#3a332c' : '#4a3d30', leg = coat === 2 ? '#1e1a16' : '#30281f';
+  const foot = 16;                                     // the hooves stand on this fine row
+  const walk = fr >= 2, down = fr === 1;
+  // the body: an oval of wool, bigger before the shearing and in winter
+  const x0 = shorn ? 4 : 3, x1 = shorn ? 11 : 12, top = shorn ? 10 : thick ? 8 : 9, bot = shorn ? 13 : 14;
+  const cx = (x0 + x1) / 2, cy = (top + bot) / 2, rx = (x1 - x0) / 2 + 0.5, ry = (bot - top) / 2 + 0.5;
+  // legs first, so the wool hangs over them
+  const legs = fr === 2 ? [[5, -1], [7, 1], [9, 1], [11, -1]] : fr === 3 ? [[5, 1], [7, -1], [9, -1], [11, 1]] : [[5, 0], [7, 0], [9, 0], [11, 0]];
+  for (const [x, o] of legs) for (let y = bot; y <= foot; y++) set(x + (y === foot ? o : 0), y, x === 7 || x === 11 ? leg : faceL);
+  for (let y = top - 1; y <= bot + 1; y++) for (let x = x0 - 1; x <= x1 + 1; x++) {
+    const nx = (x - cx) / rx, ny = (y - cy) / ry, r = nx * nx + ny * ny;
+    const tuft = ((x * 7 + y * 13) % 5) / 5;          // curls make the edge uneven
+    if (r > (shorn ? 1.0 : 0.95 + tuft * 0.35)) continue;
+    const lit = -nx * 0.55 - ny * 0.9 + (shorn ? 0 : (tuft - 0.5) * 0.5);
+    set(x, y, lit > 0.45 ? L : lit > -0.25 ? B : lit > -0.8 ? D : DD);
   }
-  // the head: up, or down at the grass
-  const hy = fr === 1 ? by + 3 : by;
-  set(13, hy, head); set(14, hy, head); set(13, hy + 1, head); set(14, hy + 1, '#4a3e32'); set(15, hy + 1, head); set(13, hy - 1, '#2a221a');
+  // shaggy wool hangs in locks below the belly
+  if (shaggy) for (let x = x0 + 1; x <= x1 - 1; x += 2) set(x, bot + 1, D);
+  if (thick) { set(x0 + 2, top - 1, L); set(x0 + 5, top - 1, L); }
+  // the head: a small dark face, an ear back; up, or down at the grass
+  const hx = x1 + (shorn ? 1 : 0), hy = down ? bot + 1 : top - (shorn ? 0 : 1);
+  if (down) { set(hx, hy - 2, face); set(hx, hy - 1, face); set(hx + 1, hy - 1, faceL); set(hx + 1, hy, face); set(hx + 2, hy, face); set(hx + 1, hy + 1, face); set(hx - 1, hy - 2, faceL); }
+  else { set(hx, hy + 1, face); set(hx, hy + 2, face); set(hx + 1, hy, faceL); set(hx + 1, hy + 1, face); set(hx + 2, hy + 1, face); set(hx + 2, hy + 2, face); set(hx, hy, faceL); set(hx - 1, hy, face); }
+  // a tail at the back
+  set(x0 - 1, top + 1, shorn ? D : B);
   return px;
 }
 
@@ -2330,7 +2373,7 @@ export function drawFolkSheet() {
     FOLK_POSES.forEach((pose, p) => {
       for (let fr = 0; fr < FOLK_FRAMES; fr++) {
         const ox = (p * FOLK_FRAMES + fr) * cwF, oy = row * chF;
-        if (pose === 'sheep') { blit(drawSheepFigure(fr, winter), ox, oy); continue; }
+        if (pose === 'sheep') { blit(drawSheepFigure(fr, look % SHEEP_COATS, outfit % SHEEP_WOOLS), ox, oy); continue; }
         blit(drawFolkFigure(pose, fr, look, outfit, winter, ragged), ox, oy);
       }
     });
