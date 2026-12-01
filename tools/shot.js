@@ -27,6 +27,8 @@ async function open(browser, url, vp, opts = {}) {
   const page = await ctx.newPage();
   page.on('console', m => { if (m.type() === 'error') fail('console: ' + m.text()); });
   page.on('pageerror', e => fail('pageerror: ' + e.message));
+  // the checks below were written for the flat view; iso is the default, so they ask for flat unless they name a view
+  if (!/view=/.test(url)) url += (url.includes('?') ? '&' : '?') + 'view=flat';
   await page.goto(url);
   await page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
   await page.waitForTimeout(400);
@@ -835,7 +837,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     // a tap in Fields mode on a tile drawn on screen sets a field there
     const fs0 = await z.page.evaluate(() => { const I = window.__isles, v = I.village(), T = I.tile;
       for (let r = 6; r < 30; r++) for (let a = 0; a < 24; a++) { const tx = Math.floor(v.x / T + r * Math.cos(a / 24 * 6.283)), ty = Math.floor(v.y / T + r * Math.sin(a / 24 * 6.283));
-        if (I.canFarm(tx, ty)) { I.set((tx + 0.5) * T, (ty + 0.5) * T, 2); I.setFieldsMode(true); const p = I.screenAt((tx + 0.5) * T, (ty + 0.5) * T); return { tx, ty, p, n: I.sim().settlements[0].fields.length }; } }
+        if (I.canFarm(tx, ty) && !I.previewAt("field", tx, ty).gone) { I.set((tx + 0.5) * T, (ty + 0.5) * T, 2); I.setFieldsMode(true); const p = I.screenAt((tx + 0.5) * T, (ty + 0.5) * T); return { tx, ty, p, n: I.sim().settlements[0].fields.length }; } }
       return null; });
     if (!fs0) fail('iso: no tile to farm near the village');
     else {

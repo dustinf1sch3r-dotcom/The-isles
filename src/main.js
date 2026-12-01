@@ -1092,7 +1092,7 @@ function clearGhost() {
 }
 // the tile under a point on the screen, or -1
 function tileUnder(sx, sy) {
-  const x = cam.cx + (sx - W / 2) / cam.scale, y = cam.cy + (sy - H / 2) / cam.scale;
+  const { x, y } = dataAt(sx, sy);
   const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
   return tx < 0 || ty < 0 || tx >= world.N || ty >= world.N ? -1 : ty * world.N + tx;
 }
