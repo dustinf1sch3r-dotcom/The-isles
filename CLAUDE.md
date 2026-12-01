@@ -11,7 +11,7 @@ band (hunts over its grounds, may settle and found a village). `?start=farm|fish
 the choice, `?seed=N` picks another map.
 
 Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice).
-Next on the roadmap: trade. In flight: PR #46 (villagers at work on the map when zoomed in).
+Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: PR #46 (villagers at work on the map when zoomed in).
 
 ## Tech
 
