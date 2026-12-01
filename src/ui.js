@@ -1,7 +1,7 @@
 // The bars and the ledger, drawn over the map.
 import { CAMP_THIN, SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed,
   boardOf, yearYield, COPPICE_FIRST, moveJob, setCrew, toggleLock, setStewards, setAim, asNeeded, maxCrew, stewardsNeeded, FOLK_PER_STEWARD } from './sim.js';
-import { GOOD_NAMES as TGOOD, BASE, STEPS, about as aboutRun, addRun, stopRun, setRun, toggleKeep, bearingWord, carriersFor, plentyShort, roughFolk } from './trade.js';
+import { GOOD_NAMES as TGOOD, BASE, STEPS, about as aboutRun, addRun, stopRun, setRun, toggleKeep, bearingWord, carriersFor, plentyShort, roughFolk, wayWords, waitWords } from './trade.js';
 import * as rough from './rough.js';
 
 // How the neighbour fares, in plain words.
@@ -366,6 +366,7 @@ export function makeUI(view, on) {
       sheet.append(h('h3', '', 'Trade'));
       const ch = h('div', 'chron');
       for (const l of state.trade.log.slice(-6).reverse()) {
+        if (l.note) { ch.append(h('p', '', `Year ${l.year}: ${l.note}`)); continue; }
         const o = listGoods(l.out), i = listGoods(l.in);
         ch.append(h('p', '', `Year ${l.year}: ${o ? 'sent ' + o : 'sent nothing'}; ${i ? 'got ' + i : 'got nothing'}.`));
       }
@@ -497,6 +498,8 @@ export function makeUI(view, on) {
     const btn = (label, title, f, cls = '') => { const b = h('button', 'btn small ' + cls, label); if (title) b.title = title; b.addEventListener('click', e => { f(e); changed(); }); return b; };
     if (nb) {
       tsheet.append(h('h3', '', nb.name));
+      { const w = wayWords(nb); tsheet.append(h('p', 'sub', w[0].toUpperCase() + w.slice(1) + '.')); }
+      { const w = waitWords(nb); if (w) tsheet.append(h('p', 'sub', w)); }
       if (nb.dead) tsheet.append(h('p', 'sub', `No smoke rises from ${nb.name}. No one is left to trade with.`));
       else {
         const ps = plentyShort(nb), nm = gs => gs.map(g => TGOOD[g]).join(', ') || 'nothing';

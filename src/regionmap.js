@@ -2,6 +2,7 @@
 // marked starts. Also the start screen built on it, where the player picks where and how to begin.
 import { W, H, T } from './region/gen.js';
 import { KIND_WORDS, GOOD_WORDS } from './region/sites.js';
+import { waysOf, wayBetween, wordsFor } from './region/ways.js';
 
 const P = 3; // art pixels per tile in the drawn map
 let g = null;
@@ -169,10 +170,28 @@ export function drawRegion(ctx, gg, view, opts = {}) {
   ctx.drawImage(landArt(g), view.ox, view.oy, W * view.s, H * view.s);
   const sx = x => view.ox + (x + 0.5) * view.s, sy = y => view.oy + (y + 0.5) * view.s;
   const S = g.sites, startOf = k => g.starts.find(st => st.site === k);
-  for (const st of g.starts) if (st.neighbour >= 0) {
-    const A = S[st.site], B = S[st.neighbour];
-    ctx.setLineDash(st.way === 'sea' ? [5, 4] : []); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(59,42,24,0.6)';
-    ctx.beginPath(); ctx.moveTo(sx(A.x), sy(A.y)); ctx.lineTo(sx(B.x), sy(B.y)); ctx.stroke();
+  // The old tracks and sea lanes between villages: faint for all, bold for the marked starts' first neighbours
+  // and for every way out of the picked or hovered village; stepping stones at fords, a notch at passes.
+  const lit = new Set(), focus = opts.picked >= 0 ? opts.picked : opts.hover;
+  for (const st of g.starts) if (st.neighbour >= 0) lit.add(Math.min(st.site, st.neighbour) + ',' + Math.max(st.site, st.neighbour));
+  const ways = waysOf(g).list, strong = w => lit.has(Math.min(w.a, w.b) + ',' + Math.max(w.a, w.b)) || w.a === focus || w.b === focus;
+  for (const pass of [0, 1]) for (const w of ways) {
+    const bold = strong(w); if (bold !== !!pass) continue;
+    ctx.setLineDash(w.by === 'sea' ? [5, 4] : bold ? [] : [3, 3]);
+    ctx.lineWidth = bold ? 2 : 1.2; ctx.strokeStyle = bold ? 'rgba(59,42,24,0.75)' : w.by === 'sea' ? 'rgba(235,228,205,0.35)' : 'rgba(59,42,24,0.35)';
+    ctx.beginPath(); w.pts.forEach(([x, y], i) => i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y))); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  const r0 = Math.max(1.5, view.s * 0.5);
+  for (const w of ways) {
+    for (const f of w.fords) for (const d of [-1, 1]) {   // two stones across the stream
+      ctx.fillStyle = '#d9d0b8'; ctx.beginPath(); ctx.arc(sx(f.x) + d * r0, sy(f.y), r0, 0, Math.PI * 2); ctx.fill();
+    }
+    if (w.pass) {   // a notch: two dark strokes meeting low between the heights
+      const x = sx(w.pass.x), y = sy(w.pass.y), u = Math.max(3, view.s * 1.4);
+      ctx.lineWidth = 2; ctx.strokeStyle = '#3b2a18';
+      ctx.beginPath(); ctx.moveTo(x - u, y - u * 0.8); ctx.lineTo(x, y + u * 0.2); ctx.lineTo(x + u, y - u * 0.8); ctx.stroke();
+    }
   }
   ctx.setLineDash([]);
   const ring = (k, col, w) => { const r = Math.max(11, view.s * 3.6);
@@ -300,7 +319,12 @@ export function makeStartMap(opts) {
       // a marked start is sure of wood, stone and clay (and copper when its neighbour has none): not short of them
       const added = st ? homeOf(picked).added : [];
       side.append(h('p', '', `Plenty: ${list(s.plenty)}.`), h('p', '', `Short: ${list(s.short.filter(k => !added.some(a => a.startsWith(k))))}.`));
-      if (st && st.neighbour >= 0) side.append(h('p', '', `First neighbour: ${g.sites[st.neighbour].name}, ${st.way === 'road' ? 'by road' : 'by sea'}.`));
+      if (st && st.neighbour >= 0) { const w = wayBetween(g, picked, st.neighbour); side.append(h('p', '', `First neighbour: ${g.sites[st.neighbour].name}, ${w ? wordsFor(w) : st.way === 'road' ? 'by road' : 'by sea'}.`)); }
+      if (!st) {   // the ways out of any other village
+        const out = waysOf(g).list.filter(w => w.a === picked || w.b === picked).map(w => wayBetween(g, picked, w.a === picked ? w.b : w.a))
+          .filter(Boolean).sort((p, q) => p.days - q.days).slice(0, 3);
+        side.append(h('p', '', out.length ? `Ways out: ${out.map(w => `${g.sites[w.b].name}, ${wordsFor(w)}`).join('; ')}.` : 'No way out to any other village.'));
+      }
       side.append(h('p', 'note', st ? `Wood, stone and clay${added.includes('copper') ? ', and a little copper,' : ''} are sure to be found here.`
         : 'What this land lacks, its folk must do without until trade comes.'));
       const fit = FITS[s.kind], dock = hasDock(picked);

@@ -12,8 +12,8 @@ the player picks a village site and a start, and the 96x96 home map is that site
 region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no site: that start's marked site).
 Saves made before the region map (no `site`) load on the old seeded map; `?map=old` forces it (tools/shot.js uses it).
 
-Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1, draft PR on the region branch).
-Next on the roadmap: roads and travel between villages (fords, passes, travel time), then climate, then living neighbours that grow and shrink; the world plan is in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: draft PR #64, a side branch not to merge yet (Dustin 2026-12-01): the region map prototype and the trade build plan in `docs/phase1-trade-plan.md` keep growing there. Isometric view (Dustin 2026-12-01, full isometric, all picks as suggested): built in 4 PRs stacked on the home map work, behind `?view=iso` until the last flips it on. A: camera, ground, input (done). B: buildings as 3D blocks with painted pixel walls and roofs, snapped to the two grid facings (done, src/blocks.js). C: trees, folk, sheep, smoke, birds as upright cutouts (mostly done; snow on blocks and trees left). D: make it the default, drop the flat view.
+Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1), ways between villages (fords, passes, travel days).
+Next on the roadmap: climate, then living neighbours that grow and shrink; the world plan is in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: draft PR #64, a side branch not to merge yet (Dustin 2026-12-01): the region map prototype and the trade build plan in `docs/phase1-trade-plan.md` keep growing there. Isometric view (Dustin 2026-12-01, full isometric, all picks as suggested): built in 4 PRs stacked on the home map work, behind `?view=iso` until the last flips it on. A: camera, ground, input (done). B: buildings as 3D blocks with painted pixel walls and roofs, snapped to the two grid facings (done, src/blocks.js). C: trees, folk, sheep, smoke, birds as upright cutouts (mostly done; snow on blocks and trees left). D: make it the default, drop the flat view.
 
 ## Tech
 
@@ -185,17 +185,33 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   in the fields, apron at the smithy and tannery, cap at the boats, spear for hunters), hoods and cloaks in winter, the
   band in hides. Workshop crews stand at fixed STATIONS in `src/folk.js`, where the work is drawn in art.js.
 - Trade, phase 1 (Dustin 2026-12-01, plan picks P1-P10 in `docs/phase1-trade-plan.md`, plus): every site gets a first neighbour,
-  the nearest it can reach of the plan's kind (farm: hill herders, hamlet: woodland folk, band: farmers), else the one best for
+  the nearest by travel days it can reach of the plan's kind (farm: hill herders, hamlet: woodland folk, band: farmers), else the one best for
   what it lacks; boats only from a dock on the open sea. The neighbour starts from its region site's own profile (the plan's
-  table only on the old map). A run takes one season whatever the distance (travel time comes with roads and travel). Copper
+  table only on the old map). Copper
   comes as ore. A waymark (cairn and signpost) stands where the road toward the neighbour leaves the map, or by the dock for a
   sea neighbour; tapping it names the neighbour. Trade opens from year 12 with a way out (no year of food needed: Dustin 2026-12-01, so a place can specialize and buy food in). Trade runs (Trade
   tab, key T): send N of a good in chosen seasons for a good of theirs, back by its worth to them, piece by piece so worth
-  falls as its store fills. Carriers (Jobs row, as needed): one per 12 on foot (half in winter), a boat and 4 per 60 by sea
-  (none in winter); perishables lose a fifth by road, a third by sea. Kept: tools and a year of food. In its hunger years the
+  falls as its store fills. Carriers (Jobs row, as needed): 12 a trip on foot (half in winter), a boat and 4 take 60 a trip
+  (none in winter); trips by the way's days (see Ways). Kept: tools and a year of food. In its hunger years the
   neighbour asks once (Give / Refuse card, clock pauses); Give raises its bearing (a word only until phase 5). A dead
   neighbour is resettled small 10 years on. simcheck's trade section: the tended player with and without trade on 15 region
   starts; `node tools/roughcheck.mjs` checks the rough village alone (40-250 folk at 100 years), determinism and speed.
+
+- Ways between villages (Dustin 2026-12-01): `src/region/ways.js` works out old tracks over the region's land (`waysOf(g)`, cached;
+  `wayBetween`, `wordsFor`): plain 1, sand 1.2, woods x1.5, moor 2, bog 3, high 3 a tile, crags (slope > STEEP) and sea impassable;
+  rivers crossed only where flow <= FORD_FLOW (a named ford, e.g. Hartford); the highest point over PASS_H is a named pass.
+  DAY_TILES 10 a day; by road up to ROAD_DAYS 14; by boat (30 sea tiles a day, open sea double, +1 day, putting out within 10 tiles)
+  up to SEA_DAYS 5 where quicker than the road (`roadOnly` keeps the road for a home without boats). Crags and big rivers within
+  2 tiles of a village are passable (its own path out). Ways join (Dustin 2026-12-01): villages are routed from the middle of the land
+  outward, nearest first, and ground an earlier track or sea lane already uses costs TRODDEN 0.35, so ways share tracks instead of
+  running side by side; a way's days still come from the ground itself. `neighbourFor` picks by days, only within NEAR_DAYS 9; `ang` points along the route, so the home road leaves the way the track goes. In trade.js
+  (`daysOf`, `tripsOf`, `wayWords`): a carrier makes floor(CARRY_DAYS 20 / (2 x days)) trips a season (1-6, boats 1-4); a way of
+  more than 10 days takes two seasons (goods back next season, carriers held: `T.pending`, `T.held`); perishables keep 0.95^days
+  each way; a pass shuts the way in winter, a ford in spring; each year with a run wears the track (`nb.used`), a quarter
+  faster after 15 ('worn into a road'). The region start screen draws every way (bold for first neighbours and the picked
+  village), ford stones and pass notches; the Trade tab and the waymark give the days and what lies on the way.
+  Trade worth (Dustin 2026-12-01): `suggestRun` asks for what we are short of (shareOf < 1) when the neighbour has any of it, and
+  simcheck's trading player sets a run only for a good it is short of (trade then adds ~8% folk over the starts).
 
 ## Art and text
 

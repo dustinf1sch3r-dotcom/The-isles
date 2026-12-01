@@ -5,7 +5,7 @@ import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
 import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears } from './sim.js';
 import { makeUI } from './ui.js';
-import { answerAsk, plentyShort, GOOD_NAMES } from './trade.js';
+import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
@@ -1102,9 +1102,7 @@ function waymarkWords(nb) {
   const kind = { farm: 'Farmers', hill: 'Hill folk', wood: 'Woodland folk', fish: 'Fisher folk' }[nb.kind] || 'Folk';
   const plenty = plentyShort(nb).plenty.map(g => GOOD_NAMES[g] || g);
   const goods = plenty.length ? 'with ' + (plenty.length > 1 ? plenty.slice(0, -1).join(', ') + ' and ' + plenty[plenty.length - 1] : plenty[0]) + ' to spare' : 'with little to spare';
-  const days = nb.tiles ? Math.max(1, Math.round(nb.tiles / 24)) : 2, NUM = ['a', 'two', 'three', 'four', 'five', 'six'];
-  const walk = days === 1 ? "a day's walk" : `${NUM[days - 1] || days} days' walk`;
-  return nb.way === 'sea' ? `Boats can cross to ${nb.name}. ${kind}, ${goods}.` : `The road runs on to ${nb.name}, ${walk}. ${kind}, ${goods}.`;
+  return nb.way === 'sea' ? `Boats can cross to ${nb.name}, ${wayWords(nb)}. ${kind}, ${goods}.` : `The way runs on to ${nb.name}, ${wayWords(nb)}. ${kind}, ${goods}.`;
 }
 // A tap on the land, not setting anything: say what is there.
 function tellAbout(tx, ty) {
