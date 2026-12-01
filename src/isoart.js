@@ -43,36 +43,79 @@ export function drawTreeIso(v, sub = 0) {
     const P = birch ? BIRCH : BARK;
     let col = x === -tw ? P[2] : x === tw - 1 ? P[0] : P[1];
     if (birch && hash(x, y >> 1, 5) < 0.2) col = hex('#3a3a30');
+    if (!birch && y < ttop + (foot - ttop) * 0.55) col = P[0];   // in the crown's shade
     f(cx + x, y, col);
+    if (!birch && y >= foot - 1) { f(cx - tw - 1, y, P[1]); f(cx + tw, y, P[0]); }   // roots
   }
   const R = r * RES, RY = ry * RES, ccy = foot - cz * RES;
-  for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
-    const dx = x + 0.5 - cx, dy = y + 0.5 - ccy;
-    let l, d;
-    if (pine) {
+  if (pine) {
+    for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
+      const dx = x + 0.5 - cx, dy = y + 0.5 - ccy;
       // four tiers from the top, each a cone whose skirt hangs over the top of the one below
-      l = null;
+      let l = null, d = 0;
       for (let k = 0; k < 4 && l === null; k++) {
-        const bot = -RY + (k + 1) * RY / 2, hgt = RY / 2 * 1.55, u = (dy - (bot - hgt)) / hgt;   // 0 at its tip, 1 at its skirt
+        const bot = -RY + (k + 1) * RY / 2 + (hash(x >> 1, k, 4 + sub) < 0.5 ? 1 : 0), hgt = RY / 2 * 1.55, u = (dy - (bot - hgt)) / hgt;   // 0 at its tip, 1 at its skirt
         if (u < 0 || u > 1) continue;
         const half = R * (0.25 + 0.75 * (k + 1) / 4) * Math.pow(u, 0.85) * (1 + 0.08 * Math.sin(dx * 1.7 + ph + k)) + 0.5;
         if (Math.abs(dx) > half) continue;
-        d = Math.abs(dx) / half > 0.9 || u > 0.95 ? 1 : 0;
-        l = -dx / half * 0.8 + (1 - u) * 0.35 + (hash(x, y, 9 + sub) - 0.5) * 0.35 - (u > 0.82 ? 0.3 : 0);
+        d = Math.abs(dx) / half > 0.9 ? 1 : 0;
+        l = -dx / half * 0.8 + (1 - u) * 0.35 + (hash(x, y, 9 + sub) - 0.5) * 0.35 - (u > 0.86 ? 0.45 : 0);
       }
       if (l === null) continue;
-    } else {
-      const a = Math.atan2(dy, dx), lump = 1 + 0.12 * Math.sin(a * 5 + ph) + 0.06 * Math.sin(a * 9 + ph * 2);
-      d = Math.hypot(dx / R, dy / RY) / lump;
-      if (d > 1) continue;
-      const nz = Math.sqrt(1 - d * d), sx = dx / R, sy = dy / RY;
-      l = -sx * 0.75 - sy * 0.6 + nz * 0.6 + (hash(x >> 1, y, 9 + v * 3 + sub) - 0.5) * 0.4;
+      f(x, y, d ? C[0] : l > 0.75 ? C[4] : l > 0.35 ? C[3] : l > -0.05 ? C[2] : C[1]);
     }
-    const col = d > 0.93 ? C[0] : l > 0.75 ? C[4] : l > 0.35 ? C[3] : l > -0.05 ? C[2] : C[1];
-    f(x, y, col);
-  }
+  } else clumps(f, FW, FH, cx, ccy, R, RY, C, makeRng(v * 31 + sub * 7 + 3), birch);
   c.footY = 0.5; // world px from the canvas bottom to the foot
   return c;
+}
+
+// A leafy crown drawn as clumps of leaves, the way the houses are drawn: each clump a clean round shape with a
+// lit band on its upper left, a mid tone and a shaded band on its lower right, and a dark seam where it overlaps
+// the clump behind; the whole crown darker on its lower right. Clumps go back to front.
+const LIGHT = (() => { const l = [-0.62, -0.62, 0.48], n = Math.hypot(...l); return l.map(q => q / n); })();
+function clumps(f, FW, FH, cx, ccy, R, RY, C, rng, birch) {
+  const list = [];
+  // a ring of clumps round the middle, a few on top and in front, each sitting on the crown's ball
+  const ring = birch ? 4 : 5, a0 = rng.range(0, 6.28);
+  for (let k = 0; k < ring; k++) { const a = a0 + k * 6.28 / ring + rng.range(-0.25, 0.25); list.push([Math.cos(a) * 0.62, Math.sin(a) * 0.62 * 0.55, Math.sin(a) * 0.5]); }
+  for (let k = 0; k < 2; k++) list.push([(k ? 0.3 : -0.3) + rng.range(-0.1, 0.1), -0.42 + rng.range(-0.08, 0.08), 0.3]);
+  list.push([rng.range(-0.15, 0.15), 0.05, 0.75]);   // the front clump
+  if (!birch) list.push([rng.range(-0.2, 0.2), -0.62, 0.1]);   // the crown's top
+  list.sort((p, q) => p[2] - q[2]);                  // back to front
+  const rr = birch ? 0.5 : 0.56;
+  const own = new Int16Array(FW * FH).fill(-1), tone = new Uint8Array(FW * FH);
+  list.forEach((p, i) => {
+    const px = cx + p[0] * R, py = ccy + p[1] * RY, cr = R * rr * rng.range(0.88, 1.12), cry = cr * (RY / R);
+    // how much of the light this clump's place on the ball takes
+    const g = p[0] * LIGHT[0] + p[1] * LIGHT[1] + p[2] * LIGHT[2];
+    for (let y = Math.floor(py - cry - 1); y <= py + cry + 1; y++) for (let x = Math.floor(px - cr - 1); x <= px + cr + 1; x++) {
+      if (x < 0 || y < 0 || x >= FW || y >= FH) continue;
+      const ex = (x + 0.5 - px) / cr, ey = (y + 0.5 - py) / cry, ang = Math.atan2(ey, ex);
+      const d = Math.hypot(ex, ey) / (1 + 0.1 * Math.sin(ang * 6 + i * 2.1));   // a leafy edge
+      if (d > 1) continue;
+      // the clump's tone by its place on the ball, a step lighter on its lit cap, a step darker on its shaded rim
+      let k = g > 0.3 ? 3 : g > -0.2 ? 2 : 1;
+      const lit = -(ex + ey) * 0.7;
+      if (lit > 0.22 && d < 0.92) k++;
+      if (lit > 0.55 && d < 0.8 && g > 0.3) k++;
+      if (d > 0.72 && ex + ey > 0.25) k--;
+      const h = hash(x, y, i + 17);
+      if (h < 0.06) k++; else if (h > 0.95) k--;
+      k = Math.max(1, Math.min(4, k));
+      own[y * FW + x] = i; tone[y * FW + x] = k;
+    }
+  });
+  for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
+    const i = own[y * FW + x]; if (i < 0) continue;
+    let k = tone[y * FW + x];
+    // the rim: dark where the crown ends below and right, and a seam where this clump lies over one behind it
+    const at = (xx, yy) => xx < 0 || yy < 0 || xx >= FW || yy >= FH ? -1 : own[yy * FW + xx];
+    const n = [at(x + 1, y), at(x, y + 1), at(x - 1, y), at(x, y - 1)];
+    if (n.includes(-1)) k = n[0] === -1 || n[1] === -1 ? 0 : Math.min(k, 1);
+    else if (n[1] >= 0 && n[1] < i || n[0] >= 0 && n[0] < i) { /* lies over the one behind: keep */ }
+    else if (n[3] > i || n[2] > i) k = Math.max(0, Math.min(k, 1));   // the shade under a clump in front
+    f(x, y, C[k]);
+  }
 }
 
 // A tree's shadow laid flat on the ground, the canvas centred on the foot: the trunk's thin line and the crown's

@@ -3,6 +3,7 @@
 import { drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_FRAMES, FOLK_COLS, FOLK_ROWS, FOLK_LOOKS, FOLK_FOOT, folkRow, toTexture } from './art.js';
 import { SIZE, WATER, FOREST, HOUSE_SIZES } from './world.js';
 import { buildingBox, boxOf, offBox } from './tracks.js';
+import { snapTurn } from './blocks.js';
 
 const CAP = 110, SHEEP = 140, PER = 1;
 const SHOW0 = 1.2, SHOW1 = 1.7; // camera scale: none below, all by
@@ -205,7 +206,10 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     if (opts.tint) sh.uniforms.uGround = opts.tint;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aCell;\nvarying vec2 vLoc; varying vec2 vCellF; varying float vFace;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvLoc = uv; vCellF = aCell; vFace = instanceMatrix[0][0];');
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvLoc = uv; vCellF = aCell; vFace = instanceMatrix[0][0];')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        ${ISO ? `{ vec4 foot_ = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+          gl_Position.z = foot_.z / foot_.w * gl_Position.w; }  // iso: the whole figure at the depth of its feet, so walls hide it or not as a whole` : ''}`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec2 vLoc; varying vec2 vCellF; varying float vFace;
@@ -221,7 +225,13 @@ export function makeFolk(THREE, scene, world, opts = {}) {
           if (h > -0.5) {
             vec2 s = floor(vec2(q.x - sign(vFace) * ${f1(SLX)} * h, ${f1(FOOTY)} - h)) + 0.5;
             if (s.x > 0.0 && s.x < ${f1(FW)} && s.y > 0.0 && folkAt(s).a > 0.5) tc = vec4(0.06, 0.07, 0.02, 0.3);
-          }
+          }${ISO ? `
+          // iso: a darker touch right under the feet, so the figure meets the ground
+          if (q.y > ${f1(FOOTY - 1.5)} && q.y < ${f1(FOOTY + 2.5)}) {
+            float a = 0.0;
+            for (int k = -1; k <= 1; k++) for (int j = 1; j <= 3; j++) a += folkAt(vec2(q.x + float(k), floor(q.y) + 0.5 - float(j))).a * step(q.y - float(j), ${f1(FOOTY)});
+            if (a > 0.5) tc = vec4(0.05, 0.06, 0.02, 0.42);
+          }` : ''}
         }
         ${opts.tint ? 'tc.rgb *= mix(vec3(1.0), uGround, 0.75);' : ''}
         diffuseColor *= tc;`);
@@ -296,6 +306,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     boxes = hb.slice();
     for (const b of st.buildings || []) if (b.built) boxes.push(boxOf(world, b));
     for (const w of st.works || []) if (w.tile != null) { const b = buildingBox(world, w.type, w.tile, w.rot || 0); b.hx = Math.min(b.hx, 6); b.hy = Math.min(b.hy, 6); boxes.push(b); }
+    // iso: the blocks stand square to the grid, so the folk keep off them as drawn, with a step more for the eaves
+    if (ISO) for (const b of boxes) { b.rot = snapTurn(b.rot || 0); b.hx += 1.5; b.hy += 1.5; }
     markBlocks();
     // each door a step out from the house front (the side the house faces, turned with it)
     doors = hb.map(b => { const d = b.hy + 4; return [b.x - Math.sin(b.rot) * d, b.y + Math.cos(b.rot) * d]; }).sort((a, b) => Math.hypot(a[0] - hx, a[1] - hy) - Math.hypot(b[0] - hx, b[1] - hy)).slice(0, 40);

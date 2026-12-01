@@ -597,10 +597,23 @@ function refreshHouses() {
   for (const [name, pl] of Object.entries(pools)) { for (let i = used[name] || 0; i < pl.cap; i++) pl.mesh.setMatrixAt(i, HIDDEN); pl.mesh.instanceMatrix.needsUpdate = true; }
 }
 // iso: trees stand up (drawTreeIso), each with a soft shadow laid on the ground to its east
+// iso: an upright cutout takes the depth of its foot everywhere, so a wall or another tree hides it as a whole
+// instead of cutting through it where the flat card meets a roof slope
+function footDepth(mat) {
+  const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey;
+  mat.onBeforeCompile = (sh, r) => {
+    prev.call(mat, sh, r);
+    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      { vec4 foot_ = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        gl_Position.z = foot_.z / foot_.w * gl_Position.w; }`);
+  };
+  mat.customProgramCacheKey = () => key.call(mat) + '-foot';
+  mat.needsUpdate = true;
+}
 function addStanding(cv, items, order) {
   if (!items.length) return null;
   const [w, h] = sizeOf(cv), geo = new THREE.PlaneGeometry(w, h).translate(0, h / 2 - (cv.footY || 0), 0);
-  const mat = material(toTexture(cv)); mat.alphaTest = 0.5; mat.depthWrite = true; mat.transparent = false;
+  const mat = material(toTexture(cv)); mat.alphaTest = 0.5; mat.depthWrite = true; // stays in three's transparent list, so it draws after the ground layers (renderOrder)
   const mesh = new THREE.InstancedMesh(geo, mat, items.length);
   const R = Math.SQRT1_2, UP = 1 / Math.cos(Math.PI / 6);
   items.forEach((o, i) => {
@@ -618,7 +631,7 @@ for (let v = 0; v < 4; v++) for (let sb = 0; sb < TREE_SUBS; sb++) {
     items.forEach((o, i) => { o.shade = shades[i]; });
   }
   const m = ISO ? addStanding(drawTreeIso(v, sb), items, 4) : addLayer(drawTree(v, sb), items, 4);
-  if (m) seasons.patch(m.material, 'tree');
+  if (m) { seasons.patch(m.material, 'tree'); if (ISO) footDepth(m.material); }
 }
 const trees = byType('tree');
 
