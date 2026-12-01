@@ -12,8 +12,8 @@ the player picks a village site and a start, and the 96x96 home map is that site
 region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no site: that start's marked site).
 Saves made before the region map (no `site`) load on the old seeded map; `?map=old` forces it (tools/shot.js uses it).
 
-Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1), ways between villages (fords, passes, travel days).
-Next on the roadmap: climate, then living neighbours that grow and shrink; the world plan is in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: draft PR #64, a side branch not to merge yet (Dustin 2026-12-01): the region map prototype and the trade build plan in `docs/phase1-trade-plan.md` keep growing there. Isometric view (Dustin 2026-12-01, full isometric, all picks as suggested): built in 4 PRs stacked on the home map work, behind `?view=iso` until the last flips it on. A: camera, ground, input (done). B: buildings as 3D blocks with painted pixel walls and roofs, snapped to the two grid facings (done, src/blocks.js). C: trees, folk, sheep, smoke, birds as upright cutouts (mostly done; snow on blocks and trees left). D: make it the default, drop the flat view.
+Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1), ways between villages (fords, passes, travel days), climate (wet windy west, dry east, cold north).
+Next on the roadmap: living neighbours that grow and shrink; the world plan is in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: draft PR #64, a side branch not to merge yet (Dustin 2026-12-01): the region map prototype and the trade build plan in `docs/phase1-trade-plan.md` keep growing there. Isometric view (Dustin 2026-12-01, full isometric, all picks as suggested): built in 4 PRs stacked on the home map work, behind `?view=iso` until the last flips it on. A: camera, ground, input (done). B: buildings as 3D blocks with painted pixel walls and roofs, snapped to the two grid facings (done, src/blocks.js). C: trees, folk, sheep, smoke, birds as upright cutouts (mostly done; snow on blocks and trees left). D: make it the default, drop the flat view.
 
 ## Tech
 
@@ -212,6 +212,24 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   village), ford stones and pass notches; the Trade tab and the waymark give the days and what lies on the way.
   Trade worth (Dustin 2026-12-01): `suggestRun` asks for what we are short of (shareOf < 1) when the neighbour has any of it, and
   simcheck's trading player sets a run only for a good it is short of (trade then adds ~8% folk over the starts).
+
+- Climate (Dustin 2026-12-01, all picks as suggested): `src/region/climate.js` reads each site's weather off the region's rain
+  (from the west, shadowed east of the hills) and warmth (colder north and high): `climateAt`/`climateOf` give wet (-1 dry .. 1 wet),
+  cold, mild and wind (west, coast, height) and a name ('Cool, wet and windy', 'Dry and sunny', 'Mild'); `climateX` turns that into
+  grain (x0.85 wettest .. x1.1 driest, x0.9 coldest), graze (+30% wet .. -20% dry), heat (firewood for warmth +30% cold, -10% mild),
+  mill (+20% windiest), wetSpring odds (0.1 .. 0.17), drySummer odds (up to 0.1: harvest x0.67, grass x0.7, fords stay open),
+  storm odds each autumn and winter (up to 0.3: catch down a quarter, trade boats kept in) and wetAutumn odds (fords high in autumn where
+  the ford country is wet, `fordWet` >= FORD_RAINS). `world.climate` comes from homeland.js; the old map has none (MILD: today's
+  weather, the same rolls, so old-map runs are unchanged). sim.js: `cx` in stepSettlement, `st.dry`, `st.storm`, `st.wetAutumn`,
+  `grassX(st, world)` for the common herd and `pastureBears(p, gx)`. Ways: neighbourFor notes `passCold` (pass shuts in winter only
+  at >= PASS_SNOW 0.3, autumn too at >= PASS_EARLY 0.75; older saves 1) and `fordWet`; `shutWhy(nb, season, st)`. The neighbour
+  (rough.js) takes its own site's climate (`nb.climate`: wet springs, dry years, grain, grass). Shown on the start screen
+  ('Weather: ...') and in the Ledger ('Weather' section, this year's, the neighbour's).
+  The band's game grazes too (band food x graze). The far north (Dustin 2026-12-01: lives by herds and boats, not grain):
+  `northOf(c)` 0 below cold 0.5 to 1 at 0.9; grain x(1 - 0.6 north), food other than grain and wild keeps `keepCold` (half
+  the spoiling) in sim.js and rough.js; a band settling where cold > 0.5 brings two beasts per folk (Dustin: a bigger herd;
+  the first autumn culls past what the grass bears). Moor already grazes as open grass. simcheck's region player in the far
+  north (cold > 0.75) hedges pastures instead of fields; seed 3's far-north band then holds at ~38 (a beast feeds ~0.4 folk).
 
 ## Art and text
 

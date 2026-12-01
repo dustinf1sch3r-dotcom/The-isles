@@ -1476,6 +1476,28 @@ export function drawWorks(world, st, year, c0, opts = {}) {
         if (isWater(rx, ry) || pool(rx, ry) > 0.62) continue;
         reeds(put, rx, ry, t * 3 + q);
       }
+    } else if (dep.kind === 'peat') {
+      // dark wet peat ground, brown-black, with sedge-green and heather-brown in the drier hummocks and a few black runnels
+      const turf = ['#3a3226', '#33291f', '#40382a'].map(hex), hum = ['#4e4a30', '#55463a'].map(hex), runnel = hex('#221c16'), wetsheen = hex('#4c5250');
+      patch(dep.tiles, salt, (px, py, e) => {
+        const m = lowNoise(px, py, 6, salt + 1) * 0.7 + lowNoise(px, py, 2.5, salt + 4) * 0.3;
+        let col = turf[m < 0.4 ? 1 : m < 0.6 ? 0 : 2];
+        const a = Math.min(0.9, 0.3 + (e - 0.42) * 1.6);
+        const hu = lowNoise(px, py, 3.5, salt + 6);
+        if (hu > 0.64) col = hum[hu > 0.72 ? 1 : 0];
+        // black water seeping in narrow wandering runnels
+        const v = lowNoise(px, py, 9, salt + 2);
+        if (e > 0.6 && Math.abs(v - 0.5) < 0.025) col = hash(px, py, salt + 14) < 0.2 ? wetsheen : runnel;
+        else if (hash(px, py, salt + 9) < 0.05) col = col.map(q => q - 10);
+        put(px, py, col, a);
+      });
+      // heather clumps on the hummocks, a rush tuft here and there
+      for (const t of dep.tiles) for (let q = 0; q < 3; q++) {
+        if (hash(t, q, salt + 11) < 0.3) continue;
+        const hx = (t % N) * TILE + 2 + Math.floor(hash(t, q, salt + 12) * 12), hy = Math.floor(t / N) * TILE + 3 + Math.floor(hash(t, q, salt + 13) * 11);
+        if (isWater(hx, hy)) continue;
+        if (hash(t, q, salt + 15) < 0.75) heather(put, hx, hy, t * 5 + q); else reeds(put, hx, hy, t * 3 + q);
+      }
     } else if (dep.kind === 'clay') {
       const earth = ['#94694a', '#a17d52', '#8a6046'].map(hex), wet = hex('#6e4d36'), wet2 = hex('#5d412e');
       patch(dep.tiles, salt, (px, py, e) => {
@@ -1502,6 +1524,7 @@ export function drawWorks(world, st, year, c0, opts = {}) {
     else if (w.type === 'mine') mine(put, cx, cy, 1 - left, salt);
     else if (w.type === 'ironmine') mine(put, cx, cy, 1 - left, salt, true);
     else if (w.type === 'bogpit') bogPit(put, cx, cy, 1 - left, salt);
+    else if (w.type === 'peatbank') peatBank(put, cx, cy, 1 - left, salt);
   }
 
   // Felled woods: stumps and chips, then saplings, then the trees come back.
@@ -1787,6 +1810,76 @@ function reeds(put, x, y, salt) {
     }
     if (hash(salt, k, 4) < 0.35) { const xx = X + Math.round(dx + lean); F(xx, Y - h, HEAD); F(xx, Y - h - 1, HEAD); F(xx, Y - h - 2, shift(HEAD, 14), 0.9); }
   }
+}
+
+// A clump of heather: low, rounded, dull purple-brown sprigs with a few lighter tips, its shadow down-right.
+function heather(put, x, y, salt) {
+  const F = put.fine, X = x * RES, Y = y * RES, rx = 3 + Math.floor(hash(salt, 1) * 3), ry = 2 + Math.floor(hash(salt, 2) * 2);
+  const C = ['#3a2c2c', '#4c3836', '#5e4742', '#74574f'].map(hex), G = hex('#4a4a2e');
+  for (let j = -ry; j <= ry + 1; j++) for (let i = -rx; i <= rx + 1; i++) {
+    const d = Math.hypot((i - 0.5) / rx, (j - 0.5) / ry);
+    if (d < 1) F(X + i + 1, Y + j + 1, SHADE, 0.3);
+  }
+  for (let j = -ry; j <= ry; j++) for (let i = -rx; i <= rx; i++) {
+    const d = Math.hypot(i / rx, j / ry) + (hash(X + i, Y + j, salt) - 0.5) * 0.35;
+    if (d >= 1) continue;
+    const l = -(i / rx + j / ry) * 0.6 + (hash(i, j, salt + 3) - 0.5) * 0.7;
+    F(X + i, Y + j, hash(i, j, salt + 4) < 0.12 ? G : C[l > 0.45 ? 3 : l > 0 ? 2 : l > -0.45 ? 1 : 0]);
+  }
+}
+
+// A peat bank: a long straight face cut down into the peat, a step of the bank below it where the last turves came off,
+// and the turves stacked in little drying stooks on the heather beside. The face moves back as the bank is worked.
+function peatBank(put, cx, cy, worn, salt) {
+  const F = put.fine, X = cx * RES, Y = cy * RES;
+  const L = 30 + Math.round(10 * Math.min(1, worn * 40));      // fine px long; grows a little at first, then holds
+  const BACK = hex('#2c241b'), BACK2 = hex('#251e17'), LIP = hex('#4e4834'), LIP2 = hex('#5c5638');
+  const FACE = ['#1f1914', '#2b2219', '#3a2e22'].map(hex), STEP = hex('#3a3024'), STEP2 = hex('#463928'), WATER = hex('#1a1714'), SHEEN = hex('#5a6260');
+  const x0 = X - (L >> 1), yTop = Y - 6;
+  // the cut-over ground behind the face: bared peat with a heathery lip
+  for (let x = -2; x < L + 2; x++) {
+    const jag = Math.round(hash(x >> 1, salt, 1) * 1.6);
+    for (let y = -3 - jag; y < 0; y++) F(x0 + x, yTop + y, y === -3 - jag ? (hash(x, salt, 2) < 0.5 ? LIP2 : LIP) : hash(x, y, salt + 3) < 0.2 ? BACK2 : BACK, 0.95);
+  }
+  // the face itself: the spade-cut courses, darkest under the lip, in squared blocks where the turves were lifted
+  for (let x = 0; x < L; x++) for (let y = 0; y < 6; y++) {
+    let c = FACE[y < 2 ? 0 : y < 4 ? 1 : 2];
+    if ((x + (y >> 1) * 3) % 7 === 0 && y > 0) c = FACE[0];          // the spade's marks, a turf width apart
+    if (y === 5 && hash(x, salt, 4) < 0.3) c = shift(c, 8);
+    F(x0 + x, yTop + y, c);
+  }
+  // the step of the bank below: the floor of the last cut, wet, with black water standing at one end
+  for (let x = -1; x < L + 1; x++) for (let y = 6; y < 11; y++) {
+    let c = (x + y) % 5 === 0 ? STEP2 : STEP;
+    if (x > L * 0.62 && y > 6 && y < 10 && lowNoise(x0 + x, yTop + y, 3, salt + 5) > 0.45) c = (x + y) % 6 === 0 ? SHEEN : WATER;
+    F(x0 + x, yTop + y, c, y === 10 ? 0.6 : 1);
+  }
+  // the turves: dark bricks, lit on top, leaned together in little stooks of four on the ground below the bank
+  const TOP = hex('#5e4a34'), SIDE = hex('#3e3024'), DARK = hex('#28201a');
+  const n = 3 + Math.round(3 * Math.min(1, 0.4 + worn * 30));
+  for (let k = 0; k < n; k++) {
+    const sx = x0 + 3 + (k % 3) * 11 + (Math.floor(k / 3) % 2) * 5, sy = yTop + 14 + Math.floor(k / 3) * 7 + Math.round(hash(k, salt, 6) * 2);
+    // shadow, then two turves leaning in from each side to a peak
+    for (let y = 0; y < 5; y++) for (let x = 0; x < 7; x++) if (Math.abs(x - 3) <= y + 0.5) F(sx + x + 1, sy + y + 1, SHADE, 0.35);
+    for (let y = 0; y < 5; y++) for (let x = 0; x < 7; x++) {
+      const dx = x - 3;
+      if (Math.abs(dx) > y + 0.5) continue;
+      F(sx + x, sy + y, dx < 0 ? (y === Math.abs(dx) ? TOP : SIDE) : dx === 0 ? DARK : (y === dx ? shift(SIDE, 6) : DARK));
+    }
+  }
+  // a row of fresh turves laid flat along the step to dry first
+  for (let k = 0; k < 4; k++) {
+    const tx = x0 + 3 + k * 5, ty = yTop + 7;
+    if (tx + 4 > x0 + L * 0.6) break;
+    for (let x = 0; x < 4; x++) { F(tx + x, ty, TOP); F(tx + x, ty + 1, SIDE); F(tx + x, ty + 2, DARK, 0.8); }
+  }
+  // a tusker, the peat spade, stuck upright in the top of the bank
+  const PX = x0 + L - 3;
+  for (let y = -9; y < -2; y++) F(PX, yTop + y, hex('#8a6c44'));
+  F(PX, yTop - 10, hex('#a3845a')); F(PX - 1, yTop - 2, hex('#6a6a66')); F(PX, yTop - 2, hex('#8a8a84')); F(PX + 1, yTop - 2, hex('#6a6a66'));
+  F(PX + 1, yTop - 8, SHADE, 0.3); F(PX + 1, yTop - 6, SHADE, 0.3);
+  heather(put, cx - Math.round(L / RES / 2) - 3, cy + 2, salt + 7);
+  heather(put, cx + Math.round(L / RES / 2) + 2, cy - 4, salt + 8);
 }
 
 // A bog pit: a hollow cut in the peat with spade-squared sides, rusty brown water standing in it with an oily

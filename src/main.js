@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
-import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears } from './sim.js';
+import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX } from './sim.js';
 import { makeUI } from './ui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
@@ -992,7 +992,7 @@ const PERIOD = 6;
 let acc = 0;
 // A refused tap says why, in the banner.
 const WORK_NAME = { field: 'No field', coppice: 'No coppice', pasture: 'No pasture', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary', mill: 'No mill', bakehouse: 'No bakehouse',
-  longhouse: 'No longhouse', tannery: 'No tannery', weaver: 'No weaving shed', smithy: 'No smithy', bloomery: 'No bloomery', bogpit: 'No bog pit', ironmine: 'No iron mine' };
+  longhouse: 'No longhouse', tannery: 'No tannery', weaver: 'No weaving shed', smithy: 'No smithy', bloomery: 'No bloomery', bogpit: 'No bog pit', ironmine: 'No iron mine', peatbank: 'No peat bank' };
 function refuse(type, why) { bars.banner(WORK_NAME[type] || 'Not here', why); }
 // Setting something that would pull cottages down: first try it on a copy and see which cottages go.
 // If any would, they are marked on the map and the player is asked. "Leave them" tries again with the
@@ -1027,7 +1027,7 @@ function withCottages(apply, what, done, refuseWhy) {
   return true;
 }
 const SAY_WHAT = { field: 'this field', coppice: 'this coppice', pasture: 'this pasture', wood: 'the woodcutters', quarry: 'the quarry', claypit: 'the clay pit', mine: 'the copper mine', granary: 'the granary', mill: 'the mill', bakehouse: 'the bakehouse',
-  longhouse: 'the longhouse', tannery: 'the tannery', weaver: 'the weaving shed', smithy: 'the smithy', bloomery: 'the bloomery', bogpit: 'the bog pit', ironmine: 'the iron mine' };
+  longhouse: 'the longhouse', tannery: 'the tannery', weaver: 'the weaving shed', smithy: 'the smithy', bloomery: 'the bloomery', bogpit: 'the bog pit', ironmine: 'the iron mine', peatbank: 'the peat bank' };
 // Red marks over the cottages that would go.
 const markTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d');
   g.fillStyle = 'rgba(120,20,15,0.45)'; g.fillRect(0, 0, 16, 16); g.fillStyle = 'rgb(230,50,30)';
@@ -1119,8 +1119,8 @@ function tellAbout(tx, ty) {
   else if (w && w.built && SHOP_SAY[w.type]) [title, line] = SHOP_SAY[w.type];
   else if (dep >= 0) {
     const kind = world.deposits[dep].kind;
-    title = { stone: 'Stone', clay: 'Clay', copper: 'Copper', bogiron: 'Bog iron', ironrock: 'Iron' }[kind];
-    line = { stone: 'Good stone here.', clay: 'Clay in the bank.', copper: 'Green-stained rock. Copper, maybe.', bogiron: 'Bog iron in the wet ground.', ironrock: 'Red-streaked stone. Iron, the smith says.' }[kind];
+    title = { stone: 'Stone', clay: 'Clay', copper: 'Copper', bogiron: 'Bog iron', ironrock: 'Iron', peat: 'Peat' }[kind];
+    line = { stone: 'Good stone here.', clay: 'Clay in the bank.', copper: 'Green-stained rock. Copper, maybe.', bogiron: 'Bog iron in the wet ground.', ironrock: 'Red-streaked stone. Iron, the smith says.', peat: 'Peat under the heather. It burns, once dried.' }[kind];
     if (w && w.dep === dep) line += ' ' + leftWords(w) + '.';
     else if (kind === 'ironrock' && st.kind !== 'band' && !ironMineAllowed(st)) line += ' The smith cannot yet work the hard ore.';
   } else if (st.kind !== 'band' && coppiceAt(st, tile)) { title = 'Coppice'; line = coppiceWords(coppiceAt(st, tile)); }
@@ -1153,7 +1153,7 @@ function coppiceWords(c) {
 // What a pasture looks like to the folk: hedged or not, and its flock.
 function pastureWords(p) {
   if (p.hedged < 1) return `A pasture of ${p.tiles.length} acres. Being hedged.`;
-  const of = `A pasture of ${p.tiles.length} acres`, bears = pastureBears(p);
+  const of = `A pasture of ${p.tiles.length} acres`, bears = pastureBears(p, grassX(sim.settlements[0], world));
   if (!p.flock) return `${of}, hedged. It waits for lambs from the herd.`;
   if (p.tended < 0.5) return `${of}. ${p.flock} beasts, untended: they stray and sicken.`;
   return `${of}. ${p.flock} beasts${p.flock < bears * 0.75 ? `, filling toward ${bears}` : ''}.`;
@@ -1180,6 +1180,7 @@ function begin(start) {
   saveSim(); startView(); applyCamera(); refresh();
 }
 const bars = makeUI(view, {
+  climate: () => world.climate || null,
   speed: v => setSpeed(v),
   pick: k => { if (ui.works === k) { ui.works = null; ui.worksOpen = false; } else { ui.works = k; ui.worksOpen = true; } refresh(); },
   menu: v => setMenu(v),

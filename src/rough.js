@@ -1,6 +1,7 @@
 // The rough village: a neighbour with no tiles, numbers only (phase 1 plan, section 2).
 // Run once a season after the home village, with the home village's rates, so the two agree.
 // No DOM; runs under node. Chance only from the neighbour's own rng (rand/binom on nb), never ours.
+import { climateX } from './region/climate.js';
 import { NEED, LABOUR, BAND_YEARS, DEATH_YEAR, FIELD_YIELD, SEED_PER_FIELD, SOW_HANDS, TEND_HANDS, REAP_HANDS,
   FUEL, COOK, HEAT, CLOTH_WEAR, TOOL_WEAR, COLD_DEATH, HOUSE_ROOM, HOUSE_WOOD, WORK_RATE, WORK_SEASON, SHOP_CREW,
   SHOP_SEASON, FISH, FORAGE, KEEP, GROWTH, RATION_SHARE, GOODS, MATERIALS, POTTAGE, FORAGE_HIDES, HOME_WOOL,
@@ -44,7 +45,7 @@ export function newRough(o) {
   store.clothing = Math.max(store.clothing, folk * CLOTH_WEAR * 4 * 0.8);
   const seed = o.seed || 0, id = o.id || 0;
   return {
-    id, name: o.name || '', kind: o.kind || 'farm', way: o.way || 'road',
+    id, name: o.name || '', kind: o.kind || 'farm', way: o.way || 'road', climate: o.climate || null,
     bands, store, acres: o.acres || 0, acres0: o.acres || 0, pasture: o.pasture || 0,
     herd: o.herd || 0, herd0: o.herd || 0, flock: o.flock || 0, flock0: o.flock || 0,
     woods: o.woods || 0, woods0: o.woods || 0, felled: [], cut: 0,
@@ -70,8 +71,11 @@ export function stepRough(state, nb) {
 
   // 1. Weather in spring (the same thresholds as ours, its own roll); felled woods regrow.
   if (season === 0) {
-    const r = rand(nb);
-    nb.weather = r < 0.1 ? 0.45 + rand(nb) * 0.15 : r > 0.92 ? 1.25 + rand(nb) * 0.1 : 0.85 + rand(nb) * 0.3;
+    const r = rand(nb), cx = climateX(nb.climate);
+    nb.weather = r < cx.wetSpring ? 0.45 + rand(nb) * 0.15 : r > 0.92 ? 1.25 + rand(nb) * 0.1 : 0.85 + rand(nb) * 0.3;
+    // a dry year in dry country: the harvest down a third, the grass thin
+    nb.dry = cx.drySummer > 0 && r >= cx.wetSpring && rand(nb) < cx.drySummer;
+    if (nb.dry) nb.weather *= 0.67;
     while (nb.felled.length && year - nb.felled[0] >= REGROW) { nb.felled.shift(); nb.woods++; }
   }
 
@@ -95,9 +99,10 @@ export function stepRough(state, nb) {
   const fieldWant = season === 0 ? Math.min(tiles, bySeed) * SOW_HANDS : season === 1 ? nb.sown * TEND_HANDS : season === 2 ? nb.sown * REAP_HANDS : 0;
   const take = w => { const h = Math.min(hands, Math.max(0, w)); hands -= h; return h; };
   const fieldH = take(fieldWant);
-  const herdCap = Math.max(nb.herd0, nb.pasture * COMMON_BEASTS + 4);
+  const grassX = climateX(nb.climate).graze * (nb.dry ? 0.7 : 1);
+  const herdCap = Math.max(nb.herd0, nb.pasture * COMMON_BEASTS + 4) * grassX;
   if (season === 0) nb.herd = Math.min(herdCap * 1.15, nb.herd + binom(nb, Math.round(nb.herd), 0.3));
-  const flockCap = nb.flock0 * (1 + FLOCK_GROW * Math.max(0, year));
+  const flockCap = nb.flock0 * (1 + FLOCK_GROW * Math.max(0, year)) * grassX;
   if (season === 0) nb.flock = Math.min(flockCap * 1.2, nb.flock + binom(nb, Math.round(nb.flock), 0.35));
   const herdWant = (nb.herd + nb.flock) / HERD_CARE;
   const herdH = take(herdWant);
@@ -221,7 +226,7 @@ export function stepRough(state, nb) {
 
   // Harvest.
   if (season === 2 && nb.sown) {
-    const h = Math.round(nb.sown * FIELD_YIELD * nb.weather * reapCover * toolX * (0.9 + rand(nb) * 0.2));
+    const h = Math.round(nb.sown * FIELD_YIELD * climateX(nb.climate).grain * nb.weather * reapCover * toolX * (0.9 + rand(nb) * 0.2));
     S.grain += h; nb.yr.harvest += h;
   }
 
@@ -241,7 +246,8 @@ export function stepRough(state, nb) {
 
   // Spoiling (about half the food kept in pots).
   for (const k of GOODS) {
-    const keep = k === 'grain' ? KEEP[k] : KEEP[k] + (0.9 - KEEP[k]) * 0.5 * POT_SHARE;
+    let keep = k === 'grain' ? KEEP[k] : KEEP[k] + (0.9 - KEEP[k]) * 0.5 * POT_SHARE;
+    if (k !== 'grain' && k !== 'wild') keep += (1 - keep) * climateX(nb.climate).keepCold;   // dried in the cold
     S[k] = Math.max(0, S[k] * keep);
   }
 
