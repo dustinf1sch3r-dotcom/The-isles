@@ -20,8 +20,8 @@ const urlStart = STARTS.includes(params.get('start')) ? params.get('start') : nu
 // before the region map. A new game with no site named starts on the region's farm start (or the start asked for).
 function peekSave() { try { const d = JSON.parse(localStorage.getItem(SAVE) || 'null'); return d && d.v === 1 && d.seed === seed && d.settlements ? d : null; } catch (e) { return null; } }
 let site = params.has('site') ? Math.max(0, parseInt(params.get('site'), 10) || 0) : null;
-const oldMap = params.get('map') === 'old';
-const ISO = params.get('view') === 'iso';   // the isometric view, on trial until it takes over   // the old seeded map (tools/shot.js checks placement on it)
+const oldMap = params.get('map') === 'old';   // the old seeded map (tools/shot.js checks placement on it)
+const ISO = params.get('view') === 'iso';     // the isometric view, on trial until it takes over
 if (!oldMap) {
   const d = peekSave();
   if (site == null && d) site = d.site ?? null;
