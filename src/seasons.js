@@ -41,7 +41,8 @@ export function makeSeasons(THREE) {
           #ifdef USE_INSTANCING
             sp_ = instanceMatrix * sp_;
           #endif
-          vWp = (modelMatrix * sp_).xy;`);
+          vec4 wp_ = modelMatrix * sp_;
+          vWp = wp_.xy + vec2(0.0, wp_.z);  // upright things (iso) take their grain up the face, not in streaks down it`);
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
           varying vec2 vWp;

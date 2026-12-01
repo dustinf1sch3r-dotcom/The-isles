@@ -12,6 +12,7 @@ the choice, `?seed=N` picks another map.
 
 Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread, more workshops, wood/stone/tools pass, roads fixed and buildings where tapped.
 Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: see the in-flight memory note.
+Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more"); `?view=flat` keeps the old top-down view until it is dropped. On main without the region, home map and trade work, which stay on their branch (PR #72/#64); fords (gravelly shallows, iso only) are there too and land with the home map. Left: snow on blocks and trees, dropping the flat view.
 
 ## Tech
 
@@ -44,12 +45,35 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
   copy a scaled canvas with `drawImage(c, 0, 0, w, h)`.
 - `src/place.js` placing (no DOM): `placeOn` is the one path a click takes for fields, coppice, pasture, works and buildings;
   `preview` runs it on a copy and returns what would be laid (`add`, buildings with `rot`, new tracks), taken away (`drop`),
-  refused (`why`) and the cottages pulled down (`gone`). The flat view's ghost and the iso view both draw from it.
+  refused (`why`) and the cottages pulled down (`gone`). The flat and iso ghosts both draw from it.
 - `src/ui.js` start screen, top bar (speeds, Menu), the side panel (Works and Ledger tabs), the Esc menu, banners, player wording.
   Works tab: a line under each work (ABOUT) and a hover box with cost and rough yearly yield (`yieldWords`, from `yearYield(st, type)` in sim.js,
   which reads the sim's own rates). Ledger: Stores and Goods show 'Last year', the change over the last full year, from `lastYear.change`
   (sim notes `lastYear.stores` each winter).
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
+  Isometric (the default; `?view=flat` for the old view): the camera looks from the south-east, 30 degrees up, so a tile is a 2:1 diamond with the map's
+  north-west corner at the top. `cam.scale` is then a zoom step (`isoSteps()`: whole map, 0.5, 1-4); at zoom 1 an art px across
+  the ground is 2 screen px wide. From zoom 1 up the canvas draws at 1/zoom size and is shown blown up with whole pixels
+  (image-rendering: pixelated), and the centre snaps to whole canvas px, so pixels stay crisp and still while panning.
+  All screen <-> ground sums go through `offData`/`offScreen`/`dataAt` (shot.js checks them against the GPU, `screenGL`).
+  Homes, the windmill and the works' buildings stand up as blocks (`src/blocks.js`: house/box/cone/frame items in data coords,
+  one merged mesh over one painted atlas, light from the west, shadows thrown down-right). drawWorks(..., { iso: true }) leaves
+  out each building's standing body (ISO_BODY in art.js) and `bodiesOf(b)` gives its blocks; turns snap to the grid (`snapTurn`)
+  in the drawing only, the sim keeps its turns. Yard props (racks, clamp, anvil, stacks) are also blocks or painted cards (`card` items).
+  Folk and sheep stand as billboards (folk.js `place()`), trees are upright art from `src/isoart.js` (`drawTreeIso`, with
+  `drawTreeShadow` laid flat), smoke and birds are upright cards (ambient.js, z set). Cottage doors go on the wall where the
+  cottage's footpath leaves it (`door` on the house item). Doors (Dustin 2026-12-01): in iso each cottage turns square with its
+  front toward the nearest road, lane or green (`houseFace` in footpaths(), only a half turn from its snapped turn) and its
+  footpath is laid from that door (kept paths carry `d: 1`; older ones are laid again once); a road to the N or W leaves the door
+  out of sight (Dustin's pick). Trees (Dustin: like the mockup) are clumps of leaves with lit caps, shaded rims and seams, pines
+  ragged tiers. Upright cutouts (trees, folk) take their foot's depth (`footDepth`), so walls hide them whole, and stay in three's
+  transparent list so they draw after the ground layers. drawFields and drawGround take `{ iso }`: crop rows along a grid axis
+  shaded as ridges; water sits lower with an earth bank on its N and W shores. The flat view stays pixel-identical.
+  Iso mills: every mill (the starting windmill and each raised) is `windmillTower` in blocks.js (round tower, red cap,
+  `WINDMILL_TOP`), its sails an upright wheel on the south face from `makeSails` (main.js). Iso ghost: drawGhost(..., { iso })
+  paints only the yards and track; the buildings stand as see-through blocks (`ghostBlocks`, makeBlocks `{ ghost: true }`:
+  a depth-only pass first, so only the nearest faces show). `tileUnder` goes through `dataAt`.
+  shot.js asks for `view=flat` on every page that names no view (its checks were written for flat); the z-* checks are iso.
 - `tools/` the two check scripts above. `old/` the previous game: never touch it.
 
 ## Core sim loop (`stepSettlement` in sim.js, in this order each season)
