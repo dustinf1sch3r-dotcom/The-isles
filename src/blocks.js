@@ -53,7 +53,7 @@ function makeAtlas(THREE) {
 
 // ---- Painting the faces of a timber-framed cottage ----
 // a long wall: daub between posts, a sill beam, a door (front only) and small windows
-function paintLongWall(L, hW, front, salt) {
+function paintLongWall(L, hW, front, salt, paintDoor = false) {
   return (f, W, H) => {
     // a door on both long walls (the cross passage), so whichever side faces the way has one
     const door = front ? Math.floor(W * 0.38) : Math.floor(W * 0.62) - 5, dw = 5, dh = Math.min(H - 2, 10);
@@ -67,7 +67,7 @@ function paintLongWall(L, hW, front, salt) {
       if (post) col = x % 2 ? POST_D : POST;
       if (y >= H - 2) col = y === H - 1 ? POST_D : POST;
       if (y === 0) col = sh(WALL_D, -30);                                 // the eave's shadow
-      if (x >= door && x < door + dw && y >= H - dh && y < H - 1) col = (x === door || x === door + dw - 1 || y === H - dh) ? DOOR_D : (x - door) % 2 ? DOOR : sh(DOOR, 8);
+      if (paintDoor && x >= door && x < door + dw && y >= H - dh && y < H - 1) col = (x === door || x === door + dw - 1 || y === H - dh) ? DOOR_D : (x - door) % 2 ? DOOR : sh(DOOR, 8);
       for (const wx of wins) if (x >= wx && x < wx + 4 && y >= 4 && y < 7) col = y === 6 ? SILL : GLASS;
       f(x, y, col);
     }
@@ -198,7 +198,16 @@ function builder() {
 }
 
 // A kind of building: its size and its painted faces. kind: { L, D, wall, rise, roof pal, thatch, stone }
+// a planked door with a dark frame and a latch
+function paintDoorCard(f, W, H) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let col = (x === 0 || x === W - 1 || y === 0) ? DOOR_D : x % 2 ? DOOR : sh(DOOR, 10);
+    if (y === Math.floor(H / 2) && x === W - 2) col = hex('#b0a080');
+    f(x, y, col);
+  }
+}
 export function makeBlocks(THREE, scene, wy, patch) {
+  const wyInv = Y => wy(0) - Y;   // three y back to data y (wy is SIZE - y)
   const atlas = makeAtlas(THREE);
   const kinds = new Map();
   function kindOf(k) {
@@ -228,7 +237,7 @@ export function makeBlocks(THREE, scene, wy, patch) {
   let shadow = null;
 
   // one building: data centre (x, y), turned by rot (radians, as the sprites are), kind K
-  function addHouse(b, x, y, rot, K, shadows) {
+  function addHouse(b, x, y, rot, K, shadows, door) {
     const c = Math.cos(rot), s = Math.sin(rot);
     // local (lx along the length, ly across, data y-down) -> three coords
     const z0 = K.lift || 0;
@@ -247,6 +256,21 @@ export function makeBlocks(THREE, scene, wy, patch) {
     const drop = K.rise * o / (hD), eaveZ = h - drop;
     b.face([P(-hL - o, 0, top), P(hL + o, 0, top), P(hL + o, hD + o, eaveZ), P(-hL - o, hD + o, eaveZ)], [[0, 0], [1, 0], [1, 1], [0, 1]], K.roofA, N3(0, K.rise, hD));
     b.face([P(hL + o, 0, top), P(-hL - o, 0, top), P(-hL - o, -hD - o, eaveZ), P(hL + o, -hD - o, eaveZ)], [[0, 0], [1, 0], [1, 1], [0, 1]], K.roofB, N3(0, -K.rise, hD));
+    // the door: where the way comes in (door: a data point on or past the wall), else the front's middle-left
+    if (!K.noDoor && K.wall >= 3) {
+      let lx = -hL * 0.25, ly = hD;
+      if (door) { const ddx = door[0] - x, ddy = door[1] - y; lx = c * ddx + s * ddy; ly = -s * ddx + c * ddy; }
+      const dh = Math.min(5, K.wall - 1.4), dw = 2.5, out = 0.12;
+      let it;
+      if (Math.abs(ly) / hD >= Math.abs(lx) / hL) {   // a long wall
+        const sg = ly >= 0 ? 1 : -1, ax = Math.max(-hL + 2, Math.min(hL - 2, lx)), q = P(ax, sg * (hD + out), 0);
+        it = { x: q[0], y: wyInv(q[1]), rot: sg > 0 ? rot : rot + Math.PI };
+      } else {                                           // a gable end
+        const sg = lx >= 0 ? 1 : -1, ay = Math.max(-hD + 1.8, Math.min(hD - 1.8, ly)), q = P(sg * (hL + out), ay, 0);
+        it = { x: q[0], y: wyInv(q[1]), rot: rot + sg * Math.PI / 2 };
+      }
+      addCard(b, { ...it, W: dw, H: dh, z0: z0, key: 'door', paint: paintDoorCard, shadow: false });
+    }
     // a stone chimney through the back slope
     if (K.chim) {
       const cx = hL * 0.4, cy = -hD * 0.35, zt = top + 2.5, w = 1.2, zb = top - K.rise * 0.35 - 1;
@@ -356,7 +380,7 @@ export function makeBlocks(THREE, scene, wy, patch) {
       else if (it.shape === 'cone') addCone(b, it, shadows);
       else if (it.shape === 'frame') addFrame(b, it);
       else if (it.shape === 'card') addCard(b, it, shadows);
-      else addHouse(b, it.x, it.y, it.rot, kindOf(it.kind), shadows);
+      else addHouse(b, it.x, it.y, it.rot, kindOf(it.kind), shadows, it.door);
     }
     if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); }
     if (shadow) { scene.remove(shadow); shadow.geometry.dispose(); }
@@ -377,7 +401,7 @@ export function makeBlocks(THREE, scene, wy, patch) {
 export const snapTurn = r => Math.round(r / (Math.PI / 2)) * (Math.PI / 2);
 // The block kind for a cottage of HOUSE_SIZES [L, D], tint 0-2, thatched or tiled
 export function cottageKind(L, D, tint, thatch) {
-  return { L, D, wall: Math.round(D * 0.5), rise: Math.round(D * 0.55), pal: (thatch ? ROOF_THATCH : ROOF_TILE)[tint % 3], thatch, chimney: D >= 8 && !thatch };
+  return { L, D, wall: Math.round(D * 0.75), rise: Math.round(D * 0.5), pal: (thatch ? ROOF_THATCH : ROOF_TILE)[tint % 3], thatch, chimney: D >= 8 && !thatch };
 }
 export function hutKind(v) {
   const L = v === 2 ? 13 : 11, D = v === 2 ? 9 : 8;

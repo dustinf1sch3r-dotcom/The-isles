@@ -193,7 +193,7 @@ function pool(name, cv, cap, order = 3) {
 }
 // iso: homes stand up as blocks (src/blocks.js); the flat pictures of them are hidden
 const blocks = ISO ? makeBlocks(THREE, scene, wy, m => seasons.patch(m, 'thing')) : null;
-let homeBlocks = [], workBlocks = [];   // iso: the blocks standing for homes (and the windmill), and for works' buildings
+let homeBlocks = [], workBlocks = [], lastFoot = [];   // iso: the blocks standing for homes (and the windmill), and for works' buildings
 const MAX_HOMES = 45;
 [0, 1, 2].forEach(v => pool('hut' + v, drawHut(v), MAX_HOMES));
 [0, 1, 2].forEach(v => pool('house' + v, drawHouse(...HOUSE_SIZES[v], v, THATCHED(v)), MAX_HOMES));
@@ -459,7 +459,7 @@ function refreshLook() {
     const paths = farm ? [] : settlementPaths(world, st);
     const bent = farm ? fixRoads().bent : new Map();
     const old = ground.material.map;
-    ground.material.map = toTexture(drawGround(world, { town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? footpaths(st, cottages, bent) : [], bent }));
+    ground.material.map = toTexture(drawGround(world, { town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? (lastFoot = footpaths(st, cottages, bent)) : [], bent }));
     ground.material.needsUpdate = true;
     if (old) old.dispose();
   }
@@ -583,9 +583,11 @@ function refreshHouses() {
   if (blocks) {
     // iso: every home stands up as a block, turned square to the grid; the flat pictures stay hidden
     const list = [];
-    for (const o of show) { const [L, D] = HOUSE_SIZES[o.variant] || [o.size, Math.round(o.size * 0.75)]; list.push({ x: o.x, y: o.y, rot: snapTurn(o.rot), kind: cottageKind(L, D, o.tint, THATCHED(o.variant)) }); }
+    // a door where each cottage's footpath leaves it (the first point of the path outside its walls)
+    const doorOf = key => { const f = lastFoot.find(p => p.k === key); return f && f.pts.length > 1 ? f.pts[1] : null; };
+    for (const o of show) { const [L, D] = HOUSE_SIZES[o.variant] || [o.size, Math.round(o.size * 0.75)]; list.push({ x: o.x, y: o.y, rot: snapTurn(o.rot), door: doorOf('c' + houseRank.indexOf(o)), kind: cottageKind(L, D, o.tint, THATCHED(o.variant)) }); }
     list.push(...propBlocks);
-    if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) list.push({ x: h.x, y: h.y, rot: snapTurn(h.rot), kind: cottageKind(...HOUSE_SIZES[h.v], h.t, THATCHED(h.v)) });
+    if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) list.push({ x: h.x, y: h.y, rot: snapTurn(h.rot), door: doorOf('g' + h.x + ',' + h.y), kind: cottageKind(...HOUSE_SIZES[h.v], h.t, THATCHED(h.v)) });
     if (farm) list.push(...millBlocks);
     homeBlocks = list;
     blocks.set([...homeBlocks, ...workBlocks]);
