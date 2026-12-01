@@ -911,7 +911,7 @@ function showGhost(mode, tile, key) {
     tip = p.why;
   } else if (p.take) {
     const red = [];
-    for (const b of p.drop.buildings) { const bx = boxOf(world, b); red.push({ x: bx.x, y: bx.y, w: bx.w, h: bx.h, rot: bx.rot }); }
+    for (const b of p.drop.buildings) { const bx = boxOf(world, b); red.push({ x: bx.x, y: bx.y, w: bx.hx * 2, h: bx.hy * 2, rot: bx.rot }); }
     for (const w of p.drop.works) for (const j of footprint(world, w)) red.push({ x: (j % world.N + 0.5) * T, y: (Math.floor(j / world.N) + 0.5) * T, w: T - 6, h: T - 6 });
     for (const k of ['fields', 'coppice', 'pasture']) for (const q of p.drop[k]) for (const j of q.tiles) red.push({ x: (j % world.N + 0.5) * T, y: (Math.floor(j / world.N) + 0.5) * T, w: T - 6, h: T - 6 });
     ghost.marks = markMeshes(red);
@@ -1056,6 +1056,7 @@ window.__isles = {
   // the ghost under the cursor (src/place.js preview), and where a tile's middle is on the screen
   ghost: () => ghost.last && { ok: ghost.last.ok, why: ghost.last.why, take: ghost.last.take, gone: ghost.last.gone.length, shown: !!ghost.mesh, tip: ghostTip.style.display === 'none' ? '' : ghostTip.textContent,
     add: Object.fromEntries(Object.entries(ghost.last.add).map(([k, v]) => [k, v.map(o => o.type ? o.type + ':' + o.tile + (o.rot ? '@' + o.rot.toFixed(2) : '') : o.tiles ? o.tiles.length + ' tiles' : 'track')])) },
+  previewAt: (mode, tx, ty) => { const p = preview(sim, world, mode, ty * world.N + tx, cottagesOf); return { ok: p.ok, take: p.take, gone: p.gone.length }; },
   tileOnScreen: (tx, ty) => { const r = view.getBoundingClientRect(); return [r.left + W / 2 + ((tx + 0.5) * world.TILE - cam.cx) * cam.scale, r.top + H / 2 + ((ty + 0.5) * world.TILE - cam.cy) * cam.scale]; },
   look: (cx, cy, scale) => { cam.cx = cx; cam.cy = cy; cam.scale = scale; applyCamera(); },
   roadsOverCottages: () => { const cs = cottagesOf(sim); return [roadsOver(cs, new Map()).length, roadsOver(cs, fixRoads().bent).length, fixRoads().blocked.size]; },
