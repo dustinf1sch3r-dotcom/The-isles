@@ -305,7 +305,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       }
       // herders out on the grass past the fields
       if (st.herd > 0) {
-        const fields = new Set(st.fields), cx = hx / T, cy = hy / T;
+        const fields = new Set([...st.fields, ...(st.coppices || []).flatMap(c => c.tiles)]), cx = hx / T, cy = hy / T;
         let best = null, bs = 1e9;
         for (let ty = Math.floor(cy) - 16; ty <= cy + 16; ty++) for (let tx = Math.floor(cx) - 16; tx <= cx + 16; tx++) {
           const j = ty * N + tx;

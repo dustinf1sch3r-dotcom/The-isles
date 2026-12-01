@@ -10,7 +10,7 @@ households, families or named folk. Three starts: farming village, fishing hamle
 band (hunts over its grounds, may settle and found a village). `?start=farm|fish|band` skips
 the choice, `?seed=N` picks another map.
 
-Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board.
+Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice).
 Next on the roadmap: trade. In flight: PR #46 (villagers at work on the map when zoomed in).
 
 ## Tech
@@ -93,6 +93,11 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Growth is uncapped (2026-12-01): simcheck keeps floors only for tended villages; left-alone villages
   still level off. simcheck's 'all' player keeps the stewards it needs; `STEWARDS=0 node tools/simcheck.mjs`
   runs it without (seed 3 then hits the 4-camp wood wall).
+- Woodland (2026-12-01): woodcutters' camps are unlimited; only felling limits them (felled tiles regrow in ~40 years).
+  Coppice (key C, Works tab): an uneven ~10-tile strip planted on open grass (the ground a field takes, so it eats
+  pasture too). Its Jobs row (wood need, crew 3) plants it, tends it spring to autumn (it grows only as far as it is
+  tended), then cuts it in turn: a tile first at 8 years of growth, then every 10, a tenth of the coppice a year,
+  40 wood a tile. Cutting stops only when the wood store is twice its plenty. Art: drawFields' coppice layer in art.js.
 - Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in.
 
 ## Art and text

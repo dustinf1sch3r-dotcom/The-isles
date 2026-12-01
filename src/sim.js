@@ -1169,14 +1169,14 @@ function stepSettlement(state, st, world) {
     } else if (w.amount - w.taken <= 0.01) { if (!w.spent) { w.spent = 1; say(s, `${when}. The ${WORK_WORDS[w.type]} is worked out.`); } continue; }
     w.siteRef = site(w.type, w, lim(w.type), MAX_CREW);
   }
-  // Coppice: planting, tending in the growing seasons, and cutting what has grown back (not while wood is plenty).
+  // Coppice: planting, tending in the growing seasons, and cutting what has grown back in its turn (not while the store is twice full).
   const copSites = [];
   for (const c of st.coppices || []) {
     const n = c.tiles.length;
     if (season === 0) c.yearCut = 0;
     const plant = c.planted < 1 && season < 3 ? (1 - c.planted) * n * COPPICE_PLANT : 0;
     const tend = c.planted >= 1 ? n * COPPICE_TEND * (GROW_SEASON[season] > 0 ? 1 : 0) : 0;
-    const ripe = c.planted >= 1 && st.store.wood < plenty.wood && c.yearCut < Math.ceil(n / COPPICE_ROT) * COPPICE_WOOD && c.tiles.some((t, i) => coppiceRipe(c, i));
+    const ripe = c.planted >= 1 && st.store.wood < plenty.wood * 2 && c.yearCut < Math.ceil(n / COPPICE_ROT) * COPPICE_WOOD && c.tiles.some((t, i) => coppiceRipe(c, i));
     const useful = ripe ? MAX_CREW : Math.ceil((plant + tend) * 2) / 2;
     c.need = { plant, tend };
     copSites.push(site('coppice', c, Math.min(lim('coppice'), useful), Math.min(MAX_CREW, useful)));
@@ -1346,7 +1346,7 @@ function stepSettlement(state, st, world) {
     }
     // what hands are left cut the ripest stools, a tenth of the coppice a year at most
     const room = Math.ceil(n / COPPICE_ROT) * COPPICE_WOOD - c.yearCut;
-    if (h > 0 && room > 0 && st.store.wood < plenty.wood) {
+    if (h > 0 && room > 0 && st.store.wood < plenty.wood * 2) {
       const ripe = c.tiles.map((t, i) => i).filter(i => coppiceRipe(c, i)).sort((a, b) => c.ages[b] - c.ages[a]);
       if (!ripe.length) continue;
       const got = Math.min(room, ripe.length * COPPICE_WOOD - c.cut, eff(h, COPPICE_CREW) * COPPICE_RATE * WORK_SEASON.wood[season] * toolX);
