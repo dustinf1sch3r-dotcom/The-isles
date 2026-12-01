@@ -9,6 +9,7 @@ import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
+import { makeBlocks, snapTurn, cottageKind, hutKind } from './blocks.js';
 import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
@@ -47,7 +48,8 @@ const wy = y => SIZE - y;
 // the year's colours and snow, shared by the map's materials (kind null: fire and smoke, left alone)
 const seasons = makeSeasons(THREE);
 function material(tex, kind = 'thing') {
-  const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+  // iso: things on the ground hide behind the buildings' walls (the ground itself never tests depth)
+  const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: ISO && kind !== 'ground', depthWrite: false, side: THREE.DoubleSide });
   return kind ? seasons.patch(m, kind) : m;
 }
 
@@ -169,7 +171,7 @@ const boats = !boatData ? [] : [[boatData.x, boatData.y, boatData.rot], [boatDat
 });
 
 HOUSE_SIZES.forEach(([L, D], vi) => {
-  for (let tint = 0; tint < 3; tint++) addLayer(drawHouse(L, D, tint, THATCHED(vi)), objs.filter(o => o.type === 'house' && o.variant === vi && o.tint === tint), 3);
+  for (let tint = 0; tint < 3; tint++) { const m = addLayer(drawHouse(L, D, tint, THATCHED(vi)), objs.filter(o => o.type === 'house' && o.variant === vi && o.tint === tint), 3); if (m && ISO) m.visible = false; }
 });
 // Houses stand in proportion to the folk, the nearest to the plaza first.
 const houseRank = byType('house').sort((a, b) => Math.hypot(a.x - world.village.x, a.y - world.village.y) - Math.hypot(b.x - world.village.x, b.y - world.village.y));
@@ -185,6 +187,9 @@ function pool(name, cv, cap, order = 3) {
   mesh.renderOrder = order; mesh.frustumCulled = false; scene.add(mesh);
   pools[name] = { mesh, cap };
 }
+// iso: homes stand up as blocks (src/blocks.js); the flat pictures of them are hidden
+const blocks = ISO ? makeBlocks(THREE, scene, wy, m => seasons.patch(m, 'thing')) : null;
+let homeBlocks = [], workBlocks = [];   // iso: the blocks standing for homes (and the windmill), and for works' buildings
 const MAX_HOMES = 45;
 [0, 1, 2].forEach(v => pool('hut' + v, drawHut(v), MAX_HOMES));
 [0, 1, 2].forEach(v => pool('house' + v, drawHouse(...HOUSE_SIZES[v], v, THATCHED(v)), MAX_HOMES));
@@ -195,6 +200,7 @@ pool('boat', drawBoat(), 4, 2);
 // the farming village's new cottages, raised along its ways as it grows
 const GROW_CAP = 40;
 for (let v = 0; v < 5; v++) for (let t = 0; t < 3; t++) pool('grow' + v + '_' + t, drawHouse(...HOUSE_SIZES[v], t, THATCHED(v)), GROW_CAP);
+if (ISO) for (const [name, pl] of Object.entries(pools)) if (/^(hut|house|grow)/.test(name)) pl.mesh.visible = false;
 const hearth = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), material(toTexture(drawHearth())));
 hearth.renderOrder = 3; scene.add(hearth);
 const flame = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), material(toTexture(drawFlame()), null));
@@ -453,7 +459,7 @@ function refreshLook() {
     ground.material.needsUpdate = true;
     if (old) old.dispose();
   }
-  if (millMeshes) for (const m of millMeshes) m.visible = farm;
+  if (millMeshes) for (const m of millMeshes) m.visible = farm && !(ISO && m === millMeshes[0]);
   if (dockMesh) dockMesh.visible = !band;
   hearth.visible = flame.visible = band;
   for (const m of smokes) m.visible = band;
@@ -550,6 +556,7 @@ function refreshHouses() {
   shownHomes = farm ? houseRank.filter(o => show.has(o)).map(o => ({ x: o.x, y: o.y, size: o.size })) : [];
   // the homes nearest the centre first (in the order laid out), drawn top to bottom
   const cap = Math.min(n, st.kind === 'band' ? 8 : MAX_HOMES);
+  const propBlocks = [];
   if (props) for (const p of props.out.filter(p => !/^(hut|house|tent)/.test(p.name) || ++homes <= cap).sort((a, b) => a.y - b.y)) {
     const pl = pools[p.name]; used[p.name] = used[p.name] || 0;
     if (used[p.name] >= pl.cap) continue;
@@ -557,6 +564,7 @@ function refreshHouses() {
     if (/^house\d/.test(p.name)) ambientHouses.push({ x: p.x, y: p.y, rot: p.rot, variant: +p.name.slice(5) });
     Q.setFromAxisAngle(Z, -p.rot); M.compose(new THREE.Vector3(p.x, wy(p.y), 0), Q, p.flip ? SF : S1);
     pl.mesh.setMatrixAt(used[p.name]++, M);
+    if (/^(hut|house)\d/.test(p.name)) { const v = +p.name.slice(-1); propBlocks.push({ x: p.x, y: p.y, rot: snapTurn(p.rot), kind: p.name.startsWith('hut') ? hutKind(v) : cottageKind(...HOUSE_SIZES[v], v, THATCHED(v)) }); }
   }
   // the new cottages beyond the first village, in the order they were raised
   if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE)).sort((a, b) => a.y - b.y)) {
@@ -568,13 +576,23 @@ function refreshHouses() {
     ambientHouses.push({ x: h.x, y: h.y, rot: h.rot, variant: h.v });
   }
   if (farm) refreshTrees();
+  if (blocks) {
+    // iso: every home stands up as a block, turned square to the grid; the flat pictures stay hidden
+    const list = [];
+    for (const o of show) { const [L, D] = HOUSE_SIZES[o.variant] || [o.size, Math.round(o.size * 0.75)]; list.push({ x: o.x, y: o.y, rot: snapTurn(o.rot), kind: cottageKind(L, D, o.tint, THATCHED(o.variant)) }); }
+    list.push(...propBlocks);
+    if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) list.push({ x: h.x, y: h.y, rot: snapTurn(h.rot), kind: cottageKind(...HOUSE_SIZES[h.v], h.t, THATCHED(h.v)) });
+    if (farm) list.push(...millBlocks);
+    homeBlocks = list;
+    blocks.set([...homeBlocks, ...workBlocks]);
+  }
   for (const [name, pl] of Object.entries(pools)) { for (let i = used[name] || 0; i < pl.cap; i++) pl.mesh.setMatrixAt(i, HIDDEN); pl.mesh.instanceMatrix.needsUpdate = true; }
 }
 for (let v = 0; v < 4; v++) for (let sb = 0; sb < TREE_SUBS; sb++) { const m = addLayer(drawTree(v, sb), objs.filter(o => o.type === 'tree' && o.variant === v && (Math.round(o.x * 7 + o.y * 13) % TREE_SUBS) === sb), 4); if (m) seasons.patch(m.material, 'tree'); }
 const trees = byType('tree');
 
 const mill = byType('windmill')[0];
-let sails = null, millMeshes = null;
+let sails = null, millMeshes = null, millBlocks = [];
 if (mill) {
   millMeshes = [addLayer(drawWindmillBody(), [mill], 5)];
   // The sails turn in an upright wheel on the south side of the cap. From above, each sail shows edge-on,
@@ -605,6 +623,23 @@ if (mill) {
     set visible(v) { shadow.visible = hub.visible = v; for (const m of blades) m.visible = v; },
   };
   millMeshes.push(sails);
+  if (ISO) {
+    // iso: a round tower with a boarded cap (a block), and the sails turning in an upright wheel on its south face
+    millMeshes[0].visible = false; shadow.visible = hub.visible = false; for (const m of blades) m.visible = false;
+    const TOP = 22, wheel = new THREE.Group();
+    wheel.position.set(mill.x, wy(mill.y + 6.2), TOP - 1);
+    wheel.rotation.x = Math.PI / 2;          // the wheel's plane stands upright, facing south
+    scene.add(wheel);
+    const spin = new THREE.Group(); wheel.add(spin);
+    const sailMat = material(bladeTex);
+    const isoBlades = [0, 1, 2, 3].map(k => { const m = new THREE.Mesh(new THREE.PlaneGeometry(20, 5).translate(10, 0, 0), sailMat); m.rotation.z = k * Math.PI / 2; m.renderOrder = 6; spin.add(m); return m; });
+    const isoHub = new THREE.Mesh(new THREE.CircleGeometry(1.6, 8), new THREE.MeshBasicMaterial({ color: 0x3e2a1a })); isoHub.position.z = 0.1; spin.add(isoHub);
+    millBlocks = [{ shape: 'cone', x: mill.x, y: mill.y, r0: 7, r1: 5, H: TOP - 4, mat: '#b98c62', n: 12, capH: 0 },
+      { shape: 'cone', x: mill.x, y: mill.y, r0: 6, r1: 5.4, H: 4, z0: TOP - 4, mat: '#8c4a30', n: 12, capH: 5, capMat: '#6e3a24' }];
+    sails = { set(a) { spin.rotation.z = a; }, set visible(v) { wheel.visible = v; } };
+    millMeshes = [millMeshes[0], sails];
+    millMeshes[0].visible = false;
+  }
 }
 
 const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes, tint: seasons.uniforms.uGround });
