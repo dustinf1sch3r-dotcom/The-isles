@@ -1,5 +1,5 @@
 // The bars and the ledger, drawn over the map.
-import { SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed,
+import { CAMP_THIN, SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed,
   boardOf, moveJob, setCrew, toggleLock, setStewards, setAim, asNeeded, maxCrew, stewardsNeeded, FOLK_PER_STEWARD } from './sim.js';
 
 const GOOD_NAMES = { grain: 'Grain', fish: 'Fish', meat: 'Meat', milk: 'Milk', wild: 'Wild food' };
@@ -315,10 +315,11 @@ export function makeUI(view, on) {
       build: (st.buildings || []).some(b => !b.built || b.bloom && !b.bloom.built),
     };
     for (const k of WORKSHOPS) has[k] = (st.buildings || []).some(b => b.type === k);
+    has.burners = !!st.coppices?.length && has.smithy;
     const sites = {};
     for (const w of st.works || []) sites[w.type] = (sites[w.type] || 0) + 1;
     const NAMES = { fields: 'Fields', mill: 'Millers', bake: 'Bakers', herd: 'Herd', flocks: 'Flocks', fish: 'Fishing', build: 'Building', smithy: 'Smithy', weaver: 'Weaving shed', tannery: 'Tannery',
-      wood: 'Woodcutters', coppice: 'Coppice', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine' };
+      wood: 'Woodcutters', coppice: 'Coppice', burners: 'Burners', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine' };
     jsheet.append(h('h3', '', 'The board'));
     const grid = h('div', 'jobgrid');
     grid.append(h('span', 'hd', ''), h('span', 'hd', 'Job'), h('span', 'hd n', 'Hands'), h('span', 'hd c', 'Crew'), h('span', 'hd', ''));
@@ -340,11 +341,20 @@ export function makeUI(view, on) {
       }
       const lock = btn(board.lock[k] ? 'Locked' : 'Lock', 'The stewards leave a locked job as you set it', () => toggleLock(st, k), 'tiny lock' + (board.lock[k] ? ' on' : ''));
       grid.append(mv, h('span', 'jn', NAMES[k]), h('span', 'n', String(Math.round(last.hands[k] || 0))), crew, lock);
+      // each camp: what a hand brought in last season (as in spring or autumn) and the trees left in reach
+      if (k === 'wood') (st.works || []).filter(w => w.type === 'wood').forEach((w, j) => {
+        const trees = w.standing ?? 0, thin = trees < CAMP_THIN;
+        const yieldW = (w.perHand ? `${w.perHand.toFixed(1)} a hand` : 'not yet worked') + (w.hands >= 0.5 ? '' : w.resting ? ', resting' : ', idle');
+        const line = h('span', 'camp' + (thin ? ' thin' : ''), `Camp ${j + 1}: ${yieldW}, ${trees ? trees + ' trees' : 'cleared'}${thin && trees ? ', thin' : ''}`);
+        line.title = thin ? 'Few trees left in reach: its cutters bring in less. Set a new camp in standing woods.' : 'Wood a hand brings in a spring or autumn, and the trees left in reach';
+        grid.append(h('span', '', ''), line);
+      });
       up.addEventListener('click', () => { const t = shown[i - 1]; while (board.order.indexOf(k) > board.order.indexOf(t)) moveJob(st, k, -1); drawJobs(); });
       dn.addEventListener('click', () => { const t = shown[i + 1]; while (board.order.indexOf(k) < board.order.indexOf(t)) moveJob(st, k, +1); drawJobs(); });
     });
     jsheet.append(grid);
     jsheet.append(h('p', 'sub', `Idle, foraging: ${Math.round(last.idle || 0)}`));
+    if (st.houseWood > 0) jsheet.append(h('p', 'sub warn', `Crowded. New houses wait for ${st.houseWood} more wood, past what is kept for the fires.`));
   }
 
   function render() {

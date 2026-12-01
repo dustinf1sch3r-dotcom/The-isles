@@ -73,6 +73,13 @@ const COPPICE_PLANT = 0.5;    // hand-seasons to plant one tile
 const COPPICE_TEND = 0.12;    // hands a tile wants each growing season
 const COPPICE_RATE = 4;       // poles cut by a hand in a season: light work beside felling a grown tree
 const GROW_SEASON = [1 / 3, 1 / 3, 1 / 3, 0];
+// Charcoal burners cut ripe poles from the coppice and burn them slowly in earth clamps beside it: three poles to one
+// charcoal, as at the smithy. They burn only what the ore in store wants, and a little over.
+export const BURN_CREW = 3;
+const BURN_RATE = 6;          // poles a burner cuts and stacks in a season
+const COAL_KEEP = 8;          // charcoal kept in hand past what the ore wants
+// A camp with fewer standing trees in reach than this is thin: its cutters walk further for less.
+export const CAMP_THIN = 20;
 // Pasture: an uneven strip of grass the folk hedge round and keep a flock on, mostly sheep. Its shepherds hedge it
 // (a few hand-seasons and a little wood a tile), then it is stocked from the herd's lambs and fills over a few
 // years. A hedged pasture bears about ten times the beasts open grass does. Beasts past what it bears are
@@ -97,15 +104,15 @@ const WORK_FAR = 24, WORK_MAX = 40;
 // (per site) and a lock. Stewards are villagers set to run the board: while there are any, they send
 // hands first where the village is shortest (or to the aim the player chose), for as many folk as they
 // can look after; the rest of the hands go down the board in the player's order.
-export const JOB_ROWS = ['fields', 'mill', 'bake', 'herd', 'flocks', 'fish', 'build', 'smithy', 'weaver', 'tannery', 'wood', 'coppice', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
-export const JOB_NEED = { fields: 'food', mill: 'food', bake: 'food', herd: 'food', fish: 'food', build: 'build', quarry: 'build', claypit: 'build', wood: 'wood', coppice: 'wood', flocks: 'cloth',
+export const JOB_ROWS = ['fields', 'mill', 'bake', 'herd', 'flocks', 'fish', 'build', 'smithy', 'weaver', 'tannery', 'coppice', 'wood', 'burners', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
+export const JOB_NEED = { fields: 'food', mill: 'food', bake: 'food', herd: 'food', fish: 'food', build: 'build', quarry: 'build', claypit: 'build', wood: 'wood', coppice: 'wood', flocks: 'cloth', burners: 'tools',
   weaver: 'cloth', tannery: 'cloth', smithy: 'tools', mine: 'tools', bogpit: 'tools', ironmine: 'tools' };
 export const AIMS = ['needs', 'food', 'wood', 'crafts'];
 const AIM_LEAN = { needs: {}, food: { food: 1 }, wood: { wood: 1, build: 1 }, crafts: { cloth: 1, tools: 1 } };
 export const MAX_CREW = 12;          // most hands one site takes; past its usual crew each brings in half
 export const FOLK_PER_STEWARD = 40;
 const AS_NEEDED = { fields: 1, herd: 1, mill: 1, bake: 1 }; // these take what the season's work asks, no crew to set
-export function baseCrew(st, k) { return k === 'fish' ? st.dockHands || 0 : k === 'build' ? BUILD_HANDS : SHOP_CREW[k] || MINE_CREW[k] || (k === 'coppice' ? COPPICE_CREW : k === 'flocks' ? PASTURE_CREW : CREW); }
+export function baseCrew(st, k) { return k === 'fish' ? st.dockHands || 0 : k === 'build' ? BUILD_HANDS : SHOP_CREW[k] || MINE_CREW[k] || (k === 'coppice' ? COPPICE_CREW : k === 'flocks' ? PASTURE_CREW : k === 'burners' ? BURN_CREW : CREW); }
 export const maxCrew = (st, k) => Math.max(MAX_CREW, k === 'fish' ? st.dockHands || 0 : 0);
 export const asNeeded = k => !!AS_NEEDED[k];
 export const stewardsNeeded = st => Math.ceil(folkOf(st) / FOLK_PER_STEWARD);
@@ -144,7 +151,7 @@ function needGaps(st, folk, toolNeed, fuelKeep) {
     food: short(storeTotal(st), need * 4),
     wood: short(S.wood, fuelKeep + (crowded ? HOUSE_WOOD * 3 : 0) + keptFor(st, 'wood')),
     cloth: short(S.clothing + S.cloth + S.leather, folk * CLOTH_WEAR * 8),
-    tools: short(S.tools + S.coppertools * 2 + S.irontools * 3, toolNeed * 6),
+    tools: short(S.tools * 2 + S.coppertools * 3 + S.irontools * 4, toolNeed * 6),
     build,
   };
 }
@@ -1152,10 +1159,11 @@ function stepSettlement(state, st, world) {
 
   // Tools wear with use: iron first, then copper, then plain. Worn or missing tools make every field and work slower.
   const toolNeed = (b[2] + b[3]) * TOOL_WEAR;
-  // an iron tool lasts three times as long as one of wood and stone, a copper one twice
-  const feUse = Math.min(st.store.irontools * 3, toolNeed);
-  const cuUse = Math.min(st.store.coppertools * 2, toolNeed - feUse), plainUse = Math.min(st.store.tools, toolNeed - feUse - cuUse);
-  st.store.irontools -= feUse / 3; st.store.coppertools -= cuUse / 2; st.store.tools -= plainUse;
+  // an iron tool lasts four times as long as the plain tool of wood and stone once did, a copper one three times,
+  // a plain one twice (a haft and a stone head, well kept)
+  const feUse = Math.min(st.store.irontools * 4, toolNeed);
+  const cuUse = Math.min(st.store.coppertools * 3, toolNeed - feUse), plainUse = Math.min(st.store.tools * 2, toolNeed - feUse - cuUse);
+  st.store.irontools -= feUse / 4; st.store.coppertools -= cuUse / 3; st.store.tools -= plainUse / 2;
   st.ironShare = toolNeed > 0 ? feUse / toolNeed : 0;
   st.copperShare = toolNeed > 0 ? cuUse / toolNeed : 0;
   st.tooled = toolNeed > 0 ? (feUse + cuUse + plainUse) / toolNeed : 1;
@@ -1227,7 +1235,8 @@ function stepSettlement(state, st, world) {
   const fuelKeep = folk * (FUEL[0] + FUEL[1] + FUEL[2] + FUEL[3]); // a year of firewood is kept back
   // the weaving shed and the tannery rest when two years of clothing are in hand
   const clothFull = st.store.leather + st.store.cloth + st.store.clothing > folk * CLOTH_WEAR * 4 * 2;
-  const toolsHeld = () => st.store.tools + st.store.coppertools + st.store.irontools;
+  // seasons of wear the tools in store cover, counted in plain tools (a plain tool lasts two)
+  const toolsHeld = () => st.store.tools + (st.store.coppertools * 3 + st.store.irontools * 4) / 2;
   const spare = () => Math.max(0, st.store.wood - fuelKeep);
   const SHOP_ORDER = ['smithy', 'weaver', 'tannery'];
   const shops = st.buildings.filter(q => WORKSHOPS.includes(q.type)).sort((a, c) => SHOP_ORDER.indexOf(a.type) - SHOP_ORDER.indexOf(c.type));
@@ -1241,7 +1250,7 @@ function stepSettlement(state, st, world) {
     const feCoal = bloom ? Math.floor(st.store.ironore / 2) * 4 : 0, cuCoal = Math.floor(st.store.copper / 2) * 2;
     const work = bd.type === 'tannery' ? st.store.hides / 2 : bd.type === 'weaver' ? st.store.wool / 3
       : (Math.min(Math.max(0, feCoal + cuCoal - st.store.charcoal), spare() / 3)
-        + Math.max(0, Math.min(toolNeed * 6 - toolsHeld(), spare(), st.store.stone))) / 4;
+        + Math.max(0, Math.min(toolNeed * 3 - toolsHeld(), spare(), st.store.stone))) / 4;
     // hands to do it all, the ones past the usual crew bringing in half
     const base = SHOP_CREW[bd.type], w = work / sf, all = w <= base ? w : base + 2 * (w - base);
     const most = Math.min(MAX_CREW, Math.ceil(all * 2) / 2);
@@ -1253,6 +1262,12 @@ function stepSettlement(state, st, world) {
   for (const w of st.works) {
     w.hands = 0; w.resting = 0; w.siteRef = null;
     if (w.crew === 0) continue;
+    if (w.type === 'wood') {
+      // trees left in reach; under CAMP_THIN the camp yields less, and the player is told once (camps never move on their own)
+      w.standing = w.reach.filter(j => standing(st, j)).length;
+      if (w.standing >= CAMP_THIN) w.thin = 0;
+      else if (w.standing > 0 && !w.thin) { w.thin = 1; say(s, `${when}. The woods by the camp grow thin. Its cutters bring in less; set a new camp in standing woods.`); }
+    }
     if (st.store[WORK_STORE[w.type]] >= plenty[w.type]) { w.resting = 1; continue; }
     if (w.type === 'wood') {
       w.up = w.reach.filter(j => standing(st, j));
@@ -1262,16 +1277,32 @@ function stepSettlement(state, st, world) {
     w.siteRef = site(w.type, w, lim(w.type), MAX_CREW);
   }
   // Coppice: planting, tending in the growing seasons, and cutting what has grown back in its turn (not while the store is twice full).
-  const copSites = [];
+  // Tending is taken first, like field work, so a coppice always grows (unless its crew is set to none);
+  // planting and cutting go by the board.
+  const copSites = [], burnSites = [];
+  const feCoalAll = st.buildings.some(q => q.type === 'smithy' && q.built && q.bloom && q.bloom.built) ? Math.floor(st.store.ironore / 2) * 4 : 0;
+  const coalWant = () => st.buildings.some(q => q.type === 'smithy' && q.built)
+    ? Math.max(0, feCoalAll + Math.floor(st.store.copper / 2) * 2 + COAL_KEEP - st.store.charcoal) : 0;
+  let coalLeft = coalWant();
   for (const c of st.coppices || []) {
     const n = c.tiles.length;
     if (season === 0) c.yearCut = 0;
     const plant = c.planted < 1 && season < 3 ? (1 - c.planted) * n * COPPICE_PLANT : 0;
     const tend = c.planted >= 1 ? n * COPPICE_TEND * (GROW_SEASON[season] > 0 ? 1 : 0) : 0;
-    const ripe = c.planted >= 1 && st.store.wood < plenty.wood * 2 && c.yearCut < Math.ceil(n / COPPICE_ROT) * COPPICE_WOOD && c.tiles.some((t, i) => coppiceRipe(c, i));
-    const useful = ripe ? MAX_CREW : Math.ceil((plant + tend) * 2) / 2;
+    const room = c.planted >= 1 ? Math.max(0, Math.ceil(n / COPPICE_ROT) * COPPICE_WOOD - c.yearCut) : 0;
+    const poles = c.tiles.reduce((a, t, i) => a + (coppiceRipe(c, i) ? COPPICE_WOOD : 0), 0) - c.cut;
+    const ripe = room > 0 && poles > 0 && st.store.wood < plenty.wood * 2;
     c.need = { plant, tend };
-    copSites.push(site('coppice', c, Math.min(lim('coppice'), useful), Math.min(MAX_CREW, useful)));
+    const tendSite = lim('coppice') > 0 && tend > 0 ? site('coppice', c, Math.ceil(tend * 2) / 2) : null;
+    if (tendSite) tendSite.first = true;
+    // the burners take poles first, as much as the charcoal wanted
+    const burn = Math.min(room, poles, coalLeft * 3);
+    coalLeft -= burn / 3;
+    const bs = burn > 0 ? site('burners', c, Math.min(lim('burners'), Math.ceil(burn / BURN_RATE * 2) / 2), Math.min(MAX_CREW, Math.ceil(burn / BURN_RATE * 2) / 2)) : null;
+    if (bs) burnSites.push(bs);
+    const useful = ripe ? MAX_CREW : Math.ceil(plant * 2) / 2;
+    const cutSite = useful > 0 ? site('coppice', c, Math.min(lim('coppice'), useful), Math.min(MAX_CREW, useful)) : null;
+    copSites.push({ c, tendSite, cutSite, burnSite: bs });
   }
 
   // Give out the hands: the stewards' share by their plan, then the rest down the board in the player's order.
@@ -1285,6 +1316,7 @@ function stepSettlement(state, st, world) {
     if (x.row === 'weaver') yo -= Math.min(g, yo); else yo -= Math.max(0, g - (free - yo));
     x.h += g; free -= g; pool -= g;
   };
+  for (const x of sites) if (x.first) give(x, x.want);
   if (managed > 0) {
     const gap = needGaps(st, folk, toolNeed, fuelKeep);
     st.gaps = gap;
@@ -1363,7 +1395,7 @@ function stepSettlement(state, st, world) {
   const hungry = storeTotal(st) < needOf(st) && st.last.fed < 0.98;
   if (hungry && st.works.length) { if (!st.told.hungry) { st.told.hungry = 1; say(s, `${when}. Hands were sent from the works to find food.`); } }
   else st.told.hungry = 0;
-  if (hungry) for (const x of sites) if (JOB_NEED[x.row] !== 'food' && x.row !== 'flocks') { hands += x.h; st.jobsLast.hands[x.row] -= x.h; x.h = 0; }
+  if (hungry) for (const x of sites) if (JOB_NEED[x.row] !== 'food' && x.row !== 'flocks' && !x.first) { hands += x.h; st.jobsLast.hands[x.row] -= x.h; x.h = 0; }
 
   // Raising the big works.
   for (const x of raising) {
@@ -1389,7 +1421,7 @@ function stepSettlement(state, st, world) {
       const feCoal = bloom ? Math.floor(st.store.ironore / 2) * 4 : 0, cuCoal = Math.floor(st.store.copper / 2) * 2;
       // plain tools first, as many as are short, so that no wood goes to the charcoal while the folk lack tools
       // (stone wanted for a building already ordered is kept back)
-      const plain = Math.max(0, Math.min(toolNeed * 6 - toolsHeld(), h * 4 * sf, spare(), st.store.stone - keptFor(st, 'stone')));
+      const plain = Math.max(0, Math.min(toolNeed * 3 - toolsHeld(), h * 4 * sf, spare(), st.store.stone - keptFor(st, 'stone')));
       st.store.wood -= plain; st.store.stone -= plain; st.store.tools += plain;
       // charcoal enough for the ore in hand, a year's firewood kept back; iron is smelted first, copper with what is left
       const coal = Math.max(0, Math.min(h * 4 * sf - plain, spare() / 3, feCoal + cuCoal - st.store.charcoal));
@@ -1409,13 +1441,13 @@ function stepSettlement(state, st, world) {
         if (!st.told.smelt) { st.told.smelt = 1; say(s, `${when}. The smith poured the first copper.`); }
       }
       // iron into tools while the store wants them; once iron tools cover the need, copper is kept in bars
-      const fe = Math.floor(Math.min(st.store.ironbar, Math.max(0, toolNeed * 12 - st.store.irontools * 3)));
+      const fe = Math.floor(Math.min(st.store.ironbar, Math.max(0, (toolNeed * 12 - st.store.irontools * 4) / 4)));
       if (fe > 0) {
         st.store.ironbar -= fe; st.store.irontools += fe; st.made.fe += fe;
         if (!st.told.fetools) { st.told.fetools = 1; say(s, `${when}. Iron blades for the fields and woods.`); }
         if (st.made.fe >= IRONMINE_AFTER && !st.told.ironmine) { st.told.ironmine = 1; say(s, `${when}. The smith has learned to break the hard red stone.`); }
       }
-      const ironCover = st.store.irontools * 3 >= toolNeed * 6;
+      const ironCover = st.store.irontools * 4 >= toolNeed * 6;
       const cu = ironCover ? 0 : Math.floor(st.store.copperbar);
       if (cu > 0) {
         st.store.copperbar -= cu; st.store.coppertools += cu; st.made.cu += cu;
@@ -1435,6 +1467,7 @@ function stepSettlement(state, st, world) {
       const up = w.up; w.up = null;
       const got = h * WORK_RATE.wood * (0.85 + 0.15 * ((world && world.mix && world.mix.wood) || 1)) * WORK_SEASON.wood[season] * Math.min(1, up.length / 20) * (w.far ? 0.7 : 1) * toolX;
       st.store.wood += got; w.taken += got; w.cut += got;
+      w.perHand = x.h > 0 ? got / x.h / WORK_SEASON.wood[season] : 0; // a hand's wood in an ordinary season
       let k = 0;
       while (w.cut >= WOOD_PER_TILE && k < up.length) { w.cut -= WOOD_PER_TILE; st.felled[up[k++]] = s.year; }
       continue;
@@ -1451,10 +1484,10 @@ function stepSettlement(state, st, world) {
   }
 
   // Coppice: hands plant first, then tend, then cut the ripest stools.
-  for (const x of copSites) {
-    const c = x.ref, n = c.tiles.length;
-    let h = x.h;
-    c.hands = h;
+  for (const { c, tendSite, cutSite, burnSite } of copSites) {
+    const n = c.tiles.length;
+    let h = (tendSite ? tendSite.h : 0) + (cutSite ? cutSite.h : 0);
+    c.hands = h; c.burners = burnSite ? burnSite.h : 0;
     if (c.need.plant > 0) {
       const p = Math.min(h, c.need.plant); h -= p;
       c.planted = Math.min(1, c.planted + p / (n * COPPICE_PLANT));
@@ -1470,17 +1503,31 @@ function stepSettlement(state, st, world) {
       if (t < 0.5 && !c.untold) { c.untold = 1; say(s, `${when}. The coppice goes untended; brambles and deer keep it from growing.`); }
       if (t >= 0.9) c.untold = 0;
     }
-    // what hands are left cut the ripest stools, a tenth of the coppice a year at most
-    const room = Math.ceil(n / COPPICE_ROT) * COPPICE_WOOD - c.yearCut;
-    if (h > 0 && room > 0 && st.store.wood < plenty.wood * 2) {
+    // the burners cut poles for their clamps first; then what hands are left cut the ripest stools for wood,
+    // a tenth of the coppice a year at most
+    const cutPoles = got => {
       const ripe = c.tiles.map((t, i) => i).filter(i => coppiceRipe(c, i)).sort((a, b) => c.ages[b] - c.ages[a]);
-      if (!ripe.length) continue;
-      const got = Math.min(room, ripe.length * COPPICE_WOOD - c.cut, eff(h, COPPICE_CREW) * COPPICE_RATE * WORK_SEASON.wood[season] * toolX);
-      st.store.wood += got; c.yearCut += got; c.cut += got;
-      st.year.coppiced = (st.year.coppiced || 0) + got;
+      got = Math.min(got, Math.ceil(n / COPPICE_ROT) * COPPICE_WOOD - c.yearCut, ripe.length * COPPICE_WOOD - c.cut);
+      if (got <= 0) return 0;
+      c.yearCut += got; c.cut += got;
       let k = 0;
       while (c.cut >= COPPICE_WOOD - 1e-6 && k < ripe.length) { c.cut -= COPPICE_WOOD; const i = ripe[k++]; c.ages[i] = 0; c.cuts[i]++; }
-      if (!st.told.copcut) { st.told.copcut = 1; say(s, `${when}. The first poles are cut from the coppice. The stools will spring again.`); }
+      return got;
+    };
+    if (c.burners > 0) {
+      const want = Math.max(0, coalWant() * 3);
+      const got = cutPoles(Math.min(want, eff(c.burners, BURN_CREW) * BURN_RATE * WORK_SEASON.wood[season] * toolX));
+      if (got > 0) {
+        st.store.charcoal += got / 3; st.year.charred = (st.year.charred || 0) + got / 3;
+        if (!st.told.burn) { st.told.burn = 1; say(s, `${when}. The burners' first clamp is opened: charcoal from the coppice poles.`); }
+      }
+    }
+    if (h > 0 && st.store.wood < plenty.wood * 2) {
+      const got = cutPoles(eff(h, COPPICE_CREW) * COPPICE_RATE * WORK_SEASON.wood[season] * toolX);
+      if (got > 0) {
+        st.store.wood += got; st.year.coppiced = (st.year.coppiced || 0) + got;
+        if (!st.told.copcut) { st.told.copcut = 1; say(s, `${when}. The first poles are cut from the coppice. The stools will spring again.`); }
+      }
     }
   }
 
@@ -1495,7 +1542,7 @@ function stepSettlement(state, st, world) {
     }
     // and whittle their own tools from spare wood when there is no smithy
     {
-      const m = Math.max(0, Math.min(toolNeed * 2 - st.store.tools - st.store.coppertools - st.store.irontools, toolNeed * HOME_TOOLS, (st.store.wood - folk * FUEL[3]) * 2));
+      const m = Math.max(0, Math.min(toolNeed - st.store.tools - (st.store.coppertools * 3 + st.store.irontools * 4) / 2, toolNeed * HOME_TOOLS / 2, (st.store.wood - folk * FUEL[3]) * 2));
       st.store.wood -= m / 2; st.store.tools += m; // a handle and a haft: half a measure of wood a tool
     }
   }
@@ -1618,7 +1665,12 @@ function stepSettlement(state, st, world) {
   // so a growing folk builds only from wood to spare and the woods, not the cold, set the limit.
   if (st.kind !== 'band' && season <= 1) {
     const cost = st.kind === 'hamlet' ? HUT_WOOD : HOUSE_WOOD;
-    for (let k = 0; k < 2 && folkOf(st) > roomOf(st) * 0.85 && st.store.wood - folkOf(st) * (FUEL[2] + FUEL[3]) * 1.5 >= cost; k++) { st.store.wood -= cost; st.houses++; st.year.builtWood = (st.year.builtWood || 0) + cost; }
+    const keep = () => folkOf(st) * (FUEL[2] + FUEL[3]) * 1.5;
+    for (let k = 0; k < 2 && folkOf(st) > roomOf(st) * 0.85 && st.store.wood - keep() >= cost; k++) { st.store.wood -= cost; st.houses++; st.year.builtWood = (st.year.builtWood || 0) + cost; }
+    // crowded with no wood to spare: say so once, and keep what is wanted where the Jobs tab can show it
+    st.houseWood = folkOf(st) > roomOf(st) * 0.85 ? Math.ceil(keep() + cost - st.store.wood) : 0;
+    if (st.houseWood > 0 && folkOf(st) > roomOf(st) && !st.told.nohouse) { st.told.nohouse = 1; say(s, `${when}. The folk crowd the houses, but there is no wood to spare to build more. Set more woodcutters.`); }
+    if (folkOf(st) <= roomOf(st) * 0.85) st.told.nohouse = 0;
   }
 
   // Ageing.
