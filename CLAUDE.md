@@ -73,7 +73,12 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
   in the drawing only, the sim keeps its turns. Yard props (racks, clamp, anvil, stacks) are also blocks or painted cards (`card` items).
   Folk and sheep stand as billboards (folk.js `place()`), trees are upright art from `src/isoart.js` (`drawTreeIso`, with
   `drawTreeShadow` laid flat), smoke and birds are upright cards (ambient.js, z set). Cottage doors go on the wall where the
-  cottage's footpath leaves it (`door` on the house item). drawFields and drawGround take `{ iso }`: crop rows along a grid axis
+  cottage's footpath leaves it (`door` on the house item). Doors (Dustin 2026-12-01): in iso each cottage turns square with its
+  front toward the nearest road, lane or green (`houseFace` in footpaths(), only a half turn from its snapped turn) and its
+  footpath is laid from that door (kept paths carry `d: 1`; older ones are laid again once); a road to the N or W leaves the door
+  out of sight (Dustin's pick). Trees (Dustin: like the mockup) are clumps of leaves with lit caps, shaded rims and seams, pines
+  ragged tiers. Upright cutouts (trees, folk) take their foot's depth (`footDepth`), so walls hide them whole, and stay in three's
+  transparent list so they draw after the ground layers. drawFields and drawGround take `{ iso }`: crop rows along a grid axis
   shaded as ridges; water sits lower with an earth bank on its N and W shores. The flat view stays pixel-identical.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
   standalone region-map page (layers, hover), drawing from src/region; `node proto/region/check.mjs` checks the generator. `docs/phase1-trade-plan.md` the build plan for trade. `old/` the previous game: never touch it.
