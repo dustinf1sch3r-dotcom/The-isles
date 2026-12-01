@@ -103,6 +103,9 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
         && (st.coppices || []).length < 1 + Math.ceil(folkOf(st) / 100)) addCoppiceNear(s, world);
       // and hedges a pasture when clothing runs short, about one for every thirty folk
       if (mode === 'all' && PASTURE && y >= 5 && st.store.clothing + st.store.cloth + st.store.leather < folkOf(st) * 0.2 && (st.pastures || []).length < Math.ceil(folkOf(st) / 30)) addPastureNear(s, world);
+      // and cuts a peat bank when firewood runs short and peat lies within about 25 tiles of home
+      if (mode === 'all' && st.store.wood < folkOf(st) * 0.6 && !st.works.some(w => w.type === 'peatbank')
+        && world.deposits.some(d => d.kind === 'peat' && d.tiles.some(t => Math.hypot(t % world.N + 0.5 - st.x / world.TILE, Math.floor(t / world.N) + 0.5 - st.y / world.TILE) <= 25))) addWorkNear(s, world, 'peatbank');
       for (const w of st.works.filter(w => w.type === 'wood' && w.cleared)) { st.works.splice(st.works.indexOf(w), 1); addWorkNear(s, world, 'wood'); }
       // a bakehouse for about every hundred folk, a mill for about every two hundred and fifty (the old oven and windmill count)
       if (BREAD && y >= 2) {

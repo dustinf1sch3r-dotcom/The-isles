@@ -27,7 +27,7 @@ export const RATIONS = ['Lean', 'Careful', 'Full'];
 export const RATION_SHARE = [0.75, 0.9, 1.0];
 export const GOODS = ['grain', 'fish', 'meat', 'milk', 'wild'];
 export const MATERIALS = ['wood', 'stone', 'clay', 'copper', 'hides', 'wool', 'leather', 'cloth', 'clothing', 'tools', 'coppertools', 'charcoal', 'copperbar', 'ironore', 'ironbar', 'irontools'];
-export const WORK_TYPES = ['wood', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
+export const WORK_TYPES = ['wood', 'peatbank', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
 export const WORKSHOPS = ['tannery', 'weaver', 'smithy'];
 export const BUILD_TYPES = ['granary', 'longhouse', 'mill', 'bakehouse', ...WORKSHOPS];
 // Bread: grain the millers grind and the bakers bake feeds in full; grain eaten unground, as pottage, feeds three parts in four.
@@ -39,9 +39,9 @@ export const BAKE_RATE = 27;   // grain a baker bakes into bread in a season: br
 const OVEN_WOOD = 0.025; // wood burned for each measure of grain baked
 const QUERNS = 2;       // hands at the querns where there is no mill
 export const POTTAGE = 0.75;   // what unground grain is worth, boiled whole
-export const WORK_DEPOSIT = { quarry: 'stone', claypit: 'clay', mine: 'copper', bogpit: 'bogiron', ironmine: 'ironrock' };
+export const WORK_DEPOSIT = { quarry: 'stone', claypit: 'clay', mine: 'copper', bogpit: 'bogiron', ironmine: 'ironrock', peatbank: 'peat' };
 // what each work puts in the store
-export const WORK_STORE = { wood: 'wood', quarry: 'stone', claypit: 'clay', mine: 'copper', bogpit: 'ironore', ironmine: 'ironore' };
+export const WORK_STORE = { wood: 'wood', quarry: 'stone', claypit: 'clay', mine: 'copper', bogpit: 'ironore', ironmine: 'ironore', peatbank: 'peat' };
 // The smith's steps: a bloomery once twenty copper tools are made; the iron mine once twenty iron tools are.
 export const BLOOMERY_AFTER = 20, IRONMINE_AFTER = 20;
 export const BUILD_COST = { granary: { stone: 30, wood: 10 }, longhouse: { wood: 40, stone: 10 },
@@ -58,12 +58,12 @@ export const FORAGE_HIDES = 0.05;
 export const HOME_WOOL = 4, HOME_HIDES = 2, HOME_RATE = 0.03, HOME_TOOLS = 0.55;
 export const CREW = 6;
 // Mines are narrow: a few hands dig all the ore the smith can use.
-export const MINE_CREW = { mine: 3, bogpit: 3, ironmine: 3 };
+export const MINE_CREW = { mine: 3, bogpit: 3, ironmine: 3, peatbank: 3 };
 // Camps are not limited in number: the woods themselves are, felled tile by tile and slow to grow back.
 export const CAMP_REACH = 5; // tiles of forest a woodcutters' camp works
-export const WORK_RATE = { wood: 1.3, quarry: 0.9, claypit: 1.0, mine: 0.7, bogpit: 0.5, ironmine: 0.6 };
-export const WORK_SEASON = { wood: [1.0, 0.6, 1.0, 1.5], quarry: [1, 1, 1, 0.3], claypit: [1, 1, 1, 0.3], mine: [1, 1, 1, 0.3], bogpit: [1, 1, 1, 0.2], ironmine: [1, 1, 1, 0.3] };
-const WORK_WORDS = { quarry: 'quarry', claypit: 'clay pit', mine: 'mine', bogpit: 'bog pit', ironmine: 'iron mine' };
+export const WORK_RATE = { wood: 1.3, quarry: 0.9, claypit: 1.0, mine: 0.7, bogpit: 0.5, ironmine: 0.6, peatbank: 2.0 };   // peat: about as much fuel a hand as felling
+export const WORK_SEASON = { wood: [1.0, 0.6, 1.0, 1.5], quarry: [1, 1, 1, 0.3], claypit: [1, 1, 1, 0.3], mine: [1, 1, 1, 0.3], bogpit: [1, 1, 1, 0.2], ironmine: [1, 1, 1, 0.3], peatbank: [1, 1.2, 0.4, 0] }; // peat is cut in spring and summer and dried
+const WORK_WORDS = { quarry: 'quarry', claypit: 'clay pit', mine: 'mine', bogpit: 'bog pit', ironmine: 'iron mine', peatbank: 'peat bank' };
 export const WOOD_PER_TILE = 80;
 // Coppice: a wood the folk plant on open grass, of hazel and willow stools cut back to the ground in turn.
 // Its crew plant it, then tend it from spring to autumn (it grows only as far as it is tended), and cut it in
@@ -106,8 +106,8 @@ const WORK_FAR = 24, WORK_MAX = 40;
 // (per site) and a lock. Stewards are villagers set to run the board: while there are any, they send
 // hands first where the village is shortest (or to the aim the player chose), for as many folk as they
 // can look after; the rest of the hands go down the board in the player's order.
-export const JOB_ROWS = ['fields', 'mill', 'bake', 'herd', 'flocks', 'fish', 'build', 'carry', 'smithy', 'weaver', 'tannery', 'coppice', 'wood', 'burners', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
-export const JOB_NEED = { carry: 'trade', fields: 'food', mill: 'food', bake: 'food', herd: 'food', fish: 'food', build: 'build', quarry: 'build', claypit: 'build', wood: 'wood', coppice: 'wood', flocks: 'cloth', burners: 'tools',
+export const JOB_ROWS = ['fields', 'mill', 'bake', 'herd', 'flocks', 'fish', 'build', 'carry', 'smithy', 'weaver', 'tannery', 'coppice', 'wood', 'peatbank', 'burners', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
+export const JOB_NEED = { carry: 'trade', fields: 'food', mill: 'food', bake: 'food', herd: 'food', fish: 'food', build: 'build', quarry: 'build', claypit: 'build', wood: 'wood', peatbank: 'wood', coppice: 'wood', flocks: 'cloth', burners: 'tools',
   weaver: 'cloth', tannery: 'cloth', smithy: 'tools', mine: 'tools', bogpit: 'tools', ironmine: 'tools' };
 export const AIMS = ['needs', 'food', 'wood', 'crafts'];
 const AIM_LEAN = { needs: {}, food: { food: 1 }, wood: { wood: 1, build: 1 }, crafts: { cloth: 1, tools: 1 } };
@@ -183,7 +183,7 @@ function needGaps(st, folk, toolNeed, fuelKeep) {
   if (S.stone < 30) build = Math.max(build, short(S.stone, 30) * 0.5);
   return {
     food: short(storeTotal(st), need * 4),
-    wood: short(S.wood, fuelKeep + (crowded ? HOUSE_WOOD * 3 : 0) + keptFor(st, 'wood')),
+    wood: short(S.wood + (S.peat || 0), fuelKeep + (crowded ? HOUSE_WOOD * 3 : 0) + keptFor(st, 'wood')),
     cloth: short(S.clothing + S.cloth + S.leather, folk * CLOTH_WEAR * 8),
     tools: short(S.tools * 2 + S.coppertools * 3 + S.irontools * 4, toolNeed * 6),
     build, trade: 0,
@@ -964,7 +964,15 @@ export function homeNear(world, state, tile) {
   return st.homes.some(h => Math.hypot(h.x - x, h.y - y) < HOUSE_SIZES[h.v][0] / 2 + 8);
 }
 
-const DEPOSIT_WORDS = { bogiron: 'bog iron', ironrock: 'iron rock' };
+const DEPOSIT_WORDS = { bogiron: 'bog iron', ironrock: 'iron rock', peat: 'peat' };
+// The hearths burn peat first, then wood (a band on the move has no peat). Returns how much fuel was got.
+function takeFuel(st, n) {
+  const p = Math.min(n, st.store.peat || 0); if (p > 0) st.store.peat -= p;
+  const w = Math.min(n - p, st.store.wood); st.store.wood -= w;
+  return p + w;
+}
+// Wood to keep back for the hearths when n is wanted: peat in store stands in for some of it.
+const woodKeep = (st, n) => Math.max(0, n - (st.store.peat || 0));
 const made = st => st.made || { cu: 0, fe: 0 };
 export const bloomeryAllowed = st => made(st).cu >= BLOOMERY_AFTER;
 export const hasBloomery = st => (st.buildings || []).some(b => b.type === 'smithy' && b.bloom && b.bloom.built);
@@ -1111,7 +1119,7 @@ export function newSim(seed, world, start = 'farm') {
     works: [], buildings: [], tracks: [], felled: {}, pots: 0, told: {}, clad: 1, worn: [1, 1, 1, 1], tooled: 1, copperShare: 0, ironShare: 0, made: { cu: 0, fe: 0 },
   };
   const mats = (wood, hides, wool, clothing, tools) => ({ wood, stone: 0, clay: 0, copper: 0, hides, wool,
-    leather: 0, cloth: 0, clothing, tools, coppertools: 0, charcoal: 0, copperbar: 0, ironore: 0, ironbar: 0, irontools: 0 });
+    leather: 0, cloth: 0, clothing, tools, coppertools: 0, charcoal: 0, copperbar: 0, ironore: 0, ironbar: 0, irontools: 0, peat: 0 });
   let st;
   if (start === 'fish') {
     st = { ...base, kind: 'hamlet', name: 'The hamlet', bands: [6, 10, 18, 10, 6],
@@ -1148,6 +1156,7 @@ export function upgrade(state, world) {
     const fresh = !st.works;
     for (const k of MATERIALS) if (st.store[k] == null) st.store[k] = k === 'wood' ? 30 : k === 'hides' ? 4 : k === 'wool' ? 6
       : k === 'clothing' ? folkOf(st) : k === 'tools' ? Math.round((st.bands[2] + st.bands[3]) * 0.5) : 0;
+    if (st.store.peat == null) st.store.peat = 0; // saves from before peat
     // saves from before clothing and tools
     if (st.clad == null) { st.clad = 1; st.worn = [1, 1, 1, 1]; st.tooled = 1; st.copperShare = 0; }
     // saves from before iron
@@ -1298,7 +1307,7 @@ function stepSettlement(state, st, world) {
   const mills = (st.windmill || 0) + st.buildings.filter(b => b.type === 'mill' && b.built).length;
   const ovens = (st.oldOven || 0) + st.buildings.filter(b => b.type === 'bakehouse' && b.built).length;
   // (no more than the ovens have wood for: the hearths come before the ovens)
-  const ovenWood = () => Math.max(0, st.store.wood - folk * FUEL[season] * 2) / OVEN_WOOD;
+  const ovenWood = () => Math.max(0, st.store.wood - woodKeep(st, folk * FUEL[season] * 2)) / OVEN_WOOD;
   const breadWant = Math.max(0, Math.min(st.store.grain, ovenWood(), needOf(st) * RATION_SHARE[s.ration] - ['milk', 'fish', 'meat', 'wild'].reduce((a, g) => a + st.store[g], 0)));
   // with no mill, two grind by hand querns at half the pace; with no bakehouse, one bakes at a hearth oven
   millRate = mills ? MILL_RATE * cx.mill : MILL_RATE / 2;   // the wind turns the sails faster in the windy west
@@ -1338,7 +1347,7 @@ function stepSettlement(state, st, world) {
     if (bd.built) continue;
     const cost = BUILD_COST[bd.type];
     // a winter's firewood is never spent on building
-    if (!bd.paid && Object.keys(cost).every(k => st.store[k] >= cost[k] + (k === 'wood' ? folk * FUEL[3] : 0))) { for (const k in cost) st.store[k] -= cost[k]; bd.paid = true; st.year.builtWood = (st.year.builtWood || 0) + (cost.wood || 0); }
+    if (!bd.paid && Object.keys(cost).every(k => st.store[k] >= cost[k] + (k === 'wood' ? woodKeep(st, folk * FUEL[3]) : 0))) { for (const k in cost) st.store[k] -= cost[k]; bd.paid = true; st.year.builtWood = (st.year.builtWood || 0) + (cost.wood || 0); }
     if (!bd.paid || season > 1) continue;
     raising.push(site('build', bd, lim('build'), MAX_CREW));
   }
@@ -1349,7 +1358,7 @@ function stepSettlement(state, st, world) {
   const clothFull = st.store.leather + st.store.cloth + st.store.clothing > folk * CLOTH_WEAR * 4 * 2;
   // seasons of wear the tools in store cover, counted in plain tools (a plain tool lasts two)
   const toolsHeld = () => st.store.tools + (st.store.coppertools * 3 + st.store.irontools * 4) / 2;
-  const spare = () => Math.max(0, st.store.wood - fuelKeep);
+  const spare = () => Math.max(0, st.store.wood - woodKeep(st, fuelKeep));
   const SHOP_ORDER = ['smithy', 'weaver', 'tannery'];
   const shops = st.buildings.filter(q => WORKSHOPS.includes(q.type)).sort((a, c) => SHOP_ORDER.indexOf(a.type) - SHOP_ORDER.indexOf(c.type));
   // Several of a kind share the work: each takes up to its usual crew in turn, the last of them whatever is left.
@@ -1378,7 +1387,7 @@ function stepSettlement(state, st, world) {
   }
 
   // Works rest when the store already holds plenty of what they bring in.
-  const plenty = { wood: fuelKeep * 3 + 120, quarry: 150, claypit: 60, mine: 60, bogpit: 60, ironmine: 60 };
+  const plenty = { wood: fuelKeep * 3 + 120, peatbank: fuelKeep, quarry: 150, claypit: 60, mine: 60, bogpit: 60, ironmine: 60 };
   for (const w of st.works) {
     w.hands = 0; w.resting = 0; w.siteRef = null;
     if (w.crew === 0) continue;
@@ -1700,7 +1709,7 @@ function stepSettlement(state, st, world) {
   const want = Math.max(0, need * share - eaten);
   const grainFree = Math.max(0, st.store.grain - seedBack);
   // bread first, as much as the millers, the bakers and the ovens' wood allow; the rest boiled whole, worth less
-  let bread = Math.min(want, grainFree, millSite ? millSite.h * millRate : 0, bakeSite ? bakeSite.h * BAKE_RATE : 0, Math.max(0, st.store.wood - folk * FUEL[season] * 2) / OVEN_WOOD); // the hearths come before the ovens
+  let bread = Math.min(want, grainFree, millSite ? millSite.h * millRate : 0, bakeSite ? bakeSite.h * BAKE_RATE : 0, Math.max(0, st.store.wood - woodKeep(st, folk * FUEL[season] * 2)) / OVEN_WOOD); // the hearths come before the ovens
   st.store.wood -= bread * OVEN_WOOD;
   const pot = Math.min((want - bread) / POTTAGE, grainFree - bread);
   st.store.grain -= bread + pot; eaten += bread + pot * POTTAGE;
@@ -1733,10 +1742,8 @@ function stepSettlement(state, st, world) {
 
   // Firewood: the cooking fires come first, then warmth. Too little for cooking breeds sickness; too little for warmth, cold.
   const cookNeed = folk * COOK, heatNeed = folk * HEAT[season] * cx.heat * (1 - 0.25 * clad);
-  const cooked = Math.min(cookNeed, st.store.wood);
-  st.store.wood -= cooked;
-  const warmed = Math.min(heatNeed, st.store.wood);
-  st.store.wood -= warmed;
+  const cooked = takeFuel(st, cookNeed);
+  const warmed = takeFuel(st, heatNeed);
   const burnt = cooked + warmed;
   const raw = cookNeed > 0 ? (cookNeed - cooked) / cookNeed : 0;
   const cold = heatNeed > 0 ? (heatNeed - warmed) / heatNeed : 0;
@@ -1789,7 +1796,7 @@ function stepSettlement(state, st, world) {
   // so a growing folk builds only from wood to spare and the woods, not the cold, set the limit.
   if (st.kind !== 'band' && season <= 1) {
     const cost = st.kind === 'hamlet' ? HUT_WOOD : HOUSE_WOOD;
-    const keep = () => folkOf(st) * (FUEL[2] + FUEL[3]) * 1.5;
+    const keep = () => woodKeep(st, folkOf(st) * (FUEL[2] + FUEL[3]) * 1.5);
     for (let k = 0; k < 2 && folkOf(st) > roomOf(st) * 0.85 && st.store.wood - keep() >= cost; k++) { st.store.wood -= cost; st.houses++; st.year.builtWood = (st.year.builtWood || 0) + cost; }
     // crowded with no wood to spare: say so once, and keep what is wanted where the Jobs tab can show it
     st.houseWood = folkOf(st) > roomOf(st) * 0.85 ? Math.ceil(keep() + cost - st.store.wood) : 0;
