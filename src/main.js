@@ -9,7 +9,7 @@ import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
-import { makeBlocks, snapTurn, cottageKind, hutKind } from './blocks.js';
+import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf } from './blocks.js';
 import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
@@ -106,7 +106,7 @@ function refreshFields() {
 }
 
 // Works overlay: deposits, pits, camps, felled woods, big buildings. Redrawn only when they change.
-const worksCanvas = drawWorks(world, null, 1);
+const worksCanvas = drawWorks(world, null, 1, undefined, { iso: ISO });
 const worksTex = toTexture(worksCanvas);
 const worksMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(worksTex));
 worksMesh.position.set(SIZE / 2, SIZE / 2, 0);
@@ -123,8 +123,12 @@ function refreshWorks() {
       + (b.bloom ? 'f' + (b.bloom.built ? 'B' : b.bloom.paid ? 'P' : '') + (b.bloom.progress > 0 ? 'r' : '') : '')).join(',')].join('|');
   if (key === worksKey) return;
   worksKey = key;
-  drawWorks(world, st.kind === 'band' ? null : st, sim.year, worksCanvas);
+  drawWorks(world, st.kind === 'band' ? null : st, sim.year, worksCanvas, { iso: ISO });
   worksTex.needsUpdate = true;
+  if (blocks) {
+    workBlocks = st.kind === 'band' ? [] : (st.buildings || []).flatMap(b => bodiesOf(b, world));
+    blocks.set([...homeBlocks, ...workBlocks]);
+  }
   refreshTrees();
 }
 

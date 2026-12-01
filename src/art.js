@@ -1204,7 +1204,11 @@ function lowNoise(x, y, cell, salt) {
   return a + (b - a) * su + (c - a) * sv + (a - b - c + d) * su * sv;
 }
 
-export function drawWorks(world, st, year, c0) {
+// The isometric view stands the buildings' bodies up as blocks (src/blocks.js): drawWorks then paints only what lies
+// on the ground about them (yards, pits, stacks), and turns each building square to the grid as the blocks are.
+let ISO_BODY = false;
+export function drawWorks(world, st, year, c0, opts = {}) {
+  ISO_BODY = !!opts.iso;
   const c = c0 || canvas(SIZE, SIZE)[0];
   const g = c.getContext('2d');
   g.clearRect(0, 0, SIZE, SIZE);
@@ -1461,7 +1465,7 @@ export function drawWorks(world, st, year, c0) {
     }
   };
   for (const b of (st && st.buildings) || []) {
-    const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8, a = b.rot || 0;
+    const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8, a = ISO_BODY ? Math.round((b.rot || 0) / (Math.PI / 2)) * (Math.PI / 2) : b.rot || 0;
     if (b.type === 'granary') turned(a, cx, cy, p => granary(p, cx, cy, b));
     else if (b.type === 'longhouse') turned(a, cx, cy, p => longhouse(p, cx, cy, b));
     else if (b.type === 'mill') turned(a, cx, cy, p => postMill(p, cx, cy, b));
@@ -1472,6 +1476,7 @@ export function drawWorks(world, st, year, c0) {
     else if (b.type === 'smithy') turned(a, cx, cy - 8, p => { smithy(p, cx, cy - 8, b); if (b.built && b.bloom) bloomery(p, cx - 12, cy - 6, b.bloom); });
   }
   g.putImageData(img, 0, 0);
+  ISO_BODY = false;
   return c;
 }
 
@@ -1895,7 +1900,7 @@ function raising(put, x0, y0, L, D, b, stone) {
     }
     if (!stone) { F(sx + 6 * RES, sy, hex('#d6b67c')); F(sx + 6 * RES, sy + 1, hex('#c6a36a')); F(sx + 6 * RES, sy + 2, hex('#a8874f')); }
   }
-  if (p <= 0) return;
+  if (p <= 0 || ISO_BODY) return;
   // walls rising (stone) or posts and sills (timber)
   const post = (fx, fy) => { F(fx, fy, POSTL); F(fx + 1, fy, POST); F(fx, fy + 1, POST); F(fx + 1, fy + 1, POST); F(fx + 2, fy + 1, SHADE, 0.35); F(fx + 1, fy + 2, SHADE, 0.35); F(fx + 2, fy + 2, SHADE, 0.2); };
   if (stone) {
@@ -1933,6 +1938,7 @@ function granary(put, cx, cy, b) {
     if (b.paid) for (const [x, y] of [[2, 2], [L - 3, 2], [2, D - 1], [L - 3, D - 1], [6, 5]]) staddle(put, (x0 + x) * RES, (y0 + y) * RES);
     return;
   }
+  if (ISO_BODY) return;
   boxShadow(put, x0 + 2, y0 + 2, L, D + 5, 0.32);
   roofFine(put, x0, y0, L, D, P, cx * 3 + cy);
   // stone wall below the eaves with a small planked door, then the dark gap under the floor and the staddles
@@ -1945,6 +1951,7 @@ function granary(put, cx, cy, b) {
 function postMill(put, cx, cy, b) {
   const F = put.fine, x0 = cx - 5, y0 = cy - 5;
   if (!b.built) { raising(put, x0, y0, 10, 8, b, false); return; }
+  if (ISO_BODY) return;
   const X = x0 * RES, Y = y0 * RES, W = 10 * RES;
   const BD = ['#8d8070', '#7a6e60', '#9a8d7b'].map(hex), GAP = hex('#4e4438'), LITE = hex('#b3a690');
   const POLE = hex('#5b3e24'), POLEL = hex('#7a5634'), FRAME = hex('#6b5034'), CLOTH = hex('#ddd3bb'), CLOTHD = hex('#c2b69c');
@@ -1982,6 +1989,11 @@ function bakehouse(put, cx, cy, b) {
   const P = tileRoof(cx * 5 + cy * 3), F = put.fine;
   const L = 9, D = 7, x0 = cx - 7, y0 = cy - 5;
   if (!b.built) { raising(put, x0, y0, L, D, b, false); return; }
+  if (!ISO_BODY) bakeBody(put, cx, cy, P, F, L, D, x0, y0);
+  // a stack of split oven wood against the west wall, ends showing
+  for (let c = 0; c < 2; c++) for (let k = 0; k < 4 - c; k++) logEnd(put, (x0 - 1) * RES - 3 - c * 4, (y0 + 3) * RES + k * 4 + c * 2, 1, cx + k + c * 5, c > 0);
+}
+function bakeBody(put, cx, cy, P, F, L, D, x0, y0) {
   boxShadow(put, x0 + 2, y0 + 2, L, D + 3, 0.32);
   // the oven: a dome of daubed clay on the east end, lit top-left, sooty mouth facing down
   const OX = (x0 + L + 2) * RES + 2, OY = (y0 + D) * RES - 1, R = 6;
@@ -2006,8 +2018,6 @@ function bakehouse(put, cx, cy, b) {
   for (let y = 0; y < 5; y++) for (let x = 0; x < 4; x++) F(chx + x, chy + y, y < 2 && x > 0 && x < 3 ? hex('#24180e') : hex(x === 0 || y === 0 ? '#b2aea2' : (x + y) % 3 ? '#9a968a' : '#7e7b72'));
   F(chx + 4, chy + 2, SHADE, 0.35); F(chx + 4, chy + 3, SHADE, 0.35); F(chx + 4, chy + 4, SHADE, 0.35);
   for (let k = 0; k < 7; k++) F(chx + 1 + Math.round(Math.sin(k * 0.9) + k * 0.4), chy - 2 - k, hex('#d8d4c8'), 0.45 - k * 0.05);
-  // a stack of split oven wood against the west wall, ends showing
-  for (let c = 0; c < 2; c++) for (let k = 0; k < 4 - c; k++) logEnd(put, (x0 - 1) * RES - 3 - c * 4, (y0 + 3) * RES + k * 4 + c * 2, 1, cx + k + c * 5, c > 0);
 }
 // A staddle stone: a round cap, lit on its upper left, on a tapering foot. Fine coordinates of the cap's top left.
 function staddle(put, fx, fy) {
@@ -2024,6 +2034,7 @@ function longhouse(put, cx, cy, b) {
   const ex = x => Math.max(0, Math.abs(x - L / 2) - (L / 2 - 4));
   const inside = (x, y) => Math.hypot(ex(x) / 4, (y - D / 2) / (D / 2)) < 1;
   if (!b.built) { raising(put, x0, y0, L, D - 2, b, false); return; }
+  if (ISO_BODY) return;
   shadowFine(put, x0 + 2, y0 + 3, 0, 0, L, D, inside, 0.32);
   roofFine(put, x0, y0, L, D, P, cx * 3 + cy, inside, ex);
   // wall below the eaves: pale daub between dark posts, a planked door
@@ -2068,10 +2079,12 @@ function tannery(put, cx, cy, b) {
     const f = Math.hypot(x / 13, y / 10.5) + (lowNoise(cx + x, cy + y, 3, 71) - 0.5) * 0.35;
     if (f < 1) put(cx + x, cy + y, hex('#8a7f55'), Math.min(0.55, (1 - f) * 1.3));
   }
-  boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 3, 0.3);
-  shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 72);
-  plankWall(put, x0 + 1, y0 + D, L - 2, 2, 73);
-  doorFine(put, (x0 + 5) * RES - 1, (y0 + D) * RES, 4, 4, '#2e2014');
+  if (!ISO_BODY) {
+    boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 3, 0.3);
+    shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 72);
+    plankWall(put, x0 + 1, y0 + D, L - 2, 2, 73);
+    doorFine(put, (x0 + 5) * RES - 1, (y0 + D) * RES, 4, 4, '#2e2014');
+  }
   // soaking pits: sunk vats lined with planks, the liquor brown and still, a sheen where the sky is in it, a hide soaking
   const RIML = hex('#8d6a43'), RIMD = hex('#5e4429'), LIP = hex('#33281a'), LIQ = hex('#4e3d22'), LIQ2 = hex('#5a4628'), SHEEN = hex('#7d6a45'), HIDE = hex('#a88a5c');
   const pit = (px, py, w, h, salt) => {
@@ -2121,6 +2134,12 @@ function weavingShed(put, cx, cy, b) {
     const f = Math.hypot(x / 12.5, y / 10) + (lowNoise(cx + x, cy + y, 3, 81) - 0.5) * 0.35;
     if (f < 1) put(cx + x, cy + y, hex('#8f8a5a'), Math.min(0.45, (1 - f) * 1.2));
   }
+  const C1 = hex('#a0704c'), C3 = hex('#7e5438');
+  if (!ISO_BODY) weaveBody(put, cx, cy, x0, y0, L, D, F);
+  // a line between two posts with fleeces and skeins hung over it
+  weaveYard(put, cx, cy, F, C1, C3);
+}
+function weaveBody(put, cx, cy, x0, y0, L, D, F) {
   boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 4, 0.3);
   shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 82);
   // the open side: deep shade under the eaves, a post at each corner
@@ -2138,7 +2157,8 @@ function weavingShed(put, cx, cy, b) {
   }
   for (let fx = 2; fx < 7 * RES; fx++) F(lx + fx, ly + 4, hex('#c8b48c')); // the weft just beaten up
   for (let fx = 0; fx < 9 * RES; fx++) { F(lx + fx + 1, ly + 4 * RES, SHADE, 0.35); F(lx + fx + 1, ly + 4 * RES + 1, SHADE, 0.18); }
-  // a line between two posts with fleeces and skeins hung over it
+}
+function weaveYard(put, cx, cy, F, C1, C3) {
   const hx = cx + 6, hy = cy + 3, X = hx * RES, Y = hy * RES;
   for (let fy = 0; fy < 4 * RES; fy++) for (const x of [0, 7 * RES]) { F(X + x, Y + fy, hex('#6b4a2b')); F(X + x + 1, Y + fy, hex('#4a321e')); F(X + x + 2, Y + fy + 1, SHADE, 0.3); }
   for (let fx = 0; fx <= 7 * RES + 1; fx++) F(X + fx, Y, hex('#7a5a36'));
@@ -2181,6 +2201,10 @@ function bloomery(put, cx, cy, b) {
   }
   // slag heap: glassy black lumps with a grey sheen, out to the side
   heap(put, cx - 3, cy + 9, 3.8, 2.4, 103, (l, d, gx, gy) => hex(l > 0.6 ? '#8a847a' : l > 0.25 ? '#5a554e' : l > -0.2 ? '#3e3a34' : hash(gx, gy, 104) < 0.15 ? '#6a3a22' : '#2a2622'), 1.2);
+  if (!ISO_BODY) bloomFurnace(put, cx, cy, F);
+  bloomBellows(put, cx, cy, F);
+}
+function bloomFurnace(put, cx, cy, F) {
   // the furnace: a round shaft, wider at the foot, the lit side to the upper left
   for (let y = 0; y < 12; y++) for (let x = -6; x <= 6; x++) put(cx + x + 2, cy - 5 + y + 2, SHADE, Math.abs(x) < 5 - y * 0.15 ? 0.3 : 0);
   const CL = ['#5a4330', '#7a5d42', '#937452', '#a88a64', '#b89a72'].map(hex);
@@ -2219,6 +2243,8 @@ function bloomery(put, cx, cy, b) {
   const arch = [[1, 0, 0], [2, 0, 0], [0, 1, 0], [1, 1, 2], [2, 1, 3], [3, 1, 0], [0, 2, 1], [1, 2, 4], [2, 2, 5], [3, 2, 1], [0, 3, 1], [1, 3, 3], [2, 3, 4], [3, 3, 2]];
   for (const [x, y, c] of arch) F(AX + x - 1, AY + y, EMB[c]);
   F(AX, AY + 4, EMB[4], 0.5); F(AX + 1, AY + 4, EMB[3], 0.45); F(AX + 1, AY + 5, EMB[2], 0.3);
+}
+function bloomBellows(put, cx, cy, F) {
   const BX = (cx - 9) * RES, BY = (cy + 2) * RES;
   const BL = ['#a8865a', '#8a6a44', '#6b5034', '#4a321e', '#c4a272'].map(hex);
   for (let y = 0; y < 5; y++) for (let x = 0; x < 7; x++) {
@@ -2251,16 +2277,23 @@ function smithy(put, cx, cy, b) {
   F(kx * RES - 2, ky * RES - 2, hex('#2a201a')); F(kx * RES - 1, ky * RES - 2, hex('#e08a3a'), 0.8); F(kx * RES - 1, ky * RES - 1, hex('#a8481e'), 0.8);
   for (let k = 0; k < 7; k++) F(kx * RES - 1 + Math.round(Math.sin(k * 0.8) * 1.2 + k * 0.3), ky * RES - 3 - k, hex('#c8c4b8'), 0.4 - k * 0.04);
   // the hut
-  boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 4, 0.32);
-  shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 95);
-  stoneWall(put, x0, y0 + D, L, 3, 96);
-  // the forge door, the fire's light spilling out of it onto the ground
-  const DX = (x0 + 4) * RES, DY = (y0 + D) * RES, GL = ['#1e1610', '#3a1c10', '#5a2a14', '#8a3c1c', '#c8702e', '#e08a3a'].map(hex);
-  for (let fy = 0; fy < 5; fy++) for (let fx = 0; fx < 4; fx++) F(DX + fx, DY + fy, fy < 2 ? GL[0] : fy === 2 ? GL[fx === 1 || fx === 2 ? 3 : 1] : GL[fx === 1 || fx === 2 ? 4 : 2]);
-  for (let fy = 0; fy < 5; fy++) { F(DX - 1, DY + fy, hex('#b2aea2')); F(DX + 4, DY + fy, hex('#6e6b62')); }
+  const GL = ['#1e1610', '#3a1c10', '#5a2a14', '#8a3c1c', '#c8702e', '#e08a3a'].map(hex);
+  if (!ISO_BODY) {
+    boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 4, 0.32);
+    shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 95);
+    stoneWall(put, x0, y0 + D, L, 3, 96);
+    // the forge door, the fire's light spilling out of it onto the ground
+    const DX = (x0 + 4) * RES, DY = (y0 + D) * RES;
+    for (let fy = 0; fy < 5; fy++) for (let fx = 0; fx < 4; fx++) F(DX + fx, DY + fy, fy < 2 ? GL[0] : fy === 2 ? GL[fx === 1 || fx === 2 ? 3 : 1] : GL[fx === 1 || fx === 2 ? 4 : 2]);
+    for (let fy = 0; fy < 5; fy++) { F(DX - 1, DY + fy, hex('#b2aea2')); F(DX + 4, DY + fy, hex('#6e6b62')); }
+  }
   fineFill(put, x0 + 4, y0 + D + 3, -2, -0.5, 4, 2.5, (x, y) => { const f = Math.hypot((x - 1) / 2.8, y / 2); return f < 1 ? [...GL[f < 0.4 ? 5 : 4], (1 - f) * 0.45] : null; });
   // chimney stack at the gable, laid in stones, a glow in its throat and sparks
   const sx = x0 + L - 4, sy = y0 - 1;
+  if (!ISO_BODY) smithyStack(put, sx, sy, F);
+  smithyYard(put, cx, cy, F);
+}
+function smithyStack(put, sx, sy, F) {
   boxShadow(put, sx + 1, sy + 1, 4, 5, 0.35);
   fineFill(put, sx, sy, 0, 0, 4, 5, (x, y, gx, gy) => {
     const fx = Math.floor(x * RES), fy = Math.floor(y * RES);
@@ -2275,6 +2308,8 @@ function smithy(put, cx, cy, b) {
     const d = Math.min(Math.hypot(x - 1.5, y + 1) / 2.2, Math.hypot(x - 4, y + 3.5) / 2) + (lowNoise(gx, gy, 2, 99) - 0.5) * 0.3;
     return d < 1 ? [...hex(d < 0.45 ? '#dcd8cc' : d < 0.75 ? '#c8c4b8' : '#b8b4a8'), 0.55 - d * 0.35] : null;
   });
+}
+function smithyYard(put, cx, cy, F) {
   // the anvil on its block: a lit face, a horn to the left, a dark waist; and a quench tub of staves and a hoop
   const AX = (cx - 5) * RES, AY = (cy + 6) * RES;
   logEnd(put, AX + 4, AY + 3, 2, 99, true);

@@ -369,3 +369,61 @@ export function hutKind(v) {
   const L = v === 2 ? 13 : 11, D = v === 2 ? 9 : 8;
   return { L, D, wall: 3, rise: Math.round(D * 0.6), pal: v === 1 ? ROOF_TURF : ROOF_THATCH[0], thatch: true, chimney: false };
 }
+
+// The bodies of the works' buildings as blocks, standing where drawWorks (art.js) paints them flat: each body's
+// footprint centre is worked out from its drawing (x0, y0, L, D about the yard's centre) and turned with the yard.
+// b: { type, tile, rot, built, paid, progress, bloom }. Not paid and not begun: nothing; begun or paid: a frame.
+const MILL_ROOF = ['#7a6e60', '#8d8070', '#5e5448', '#4e4438'];
+export function bodiesOf(b, world) {
+  const N = world.N, T = world.TILE || 16, cx = (b.tile % N) * T + 8, cy = Math.floor(b.tile / N) * T + 8;
+  const a = snapTurn(b.rot || 0), c = Math.cos(a), s = Math.sin(a);
+  const shop = b.type === 'tannery' || b.type === 'weaver' || b.type === 'smithy';
+  const ox = cx, oy = shop ? cy - 8 : cy;
+  // a point given about (ox, oy) in the drawing, turned as the yard is
+  const at = (dx, dy) => [ox + c * dx - s * dy, oy + s * dx + c * dy];
+  const pal = ROOF_TILE[b.tile % 3], out = [];
+  const house = (dx, dy, kind) => { const [x, y] = at(dx, dy); out.push({ x, y, rot: a, kind: { pal, thatch: false, chimney: false, ...kind } }); };
+  const box = (dx, dy, it) => { const [x, y] = at(dx, dy); out.push({ shape: 'box', rot: a, ...it, x, y }); };
+  const frame = (dx, dy, L, D, H, rise) => {
+    if (!b.paid && !(b.progress > 0)) return;
+    const [x, y] = at(dx, dy); out.push({ shape: 'frame', x, y, rot: a, L, D, H, rise, progress: b.progress > 0 ? b.progress : 0.15 });
+  };
+  const S = { // per type: the body's centre (about ox, oy), size, wall and roof rise
+    granary: [0.5, -0.5, 13, 9, 4, 5], longhouse: [0, -0.5, 38, 11, 4, 7], mill: [0, 0, 10, 8, 9, 3], bakehouse: [-2.5, -0.5, 9, 7, 4, 4],
+    tannery: [-5.5, -4.5, 11, 7, 4, 4], weaver: [-2.5, -4.5, 13, 7, 4, 4], smithy: [-2, -4.5, 12, 7, 4, 4],
+  }[b.type];
+  if (!S) return out;
+  const [dx, dy, L, D, wall, rise] = S;
+  if (!b.built) { frame(dx, dy, L, D, b.type === 'mill' ? 12 : wall + (b.type === 'granary' ? 2 : 0), rise); return out; }
+  if (b.type === 'granary') {
+    house(dx, dy, { L, D, wall, rise, walls: 'stone', lift: 2 });
+    for (const [sx, sy] of [[-5, -3], [5, -3], [-5, 3], [5, 3], [0, 0]]) box(dx + sx, dy + sy, { L: 1.6, D: 1.6, H: 2, mat: 'stone', shadow: false });
+  } else if (b.type === 'longhouse') house(dx, dy, { L, D, wall, rise });
+  else if (b.type === 'mill') {
+    // the post and its trestle, the weatherboarded body high on it with a small gable roof, the sails on its front
+    box(dx, dy, { L: 2, D: 2, H: 6, mat: 'timber' });
+    box(dx, dy, { L: 7, D: 1, H: 1.2, mat: 'timber', shadow: false }); box(dx, dy, { L: 1, D: 7, H: 1.2, mat: 'timber', shadow: false });
+    house(dx, dy, { L, D, wall, rise, walls: 'board', pal: MILL_ROOF, lift: 6 });
+    box(dx, dy - D / 2 - 3, { L: 1.2, D: 6, H: 1, z0: 3, mat: 'timber', shadow: false });       // the tail pole behind
+    const hub = 6 + wall - 2, fy = dy + D / 2 + 0.8;
+    box(dx, fy, { L: 24, D: 0.5, H: 0.8, z0: hub - 0.4, mat: 'timber' });
+    box(dx, fy, { L: 0.8, D: 0.5, H: 24, z0: hub - 12, mat: 'timber' });
+    for (const [sx, sz, w, h] of [[-7.5, 0.6, 8, 2.6], [7.5, -3.2, 8, 2.6], [-1.7, 3, 2.6, 8], [1.7, -11, 2.6, 8]]) box(dx + sx, fy + 0.1, { L: w, D: 0.3, H: h, z0: hub + sz, mat: 'cloth', shadow: false });
+    box(dx, fy + 0.4, { L: 1.6, D: 0.6, H: 1.6, z0: hub - 0.8, mat: 'timber', shadow: false });
+  } else if (b.type === 'bakehouse') {
+    house(dx, dy, { L, D, wall, rise });
+    box(dx + 2, dy, { L: 1.8, D: 1.8, H: wall + rise + 2.5, mat: 'stone' });
+    const [x, y] = at(5, 1);
+    out.push({ shape: 'cone', x, y, r0: 3.4, r1: 0.8, H: 5, mat: 'clay', n: 10 });
+  } else if (b.type === 'tannery' || b.type === 'weaver') house(dx, dy, { L, D, wall, rise, walls: 'plank' });
+  else if (b.type === 'smithy') {
+    house(dx, dy, { L, D, wall, rise, walls: 'stone' });
+    box(2, -7.5, { L: 2.6, D: 2.6, H: wall + rise + 3, mat: 'stone', top: 'soot' });
+    const fb = b.bloom;
+    if (fb && (fb.built || fb.progress > 0)) {
+      const [x, y] = at(-12, 4);
+      out.push({ shape: 'cone', x, y, r0: 4, r1: 2.5, H: fb.built ? 9 : 9 * Math.min(1, fb.progress), mat: 'clay', n: 10 });
+    }
+  }
+  return out;
+}
