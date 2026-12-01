@@ -1,5 +1,6 @@
 // The bars and the ledger, drawn over the map.
-import { SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed } from './sim.js';
+import { SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed,
+  boardOf, moveJob, setCrew, toggleLock, setStewards, setAim, asNeeded, maxCrew, stewardsNeeded, FOLK_PER_STEWARD } from './sim.js';
 
 const GOOD_NAMES = { grain: 'Grain', fish: 'Fish', meat: 'Meat', milk: 'Milk', wild: 'Wild food' };
 const MAT_NAMES = [['wood', 'Wood'], ['stone', 'Stone'], ['clay', 'Clay'], ['copper', 'Copper ore'], ['hides', 'Hides'], ['wool', 'Wool'],
@@ -42,7 +43,7 @@ const HELP = [
   ['+ and -', 'Draw near or stand back.'],
   ['Space', 'Halt or go on.'],
   ['1 2 3 4', 'Pace of the seasons: 1×, 2×, 4×, 8×.'],
-  ['B, L', 'Works or Ledger.'],
+  ['B, L, J', 'Works, Ledger or Jobs.'],
   ['F', 'Break a field.'],
   ['R', 'Change the rations.'],
   ['Esc', 'This menu.'],
@@ -72,7 +73,7 @@ export function makeUI(view, on) {
   const panel = h('div', 'panel');
   const tabs = h('div', 'tabs');
   const tabBtns = {};
-  for (const [k, name, key] of [['works', 'Works', 'B'], ['ledger', 'Ledger', 'L']]) {
+  for (const [k, name, key] of [['works', 'Works', 'B'], ['ledger', 'Ledger', 'L'], ['jobs', 'Jobs', 'J']]) {
     const b = h('button', 'tab', name);
     b.dataset.tab = k; b.title = `${name} (${key})`;
     b.addEventListener('click', () => setTab(k));
@@ -100,7 +101,10 @@ export function makeUI(view, on) {
   const ledger = h('div', 'ledger');
   const sheet = h('div', 'sheet');
   ledger.append(sheet);
-  pbody.append(worksPane, ledger);
+  const jobs = h('div', 'ledger jobs');
+  const jsheet = h('div', 'sheet');
+  jobs.append(jsheet);
+  pbody.append(worksPane, ledger, jobs);
   panel.append(tabs, pbody);
 
   // The start screen: three ways to begin.
@@ -269,6 +273,68 @@ export function makeUI(view, on) {
     sheet.append(ch);
   }
 
+  function drawJobs() {
+    const st = state.settlements[0];
+    jsheet.textContent = '';
+    jsheet.append(h('h2', '', 'Jobs'));
+    if (st.kind === 'band') { jsheet.append(h('p', 'sub', 'The band shares its work round the fire. Settle to set folk to jobs.')); return; }
+    const board = boardOf(st), last = st.jobsLast || { hands: {}, idle: 0, managed: 0 };
+    const folk = folkOf(st), need = stewardsNeeded(st), n = board.stewards;
+    const act = f => () => { f(); drawJobs(); };
+    const btn = (label, title, f, cls = '') => { const b = h('button', 'btn small ' + cls, label); if (title) b.title = title; b.addEventListener('click', act(f)); return b; };
+    const sline = h('div', 'jline');
+    sline.append(h('strong', 'grow', `Stewards: ${n}`), btn('−', 'Fewer stewards', () => setStewards(st, n - 1)), btn('+', 'More stewards', () => setStewards(st, n + 1)));
+    jsheet.append(sline, h('p', 'sub', `Needed: ${need} for ${folk} folk.`));
+    if (!n) jsheet.append(h('p', 'sub', 'No stewards. Hands go down the board in your order.'));
+    else if (n < need) jsheet.append(h('p', 'sub', `They look after ${Math.min(folk, n * FOLK_PER_STEWARD)} of ${folk} folk; the rest work by your order.`));
+    const aims = h('div', 'aims' + (n ? '' : ' dim'));
+    for (const [a, name] of [['needs', 'Fill needs'], ['food', 'Food'], ['wood', 'Wood and building'], ['crafts', 'Crafts']]) {
+      const b = btn(name, 'What the stewards see to first', () => setAim(st, a), board.aim === a ? 'on' : '');
+      aims.append(b);
+    }
+    jsheet.append(aims);
+    if (n && st.gaps) {
+      const names = { food: 'food', wood: 'wood', build: 'building stone', cloth: 'clothing', tools: 'tools' };
+      const short = Object.keys(names).filter(k => st.gaps[k] > 0.15).map(k => names[k]);
+      jsheet.append(h('p', 'sub', short.length ? 'Short of: ' + short.join(', ') + '.' : 'Nothing is short.'));
+    }
+    const has = {
+      fields: st.fields.length > 0, herd: st.herd > 0, fish: !!st.dockHands,
+      build: (st.buildings || []).some(b => !b.built || b.bloom && !b.bloom.built),
+    };
+    for (const k of WORKSHOPS) has[k] = (st.buildings || []).some(b => b.type === k);
+    const sites = {};
+    for (const w of st.works || []) sites[w.type] = (sites[w.type] || 0) + 1;
+    const NAMES = { fields: 'Fields', herd: 'Herd', fish: 'Fishing', build: 'Building', smithy: 'Smithy', weaver: 'Weaving shed', tannery: 'Tannery',
+      wood: 'Woodcutters', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine' };
+    jsheet.append(h('h3', '', 'The board'));
+    const grid = h('div', 'jobgrid');
+    grid.append(h('span', 'hd', ''), h('span', 'hd', 'Job'), h('span', 'hd n', 'Hands'), h('span', 'hd c', 'Crew'), h('span', 'hd', ''));
+    const shown = board.order.filter(k => has[k] || sites[k]);
+    shown.forEach((k, i) => {
+      const mv = h('span', 'mv');
+      // moves step past rows not shown here, so a click always passes a row in view
+      const up = h('button', 'btn small tiny', '▲'), dn = h('button', 'btn small tiny', '▼');
+      up.title = 'Higher on the board'; dn.title = 'Lower on the board';
+      up.disabled = i === 0; dn.disabled = i === shown.length - 1;
+      mv.append(up, dn);
+      const crew = h('span', 'c');
+      if (asNeeded(k)) crew.append(h('em', '', 'as needed'));
+      else {
+        const lim = board.limit[k] ?? 0, tip = 'Hands past the usual crew bring in half as much';
+        const minus = btn('−', tip, () => setCrew(st, k, lim - 1), 'tiny'), plus = btn('+', tip, () => setCrew(st, k, lim + 1), 'tiny');
+        minus.disabled = lim <= 0; plus.disabled = lim >= maxCrew(st, k);
+        crew.append(minus, h('span', 'cn', (sites[k] > 1 ? `${lim} each` : `${lim}`)), plus);
+      }
+      const lock = btn(board.lock[k] ? 'Locked' : 'Lock', 'The stewards leave a locked job as you set it', () => toggleLock(st, k), 'tiny lock' + (board.lock[k] ? ' on' : ''));
+      grid.append(mv, h('span', 'jn', NAMES[k]), h('span', 'n', String(Math.round(last.hands[k] || 0))), crew, lock);
+      up.addEventListener('click', () => { const t = shown[i - 1]; while (board.order.indexOf(k) > board.order.indexOf(t)) moveJob(st, k, -1); drawJobs(); });
+      dn.addEventListener('click', () => { const t = shown[i + 1]; while (board.order.indexOf(k) < board.order.indexOf(t)) moveJob(st, k, +1); drawJobs(); });
+    });
+    jsheet.append(grid);
+    jsheet.append(h('p', 'sub', `Idle, foraging: ${Math.round(last.idle || 0)}`));
+  }
+
   function render() {
     const s = state, ui = lastUI;
     const st = s.settlements[0];
@@ -276,6 +342,7 @@ export function makeUI(view, on) {
     for (const [k, b] of Object.entries(tabBtns)) b.classList.toggle('on', k === tab);
     worksPane.style.display = tab === 'works' ? '' : 'none';
     ledger.style.display = tab === 'ledger' ? '' : 'none';
+    jobs.style.display = tab === 'jobs' ? '' : 'none';
     for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = (band || (LATER[k] && !LATER[k](st))) ? 'none' : ''; }
     row.style.display = band ? 'none' : '';
     bandNote.style.display = band ? '' : 'none';
@@ -284,6 +351,7 @@ export function makeUI(view, on) {
     settleBtn.style.display = ui.canSettle ? '' : 'none';
     rationBtn.textContent = ''; rationBtn.append(h('small', '', 'Rations'), h('span', '', RATIONS[s.ration]));
     if (tab === 'ledger') { const y = pbody.scrollTop; drawLedger(); pbody.scrollTop = y; }
+    if (tab === 'jobs') { const y = pbody.scrollTop; drawJobs(); pbody.scrollTop = y; }
   }
 
   return {

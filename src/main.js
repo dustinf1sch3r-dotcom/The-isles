@@ -707,6 +707,7 @@ window.addEventListener('keydown', e => {
   else if (k in SPEED_FOR) setSpeed(SPEED_FOR[k]);
   else if (k === 'b') bars.tab('works');
   else if (k === 'l') bars.tab('ledger');
+  else if (k === 'j') bars.tab('jobs');
   else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; refresh(); } }
   else if (k === 'r') { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); }
   else if (k === '+' || k === '=') zoomAt(W / 2, H / 2, 1.25);
