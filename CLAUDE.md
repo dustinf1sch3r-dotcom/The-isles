@@ -147,6 +147,9 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   (nudged, turned to its way) and its new track: the real art, paled, with a soft glow (`drawGhost` in art.js). Refused:
   a red crossed mark on the tile and the reason by the cursor. Cottages a click would pull down get the red marks
   ('Pulls down a cottage.'); over a work a click would take away, red marks and 'A click takes it away.'
+- Mills (Dustin 2026-12-01): every mill raised is the farm village's windmill (round red cap, `windmillCap` in art.js), never a
+  post mill. Sails face south on every mill (one wind) and turn only while worked: the starting windmill takes the first crew of
+  6, then built mills in turn (`makeSails`/`millsTurning` in main.js). Timber frame while raised; the ghost draws still sails.
 - Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in. Tool poses only at the workplace
   (sown tiles, on/next to the deposit, the wood edge, workshop stations); about the houses folk stand, talk and play. Folk never
   stand or walk on a house or building (turned boxes block the walk grid). Pastured sheep keep a fixed spot a step inside the wall

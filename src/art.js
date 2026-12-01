@@ -518,14 +518,23 @@ export function drawTree(v, sub = 0) {
 // The windmill from above: a round tower under its cap. The sails turn in an upright wheel on the cap's
 // south side, so from above they show edge-on (see drawSailBlade), and their shadow turns on the ground.
 export function drawWindmillBody() {
-  const S = 16, [c, g] = canvas(S, S), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5), cx = 7, cy = 7, r = 6;
+  const S = 16, [c, g] = canvas(S, S), put = painter(g);
+  windmillCap((fx, fy, col, a) => { g.globalAlpha = a; put(7 + fx / RES, 7 + fy / RES, col, 1 / RES); });
+  g.globalAlpha = 1;
+  return c;
+}
+// The windmill's round cap and its shadow, fine pixel by fine pixel about the cap's middle: F(dx, dy, colour, alpha),
+// dx and dy in fine pixels. Shared by the farm village's windmill and every mill raised after.
+function windmillCap(F) {
+  const r = 6;
   const body = hex('#8c4a30'), lit = hex('#a85f3c'), hi = hex('#b86c46'), dk = hex('#4e2818'), mid = hex('#7a4028');
-  for (let y = 0; y < S * 2; y++) for (let x = 0; x < S * 2; x++) {
-    const d = Math.hypot(x / 2 + 0.25 - cx - 2, y / 2 + 0.25 - cy - 2);
-    if (d < r) f(x / 2, y / 2, d > r - 0.6 ? 'rgba(25,20,10,0.25)' : 'rgba(25,20,10,0.45)');
+  const at = q => q / RES + 0.25;
+  for (let y = -r * RES; y < (r + 4) * RES; y++) for (let x = -r * RES; x < (r + 4) * RES; x++) {
+    const d = Math.hypot(at(x) - 2, at(y) - 2);
+    if (d < r) F(x, y, [25, 20, 10], d > r - 0.6 ? 0.25 : 0.45);
   }
-  for (let y = 0; y < S * 2; y++) for (let x = 0; x < S * 2; x++) {
-    const dx = x / 2 + 0.25 - cx, dy = y / 2 + 0.25 - cy, d = Math.hypot(dx, dy);
+  for (let y = -r * RES; y < r * RES; y++) for (let x = -r * RES; x < r * RES; x++) {
+    const dx = at(x), dy = at(y), d = Math.hypot(dx, dy);
     if (d >= r) continue;
     const l = -(dx + dy) / r;
     // the cap's boards run round it in rings, with a seam every few
@@ -536,10 +545,11 @@ export function drawWindmillBody() {
     if (d < 2.6) col = hex('#6e3a24');
     if (d < 2.6 && d > 2.1) col = hex('#5a2e1c');
     if (d < 1) col = hex('#4a2616');
-    f(x / 2, y / 2, col);
+    F(x, y, col, 1);
   }
-  return c;
 }
+// Where the sails' hub sits from the middle of a windmill's cap (on its south rim), in world pixels.
+export const SAIL_HUB = [1, 6];
 
 // One sail seen from above, lying along +x from the hub: the stock (a dark line) and the cloth beside it.
 export function drawSailBlade() {
@@ -1442,11 +1452,11 @@ function makeTurned(put, fine) {
   };
 }
 // One building, at its tile, turned.
-function drawBuilding(turned, b) {
+function drawBuilding(turned, b, still) {
     const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8, a = b.rot || 0;
     if (b.type === 'granary') turned(a, cx, cy, p => granary(p, cx, cy, b));
     else if (b.type === 'longhouse') turned(a, cx, cy, p => longhouse(p, cx, cy, b));
-    else if (b.type === 'mill') turned(a, cx, cy, p => postMill(p, cx, cy, b));
+    else if (b.type === 'mill') turned(0, cx, cy, p => windmill(p, cx, cy, b, still)); // round, sails always to the south
     else if (b.type === 'bakehouse') turned(a, cx, cy, p => bakehouse(p, cx, cy, b));
     // a workshop's yard is its tile and the tiles beside and above it
     else if (b.type === 'tannery') turned(a, cx, cy - 8, p => tannery(p, cx, cy - 8, b));
@@ -1523,7 +1533,7 @@ export function drawGhost(world, ghost) {
   const turned = makeTurned(put, fine);
   for (const b of ghost.buildings || []) {
     if (b.type === 'bloomery') { const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8; turned(b.rot || 0, cx, cy - 8, p => bloomery(p, cx - 12, cy - 6, { ...b, built: true })); }
-    else drawBuilding(turned, { ...b, built: true, progress: 1, paid: true, bloom: null });
+    else drawBuilding(turned, { ...b, built: true, progress: 1, paid: true, bloom: null }, true); // a mill's sails drawn standing
   }
   // not yet raised: the whole paled a little, ringed by a soft light glow so it reads as a ghost over the map
   const glow = hex('#fff4d6'), solid = new Uint8Array(FW * FH);
@@ -2009,40 +2019,27 @@ function granary(put, cx, cy, b) {
   for (let fx = 0; fx < L * RES; fx++) for (let k = 0; k < RES; k++) F(x0 * RES + fx, (y0 + D + 2) * RES + k, [20, 16, 10], k === 0 ? 0.6 : 0.4);
   for (const x of [1, 6, 11]) staddle(put, (x0 + x) * RES, (y0 + D + 2) * RES);
 }
-// The post mill: a square weatherboarded body on its post, a tail-pole behind, four lattice sails with cloth across.
-function postMill(put, cx, cy, b) {
-  const F = put.fine, x0 = cx - 5, y0 = cy - 5;
-  if (!b.built) { raising(put, x0, y0, 10, 8, b, false); return; }
-  const X = x0 * RES, Y = y0 * RES, W = 10 * RES;
-  const BD = ['#8d8070', '#7a6e60', '#9a8d7b'].map(hex), GAP = hex('#4e4438'), LITE = hex('#b3a690');
-  const POLE = hex('#5b3e24'), POLEL = hex('#7a5634'), FRAME = hex('#6b5034'), CLOTH = hex('#ddd3bb'), CLOTHD = hex('#c2b69c');
-  // the tail-pole reaching back from the body down to the ground, a cartwheel at its foot
-  for (let k = 0; k < 12; k++) { F(X + W / 2, Y + W + k, k % 3 ? POLE : POLEL); F(X + W / 2 + 1, Y + W + k, POLEL); F(X + W / 2 + 2, Y + W + k + 1, SHADE, 0.3); }
-  for (let k = -2; k <= 3; k++) F(X + W / 2 + k, Y + W + 12, POLE);
-  // shadow, then the body in horizontal boards, lit top-left, darker down-right
-  for (let fy = 0; fy < W; fy++) for (let fx = 0; fx < W; fx++) F(X + fx + 4, Y + fy + 5, SHADE, 0.32);
-  for (let fy = 0; fy < W; fy++) for (let fx = 0; fx < W; fx++) {
-    let col = fy % 3 === 2 ? GAP : BD[Math.floor(hash(fy / 3 | 0, fx >> 2, cx) * 3)];
-    if (fy % 3 === 0) col = shift(col, 10);
-    if (fx === 0 || fy === 0) col = LITE; else if (fx === W - 1 || fy === W - 1) col = shift(col, -30); else if (fx + fy > W * 1.2) col = shift(col, -12);
-    F(X + fx, Y + fy, col);
+// A mill: the same round-capped windmill as the farm village's own. Its sails are drawn by the map (main.js) so they
+// can turn; with still set (the placing ghost), they are drawn here, standing level, with their shadow.
+function windmill(put, cx, cy, b, still) {
+  const F = put.fine;
+  if (!b.built) { raising(put, cx - 6, cy - 6, 12, 10, b, false); return; }
+  const X = cx * RES, Y = cy * RES;
+  windmillCap((dx, dy, col, a) => F(X + dx, Y + dy, col, a));
+  if (!still) return;
+  const hx = X + SAIL_HUB[0] * RES, hy = Y + SAIL_HUB[1] * RES, L = 20 * RES;
+  const FRAME = hex('#5b4632'), FRAMEL = hex('#76604a'), CLOTH = hex('#e6dbbf'), CLOTHL = hex('#efe6cd'), CLOTH2 = hex('#cfc2a0');
+  // the shadow of the whole wheel, cast down and to the right (as the turning sails' shadow is)
+  const sh = new Set();
+  for (let k = -L; k <= L; k++) for (let w = 0; w < 5; w++) { sh.add((hx + 12 + k) + ',' + (hy + 14 + w)); sh.add((hx + 10 + w + Math.round(k * 0.55)) + ',' + (hy + 16 + Math.round(k * 0.4))); }
+  for (const q of sh) { const [x, y] = q.split(',').map(Number); F(x, y, SHADE, 0.22); }
+  // the two level sails, edge-on: the stock, and the cloth on its upper side
+  for (const s of [-1, 1]) for (let k = 0; k < L; k++) {
+    const x = hx + s * k;
+    F(x, hy + 4, FRAME); F(x, hy + 5, FRAMEL);
+    if (k >= 6 && k < L - 2) { F(x, hy, FRAME); F(x, hy + 1, CLOTHL); F(x, hy + 2, k % 4 ? CLOTH : CLOTH2); F(x, hy + 3, CLOTH); }
   }
-  doorFine(put, X + W / 2 - 1, Y + W - 4, 4, 4);
-  // four sails from the hub at the front of the body, each a stock with a lattice of cloth to one side
-  const hx = X + W / 2, hy = Y + 2;
-  for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
-    for (let k = 2; k < 17; k++) {
-      const sx = hx + dx * k, sy = hy + dy * k;
-      F(sx + 2, sy + 3, SHADE, 0.22);
-      F(sx, sy, FRAME); F(sx + dx, sy, FRAME);
-      if (k > 4) for (let w = 1; w <= 3; w++) { // cloth on one side of the stock (turning the same way round)
-        const px = sx + dy * w, py = sy - dx * w;
-        const col = w === 3 || k % 4 === 0 ? FRAME : w === 1 ? CLOTH : CLOTHD;
-        F(px, py, col); F(px + dx, py, col);
-      }
-    }
-  }
-  for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) F(hx + x, hy + y, x + y < 0 ? POLEL : POLE);
+  for (let y = -2; y < 4; y++) for (let x = -3; x < 3; x++) F(hx + x, hy + 2 + y, x + y < -1 ? hex('#5a4028') : hex('#3e2a1a'));
 }
 
 // The bakehouse: a little cottage under red tile, a cob oven humped onto its end, a chimney, and a stack of oven wood.
