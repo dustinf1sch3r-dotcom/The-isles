@@ -20,7 +20,8 @@ const urlStart = STARTS.includes(params.get('start')) ? params.get('start') : nu
 // before the region map. A new game with no site named starts on the region's farm start (or the start asked for).
 function peekSave() { try { const d = JSON.parse(localStorage.getItem(SAVE) || 'null'); return d && d.v === 1 && d.seed === seed && d.settlements ? d : null; } catch (e) { return null; } }
 let site = params.has('site') ? Math.max(0, parseInt(params.get('site'), 10) || 0) : null;
-const oldMap = params.get('map') === 'old';   // the old seeded map (tools/shot.js checks placement on it)
+const oldMap = params.get('map') === 'old';
+const ISO = params.get('view') === 'iso';   // the isometric view, on trial until it takes over   // the old seeded map (tools/shot.js checks placement on it)
 if (!oldMap) {
   const d = peekSave();
   if (site == null && d) site = d.site ?? null;
@@ -608,30 +609,96 @@ if (mill) {
 
 const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes, tint: seasons.uniforms.uGround });
 
-// --- Camera: centre (cx, cy) in data coords, scale = screen (CSS) px per art px ---
-const cam = { cx: world.village.x, cy: world.village.y, scale: 1 };
+// --- Camera: centre (cx, cy) in data coords (on the ground). Flat: scale = screen (CSS) px per art px.
+// Isometric (?view=iso): the ground is a 2:1 diamond, the map's north-west corner at the top; scale is a zoom step,
+// and an art px across the ground is 2 * scale screen px wide. From zoom 1 up the canvas draws at 1/scale and the
+// browser blows it up with whole pixels (canvas image-rendering: pixelated), so the pixels stay crisp squares.
+const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
 let W = 1, H = 1;
-const minScale = () => Math.min(W / SIZE, H / SIZE);
+const ISO_A = 2;                                  // screen px per art px along the ground's x at zoom 1
+const isoFit = () => Math.min(W / (2 * SIZE), H / SIZE) / ISO_A;
+const ISO_STEPS = [0.5, 1, 2, 3, 4];
+const isoSteps = () => [isoFit(), ...ISO_STEPS.filter(s => s > isoFit() * 1.15)];
+const minScale = () => (ISO ? isoFit() : Math.min(W / SIZE, H / SIZE));
 const MAX_SCALE = 4;
+// how many screen px the canvas's own px are (whole steps from zoom 1)
+const pxSize = () => (ISO ? Math.max(1, Math.floor(cam.scale)) : 1);
+let snap = { cx: 0, cy: 0 }, VX = 0, VY = 0;   // VX, VY: the screen point the centre is drawn at                      // the centre as drawn (iso: on whole canvas px)
+// screen offset (from the view's centre) <-> ground offset (from the camera's centre)
+function offData(dsx, dsy) {
+  if (!ISO) return [dsx / cam.scale, dsy / cam.scale];
+  const A = ISO_A * cam.scale;
+  return [dsx / (2 * A) + dsy / A, dsy / A - dsx / (2 * A)];
+}
+function offScreen(dx, dy) {
+  if (!ISO) return [dx * cam.scale, dy * cam.scale];
+  const A = ISO_A * cam.scale;
+  return [A * (dx - dy), A * (dx + dy) / 2];
+}
+// the ground point under a screen point (relative to the view)
+function dataAt(sx, sy) { const [dx, dy] = offData(sx - VX, sy - VY); return { x: snap.cx + dx, y: snap.cy + dy }; }
+// half the width and height of the ground in view (iso: the box round the diamond the screen covers)
+function halfSeen() {
+  if (!ISO) return [W / 2 / cam.scale, H / 2 / cam.scale];
+  const A = ISO_A * cam.scale, h = W / (4 * A) + H / (2 * A);
+  return [h, h];
+}
 
 function clamp() {
+  if (ISO) {
+    const steps = isoSteps();
+    cam.scale = steps.reduce((b, s) => (Math.abs(Math.log(s / cam.scale)) < Math.abs(Math.log(b / cam.scale)) ? s : b), steps[0]);
+    if (cam.scale <= steps[0] + 1e-9) { cam.cx = SIZE / 2; cam.cy = SIZE / 2; }
+    cam.cx = Math.max(0, Math.min(SIZE, cam.cx)); cam.cy = Math.max(0, Math.min(SIZE, cam.cy));
+    return;
+  }
   cam.scale = Math.max(minScale(), Math.min(MAX_SCALE, cam.scale));
   const hw = W / 2 / cam.scale, hh = H / 2 / cam.scale;
   cam.cx = hw * 2 >= SIZE ? SIZE / 2 : Math.max(hw, Math.min(SIZE - hw, cam.cx));
   cam.cy = hh * 2 >= SIZE ? SIZE / 2 : Math.max(hh, Math.min(SIZE - hh, cam.cy));
 }
 
+const ISO_UP = new THREE.Vector3(0, 0, 1);
+// looking from the south-east, 30 degrees above the ground: a square tile shows as a 2:1 diamond
+const ISO_BACK = new THREE.Vector3(Math.cos(Math.PI / 6) / Math.SQRT2, -Math.cos(Math.PI / 6) / Math.SQRT2, Math.sin(Math.PI / 6));
+let bufW = 0, bufH = 0;
 function applyCamera() {
   clamp();
-  const hw = W / 2 / cam.scale, hh = H / 2 / cam.scale;
-  camera.left = -hw; camera.right = hw; camera.top = hh; camera.bottom = -hh;
-  camera.position.x = cam.cx; camera.position.y = wy(cam.cy);
+  if (!ISO) {
+    snap = { cx: cam.cx, cy: cam.cy }; VX = W / 2; VY = H / 2;
+    const hw = W / 2 / cam.scale, hh = H / 2 / cam.scale;
+    camera.left = -hw; camera.right = hw; camera.top = hh; camera.bottom = -hh;
+    camera.position.x = cam.cx; camera.position.y = wy(cam.cy);
+    camera.updateProjectionMatrix();
+    return;
+  }
+  // the canvas: 1/p of the view, blown up p times by the browser
+  const p = pxSize(), bw = Math.ceil(W / p), bh = Math.ceil(H / p);
+  if (bw !== bufW || bh !== bufH) {
+    bufW = bw; bufH = bh; renderer.setPixelRatio(1); renderer.setSize(bw, bh, false);
+    // the canvas is shown at exactly p screen px a px, a little past the view's right and bottom edge
+    renderer.domElement.style.width = bw * p + 'px'; renderer.domElement.style.height = bh * p + 'px';
+  }
+  VX = bw * p / 2; VY = bh * p / 2;
+  // the centre on whole canvas px, so the ground does not crawl as the view pans
+  const A = ISO_A * cam.scale / p;                // canvas px per art px
+  const sx = A * (cam.cx - cam.cy), sy = A * (cam.cx + cam.cy) / 2;
+  const qx = Math.round(sx - bw / 2) + bw / 2, qy = Math.round(sy - bh / 2) + bh / 2;
+  snap = { cx: qx / (2 * A) + qy / A, cy: qy / A - qx / (2 * A) };
+  const u = A * Math.SQRT2;                       // canvas px per world unit, across the view
+  camera.left = -bw / 2 / u; camera.right = bw / 2 / u; camera.top = bh / 2 / u; camera.bottom = -bh / 2 / u;
+  camera.near = -4000; camera.far = 4000;
+  const at = new THREE.Vector3(snap.cx, wy(snap.cy), 0);
+  camera.up.copy(ISO_UP);
+  camera.position.copy(at).addScaledVector(ISO_BACK, 1000);
+  camera.lookAt(at);
   camera.updateProjectionMatrix();
 }
 
 function resize() {
   const r = view.getBoundingClientRect();
   W = Math.max(1, r.width); H = Math.max(1, r.height);
+  if (ISO) { bufW = bufH = 0; applyCamera(); return; }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(W, H, false);
   applyCamera();
@@ -642,6 +709,7 @@ function startView() {
   const r = view.getBoundingClientRect();
   W = Math.max(1, r.width); H = Math.max(1, r.height);
   const st = sim.settlements[0];
+  if (ISO) { cam.scale = 1; cam.cx = isFarm() ? world.village.x : st.x; cam.cy = isFarm() ? world.village.y : st.y; return; }
   if (!isFarm()) { cam.scale = st.kind === 'band' ? 2.6 : 2.4; cam.cx = st.x; cam.cy = st.y + 4; return; }
   if (!world.dock) { cam.scale = 2; cam.cx = world.village.x; cam.cy = world.village.y; return; }
   // measured out from the village toward the water, east or west
@@ -656,14 +724,23 @@ resize();
 window.addEventListener('resize', resize);
 if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
 
-// Zoom about a screen point (sx, sy) relative to the view.
+// Zoom about a screen point (sx, sy) relative to the view. Iso: by whole steps (factor > 1 one step in).
 function zoomAt(sx, sy, factor) {
-  const before = { x: cam.cx + (sx - W / 2) / cam.scale, y: cam.cy + (sy - H / 2) / cam.scale };
-  cam.scale = Math.max(minScale(), Math.min(MAX_SCALE, cam.scale * factor));
-  cam.cx = before.x - (sx - W / 2) / cam.scale;
-  cam.cy = before.y - (sy - H / 2) / cam.scale;
+  const before = dataAt(sx, sy);
+  if (ISO) {
+    const steps = isoSteps(), i = steps.findIndex(s => Math.abs(s - cam.scale) < 1e-6);
+    const j = Math.max(0, Math.min(steps.length - 1, (i < 0 ? 0 : i) + (factor > 1 ? 1 : factor < 1 ? -1 : 0)));
+    if (j === i) return;
+    cam.scale = steps[j];
+  } else cam.scale = Math.max(minScale(), Math.min(MAX_SCALE, cam.scale * factor));
+  applyCamera();
+  const [dx, dy] = offData(sx - VX, sy - VY);
+  cam.cx = before.x - dx; cam.cy = before.y - dy;
   applyCamera();
 }
+// move the view by a drag of (dsx, dsy) screen px
+function panBy(dsx, dsy) { const [dx, dy] = offData(dsx, dsy); cam.cx -= dx; cam.cy -= dy; applyCamera(); }
+let wheelAcc = 0;
 
 // --- Input: pointer events for drag and pinch, wheel for zoom ---
 const el = renderer.domElement;
@@ -694,18 +771,17 @@ el.addEventListener('pointermove', e => {
   if (tap) { const [x, y] = local(e); tap.moved = Math.max(tap.moved, Math.hypot(x - tap.x, y - tap.y)); }
   const p = [...pointers.values()];
   if (gesture?.mode === 'pan' && p.length === 1) {
-    cam.cx -= (p[0][0] - gesture.x) / cam.scale;
-    cam.cy -= (p[0][1] - gesture.y) / cam.scale;
+    const dsx = p[0][0] - gesture.x, dsy = p[0][1] - gesture.y;
     gesture.x = p[0][0]; gesture.y = p[0][1];
     if (tap && tap.moved >= 6) el.style.cursor = 'grabbing';
-    applyCamera();
+    panBy(dsx, dsy);
   } else if (gesture?.mode === 'pinch' && p.length >= 2) {
     const [a, b] = p;
     const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
-    cam.cx -= (mx - gesture.mx) / cam.scale;
-    cam.cy -= (my - gesture.my) / cam.scale;
-    zoomAt(mx, my, d / gesture.d);
-    gesture.mx = mx; gesture.my = my; gesture.d = d;
+    panBy(mx - gesture.mx, my - gesture.my);
+    if (!ISO) { zoomAt(mx, my, d / gesture.d); gesture.d = d; }
+    else if (d / gesture.d > 1.4 || d / gesture.d < 0.7) { zoomAt(mx, my, d / gesture.d); gesture.d = d; }
+    gesture.mx = mx; gesture.my = my;
   }
   e.preventDefault();
 });
@@ -713,7 +789,7 @@ const up = e => {
   const wasTap = tap && pointers.size === 1 && pointers.has(e.pointerId) && tap.moved < 6 && e.type === 'pointerup';
   pointers.delete(e.pointerId); startGesture();
   if (wasTap && !choosing && !bars.asking()) {
-    const x = cam.cx + (tap.x - W / 2) / cam.scale, y = cam.cy + (tap.y - H / 2) / cam.scale;
+    const { x, y } = dataAt(tap.x, tap.y);
     const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
     if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty, true);
     else if (ui.worksOpen && ui.works === 'coppice') toggleCoppiceAt(tx, ty, true);
@@ -729,7 +805,10 @@ el.addEventListener('pointercancel', up);
 el.addEventListener('wheel', e => {
   e.preventDefault();
   const [x, y] = local(e);
-  zoomAt(x, y, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)));
+  if (!ISO) { zoomAt(x, y, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015))); return; }
+  // iso zooms by whole steps: a mouse notch is one step, a trackpad's small moves add up to one
+  wheelAcc += e.deltaY * (e.deltaMode === 1 ? 33 : 1);
+  if (Math.abs(wheelAcc) >= 60) { zoomAt(x, y, wheelAcc < 0 ? 2 : 0.5); wheelAcc = 0; }
 }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());
 // a right click puts away the work being set
@@ -1053,7 +1132,13 @@ window.__isles = {
   shownHouses: () => shownHouses,
   openLedger: v => bars.openLedger(v),
   world: { seed, size: SIZE, houses: byType('house').length, trees: byType('tree').length },
-  cam: () => ({ ...cam }),
+  cam: () => ({ ...cam, iso: ISO, w: W, h: H }),
+  // the ground point under a screen point (view px), and the screen point over a ground point
+  dataAt: (sx, sy) => dataAt(sx, sy),
+  screenAt: (x, y) => { const [sx, sy] = offScreen(x - snap.cx, y - snap.cy); return { x: sx + VX, y: sy + VY }; },
+  steps: () => (ISO ? isoSteps() : null),
+  // the same, as the GPU draws it (the checks hold the two together)
+  screenGL: (x, y) => { const v = new THREE.Vector3(x, wy(y), 0).project(camera); const cw = ISO ? bufW * pxSize() : W, ch = ISO ? bufH * pxSize() : H; return { x: (v.x + 1) / 2 * cw, y: (1 - v.y) / 2 * ch }; },
   set: (cx, cy, scale) => { cam.cx = cx; cam.cy = cy; cam.scale = scale; applyCamera(); },
   village: () => ({ ...world.village }),
   dock: () => (world.dock ? { ...world.dock } : null),
@@ -1085,7 +1170,7 @@ function frame() {
   if (held.size && !ui.menu && !choosing) {
     let vx = 0, vy = 0;
     for (const k of held) { const d = PAN_KEYS[k]; if (d) { vx += d[0]; vy += d[1]; } }
-    if (vx || vy) { cam.cx += vx * 600 * dt / cam.scale; cam.cy += vy * 600 * dt / cam.scale; applyCamera(); }
+    if (vx || vy) panBy(-vx * 600 * dt, -vy * 600 * dt);
   }
   if (sails) sails.set(-t * 0.5);
   for (const m of marks) m.material.opacity = 0.6 + 0.4 * Math.sin(t * 5); // the marked cottages pulse
@@ -1109,8 +1194,9 @@ function frame() {
       m.scale.setScalar(0.6 + f * 1.1); m.material.opacity = 1 - f;
     });
   }
-  folk.update(sim, t, dt, choosing ? 0 : cam.scale);
-  ambient.update(t, dt, cam, ambientHouses, seasons.uniforms.uSnow.value);
+  folk.update(sim, t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
+  const [hw, hh] = halfSeen();
+  ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

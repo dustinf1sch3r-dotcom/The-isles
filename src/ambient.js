@@ -115,7 +115,7 @@ export function makeAmbient(THREE, scene, world, wy, material) {
   }
 
   function visible(cam, x, y, m) {
-    const hw = innerWidth / cam.scale / 2 + m, hh = innerHeight / cam.scale / 2 + m;
+    const hw = cam.hw + m, hh = cam.hh + m;
     return Math.abs(x - cam.cx) < hw && Math.abs(y - cam.cy) < hh;
   }
 

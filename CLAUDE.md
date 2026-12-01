@@ -13,7 +13,7 @@ region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no si
 Saves made before the region map (no `site`) load on the old seeded map; `?map=old` forces it (tools/shot.js uses it).
 
 Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put.
-Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: draft PR #64, a side branch not to merge yet (Dustin 2026-12-01): the region map prototype and the trade build plan in `docs/phase1-trade-plan.md` keep growing there.
+Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: draft PR #64, a side branch not to merge yet (Dustin 2026-12-01): the region map prototype and the trade build plan in `docs/phase1-trade-plan.md` keep growing there. Isometric view (Dustin 2026-12-01, full isometric, all picks as suggested): built in 4 PRs stacked on the home map work, behind `?view=iso` until the last flips it on. A: camera, ground, input (done). B: buildings as 3D blocks with painted pixel walls and roofs, snapped to the two grid facings. C: trees, folk, sheep, smoke, birds, snow as upright cutouts. D: make it the default, drop the flat view.
 
 ## Tech
 
@@ -62,6 +62,12 @@ Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.m
   which reads the sim's own rates). Ledger: Stores and Goods show 'Last year', the change over the last full year, from `lastYear.change`
   (sim notes `lastYear.stores` each winter).
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
+  Isometric (`?view=iso`): the camera looks from the south-east, 30 degrees up, so a tile is a 2:1 diamond with the map's
+  north-west corner at the top. `cam.scale` is then a zoom step (`isoSteps()`: whole map, 0.5, 1-4); at zoom 1 an art px across
+  the ground is 2 screen px wide. From zoom 1 up the canvas draws at 1/zoom size and is shown blown up with whole pixels
+  (image-rendering: pixelated), and the centre snaps to whole canvas px, so pixels stay crisp and still while panning.
+  All screen <-> ground sums go through `offData`/`offScreen`/`dataAt` (shot.js checks them against the GPU, `screenGL`).
+  The flat sprites still lie on the ground until PRs B and C stand them up.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
   standalone region-map page (layers, hover), drawing from src/region; `node proto/region/check.mjs` checks the generator. `docs/phase1-trade-plan.md` the build plan for trade. `old/` the previous game: never touch it.
 
