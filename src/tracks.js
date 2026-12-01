@@ -110,6 +110,58 @@ export function footprint(world, thing) {
   return [t - 1, t, t + 1, t - N - 1, t - N, t - N + 1];
 }
 
+// A building as it stands, turned to its road: its middle and half sizes (world px), as drawn in art.js.
+const BOX = { granary: [8, 7], mill: [8, 7], bakehouse: [8, 7], longhouse: [20, 8], tannery: [14, 11], weaver: [14, 11], smithy: [17, 11] };
+export function buildingBox(world, type, tile, rot = 0) {
+  const T = world.TILE, x = (tile % world.N + 0.5) * T, y = (Math.floor(tile / world.N) + 0.5) * T, [hx, hy] = BOX[type] || [8, 8];
+  return { x, y: BOX[type] && hx >= 14 ? y - T / 2 : y, hx, hy, rot };
+}
+// how far a point lies outside a box (0 inside)
+export function offBox(b, x, y) {
+  const dx = x - b.x, dy = y - b.y, c = Math.cos(b.rot), s = Math.sin(b.rot), lx = c * dx + s * dy, ly = -s * dx + c * dy;
+  return Math.hypot(Math.max(0, Math.abs(lx) - b.hx), Math.max(0, Math.abs(ly) - b.hy));
+}
+// two boxes closer than a gap
+export function boxesMeet(a, b, gap = 0) {
+  for (const [p, q] of [[a, b], [b, a]]) for (const r of [p.rot, p.rot + Math.PI / 2]) {
+    const ux = Math.cos(r), uy = Math.sin(r);
+    const ext = o => Math.abs(Math.cos(o.rot) * ux + Math.sin(o.rot) * uy) * o.hx + Math.abs(-Math.sin(o.rot) * ux + Math.cos(o.rot) * uy) * o.hy;
+    const d = Math.abs((q.x - p.x) * ux + (q.y - p.y) * uy);
+    if (d > ext(p) + ext(q) + gap) return false;
+  }
+  return true;
+}
+// points spread over a box, a little in from its edge, every few px
+export function boxPoints(b, inset = 1, step = 3) {
+  const out = [], c = Math.cos(b.rot), s = Math.sin(b.rot), ax = Math.max(0, b.hx - inset), ay = Math.max(0, b.hy - inset);
+  const nx = Math.max(1, Math.ceil(2 * ax / step)), ny = Math.max(1, Math.ceil(2 * ay / step));
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+    const lx = -ax + 2 * ax * i / nx, ly = -ay + 2 * ay * j / ny;
+    out.push([b.x + c * lx - s * ly, b.y + s * lx + c * ly]);
+  }
+  return out;
+}
+// the tiles a box covers
+export function boxTiles(world, b, inset = 1) {
+  const T = world.TILE, N = world.N, out = new Set();
+  for (const [x, y] of boxPoints(b, inset)) { const tx = Math.floor(x / T), ty = Math.floor(y / T); if (tx >= 0 && ty >= 0 && tx < N && ty < N) out.add(ty * N + tx); }
+  return out;
+}
+// how near a line of points (a road, track or path of width w) comes to a box, less its half width
+export function lineNearBox(b, pts, w) {
+  let best = Infinity;
+  const R = Math.hypot(b.hx, b.hy) + w + 4;
+  for (let k = 0; k < pts.length - 1; k++) {
+    const [ax, ay] = pts[k], [bx, by] = pts[k + 1];
+    if (Math.max(ax, bx) < b.x - R || Math.min(ax, bx) > b.x + R || Math.max(ay, by) < b.y - R || Math.min(ay, by) > b.y + R) continue;
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
+    for (let i = 0; i <= n; i++) best = Math.min(best, offBox(b, ax + (bx - ax) * i / n, ay + (by - ay) * i / n) - w / 2);
+  }
+  return best;
+}
+// a building's box, for one standing (or to be raised) on the map
+export const boxOf = (world, b) => buildingBox(world, b.type, b.tile, b.rot || 0);
+
 const hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
 const DIRS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
@@ -123,12 +175,13 @@ export function layTrack(world, state, thing) {
   if (old) return old;
   const { N, TILE } = world, farm = state.start === 'farm';
   const own = new Set(footprint(world, thing));
-  const fields = new Set([...st.fields, ...(st.coppices || []).flatMap(c => c.tiles)]);
+  // fields, coppice and pasture: a way never runs over them, nor over another work or building
+  const fields = new Set([...st.fields, ...(st.coppices || []).flatMap(c => c.tiles), ...(st.pastures || []).flatMap(p => p.tiles)]);
   const cost = new Float32Array(N * N);
   const fixed = farm ? fixedBlocks(world) : null;
   const others = new Set();
   for (const w of st.works || []) if (w !== thing) for (const j of footprint(world, w)) others.add(j);
-  for (const b of st.buildings || []) if (b !== thing) for (const j of footprint(world, b)) others.add(j);
+  for (const b of st.buildings || []) if (b !== thing) { for (const j of footprint(world, b)) others.add(j); for (const j of boxTiles(world, boxOf(world, b))) others.add(j); }
   const cx = st.x / TILE, cy = st.y / TILE;
   const cottage = cottageTiles(world, state, fixed);
   for (let i = 0; i < N * N; i++) {
@@ -138,10 +191,9 @@ export function layTrack(world, state, thing) {
     else if (world.tiles[i] === WATER || tx === 0 || ty === 0 || tx === N - 1 || ty === N - 1) c = 0;
     else if (fixed && fixed[i] === 2) c = 0; // the mill
     else if (cottage[i]) c = state.spare ? 0 : 60; // a cottage: the way goes round, through one only if there is no other way
-    else if (others.has(i)) c = (world.depositAt[i] >= 0 && !st.buildings.some(b => b.tile === i)) ? 4 : 0;
+    else if (others.has(i) || fields.has(i)) c = 0;
     else {
       c = world.tiles[i] === FOREST ? 2.5 : 1;
-      if (fields.has(i)) c = 12;
       if (world.depositAt[i] >= 0) c = Math.max(c, 3);
       if (!farm && Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy) < YARD_T - 1) c += 2;
     }
@@ -188,7 +240,7 @@ export function layTrack(world, state, thing) {
         if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue;
         const j = ny * N + nx, c = cost[j];
         if (!c) continue;
-        if (ox && oy && (!cost[ty * N + nx] || !cost[ny * N + tx] || fields.has(ty * N + nx) || fields.has(ny * N + tx))) continue; // no squeezing past corners or field edges
+        if (ox && oy && (!cost[ty * N + nx] || !cost[ny * N + tx])) continue; // no squeezing past corners or field edges
         let turn = 0;
         if (hd < 8) { const dd = Math.abs(k - hd) % 8; turn = Math.min(dd, 8 - dd); }
         const nd = d + (ox && oy ? Math.SQRT2 : 1) * (c + cost[tile]) / 2 + turn * turn * 0.35;

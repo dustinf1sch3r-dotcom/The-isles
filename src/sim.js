@@ -17,7 +17,7 @@
 //
 // All chance comes from a mulberry32 counter kept in state.rng, so a saved game resumes the same way.
 
-import { layTrack, pruneTracks, trackTiles, wayNear, footprint, dropHiddenJoins } from './tracks.js';
+import { layTrack, pruneTracks, trackTiles, wayNear, footprint, dropHiddenJoins, buildingBox, boxOf, boxesMeet, boxPoints, boxTiles, lineNearBox } from './tracks.js';
 import { HOUSE_SIZES } from './world.js';
 
 export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
@@ -355,11 +355,44 @@ export function whyNotFarm(state, world, tile) {
   if (coppiceAt(st, tile)) return 'A coppice grows there.';
   if (pastureAt(st, tile)) return 'A pasture lies there.';
   if (d > FIELD_RADIUS) return 'Too far from home.';
-  // no ploughing over a trodden track
-  if (trackTiles(world, st, true).has(tile)) return 'A track runs there.'; // a lane gives way to the plough
+  // no ploughing over a trodden track, a lane or a cottage's path: once worn, a way stays
+  if (trackTiles(world, st).has(tile)) return 'A track runs there.';
+  if (footTiles(world, st).has(tile)) return 'A path runs there.';
+  if (buildingTiles(world, st).has(tile)) return 'Something stands there.';
   const plough = (state.start === 'farm' ? world.ploughFarm : world.ploughBare) || world.farmable;
   if (!plough[tile] || !groundFree(state, world, tile, true)) return world.tiles[tile] === 2 ? 'Woods stand there.' : world.depositAt[tile] >= 0 ? 'Rock and clay, no soil.' : 'No room to plough there.';
   return null;
+}
+
+// The tiles the cottages' worn paths run over (kept in st.foot once trodden, so they never move).
+const footCache = new WeakMap();
+export function footTiles(world, st) {
+  const f = st.foot || [];
+  let c = footCache.get(st);
+  if (!c || c.arr !== f || c.len !== f.length) {
+    const { N, TILE } = world, set = new Set();
+    for (const p of f) {
+      const P = p.pts;
+      for (let k = 0; k < P.length - 1; k++) {
+        const [ax, ay] = P[k], [bx, by] = P[k + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
+        for (let i = 0; i <= n; i++) { const tx = Math.floor((ax + (bx - ax) * i / n) / TILE), ty = Math.floor((ay + (by - ay) * i / n) / TILE); if (tx >= 0 && ty >= 0 && tx < N && ty < N) set.add(ty * N + tx); }
+      }
+    }
+    c = { arr: f, len: f.length, set };
+    footCache.set(st, c);
+  }
+  return c.set;
+}
+// The tiles the buildings cover as they stand, turned to their roads.
+const bTileCache = new WeakMap();
+function buildingTiles(world, st) {
+  const bs = st.buildings || [], key = bs.map(b => b.tile + ':' + (b.rot || 0)).join(',');
+  const c = bTileCache.get(st);
+  if (c && c.key === key) return c.out;
+  const out = new Set();
+  for (const b of bs) for (const j of boxTiles(world, boxOf(world, b))) out.add(j);
+  bTileCache.set(st, { key, out });
+  return out;
 }
 
 // --- Coppice ---
@@ -399,7 +432,6 @@ export function toggleCoppice(state, world, tile) {
   if (!q) return false;
   st.coppices.push({ id: q.id, ang: q.ang, tiles: q.tiles, ages: q.tiles.map(() => 0), cuts: q.tiles.map(() => 0),
     planted: 0, cut: 0, yearCut: 0, tended: 1, hands: 0 });
-  trimLanes(world, state, q.tiles);
   if (st.homes && st.homes.length) { const T = world.TILE, gone = new Set(q.tiles); st.homes = st.homes.filter(h => ![[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]].some(([a, b]) => gone.has(Math.floor((h.y + b) / T) * world.N + Math.floor((h.x + a) / T)))); }
   return true;
 }
@@ -442,7 +474,6 @@ export function togglePasture(state, world, tile) {
   const q = layPlot(world, tile, j => canPasture(state, world, j), PASTURE_TILES);
   if (!q || q.tiles.length < PASTURE_MIN) return false;
   st.pastures.push({ id: q.id, ang: q.ang, tiles: q.tiles, hedged: 0, flock: 0, tended: 1, hands: 0 });
-  trimLanes(world, state, q.tiles);
   if (st.homes && st.homes.length) { const T = world.TILE, gone = new Set(q.tiles); st.homes = st.homes.filter(h => ![[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]].some(([a, b]) => gone.has(Math.floor((h.y + b) / T) * world.N + Math.floor((h.x + a) / T)))); }
   return true;
 }
@@ -535,7 +566,7 @@ export function whyNotWork(state, world, type, tile) {
         if (!groundFree(state, world, j) || siteAt(st, world, j)) return 'Not room enough there.';
       }
     }
-    return null;
+    return roomFor(state, world, type, tile);
   }
   if (type === 'wood') {
     if (d > FIELD_RADIUS) return 'Too far from home.';
@@ -562,6 +593,44 @@ export function whyNotWork(state, world, type, tile) {
   if (type === 'bogpit' && !hasBloomery(st)) return 'The smith needs a bloomery first.';
   if (type === 'ironmine' && !ironMineAllowed(st)) return 'The smith cannot yet work the hard ore.';
   return d <= WORK_MAX ? null : 'Too far from home.';
+}
+
+// Room for a building as it would stand, turned to its road: clear of every other building and work by a
+// small gap, of fields, coppice and pasture, and of every road, track, lane and path.
+const BUILD_GAP = 3;
+function roomFor(state, world, type, tile) {
+  const st = state.settlements[0], N = world.N, T = world.TILE;
+  // first the ground any turn of it covers (cheap), then the building as it would be turned
+  const core = buildingBox(world, type, tile, 0), r = Math.min(core.hx, core.hy) * 0.7;
+  const planted0 = plantedTiles(st);
+  for (const [x, y] of boxPoints({ ...core, hx: r, hy: r }, 0, 4)) {
+    const j = Math.floor(y / T) * N + Math.floor(x / T);
+    if (planted0.has(j)) return 'Fields lie there.';
+    if (world.depositAt[j] >= 0) return 'Bare rock there.';
+  }
+  const box = buildingBox(world, type, tile, buildingTurn(state, world, type, tile));
+  for (const b of st.buildings) if (boxesMeet(box, boxOf(world, b), BUILD_GAP)) return 'Something stands there.';
+  for (const w of st.works) {
+    if (w.type === 'wood') { if (boxesMeet(box, { x: (w.tile % N + 0.5) * T, y: (Math.floor(w.tile / N) + 0.5) * T, hx: 9, hy: 9, rot: 0 }, BUILD_GAP)) return 'Something stands there.'; }
+  }
+  const planted = plantedTiles(st);
+  const tiles = new Set();
+  for (const [x, y] of boxPoints(box, 1)) {
+    const tx = Math.floor(x / T), ty = Math.floor(y / T);
+    if (tx < 0 || ty < 0 || tx >= N || ty >= N) return 'Off the land.';
+    tiles.add(ty * N + tx);
+  }
+  for (const j of tiles) {
+    if (planted.has(j)) return 'Fields lie there.';
+    if (world.tiles[j] === 1) return 'Not on water.';
+    if (world.depositAt[j] >= 0) return 'Bare rock there.';
+    if (siteAt(st, world, j) && j !== tile && !footprint(world, { type, tile }).includes(j)) return 'Something stands there.';
+    if (!groundFree(state, world, j)) return world.tiles[j] === 2 ? 'Woods stand there.' : 'Houses or a road stand there.';
+  }
+  for (const r of world.roads) if (lineNearBox(box, r.shown || r.pts, r.w || 4) < 1) return 'Houses or a road stand there.';
+  for (const t of st.tracks || []) if (lineNearBox(box, t.pts, t.w || 3) < 1) return 'A track runs there.';
+  for (const f of st.foot || []) if (lineNearBox(box, f.pts, 3.5) < 0.5) return 'A path runs there.';
+  return null;
 }
 
 // A tap that misses by a little: the nearest spot within a couple of tiles where the work will go.
@@ -591,6 +660,8 @@ function buildingMid(world, type, tile) {
 export function pickSite(state, world, type, tile) {
   if (type === 'bloomery') return whyNotWork(state, world, type, tile) ? -1 : tile;
   if (!BUILD_TYPES.includes(type)) return workSite(state, world, type, tile);
+  // where the player tapped, if the ground there will take it; else the nearest ground that will
+  if (!whyNotWork(state, world, type, tile)) return tile;
   const j = siteWithin(state, world, type, tile, SITE_REACH);
   return j >= 0 ? j : siteWithin(state, world, type, tile, SITE_REACH * 2);
 }
@@ -647,7 +718,7 @@ function siteWithin(state, world, type, tile, SITE_REACH) {
     const front = Math.min(4, Math.abs(way - (SITE_FRONT[type] || 1.5)));
     let near = 0;
     for (const o of others) if (Math.hypot(o.tile % N - x, Math.floor(o.tile / N) - y) < 5) near++;
-    const score = dt * 0.55 + front * 1.3 - Math.min(3, near) * 0.3 + siteHash(j, 7) * 0.35;
+    const score = dt + front * 0.15 - Math.min(3, near) * 0.05 + siteHash(j, 7) * 0.1;
     if (score < bs) { bs = score; best = j; }
   }
   return best;
@@ -717,6 +788,7 @@ function homeGround(world, st, taken, x, y) {
 function takenTiles(world, st) {
   const taken = plantedTiles(st);
   for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
+  for (const j of buildingTiles(world, st)) taken.add(j);
   return taken;
 }
 // The homes standing now: the first village, less any a track has since run over, then the new ones.
@@ -754,6 +826,8 @@ function homeSpots(world, state, st, taken, maxR) {
           if (![[0, 0], [hl, hd], [-hl, hd], [hl, -hd], [-hl, -hd]].every(([u, w]) => homeGround(world, st, taken, x + u * ca - w * sa, y + u * sa + w * ca))) continue;
           if (lines.some((M, mi) => mi !== li && distLine(M, x, y) < M.w / 2 + Dh / 2 + 2)) continue;
           if (distLine(L, x, y) < L.w / 2 + Dh / 2 + 1) continue;
+          // nor over a path worn to another cottage
+          if ((st.foot || []).some(f => lineNearBox({ x, y, hx: hl + 1.5, hy: hd + 3, rot: ang }, f.pts, 3.5) < 0.5)) continue;
           out.push({ x, y, dc, salt, rot: Math.round((ang + (siteHash(salt, 13) - 0.5) * 0.12) * 100) / 100, v, t: Math.floor(siteHash(salt, 17) * 3), size: Lh });
         }
       }
@@ -836,34 +910,6 @@ function branchLane(world, state, st, taken, homes, reachR) {
   st.tracks.push({ id: 'lane' + n, from: -1 - n, to: null, w: 4, pts: best, lane: true });
   return true;
 }
-// A field ploughed across a lane: the lane now ends at the field's edge (or goes, if little is left).
-function trimLanes(world, state, tiles) {
-  const st = state.settlements[0], T = world.TILE, N = world.N, gone = new Set(tiles);
-  if (!st.tracks || !st.tracks.some(t => t.lane)) return;
-  const onField = (x, y) => gone.has(Math.floor(y / T) * N + Math.floor(x / T));
-  let changed = false;
-  st.tracks = st.tracks.filter(t => {
-    if (!t.lane) return true;
-    const out = [t.pts[0]];
-    for (let k = 0; k < t.pts.length - 1; k++) {
-      const [x0, y0] = t.pts[k], [x1, y1] = t.pts[k + 1], sl = Math.hypot(x1 - x0, y1 - y0);
-      let cut = -1;
-      for (let d = k === 0 ? 8 : 0; d <= sl; d += 3) if (onField(x0 + (x1 - x0) * d / sl, y0 + (y1 - y0) * d / sl)) { cut = d; break; }
-      if (cut < 0) { out.push(t.pts[k + 1]); continue; }
-      const e = Math.max(0, cut - 10);
-      if (e > 2) out.push([Math.round(x0 + (x1 - x0) * e / sl), Math.round(y0 + (y1 - y0) * e / sl)]);
-      changed = true;
-      break;
-    }
-    if (out.length === t.pts.length) return true;
-    let len = 0;
-    for (let k = 0; k < out.length - 1; k++) len += Math.hypot(out[k + 1][0] - out[k][0], out[k + 1][1] - out[k][1]);
-    if (len < 2 * T) return false;
-    t.pts = out;
-    return true;
-  });
-  // the cottages on a lane cut short stay where they stand
-}
 // Raise the homes the folk have built beyond the first village, and lanes to hold them.
 export function growHomes(state, world) {
   const st = state.settlements[0];
@@ -928,8 +974,10 @@ function placeWork(state, world, type, tile) {
   else { w.dep = world.depositAt[tile]; w.amount = world.deposits[w.dep].amount; w.tile = tile; }
   w.far = tdist(world, tile, st.x, st.y) > WORK_FAR;
   st.works.push(w);
+  const track = layTrack(world, state, w);
+  if (!track) { st.works.pop(); state.why = 'No way to the road from there.'; return null; }
   if (st.homes && st.homes.length && w.type === 'wood') { const T = world.TILE, cx = (tile % world.N + 0.5) * T, cy = (Math.floor(tile / world.N) + 0.5) * T; st.homes = st.homes.filter(h => Math.hypot(h.x - cx, h.y - cy) > 14); }
-  clearHomesOff(st, layTrack(world, state, w));
+  clearHomesOff(st, track);
   return w;
 }
 
@@ -953,8 +1001,13 @@ export function toggleWork(state, world, type, tile) {
     return true;
   }
   if (!canWork(state, world, type, tile)) return false;
-  if (BUILD_TYPES.includes(type)) { const b = { type, tile, built: false, progress: 0, paid: false, rot: buildingTurn(state, world, type, tile) }; st.buildings.push(b); clearHomesOff(st, layTrack(world, state, b)); }
-  else placeWork(state, world, type, tile);
+  if (BUILD_TYPES.includes(type)) {
+    const b = { type, tile, built: false, progress: 0, paid: false, rot: buildingTurn(state, world, type, tile) };
+    st.buildings.push(b);
+    const track = layTrack(world, state, b);
+    if (!track) { st.buildings.pop(); state.why = 'No way to the road from there.'; return false; }
+    clearHomesOff(st, track);
+  } else if (!placeWork(state, world, type, tile)) return false;
   return true;
 }
 
@@ -1746,7 +1799,6 @@ export function toggleField(state, world, tile) {
   const q = layPlot(world, tile, j => !have.has(j) && canFarm(state, world, j));
   if (!q) return false;
   st.plots.push(q); st.fields.push(...q.tiles);
-  trimLanes(world, state, q.tiles);
   if (st.homes && st.homes.length) { const T = world.TILE, gone = new Set(q.tiles); st.homes = st.homes.filter(h => ![[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]].some(([a, b]) => gone.has(Math.floor((h.y + b) / T) * world.N + Math.floor((h.x + a) / T)))); }
   return true;
 }
