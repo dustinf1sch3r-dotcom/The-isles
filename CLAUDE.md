@@ -10,8 +10,8 @@ households, families or named folk. Three starts: farming village, fishing hamle
 band (hunts over its grounds, may settle and found a village). `?start=farm|fish|band` skips
 the choice, `?seed=N` picks another map.
 
-Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks.
-Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: PR #46 (villagers at work on the map when zoomed in), PR #63 (pasture and flocks).
+Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread.
+Next on the roadmap: trade, as phase 1 of the world plan in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: roads fixed, buildings where tapped, folk and sheep in place (this PR, branch claude/project-thread-ou2ruf).
 
 ## Tech
 
@@ -114,7 +114,17 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   at hand querns at half pace; without a bakehouse 1 bakes at a hearth oven. The farm village's windmill and old oven stand
   from the start. Ovens burn 0.025 wood per grain baked, only from wood above two seasons of firewood. No building is
   paid for with a winter's firewood. simcheck's players build a bakehouse per ~100 folk and a mill per ~250 (`BREAD=0` off).
-- Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in.
+- Ways (Dustin 2026-12-01): no road, track, lane or cottage footpath ever crosses a field, coppice, pasture, work or building.
+  A new track goes round them (`layTrack` cost 0); if there is no way round the spot is refused ("No way to the road from there.").
+  Fields, coppice and pasture keep off every track, lane and footpath (a lane is no longer cut short by the plough).
+  Once laid, ways never move: footpaths are kept in `st.foot` ({k: cottage key, pts}) and new cottages keep off them.
+- Buildings (Dustin 2026-12-01): a building goes on the tapped tile when that tile is free, turned to its nearest way; else the
+  nearest free tile. Room is checked for the building as turned (`buildingBox`/`boxesMeet` in tracks.js, `roomFor` in sim.js):
+  3 px clear of other buildings, clear of planted ground, roads, tracks and paths.
+- Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in. Tool poses only at the workplace
+  (sown tiles, on/next to the deposit, the wood edge, workshop stations); about the houses folk stand, talk and play. Folk never
+  stand or walk on a house or building (turned boxes block the walk grid). Pastured sheep keep a fixed spot a step inside the wall
+  and shuffle at most 3 px; the common herd keeps off planted ground. Pasture turf has no drawn sheep-trails.
 - Villagers are side-on (a view from above was tried and dropped), with no outline, shaded like the roofs, and they
   cast a shadow down and to the right like the houses (worked out in the folk shader). Clothes show the work (straw hat
   in the fields, apron at the smithy and tannery, cap at the boats, spear for hunters), hoods and cloaks in winter, the
