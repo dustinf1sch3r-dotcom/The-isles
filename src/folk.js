@@ -102,7 +102,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       const R = Math.hypot(b.hx, b.hy) + 6;
       for (let cy = Math.max(0, Math.floor((b.y - R) / 4)); cy <= Math.min(G - 1, Math.floor((b.y + R) / 4)); cy++)
         for (let cx = Math.max(0, Math.floor((b.x - R) / 4)); cx <= Math.min(G - 1, Math.floor((b.x + R) / 4)); cx++)
-          if (offBox(b, cx * 4 + 2, cy * 4 + 2) < 4) block[cy * G + cx] = 1;
+          if (block[cy * G + cx] === 1) continue;
+          else { const d = offBox(b, cx * 4 + 2, cy * 4 + 2); if (d < 0.5) block[cy * G + cx] = 1; /* the roof: never */ else if (d < 3) block[cy * G + cx] = 2; /* close by the wall: only to squeeze out of a shut yard */ }
     }
   }
   // a straight walk from a to b that crosses no water and no house
@@ -134,9 +135,13 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       if (w) { w[0] = [ax, ay]; return w; }
       if (!shut) break; // the search ran out of room, not of road: another start will fare no better
     }
+    // a yard shut in by close-set houses: squeeze out under the eaves
+    const w = findWay1(ax, ay, bx, by, true);
+    if (w) { w[0] = [ax, ay]; return w; }
     return null;
   }
-  function findWay1(ax, ay, bx, by) {
+  function findWay1(ax, ay, bx, by, loose = false) {
+    const stop = loose ? j => block[j] === 1 : j => block[j] !== 0;
     const s = openCell(ax, ay), g = openCell(bx, by);
     if (s < 0 || g < 0) return null;
     const gx = g % G, gy = (g / G) | 0;
@@ -150,7 +155,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         const X = x + dx, Y = y + dy;
         if (X < 0 || Y < 0 || X >= G || Y >= G) continue;
         const j = Y * G + X;
-        if (block[j] || (dx && dy && (block[y * G + X] || block[Y * G + x]))) continue;
+        if (stop(j) || (dx && dy && (stop(y * G + X) || stop(Y * G + x)))) continue;
         const ng = gS[i] + d * (road[j] ? 1 : 1.6);
         if (seen[j] === stamp && gS[j] <= ng) continue;
         seen[j] = stamp; gS[j] = ng; came[j] = i;
@@ -246,9 +251,11 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     return null;
   }
   // the way from one spot to another, round the houses and the water and by the roads where they serve
+  let routes = 0, noWay = 0; // for the checks: how many walks found no way
   function route(hx, hy, x, y) {
     const way = findWay(hx, hy, x, y);
     const path = way || [[hx, hy]];
+    routes++; if (!way) noWay++;
     // no way round: walk straight only where nothing stands between, else simply be there
     if (!way) { if (clearLine(hx, hy, x, y)) path.push([x, y]); else { path[0] = [x, y]; } }
     const lp = landPath(path);
@@ -648,7 +655,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     if (withPos === 3) return boxes.map(b => ({ ...b }));
     if (withPos === 2) return figs.map(f => [f.key, !!f.carried, !!f.path, !!f.fromDoor, Math.round(f.x), Math.round(f.y), f.wander ? [Math.round(f.wander.sx), Math.round(f.wander.sy), +(f.wander.t0||0).toFixed(1)] : null, +(f.t0||0).toFixed(1)]);
     if (withPos) return { n: figs.length, pos: figs.map((f, i) => [Math.round(posX[i]), Math.round(posY[i]), M[i * 16] === 0 ? 1 : 0, f.key || ('g' + i), f.col, f.job]) };
-    return { shown: shown && mesh.visible, count: figs.filter(f => f.job !== 'sheep' && !f.gone).length, byJob: { ...byJob }, at: figs.filter(f => f.job !== 'sheep' && !f.gone).map(f => [f.job, Math.round(f.x), Math.round(f.y)]) };
+    return { routes, noWay, shown: shown && mesh.visible, count: figs.filter(f => f.job !== 'sheep' && !f.gone).length, byJob: { ...byJob }, at: figs.filter(f => f.job !== 'sheep' && !f.gone).map(f => [f.job, Math.round(f.x), Math.round(f.y)]) };
   }
   return { update, stats, mesh };
 }
