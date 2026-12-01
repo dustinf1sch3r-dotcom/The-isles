@@ -2,9 +2,10 @@
 import * as THREE from 'three';
 import { generateWorld, SIZE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { regionOf, homeLand } from './homeland.js';
-import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS } from './art.js';
+import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
 import { newSim, step, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears } from './sim.js';
 import { makeUI } from './ui.js';
+import { answerAsk, plentyShort, GOOD_NAMES } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
 import { makeSeasons } from './seasons.js';
@@ -121,10 +122,11 @@ function refreshWorks() {
   const key = [st.kind, felled,
     (st.works || []).map(w => w.type + w.tile + ':' + (w.type === 'wood' ? '' : Math.round(Math.sqrt(w.taken) * 2))).join(','),
     (st.buildings || []).map(b => b.type + b.tile + (b.built ? 'B' : b.paid ? 'P' : '') + (b.progress > 0 ? 'r' : '')
-      + (b.bloom ? 'f' + (b.bloom.built ? 'B' : b.bloom.paid ? 'P' : '') + (b.bloom.progress > 0 ? 'r' : '') : '')).join(',')].join('|');
+      + (b.bloom ? 'f' + (b.bloom.built ? 'B' : b.bloom.paid ? 'P' : '') + (b.bloom.progress > 0 ? 'r' : '') : '')).join(','), (sim.neighbours || []).map(n => (n.edge ? n.edge.x + ',' + n.edge.y : '') + (n.dead ? 'd' : '')).join(',')].join('|');
   if (key === worksKey) return;
   worksKey = key;
   drawWorks(world, st.kind === 'band' ? null : st, sim.year, worksCanvas, { iso: ISO });
+  for (const nb of sim.neighbours || []) drawWaymark(worksCanvas, world, nb); // where the way to a neighbour leaves the map
   worksTex.needsUpdate = true;
   if (blocks) {
     workBlocks = st.kind === 'band' ? [] : (st.buildings || []).flatMap(b => bodiesOf(b, world));
@@ -708,7 +710,7 @@ if (mill) {
   }
 }
 
-const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes, tint: seasons.uniforms.uGround, iso: ISO });
+const folk = makeFolk(THREE, scene, world, { homes: () => shownHomes, tint: seasons.uniforms.uGround, period: () => PERIOD / Math.max(1, ui.speed || 1), iso: ISO });
 
 // --- Camera: centre (cx, cy) in data coords (on the ground). Flat: scale = screen (CSS) px per art px.
 // Isometric (?view=iso): the ground is a 2:1 diamond, the map's north-west corner at the top; scale is a zoom step,
@@ -933,6 +935,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'b') bars.tab('works');
   else if (k === 'l') bars.tab('ledger');
   else if (k === 'j') bars.tab('jobs');
+  else if (k === 't') bars.tab('trade');
   else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; refresh(); } }
   else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; refresh(); } }
   else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; refresh(); } }
@@ -983,7 +986,8 @@ function loadSlot(n) {
 // great events stop the clock, if the player wishes it
 const GREAT = [[/ is raised\./, 'Raised'], [/first copper|first iron|Copper blades|Iron blades|ready to build a bloomery|break the hard red stone/, 'The smith'],
   [/Fever came/, 'Fever'], [/A hard winter|Lean days/, 'Hunger'], [/go in rags/, 'Cold'], [/not wood enough/, 'Firewood'], [/woods by the camp grow thin/, 'Thin woods'], [/is worked out/, 'Worked out'],
-  [/is no more|stands empty/, 'The end']];
+  [/is no more|stands empty/, 'The end'], [/came (down the road|by boat) with/, 'Trade'], [/ asks for \d+/, 'A neighbour asks'],
+  [/No smoke rises from/, 'A neighbour is gone'], [/has settled at .* again/, 'New neighbours']];
 const PERIOD = 6;
 let acc = 0;
 // A refused tap says why, in the banner.
@@ -1092,15 +1096,27 @@ function toggleWorkAt(type, tx, ty, say = false, exact = false) {
   if (!ok && say) refuse(type, why && at >= 0 ? why : standing && type !== 'bloomery' ? 'It is raised. It stands.' : at < 0 && BUILDS.includes(type) && !/one already|first/.test(whyNotWork(sim, world, type, tile) || '') ? 'No room near there.' : whyNotWork(sim, world, type, tile) || 'Not here.');
   return ok;
 }
+// What the waymark says of the neighbour beyond it.
+function waymarkWords(nb) {
+  if (nb.dead) return `${nb.name} stands empty.`;
+  const kind = { farm: 'Farmers', hill: 'Hill folk', wood: 'Woodland folk', fish: 'Fisher folk' }[nb.kind] || 'Folk';
+  const plenty = plentyShort(nb).plenty.map(g => GOOD_NAMES[g] || g);
+  const goods = plenty.length ? 'with ' + (plenty.length > 1 ? plenty.slice(0, -1).join(', ') + ' and ' + plenty[plenty.length - 1] : plenty[0]) + ' to spare' : 'with little to spare';
+  const days = nb.tiles ? Math.max(1, Math.round(nb.tiles / 24)) : 2, NUM = ['a', 'two', 'three', 'four', 'five', 'six'];
+  const walk = days === 1 ? "a day's walk" : `${NUM[days - 1] || days} days' walk`;
+  return nb.way === 'sea' ? `Boats can cross to ${nb.name}. ${kind}, ${goods}.` : `The road runs on to ${nb.name}, ${walk}. ${kind}, ${goods}.`;
+}
 // A tap on the land, not setting anything: say what is there.
 function tellAbout(tx, ty) {
   if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return null;
   const st = sim.settlements[0], tile = ty * world.N + tx, dep = world.depositAt[tile];
   let title = null, line = null;
   const w = st.kind === 'band' ? null : siteAt(st, world, tile);
+  const nbHere = (sim.neighbours || []).find(n => { const p = waymarkAt(world, n); return p && Math.abs(tx * world.TILE + world.TILE / 2 - p[0]) < 12 && Math.abs(ty * world.TILE + world.TILE / 2 - (p[1] - 6)) < 12; });
   const SHOP_SAY = { mill: ['Mill', 'The mill. Grain is ground to flour here.'], bakehouse: ['Bakehouse', 'The bakehouse. Flour is baked into bread here; the oven eats wood.'], tannery: ['Tannery', 'The tannery. Hides become leather here.'], weaver: ['Weaving shed', 'The weaving shed. Wool becomes cloth here.'],
     smithy: ['Smithy', 'The smithy. Ore and charcoal become copper here.'] };
-  if (w && w.built && w.type === 'smithy' && w.bloom) [title, line] = w.bloom.built ? ['Smithy and bloomery', 'The smithy and its bloomery. Ore and charcoal become copper and iron here.']
+  if (nbHere) [title, line] = [nbHere.name, waymarkWords(nbHere)];
+  else if (w && w.built && w.type === 'smithy' && w.bloom) [title, line] = w.bloom.built ? ['Smithy and bloomery', 'The smithy and its bloomery. Ore and charcoal become copper and iron here.']
     : ['Smithy', 'The smithy. A bloomery is to be built by it.'];
   else if (w && w.built && SHOP_SAY[w.type]) [title, line] = SHOP_SAY[w.type];
   else if (dep >= 0) {
@@ -1175,6 +1191,8 @@ const bars = makeUI(view, {
   load: n => loadSlot(n),
   settings: () => settings,
   setSetting,
+  save: () => saveSim(),
+  answerAsk: give => { answerAsk(sim, give); saveSim(); refresh(); },
   ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
   reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
   begin,
@@ -1190,6 +1208,7 @@ refresh();
 window.__isles = {
   startMap: () => startScreen(),
   sim: () => sim,
+  waymark: () => (sim.neighbours && sim.neighbours[0] ? waymarkAt(world, sim.neighbours[0]) : null),
   begin: start => begin(start),
   choosing: () => choosing,
   settle: (force) => { if (force || canSettle(sim.settlements[0])) { settle(sim, world); saveSim(); refresh(); bars.banner('A village is founded', 'The wandering is over. Here the folk will stay.'); return true; } return false; },

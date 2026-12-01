@@ -2418,7 +2418,7 @@ export const FOLK_FOOT = 2.5;     // world px from the cell's foot up to where t
 export const FOLK_FRAMES = 4;
 // hammer, scrape and loom bring their own block, hide or loom; the bare forms are for a workshop, where the anvil,
 // the drying frames and the loom are drawn already
-export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep', 'hammerBare', 'scrapeBare', 'loomBare'];
+export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep', 'hammerBare', 'scrapeBare', 'loomBare', 'carry'];
 export const FOLK_LOOKS = 8;      // 0-4 grown folk in dyed wool, 5 an elder, 6-7 the band in hides
 export const FOLK_OUTFITS = ['plain', 'hat', 'apron', 'cap', 'spear'];
 export const FOLK_COLS = FOLK_POSES.length * FOLK_FRAMES, FOLK_ROWS = 2 * 2 * FOLK_OUTFITS.length * FOLK_LOOKS;
@@ -2513,6 +2513,7 @@ const POSES = {
   ],
 };
 POSES.child = POSES.walk;
+POSES.carry = POSES.walk; // a carrier on the road, a pack on the back (drawn in drawFolkFigure)
 for (const k of ['hammer', 'scrape', 'loom']) POSES[k + 'Bare'] = POSES[k].map(f => ({ ...f, prop: null }));
 
 function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
@@ -2643,6 +2644,7 @@ function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
     const sx = Math.min(15, hF[0] + 1);
     line(sx, 0, sx, 17, HANDLE); set(sx, 0, METAL); set(sx, 1, METAL_D); set(hF[0], hF[1], SKIN_L);
   }
+  if (pose === 'carry') drawPack(set, top);
   return px;
 }
 
@@ -2717,4 +2719,96 @@ export function drawFolkSheet() {
   }
   g.putImageData(img, 0, 0);
   return c;
+}
+
+// --- The waymark: where the way to the neighbour leaves the map ---
+// A spot about a tile across (world px), beside the road where it leaves the map, or a little inland from the dock.
+export function waymarkAt(world, nb) {
+  const e = nb && nb.edge; if (!e) return null;
+  const T = world.TILE || TILE, n = world.N || N, S = world.SIZE || SIZE;
+  const tileOf = (x, y) => { const tx = Math.floor(x / T), ty = Math.floor(y / T); return tx < 0 || ty < 0 || tx >= n || ty >= n ? -1 : world.tiles[ty * n + tx]; };
+  const segDist = (x, y, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1, u = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L)); return Math.hypot(x - a[0] - dx * u, y - a[1] - dy * u); };
+  const offWays = (x, y) => { for (const r of world.roads || []) { const P = r.shown || r.pts; for (let i = 1; i < P.length; i++) if (segDist(x, y, P[i - 1], P[i]) < (r.w || 4) / 2 + 7) return false; } return true; };
+  const good = (x, y) => x > 10 && y > 14 && x < S - 10 && y < S - 6 && [[0, 0], [-6, 0], [6, 0], [0, -8], [0, 4]].every(([dx, dy]) => { const k = tileOf(x + dx, y + dy); return k >= 0 && k !== WATER && k !== FOREST; }) && offWays(x, y);
+  const cand = [];
+  if (e.sea && world.dock) {
+    const d = world.dock, dir = d.dir || 1;
+    for (const back of [26, 32, 20, 40, 48]) for (const dy of [-14, 14, -20, 20, -26, 26]) cand.push([d.x - dir * back, d.y + dy]);
+  } else {
+    // the road's way here, and a tile to either side of it
+    let best = null, bd = 1e9;
+    for (const r of world.roads || []) { if (r.kind !== 'road') continue; const P = r.shown || r.pts; for (let i = 1; i < P.length; i++) { const dd = segDist(e.x, e.y, P[i - 1], P[i]); if (dd < bd) { bd = dd; best = [P[i - 1], P[i]]; } } }
+    let ux = 0, uy = 1;
+    if (best) { const dx = best[1][0] - best[0][0], dy = best[1][1] - best[0][1], L = Math.hypot(dx, dy) || 1; ux = dx / L; uy = dy / L; }
+    for (const along of [0, -8, 8, -16, 16, -24]) for (const off of [14, -14, 18, -18, 24, -24]) cand.push([e.x + ux * along - uy * off, e.y + uy * along + ux * off]);
+  }
+  for (const [x, y] of cand) if (good(x, y)) return [Math.round(x), Math.round(y)];
+  return [Math.round(cand[0][0]), Math.round(cand[0][1])];
+}
+
+// Draws the waymark onto a canvas from canvas() (the works layer): a small cairn of grey field stones, a leaning
+// post with one arm pointing off toward the neighbour's side, a few trodden stones about it. Fallen when the
+// neighbour is gone. (cx, cy) is the foot of the cairn, in world px.
+export function drawWaymark(c, world, nb) {
+  const at = waymarkAt(world, nb); if (!at) return;
+  const [cx, cy] = at, g = c.getContext('2d'), put = painter(g);
+  const F = (fx, fy, col, a = 1) => { g.globalAlpha = a; put(fx / RES, fy / RES, col, 1 / RES); g.globalAlpha = 1; };
+  const side = nb.edge.side, S = world.SIZE || SIZE;
+  const dx = side === 'e' ? 1 : side === 'w' ? -1 : (cx < S / 2 ? -1 : 1);
+  const lift = side === 'n' ? -2 : side === 's' ? 2 : 0; // the arm tilts up toward the north, down to the south
+  const X = cx * RES, Y = cy * RES, dead = !!nb.dead;
+  const GS = ['#8a877c', '#7c7a71', '#96928a', '#b4b0a4', '#55524b', '#6c6a62'];
+  const WD = ['#7a5634', '#5e4024', '#9a7048', '#3f2b18'];
+  // trodden ground and a few flat stones set in it
+  for (let y = -9; y <= 9; y++) for (let x = -20; x <= 20; x++) {
+    const f = Math.hypot(x / 20, y / 9) + (hash(cx + x, cy + y, 71) - 0.5) * 0.3;
+    if (f < 1) F(X + x, Y + y, '#8a7c5c', Math.min(0.35, (1 - f) * 0.7));
+  }
+  for (const [sx, sy] of [[-17, 3], [13, 5], [17, -2], [-10, 8], [5, 9], [-14, -3]]) { F(X + sx, Y + sy, GS[3]); F(X + sx + 1, Y + sy, GS[1]); F(X + sx, Y + sy + 1, 'rgba(30,25,20,1)', 0.3); }
+  // the cairn: stones heaped in courses, lit top left, a shadow down and to the right
+  const stones = dead
+    ? [[-9, 1, 4, 3], [-2, 2, 4, 3], [5, 0, 4, 3], [10, 4, 3, 2], [-4, -3, 4, 2], [14, 7, 2, 2], [-13, 5, 3, 2]]
+    : [[-9, 1, 4, 3], [-1, 2, 4, 3], [7, 0, 4, 3], [-6, -4, 4, 3], [2, -4, 4, 3], [-2, -9, 4, 3], [9, -5, 3, 2], [3, -11, 3, 2]];
+  for (const [sx, sy, w, h] of stones) for (let y = -h; y <= h + 1; y++) for (let x = -w; x <= w + 1; x++) if (Math.hypot(x / (w + 0.5), y / (h + 0.5)) < 1) F(X + sx + x + 2, Y + sy + y + 2, 'rgba(20,18,15,1)', 0.28);
+  stones.forEach(([sx, sy, w, h], i) => {
+    for (let y = -h; y <= h; y++) for (let x = -w; x <= w; x++) {
+      const d = Math.hypot(x / (w + 0.5), y / (h + 0.5)); if (d >= 1) continue;
+      const l = -(x / w) - (y / h);
+      F(X + sx + x, Y + sy + y, d > 0.8 ? GS[l > 0.5 ? 1 : 4] : l > 0.9 ? GS[3] : l > -0.2 ? GS[(i + (x > 0 ? 1 : 0)) % 3] : GS[5]);
+    }
+  });
+  if (!dead) {
+    // the post, leaning a little away from the road, wedged in the cairn; the arm at its head
+    const lean = -dx * 0.12, top = 27;
+    const px = k => X + Math.round(lean * k), py = k => Y - 8 - k;
+    for (let k = 0; k < top; k++) { F(px(k) + 2, Y - 2 + Math.round(k * 0.25), 'rgba(20,18,15,1)', 0.22); }  // its shadow cast down-right
+    for (let k = 0; k < top; k++) { F(px(k) - 1, py(k), WD[2]); F(px(k), py(k), WD[0]); F(px(k) + 1, py(k), WD[1]); }
+    F(px(top), py(top), WD[2]); F(px(top) - 1, py(top), WD[2]);
+    // the arm: a board pointing off, cut to a point at its end
+    const ay = py(top - 4), ax = px(top - 4);
+    for (let k = -2; k < 14; k++) {
+      const x = ax + dx * k, y = ay + Math.round(lift * k / 10), end = k >= 12;
+      if (!end || k === 12) F(x, y - 1, WD[2]);
+      F(x, y, WD[0]);
+      if (!end || k === 12) F(x, y + 1, WD[1]);
+      if (k < 12) F(x + 1, y + 2, 'rgba(20,18,15,1)', 0.22);
+    }
+    F(ax, ay, WD[3]); // the peg through it
+  } else {
+    // the post fallen across the stones, its arm snapped off and lying apart
+    for (let k = 0; k < 18; k++) { const x = X - 8 + k, y = Y + 2 - Math.round(k * 0.3); F(x, y + 2, 'rgba(20,18,15,1)', 0.22); F(x, y - 1, WD[2]); F(x, y, WD[1]); }
+    for (let k = 0; k < 7; k++) { F(X + dx * 6 + k * dx, Y + 6, WD[2]); F(X + dx * 6 + k * dx, Y + 7, WD[3]); }
+    for (const [x, y] of [[-10, 0], [10, -4], [-4, -3]]) F(X + x, Y + y, '#6c7a44');   // grass coming up through
+  }
+}
+
+// A carrier's pack: a bundle of goods in a hide wrap, roped, riding high on the back (the figure faces right).
+const PACK = ['#a07e56', '#8a6a46', '#6e5236', '#c4a478', '#4a3622'];
+function drawPack(set, top) {
+  for (let y = top - 1; y <= top + 6; y++) for (let x = 1; x <= 6; x++) {
+    if ((y === top - 1 || y === top + 6) && (x === 1 || x === 6)) continue;
+    set(x, y, y === top - 1 ? PACK[3] : x === 1 ? PACK[2] : y === top + 6 ? PACK[2] : (x + y) % 4 === 0 ? PACK[1] : PACK[0]);
+  }
+  for (let x = 1; x <= 6; x++) set(x, top + 2, PACK[4]);          // the rope round it
+  set(7, top, PACK[4]); set(8, top + 1, PACK[4]); set(8, top + 2, PACK[4]); // the strap over the shoulder
 }

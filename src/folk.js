@@ -1,6 +1,6 @@
 // Little folk at work, seen only close up. Purely for show: the settlement is counted in the sim;
 // these figures follow its share of hands (about one hand to a figure) to the fields, works and shops.
-import { drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_FRAMES, FOLK_COLS, FOLK_ROWS, FOLK_LOOKS, FOLK_FOOT, folkRow, toTexture } from './art.js';
+import { drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_FRAMES, FOLK_COLS, FOLK_ROWS, FOLK_LOOKS, FOLK_FOOT, folkRow, toTexture, waymarkAt, drawBoat, sizeOf } from './art.js';
 import { SIZE, WATER, FOREST, HOUSE_SIZES } from './world.js';
 import { buildingBox, boxOf, offBox } from './tracks.js';
 import { snapTurn } from './blocks.js';
@@ -8,6 +8,7 @@ import { snapTurn } from './blocks.js';
 const CAP = 110, SHEEP = 140, PER = 1;
 const SHOW0 = 1.2, SHOW1 = 1.7; // camera scale: none below, all by
 const WALK = 16, AMBLE = 5;
+const CARRY_PACE = 36; // carriers on the road to the neighbour, art px a second at most
 // the round of a working day: hours at the work, then home a while, the walk both ways between (seconds)
 const AT_WORK = 24, AT_HOME = 7;
 const COMMUTE = new Set(['field', 'wood', 'quarry', 'claypit', 'mine', 'tannery', 'weaver', 'smithy', 'fish']); // art px a second
@@ -244,6 +245,12 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   scene.add(mesh);
   const M = mesh.instanceMatrix.array;
   for (let i = 0; i < MAX; i++) { const o = i * 16; M[o] = 1; M[o + 5] = 1; M[o + 10] = 1; M[o + 15] = 1; }
+  // a trading boat, out past the dock and off the edge of the map and back, in a season boats cross (sea neighbour)
+  const tradeBoat = boatObj ? new THREE.Mesh(new THREE.PlaneGeometry(...sizeOf(drawBoat())).translate(1, -1, 0),
+    new THREE.MeshBasicMaterial({ map: toTexture(drawBoat()), transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide })) : null;
+  if (tradeBoat) { tradeBoat.renderOrder = order - 0.05; tradeBoat.visible = false; scene.add(tradeBoat); }
+  let sail = null; // { x0, y, x1, t0 } while a boat is out
+  const sailC = () => Math.max(opts.period ? opts.period() : 6, 2, sail ? 2 * Math.abs(sail.x1 - sail.x0) / CARRY_PACE + 3 : 0);
 
   // --- the figures, rebuilt each season ---
   const posX = new Float32Array(MAX), posY = new Float32Array(MAX);
@@ -444,6 +451,23 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       });
     }
 
+    // carriers for the neighbour: on foot along the road to the waymark and back; by sea, a boat and its four
+    const lastSail = sail; sail = null;
+    const nb0 = (sim.neighbours || [])[0], carryN = (st.kind !== 'band' && st.jobsLast && st.jobsLast.hands && st.jobsLast.hands.carry) || 0;
+    if (nb0 && !nb0.dead && carryN > 0) {
+      if (nb0.way === 'sea' || (nb0.edge && nb0.edge.sea)) {
+        if (tradeBoat && dockObj) {
+          sail = { x0: boatObj.x + DIR * 14, y: boatObj.y + 22, x1: DIR > 0 ? SIZE + 24 : -24, t0: lastSail ? lastSail.t0 : t };
+          add('carry', Math.min(2, carryN), i => ({ pose: 'row', x: sail.x0, y: sail.y, sail: i, carried: true }));
+        }
+      } else {
+        const wm = waymarkAt(world, nb0);
+        if (wm) {
+          const r = route(hx, hy, wm[0] + (wm[0] < hx ? 8 : -8), wm[1] + 6);
+          add('carry', Math.min(8, carryN), i => ({ pose: 'carry', x: hx, y: hy, trip: r, gap: i, carried: true }));
+        }
+      }
+    }
     // a figure for about one hand, at least one for any work, no more than CAP in all
     let want = jobs.map(j => Math.max(1, Math.round(j.hands / PER)));
     const total = want.reduce((a, b) => a + b, 0);
@@ -623,7 +647,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       rebuild(sim, t);
     }
     shown = scale > SHOW0;
-    if (!shown) { mesh.visible = false; havePos = false; return; }
+    if (!shown) { mesh.visible = false; havePos = false; if (tradeBoat) tradeBoat.visible = false; return; }
     mesh.visible = true;
     mat.opacity = Math.min(1, (scale - SHOW0) / (SHOW1 - SHOW0));
     const n = figs.length;
@@ -631,7 +655,20 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       const f = figs[i];
       let x = f.x, y = f.y, face = f.face, moving = false, indoors = false;
       const e = t - f.t0;
-      if (f.path && e < f.len / WALK) {
+      if (f.trip || f.sail != null) {
+        // out over the first half of the season, back over the second, again each season's worth of time
+        // (a long road is walked briskly, never faster than CARRY_PACE, so the round may take longer than the season)
+        const L = f.trip ? f.trip.len : 0, C = f.trip ? Math.max(opts.period ? opts.period() : 6, 2, 2 * (L + 14 * f.gap) / CARRY_PACE + 3) : sailC(), tau = ((t - (f.trip || !sail ? f.t0 : sail.t0)) % C) / C;
+        if (f.trip) {
+          const d = Math.max(0, Math.min(L, (tau < 0.5 ? tau * 2 : (1 - tau) * 2) * (L + 14 * f.gap) - 7 * f.gap));
+          along(f.trip.path, d, false); x = A[0] + (f.gap % 2 ? 2 : -1); y = A[1] + (f.gap % 3) - 1;
+          face = tau < 0.5 ? A[2] : -A[2]; moving = d > 0 && d < L;
+        } else if (sail) {
+          const u = tau < 0.5 ? tau * 2 : (1 - tau) * 2, bx = sail.x0 + (sail.x1 - sail.x0) * u;
+          const dir = (tau < 0.5 ? 1 : -1) * (sail.x1 > sail.x0 ? 1 : -1);
+          x = bx - dir * (2 + f.sail * 8); y = sail.y + 3 - Math.sin(t * 1.3) * 0.6; face = dir;
+        }
+      } else if (f.path && e < f.len / WALK) {
         // on the way from where they stood; before setting off, they stand still
         along(f.path, Math.max(0, e) * WALK, false); x = A[0]; y = A[1];
         if (e > 0) { face = A[2]; moving = true; } else indoors = true; // standing where they were (or at the door), about to set off: no tools away from the work
@@ -657,10 +694,10 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         moving = d < L;
       }
       // standing folk stand still; only work and walking move the limbs
-      const still = f.pose === 'idle' || f.pose === 'child' || f.pose === 'walk';
+      const still = f.pose === 'idle' || f.pose === 'child' || f.pose === 'walk' || f.pose === 'carry';
       // four frames to a stroke of work; a sheep grazes, head down and up, slowly
       let col = POSE[f.pose] + (still ? 0 : f.pose === 'sheep' ? (Math.floor((t + f.ph) * 0.5) & 1) : (Math.floor((t + f.ph) * f.rate * 2) & 3));
-      if (moving) col = f.pose === 'sheep' ? POSE.sheep + 2 + (Math.floor((t + f.ph) * 4) & 1) : (f.pose === 'child' ? POSE.child : POSE.walk) + STEP[Math.floor((t + f.ph) * 8) & 3];
+      if (moving) col = f.pose === 'sheep' ? POSE.sheep + 2 + (Math.floor((t + f.ph) * 4) & 1) : (f.pose === 'child' ? POSE.child : f.pose === 'carry' ? POSE.carry : POSE.walk) + STEP[Math.floor((t + f.ph) * 8) & 3];
       else if (f.pose === 'walk') col = POSE.idle;
       if (f.boat) { y -= Math.sin(t * 1.3) * 0.6; }
       posX[i] = x; posY[i] = y;
@@ -668,6 +705,15 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       if ((indoors || (f.gone && t >= f.t0 + f.len / WALK)) && f.pose !== 'sheep') col = POSE.idle;
       f.col = col;
       place(i, x, y, face, col, f.row);
+    }
+    if (tradeBoat) {
+      tradeBoat.visible = !!sail;
+      if (sail) {
+        const C = sailC(), tau = ((t - sail.t0) % C) / C, u = tau < 0.5 ? tau * 2 : (1 - tau) * 2;
+        const dir = (tau < 0.5 ? 1 : -1) * (sail.x1 > sail.x0 ? 1 : -1);
+        tradeBoat.position.set(sail.x0 + (sail.x1 - sail.x0) * u, SIZE - sail.y + Math.sin(t * 1.3) * 0.6, 0);
+        tradeBoat.scale.x = dir;
+      }
     }
     mesh.count = n; havePos = true;
     mesh.instanceMatrix.needsUpdate = true;

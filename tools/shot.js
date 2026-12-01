@@ -861,6 +861,66 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     }
     await z.ctx.close();
 
+    // (t) the Trade tab: T opens it once trade is open, New run adds a row, x stops it
+    const t = await open(browser, base + '?map=old&start=farm', desk);
+    await t.page.evaluate(() => localStorage.clear());
+    await t.page.reload();
+    await t.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    await t.page.evaluate(() => window.__isles.setSpeed(0));
+    await t.page.keyboard.press('t');
+    const shutT = await t.page.evaluate(() => getComputedStyle(document.querySelector('.trade')).display === 'none');
+    if (!shutT) fail('T opened the Trade tab before trade was open');
+    await t.page.evaluate(() => { const I = window.__isles; I.sim().trade.open = true; I.sim().trade.openedYear = I.sim().year; I.tab('works'); });
+    await t.page.keyboard.press('t');
+    const tabT = await t.page.evaluate(() => getComputedStyle(document.querySelector('.trade')).display !== 'none');
+    if (!tabT) fail('T did not show the Trade tab');
+    const runs = () => t.page.evaluate(() => document.querySelectorAll('.trade .trow').length);
+    const r0 = await runs();
+    await t.page.click('.trade .newrun');
+    const r1 = await runs();
+    await t.page.click('.trade .trow .stop');
+    const r2 = await runs();
+    console.log('trade runs', r0, '->', r1, '->', r2);
+    if (r1 !== r0 + 1 || r2 !== r0) fail('New run or x did not add and stop a trade run');
+    for (let i = 0; i < 3; i++) await t.page.click('.trade .newrun');
+    await t.page.click('.trade .trow .btn');   // step the first run's amount up
+    await t.page.screenshot({ path: path.join(out, 'trade-tab.png') });
+    await t.ctx.close();
+
+    // (w) the waymark where the way to the neighbour leaves the map: a tap names the neighbour; carriers on the road
+    const wk = await open(browser, base + '?map=old&start=farm', desk);
+    await wk.page.evaluate(() => { localStorage.clear(); });
+    await wk.page.reload();
+    await wk.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    await wk.page.evaluate(() => window.__isles.setSpeed(0));
+    const wm = await wk.page.evaluate(() => window.__isles.waymark());
+    const nbName = await wk.page.evaluate(() => window.__isles.sim().neighbours[0].name);
+    if (!wm) fail('no waymark for the neighbour');
+    else {
+      const T = await wk.page.evaluate(() => window.__isles.tile);
+      const said = await wk.page.evaluate(([x, y, T]) => window.__isles.tellAbout(Math.floor(x / T), Math.floor((y - 6) / T)), [wm[0], wm[1], T]);
+      const title = await wk.page.evaluate(() => (document.querySelector('.banner') || {}).textContent || '');
+      console.log('waymark', wm, nbName, '|', said);
+      if (!title.includes(nbName) || !/runs on to|Boats can cross|stands empty/.test(said || '')) fail('tapping the waymark did not name the neighbour: ' + title);
+      await wk.page.evaluate(wm => window.__isles.set(wm[0], wm[1] - 8, 6), wm);
+      await wk.page.waitForTimeout(200);
+      await wk.page.screenshot({ path: path.join(out, 'waymark.png') });
+      // a season with carriers: trade open, a run due every season, one season on
+      await wk.page.evaluate(() => { const I = window.__isles, s = I.sim(); s.trade.open = true; s.trade.openedYear = s.year; s.trade.keep.food = false;
+        s.trade.runs.push({ id: 99, to: s.neighbours[0].id, give: 'grain', n: 48, get: 'stone', when: [0, 1, 2, 3], last: null }); I.step(1); });
+      const carry = await wk.page.evaluate(() => (window.__isles.sim().settlements[0].jobsLast.hands || {}).carry || 0);
+      const v2 = await wk.page.evaluate(() => window.__isles.village());
+      await wk.page.evaluate(v => window.__isles.set(v.x, v.y, 3), v2);
+      await wk.page.waitForTimeout(2500);
+      const c0 = await wk.page.evaluate(() => window.__isles.folk(1).pos.find(q => q[5] === 'carry'));
+      if (c0) { await wk.page.evaluate(q => window.__isles.set(q[0], q[1], 4), c0); await wk.page.waitForTimeout(100); }
+      const shownCarry = await wk.page.evaluate(() => (window.__isles.folk().byJob || {}).carry || 0);
+      console.log('carriers', carry, 'figures', shownCarry);
+      if (carry > 0 && !shownCarry) fail('carriers went out but none are drawn');
+      await wk.page.screenshot({ path: path.join(out, 'carriers.png') });
+    }
+    await wk.ctx.close();
+
     // (y) a phone still loads without errors
     const y = await open(browser, base + '?map=old&start=farm', phone, { hasTouch: true });
     await y.page.waitForTimeout(300);
