@@ -24,7 +24,8 @@ const hash = (x, y, k = 0) => {
 const C = Object.fromEntries(Object.entries({
   g1: '#8e985a', g2: '#a3a866', g3: '#7f8a50', f1: '#3e5a34', f2: '#4a673c', f3: '#33492c',
   sea: '#3d6c9c', deep: '#315780', shal: '#4f7fa8', foam: '#c4cfc2', sand: '#b8a874', sand2: '#a99a68',
-  moor: '#857a55', heather: '#7a6650', high: '#8e8b7c', high2: '#77746a', bog: '#5c5e3a', pool: '#4a6a78',
+  moor: '#857a55', heather: '#7a6650', high: '#8e8b7c', high2: '#77746a', bog: '#a09560', pool: '#5d7f8c', poolDeep: '#4b6a7a', poolEdge: '#7d7a4e', glint: '#a9c4c8',
+  sedge: '#a39862', sedge2: '#8f8a56', rush: '#c2b47a', rush2: '#5f5c3a',
   lake: '#46739f', river: '#4a79a8', up: '#9a9266', paper: '#e9ddc1', ink: '#3b2a18',
   rich: '#3a2a1a', poor: '#d6caa6', bogsoil: '#6b6b3a',
 }).map(([k, v]) => [k, hex(v)]));
@@ -55,7 +56,7 @@ function landPixel(i, px, py, gx, gy) {
   if (t === T.LAKE) return mix(C.lake, C.deep, 0.12 * n);
   let c;
   if (t === T.SAND) c = n > 0.7 ? C.sand2 : C.sand;
-  else if (t === T.BOG) { const m = hash(gx >> 1, gy >> 1, 7); c = m > 0.8 ? C.pool : n > 0.9 ? hex('#7d7c4c') : mix(C.bog, hex('#545637'), hash(gx, gy, 2) * 0.6); }
+  else if (t === T.BOG) return bogPixel(gx, gy, n, i);
   else if (t === T.MOOR) c = n > 0.6 ? C.heather : mix(C.moor, C.g3, Math.max(0, 0.36 - h) * 2);
   else if (t === T.HIGH) c = n > 0.7 ? C.high2 : C.high;
   else {
@@ -64,13 +65,34 @@ function landPixel(i, px, py, gx, gy) {
     c = mix(c, C.up, Math.max(0, Math.min(1, (h - 0.14) / 0.16)) * 0.6);
   }
   const f = g.forest[i];
-  if (f && t !== T.BOG) {
+  if (f) {
     const m = hash(gx >> 1, gy >> 1, 3), thr = f === 2 ? 0.12 : 0.55;
     if (m > thr) c = (px + py) % 3 === 2 && hash(gx, gy, 4) > 0.4 ? C.f3 : mix(C.f1, C.f2, hash(gx, gy, 5));
-  } else if (f && t === T.BOG && hash(gx, gy, 6) > 0.75) c = C.f1;
+  }
   c = mix(c, [140, 140, 130], Math.max(0, 0.45 - g.warm[i]) * 0.5);
   if (g.river[i]) { /* rivers are drawn as lines afterwards */ }
   const s = shadeOf(i);
+  return [c[0] * s, c[1] * s, c[2] * s];
+}
+
+// Smooth noise over art pixels, for pool shapes that are not speckle.
+function smooth(gx, gy, cell, k) {
+  const x = gx / cell, y = gy / cell, x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  const a = hash(x0, y0, k), b = hash(x0 + 1, y0, k), c = hash(x0, y0 + 1, k), d = hash(x0 + 1, y0 + 1, k);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+// Bog: tawny sedge and rushes with open pools, no trees, so it never reads as woods.
+function bogPixel(gx, gy, n, i) {
+  const w = smooth(gx, gy, 7, 21) * 0.65 + smooth(gx, gy, 2, 22) * 0.35;
+  const s = shadeOf(i) * 0.4 + 0.6;
+  let c;
+  if (w > 0.66) c = w > 0.7 && hash(gx, gy, 23) > 0.85 ? C.glint : mix(C.pool, C.poolDeep, Math.min(1, (w - 0.66) * 6));
+  else if (w > 0.62) c = C.poolEdge;                              // a wet margin round each pool
+  else if (hash(gx, gy, 24) > 0.9 && hash(gx, gy - 1, 24) <= 0.9) c = C.rush;   // rush tufts, a pixel tall
+  else if (hash(gx, gy + 1, 24) > 0.9) c = C.rush2;              // their dark foot
+  else c = mix(C.sedge, C.sedge2, hash(gx >> 1, gy, 25) * 0.8 + (n - 0.5) * 0.2);
+  c = mix(c, [140, 140, 130], Math.max(0, 0.45 - g.warm[i]) * 0.5);
   return [c[0] * s, c[1] * s, c[2] * s];
 }
 
@@ -94,9 +116,9 @@ function tileColour(i, name) {
 }
 
 const MARK = {
-  stone: [hex('#55524d'), hex('#c8c4ba')], copper: [hex('#4f9a80'), hex('#6c7a54')],
-  ironrock: [hex('#8a4428'), hex('#5c3a2a')], bogiron: [hex('#a2602c'), hex('#5f6440')],
-  clay: [hex('#a65a3c'), hex('#c07a52')], salt: [hex('#f4f1e8'), hex('#d6d2c4')], peat: [hex('#3a281a'), hex('#4c3624')],
+  stone: [hex('#77736b'), hex('#c8c4ba')], copper: [hex('#4f9a80'), hex('#6c7a54')],
+  ironrock: [hex('#8c3324'), hex('#5c3a2a')], bogiron: [hex('#c08a2e'), hex('#5f6440')],
+  clay: [hex('#d09a80'), hex('#c07a52')], salt: [hex('#f4f1e8'), hex('#d6d2c4')], peat: [hex('#3a281a'), hex('#4c3624')],
 };
 const DEP_WORDS = {
   stone: ['Stone', 'Good stone in the rock'], copper: ['Copper', 'Copper in the old hard rock'],
@@ -135,16 +157,27 @@ function build(name) {
     }
   }
   x2.putImageData(img, 0, 0);
-  // rivers: from each river tile to the tile it drains into, wider downstream
-  x2.lineCap = 'round';
+  // rivers: smooth curves through each tile's bend, a little off the tile centre, wider downstream
+  x2.lineCap = 'round'; x2.lineJoin = 'round';
   const col = flat ? (name === 'Rain' ? '#1f3f66' : '#3f6f9e') : '#4a79a8';
-  for (const [lo, hi, wdt] of [[0, 90, 1], [90, 300, 2], [300, 1e9, 3]]) {
+  const pt = k => { const x = k % W, y = (k / W) | 0;
+    return [(x + 0.5 + (hash(x, y, 31) - 0.5) * 0.7) * P, (y + 0.5 + (hash(x, y, 32) - 0.5) * 0.7) * P]; };
+  const runs = i => g.land[i] && !g.lake[i];
+  const mid = k => { const a = pt(k), b = pt(g.parent[k]); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
+  const source = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) if (g.river[i]) source[i] = 1;
+  for (let i = 0; i < W * H; i++) if (g.river[i] && g.parent[i] >= 0) source[g.parent[i]] = 0;
+  const BANDS = [[0, 160, 1.2], [160, 300, 1.7], [300, 550, 2.3], [550, 1000, 2.9], [1000, 1e9, 3.6]];
+  for (const [lo, hi, wdt] of BANDS) {
     x2.strokeStyle = col; x2.lineWidth = wdt; x2.beginPath();
     for (let i = 0; i < W * H; i++) {
       if (!g.river[i] || g.flow[i] < lo || g.flow[i] >= hi) continue;
       const p = g.parent[i]; if (p < 0) continue;
-      x2.moveTo((i % W + 0.5) * P, (((i / W) | 0) + 0.5) * P);
-      x2.lineTo((p % W + 0.5) * P, (((p / W) | 0) + 0.5) * P);
+      const m = mid(i);
+      if (source[i]) { const a = pt(i); x2.moveTo(a[0], a[1]); x2.lineTo(m[0], m[1]); }
+      x2.moveTo(m[0], m[1]);
+      if (runs(p) && g.parent[p] >= 0) { const b = pt(p), e = mid(p); x2.quadraticCurveTo(b[0], b[1], e[0], e[1]); }
+      else { const b = pt(p); x2.lineTo(b[0], b[1]); }
     }
     x2.stroke();
   }
@@ -179,6 +212,30 @@ function drawVillage(x, y, s, seed) {
   }
 }
 
+// Deposits as solid patches with a dark rim, never smaller than about three tiles across at the
+// full view, so every cluster can be seen without drawing near.
+const patchR = () => Math.max(view.s * 0.75, 5);
+function drawDeposits(sx, sy) {
+  const r = patchR();
+  for (const [grow, colour] of [[1.8, () => 'rgba(36,24,14,0.9)'], [0, k => `rgb(${MARK[k][0].join(',')})`]]) {
+    for (const cl of g.clusters) {
+      const rr = r + grow; if (rr <= 0.5) continue;
+      ctx.fillStyle = colour(cl.kind); ctx.beginPath();
+      for (const c of cl.cells) { const x = sx(c % W), y = sy((c / W) | 0); ctx.moveTo(x + rr, y); ctx.arc(x, y, rr, 0, Math.PI * 2); }
+      ctx.fill();
+    }
+  }
+}
+// The deposit tile under the mouse, counting the whole drawn patch.
+function depositAt(mx, my) {
+  const r = patchR() + 1.8; let best = -1, bd = r * r;
+  for (const cl of g.clusters) for (const c of cl.cells) {
+    const dx = view.ox + (c % W + 0.5) * view.s - mx, dy = view.oy + (((c / W) | 0) + 0.5) * view.s - my, d = dx * dx + dy * dy;
+    if (d <= bd) { bd = d; best = c; }
+  }
+  return best;
+}
+
 const LEAN = { farm: 'farming', fish: 'fishing', herd: 'herding', wood: 'the woods', crafts: 'crafts' };
 
 function draw() {
@@ -198,6 +255,7 @@ function draw() {
     label(st.name, sx(st.x) + view.s * 2.6 + 4, sy(st.y) - 2, 13, { align: 'left' });
     label(LEAN[st.leaning], sx(st.x) + view.s * 2.6 + 4, sy(st.y) + 11, 10, { align: 'left', italic: true, color: '#5a4630' });
   }
+  if (layer === 'Deposits') drawDeposits(sx, sy);
   // today's map, 96 by 96, for scale
   const home = g.sites[0];
   const bx = Math.max(0, Math.min(W - 96, home.x - 48)), by = Math.max(0, Math.min(H - 96, home.y - 48));
@@ -254,7 +312,7 @@ function legend() {
   }
   if (layer === 'Soil') html = sw('#3a2a1a', 'Good deep soil') + sw('#a8906a', 'Light soil') + sw('#d6caa6', 'Thin and stony') + sw('#6b6b3a', 'Bog');
   if (layer === 'Regions') for (const r of g.regions) html += sw(`rgb(${REGION_TINT[r.id].join(',')})`, `${r.name}: ${r.label}`);
-  if (layer === 'Land') html = sw('#9a9f60', 'Grass') + sw('#46623a', 'Woods') + sw('#857a55', 'Moor') + sw('#8e8b7c', 'High rough ground') + sw('#5f6440', 'Bog') + sw('#4a79a8', 'River and lake');
+  if (layer === 'Land') html = sw('#9a9f60', 'Grass') + sw('#46623a', 'Woods') + sw('#857a55', 'Moor') + sw('#8e8b7c', 'High rough ground') + sw('#a09560', 'Bog and fen') + sw('#4a79a8', 'River and lake');
   if (layer === 'Height') html = sw('#6f8f4e', 'Low') + sw('#8a7356', 'Hills') + sw('#efeae0', 'Heights');
   if (layer === 'Rain') html = sw('#dcc996', 'Dry') + sw('#5b86a8', 'Wet');
   if (layer === 'Warmth') html = sw('#6d86a6', 'Cold') + sw('#d9b56a', 'Warm');
@@ -301,7 +359,8 @@ addEventListener('mouseup', () => { drag = null; cv.classList.remove('drag'); })
 cv.addEventListener('mousemove', e => {
   if (drag) { view.ox = drag.ox + e.clientX - drag.x; view.oy = drag.oy + e.clientY - drag.y; }
   const tx = Math.floor((e.offsetX - view.ox) / view.s), ty = Math.floor((e.offsetY - view.oy) / view.s);
-  const i = tx >= 0 && ty >= 0 && tx < W && ty < H ? ty * W + tx : -1;
+  let i = tx >= 0 && ty >= 0 && tx < W && ty < H ? ty * W + tx : -1;
+  if (layer === 'Deposits' && g) { const d = depositAt(e.offsetX, e.offsetY); if (d >= 0) i = d; }
   if (i !== hover) { hover = i; $('tile').innerHTML = i >= 0 ? describe(i) : 'Hold the mouse over the land.'; }
   draw();
 });

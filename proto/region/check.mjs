@@ -14,6 +14,7 @@ function hash(g) {
   return x.toString(16);
 }
 
+const siteCounts = [];
 const seen = Object.fromEntries(DEPOSIT_KINDS.slice(1).map(k => [k, 0]));
 console.log('seed  land%  east  west  w/e   islet  E h:w   rivers lakes sites regions  ms   deposits');
 for (const seed of SEEDS) {
@@ -50,6 +51,8 @@ for (const seed of SEEDS) {
   }
   const lakes = components(i => g.lake[i]).sizes.length - 1;
   if (g.sites.length < 12 || g.sites.length > 20) fail(seed, `${g.sites.length} sites`);
+  siteCounts.push(g.sites.length);
+  if (!g.clusters.some(c => c.kind === 'copper')) fail(seed, 'no copper');
   if (ms > 1500) fail(seed, `slow: ${ms.toFixed(0)} ms`);
 
   const dk = {};
@@ -60,5 +63,6 @@ for (const seed of SEEDS) {
     + `${String(rivers).padStart(5)} ${String(lakes).padStart(5)} ${String(g.sites.length).padStart(5)} ${String(g.regions.length).padStart(5)}  ${ms.toFixed(0).padStart(5)}  ${dstr}`);
 }
 for (const k in seen) if (seen[k] < Math.ceil(SEEDS.length * 0.75)) { fails++; console.log(`  FAIL deposit ${k} on only ${seen[k]} of ${SEEDS.length} seeds`); }
+if (new Set(siteCounts).size < 3) { fails++; console.log(`  FAIL village count barely follows the land: ${siteCounts}`); }
 console.log(fails ? `${fails} failure(s)` : 'all checks pass');
 process.exit(fails ? 1 : 0);

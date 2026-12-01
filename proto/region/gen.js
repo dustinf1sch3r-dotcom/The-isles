@@ -17,6 +17,9 @@ export const REGION_KINDS = [
 ];
 export const T = { SEA: 0, LAKE: 1, PLAIN: 2, SAND: 3, BOG: 4, MOOR: 5, HIGH: 6 };
 export const RIVER_FLOW = 110;      // rain-tiles drained before a stream is drawn as a river
+export const SITES_MIN = 12, SITES_MAX = 20;
+export const SITE_GOOD = 0.76, SITE_GAP = 22;   // how good a stretch of ground must be for a village, and how far apart
+export const MEANDER = 0.08;   // how far small dips in the ground bend the rivers
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -248,7 +251,14 @@ export function generateRegion(seed) {
   for (let i = 0; i < N; i++) land[i] = h[i] > 0 ? 1 : 0;
 
   // Fill pits by priority flood from the sea; every land tile gets a parent downhill to the sea.
-  const hr = Float32Array.from(h, (v, i) => land[i] ? v + (route(i % W, (i / W) | 0) - 0.5) * 0.03 : v);
+  // Rivers follow small dips in the ground: a finer noise (own RNG, so the rest of the map is unchanged)
+  // bends them, so they wander instead of running in long straight lines across even slopes.
+  const mrng = makeRng(seed * 4241 + 17), wind = fbm(mrng, 6, 3), wind2 = valueNoise(mrng, 3);
+  const hr = Float32Array.from(h, (v, i) => {
+    if (!land[i]) return v;
+    const x = i % W, y = (i / W) | 0;
+    return v + (route(x, y) - 0.5) * 0.03 + (wind(x, y) - 0.5) * MEANDER + (wind2(x, y) - 0.5) * MEANDER * 0.4;
+  });
   const filled = Float32Array.from(hr), parent = new Int32Array(N).fill(-1), done = new Uint8Array(N);
   const heap = makeHeap(N);
   for (let i = 0; i < N; i++) {
@@ -267,7 +277,7 @@ export function generateRegion(seed) {
       const j = ny * W + nx;
       if (!land[j] || done[j]) continue;
       done[j] = 1; parent[j] = c;
-      filled[j] = Math.max(hr[j], filled[c] + 1e-5 + 8e-4 * route(nx * 2.3 + 500, ny * 2.3) ** 2);
+      filled[j] = Math.max(hr[j], filled[c] + 1e-5 + 8e-4 * route(nx * 2.3 + 500, ny * 2.3) ** 2 + 4e-3 * wind(nx + 300, ny) ** 4);
       heap.push(filled[j], j);
     }
   }
@@ -399,7 +409,7 @@ export function generateRegion(seed) {
   const BIAS = [0.0, -0.22, 0.38, -0.12, -0.3, -0.45, -0.15];
   const forest = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
-    if (!land[i] || lake[i] || terrain[i] === T.SAND) continue;
+    if (!land[i] || lake[i] || terrain[i] === T.SAND || terrain[i] === T.BOG) continue;
     const x = i % W, y = (i / W) | 0;
     const c = (woodsN(x, y) - 0.5) * 2.4 + 0.42 + BIAS[region[i]] - Math.max(0, h[i] - 0.3) * 1.6
       - (terrain[i] === T.BOG ? 0.5 : 0) - (seaD[i] <= 1 ? 0.25 : 0) - (1 - warm[i]) * 0.25;
@@ -437,7 +447,7 @@ export function generateRegion(seed) {
         const j = ny * W + nx;
         if (ok(j) && (cand(j) || rng() < 0.25)) { deposit[j] = kind; got.push(j); }
       }
-      clusters.push({ kind: DEPOSIT_KINDS[kind], x: cx, y: cy, tiles: got.length });
+      clusters.push({ kind: DEPOSIT_KINDS[kind], x: cx, y: cy, tiles: got.length, cells: got });
     }
   };
   place(3, i => region[i] === 4 && h[i] > 0.3, 4, 4, 8, 14);                                         // iron rock
@@ -484,8 +494,11 @@ export function generateRegion(seed) {
   const farFrom = (i, sp) => sites.every(s => Math.hypot(s.x - i % W, s.y - ((i / W) | 0)) >= sp);
   const addSite = i => sites.push({ x: i % W, y: (i / W) | 0, region: region[i] });
   for (let r = 0; r < 7; r++) { const i = cand.find(i => region[i] === r && farFrom(i, 30)); if (i !== undefined) addSite(i); }
-  for (let sp = 36; sp >= 18 && sites.length < 12; sp -= 3)
-    for (const i of cand) { if (sites.length >= 20) break; if (farFrom(i, sp)) addSite(i); }
+  // Then every other good stretch of ground, as far apart as villages sit; poor land gets none,
+  // so the number of villages follows the land (12 to 20).
+  for (const i of cand) { if (sites.length >= SITES_MAX) break; if (score[i] >= SITE_GOOD && farFrom(i, SITE_GAP)) addSite(i); }
+  for (let sp = SITE_GAP - 2; sp >= 16 && sites.length < SITES_MIN; sp -= 2)
+    for (const i of cand) { if (sites.length >= SITES_MIN) break; if (farFrom(i, sp)) addSite(i); }
   for (const s of sites) {
     let n = 0, f = 0, wood = 0, sea = 0, rough = 0, crafts = 0;
     for (let yy = s.y - 6; yy <= s.y + 6; yy++) for (let xx = s.x - 6; xx <= s.x + 6; xx++) {
