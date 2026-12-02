@@ -7,6 +7,7 @@
 // each it is. Kept goods are never sent. In its hunger years the neighbour asks for food once.
 import { GOODS, MATERIALS, NEED, FUEL, CLOTH_WEAR, TOOL_WEAR, SEASONS, folkOf, needOf, storeTotal, rand } from './sim.js';
 import { newRough, stepRough, roughFolk, roughKinds } from './rough.js';
+import { settleWorld, stepWorld } from './villages.js';
 
 export const TRADE_YEAR = 12;     // trade opens from this year (P3)
 export const FOOT_LOAD = 12;      // measures a carrier takes on foot
@@ -132,7 +133,7 @@ export function sendable(state, st, g) {
 }
 
 // The neighbour's offer for n of ours: piece by piece, so the worth falls as its store fills (no pump).
-function offer(nb, give, n, get, dry = true) {
+export function offer(nb, give, n, get, dry = true) {
   if (n <= 0) return { took: 0, back: 0 };
   const store = dry ? { ...nb.store } : nb.store, v = dry ? { ...nb, store } : nb;
   let took = 0, back = 0;
@@ -262,6 +263,7 @@ export function setRun(state, id, patch) {
   if (patch.give && BASE[patch.give]) r.give = patch.give;
   if (patch.get && BASE[patch.get]) r.get = patch.get;
   if (patch.when) r.when = patch.when.filter(s => s >= 0 && s <= 3).sort();
+  if (patch.to != null && neighbourOf(state, patch.to)) r.to = patch.to;   // another village (Dustin 2026-12-02: any within nine days)
   if (r.give === r.get) r.get = r.give === 'grain' ? 'wool' : 'grain';
 }
 export function toggleKeep(state, g) { const K = state.trade.keep; K[g] = !K[g]; }
@@ -327,14 +329,16 @@ function wayDefaults(nb, o) {
 export function ensureNeighbours(state, world) {
   if (!state.trade) state.trade = newTrade();
   if (!state.neighbours || !state.neighbours.length) state.neighbours = world ? [firstNeighbour(state, world, state.start || 'farm')] : [];
+  settleWorld(state, world);   // every village on the region map lives (Dustin 2026-12-02)
   for (const nb of state.neighbours || []) {
+    if (nb.far) continue;      // no way from home: nothing to default
     // saves from before the climate: the region site's weather, from the world made again
     const reg = world && world.neighbours && Object.values(world.neighbours).find(r => r.site === nb.site && nb.site != null);
     if (reg && nb.climate === undefined) { nb.climate = reg.climate || null; if (nb.origin) Object.assign(nb.origin, { climate: reg.climate, passCold: reg.passCold, fordWet: reg.fordWet }); }
     wayDefaults(nb, reg ? { ...nb.origin, passCold: reg.passCold, fordWet: reg.fordWet } : nb.origin || {});
   }
   if (!state.trade.pending) state.trade.pending = [];
-  state.v = Math.max(state.v || 1, 3);
+  state.v = Math.max(state.v || 1, state.living ? 4 : 3);
   return state;
 }
 
@@ -371,6 +375,7 @@ export function stepNeighbours(state, world, say) {
   }
   for (const nb of state.neighbours || []) {
     if (nb.dead) {
+      if (state.living) continue;   // on the region map a dead village stays a ruin till a daughter party takes it (villages.js)
       if (!nb.deadTold) { nb.deadTold = state.year; say(`${when}. No smoke rises from ${nb.name}. Those who lived there are dead or gone.`); }
       else if (state.season === 0 && state.year - nb.deadTold >= RESETTLE && nb.origin) {
         const o = { ...nb.origin, bands: nb.origin.bands.map(n => Math.round(n * 0.4)), houses: Math.ceil(nb.origin.houses * 0.4), seed: (nb.origin.seed + state.year) >>> 0 };
@@ -382,10 +387,11 @@ export function stepNeighbours(state, world, say) {
     }
     stepRough(state, nb);
   }
+  stepWorld(state, world, say);
   // Trade opens from year 12 with a way out (Dustin 2026-12-01: no year of food needed, so a place can live by
   // other goods and buy its food in).
   if (!T.open && st && st.kind !== 'band' && state.year >= TRADE_YEAR) {
-    const nb = (state.neighbours || []).find(n => !n.dead && (n.way === 'road' || (world && world.dock && st.dockHands > 0)));
+    const nb = (state.neighbours || []).find(n => !n.dead && !n.far && (n.way === 'road' || (world && world.dock && st.dockHands > 0)));
     if (nb) {
       T.open = true; T.openedYear = state.year;
       say(`${when}. Folk from ${nb.name} came ${nb.way === 'sea' ? 'by boat' : 'down the road'} with ${nb.kind === 'fish' ? 'fish' : nb.kind === 'wood' ? 'hides' : nb.kind === 'farm' ? 'grain' : 'wool'} and asked what we had to spare. The Trade tab is open.`);
@@ -395,6 +401,7 @@ export function stepNeighbours(state, world, say) {
   if (T.ask && T.ask.year * 4 + T.ask.season < state.year * 4 + state.season - 1) T.ask = null;
   if (T.open && !T.ask) for (const nb of state.neighbours || []) {
     if (nb.dead || !nb.hungry || nb.askedYear === state.year) continue;
+    if (state.living && nb.askHome !== state.year) continue;   // it asks its strongest near neighbour: here, only when that is us
     const food = ['grain', 'fish', 'meat'].filter(g => sendable(state, st, g) >= 10).sort((a, b) => st.store[b] - st.store[a])[0];
     if (!food) continue;
     const n = Math.min(Math.round(sendable(state, st, food) * 0.5 / 10) * 10, Math.max(10, Math.round(needIn(nb) * 0.6 / 10) * 10));
@@ -434,7 +441,8 @@ export function answerAsk(state, give) {
     const y = st.year; y.tradeIn = y.tradeIn || {}; y.tradeOut = y.tradeOut || {};
     y.tradeOut[a.give] = (y.tradeOut[a.give] || 0) + n; y.tradeIn[a.get] = (y.tradeIn[a.get] || 0) + m;
     nb.bearing = clamp((nb.bearing || 0) + 0.15, -1, 1);
-  } else nb.bearing = clamp((nb.bearing || 0) - 0.05, -1, 1);
+    if (nb.helped) nb.helped[0] = (nb.helped[0] || 0) + 1;   // remembered: who helped in hard times (id 0 is us)
+  } else { nb.bearing = clamp((nb.bearing || 0) - 0.05, -1, 1); if (nb.refused) nb.refused[0] = (nb.refused[0] || 0) + 1; }
   return true;
 }
 // Bearing as a word only (phase 5 uses it).

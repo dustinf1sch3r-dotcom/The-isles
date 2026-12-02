@@ -18,7 +18,11 @@ const SHOPS_AT = 60, SMITHY_AT = 120, BREAD_AT = 100;  // folk for a tannery and
 const REGROW = 40;             // years for a felled tile to stand again
 const POT_SHARE = 0.5;         // food kept in pots: about half, as a middling village has
 const SHORT_FED = 0.95;        // a year counts as short when a season ate under this
-const ACRES_MAX = 1.2;         // acres grow to at most this times the start (more and a rough village outgrows a left-alone home village)
+const ACRES_MAX = 1.2;         // with no land of its own (old map): acres grow to at most this times the start
+export const LAND_ACRES = 0.12;   // acres a measure of good ploughland in reach can come to (a rich valley ~25, a hill hamlet its start)
+export const FIELD_GAP = 4;       // years at least between new fields broken
+export const FISH_WATER = 0.8;    // fish a season a tile of fishing water in reach gives at most
+export const FLOCK_LAND = 0.1;    // sheep a measure of grazing (home tiles) bears at most
 const QUARRY = [['stone', 'quarry', 'stone', 150], ['clay', 'claypit', 'clay', 60], ['copper', 'mine', 'copper', 60],
   ['bogiron', 'bogpit', 'ironore', 60], ['ironrock', 'ironmine', 'ironore', 60]];  // deposit, work, store, plenty
 const SCRUB = 0.5;            // a hand's wood from scrub, hedges and driftwood, against standing woods
@@ -49,6 +53,8 @@ export function newRough(o) {
     bands, store, acres: o.acres || 0, acres0: o.acres || 0, pasture: o.pasture || 0,
     herd: o.herd || 0, herd0: o.herd || 0, flock: o.flock || 0, flock0: o.flock || 0,
     woods: o.woods || 0, woods0: o.woods || 0, felled: [], cut: 0,
+    // what the land in reach bears (Dustin 2026-12-02: the land sets each village's size); none on the old map
+    acresMax: o.acresMax ?? null, fishMax: o.fishMax ?? null, flockMax: o.flockMax ?? null,
     deposits: { stone: 0, clay: 0, copper: 0, bogiron: 0, ironrock: 0, ...(o.deposits || {}) },
     deposits0: { stone: 0, clay: 0, copper: 0, bogiron: 0, ironrock: 0, ...(o.deposits || {}) },
     leaning: { fields: 0, herd: 0, wood: 0, quarry: 0, crafts: 0, boats: 0, ...(o.leaning || {}) },
@@ -102,7 +108,7 @@ export function stepRough(state, nb) {
   const grassX = climateX(nb.climate).graze * (nb.dry ? 0.7 : 1);
   const herdCap = Math.max(nb.herd0, nb.pasture * COMMON_BEASTS * (1 + northOf(nb.climate)) + 4) * grassX;
   if (season === 0) nb.herd = Math.min(herdCap * 1.15, nb.herd + binom(nb, Math.round(nb.herd), HERD_GROW));
-  const flockCap = nb.flock0 * (1 + FLOCK_GROW * Math.max(0, year)) * grassX;
+  const flockCap = Math.min(nb.flock0 * (1 + FLOCK_GROW * Math.max(0, year)), nb.flockMax ?? Infinity) * grassX;
   if (season === 0) nb.flock = Math.min(flockCap * 1.2, nb.flock + binom(nb, Math.round(nb.flock), LAMBS));
   const herdWant = (nb.herd + nb.flock) / HERD_CARE;
   const herdH = take(herdWant);
@@ -147,7 +153,7 @@ export function stepRough(state, nb) {
   if (nb.kind === 'wood' && woodH > 0) { const hh = woodH * HUNT_HIDES * Math.min(1, nb.woods / 200); S.hides += hh; nb.yr.hides += hh; }
 
   // Fishing.
-  if (boatH > 0) S.fish += boatH * FISH_RATE * FISH[season] * (0.8 + rand(nb) * 0.4);
+  if (boatH > 0) S.fish += Math.min(boatH * FISH_RATE, nb.fishMax ?? Infinity) * FISH[season] * (0.8 + rand(nb) * 0.4);
 
   // Workshops, counted not built: a tannery and a weaving shed at 60 folk, a smithy at 120.
   // They rest when two years of clothing are in hand.
@@ -301,8 +307,9 @@ export function stepRough(state, nb) {
     for (let k = 0; k < 2 && roughFolk(nb) > nb.houses * HOUSE_ROOM * 0.85 && S.wood - keep >= HOUSE_WOOD; k++) { S.wood -= HOUSE_WOOD; nb.houses++; }
   }
   // a new field broken in autumn when food ran short two years in five and hands stood idle
-  if (season === 2 && nb.short.filter(Boolean).length >= 2 && fh >= PLOT_TILES * SOW_HANDS && nb.acres < Math.max(2, nb.acres0) * ACRES_MAX) {
-    nb.acres++; nb.short = [];
+  if (season === 2 && nb.short.filter(Boolean).length >= 2 && fh >= PLOT_TILES * SOW_HANDS && nb.acres < (nb.acresMax ?? Math.max(2, nb.acres0) * ACRES_MAX)
+    && (nb.acresMax == null || year - (nb.fieldYear ?? -99) >= FIELD_GAP)) {
+    nb.acres++; nb.short = []; nb.fieldYear = year;
   }
 
   // Ageing.
@@ -317,7 +324,7 @@ export function stepRough(state, nb) {
   if (season === 3) {
     nb.short = nb.short.slice(-4).concat(nb.yr.short);
     nb.history.push({ year, folk: roughFolk(nb), grain: Math.round(S.grain) });
-    if (nb.history.length > 200) nb.history.shift();
+    if (nb.history.length > 100) nb.history.shift();
     nb.lastYear = nb.yr; nb.yr = blank();
   }
   if (roughFolk(nb) <= 0) nb.dead = true;

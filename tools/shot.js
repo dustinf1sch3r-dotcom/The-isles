@@ -888,6 +888,23 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await t.page.screenshot({ path: path.join(out, 'trade-tab.png') });
     await t.ctx.close();
 
+    // (tv) villages we know on a region game: entries after 40 years, and a village's Trade button sets a run to it
+    const tv = await open(browser, base + '?seed=1&start=farm&view=iso', desk);
+    await tv.page.evaluate(() => localStorage.clear());
+    await tv.page.reload();
+    await tv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    await tv.page.evaluate(() => { const I = window.__isles; I.setSpeed(0); I.step(160); const s = I.sim(); s.trade.open = true; s.trade.openedYear = s.trade.openedYear ?? s.year; I.tab('trade'); });
+    await tv.page.waitForTimeout(300);
+    const vn = await tv.page.evaluate(() => document.querySelectorAll('.trade .vil').length);
+    const pick = await tv.page.evaluate(() => { const b = [...document.querySelectorAll('.trade .vil .vrun')]; const x = b[b.length - 1]; return x ? +x.dataset.to : null; });
+    if (pick != null) await tv.page.click(`.trade .vil .vrun[data-to="${pick}"]`);
+    const runTo = await tv.page.evaluate(() => { const r = window.__isles.sim().trade.runs; return r.length ? r[r.length - 1].to : null; });
+    console.log('trade villages', vn, 'trade to', pick, '->', runTo);
+    if (vn < 3) fail('Trade tab lists fewer than 3 villages on a region game');
+    if (pick == null || runTo !== pick) fail("A village's Trade button did not set a run to it");
+    await tv.page.screenshot({ path: path.join(out, 'trade-villages.png') });
+    await tv.ctx.close();
+
     // (w) the waymark where the way to the neighbour leaves the map: a tap names the neighbour; carriers on the road
     const wk = await open(browser, base + '?map=old&start=farm', desk);
     await wk.page.evaluate(() => { localStorage.clear(); });
