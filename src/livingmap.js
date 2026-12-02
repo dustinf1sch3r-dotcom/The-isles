@@ -6,7 +6,7 @@
 // home map is its site's reach, so the two line up. Villages grow in size as the view draws back, so they stay seen.
 import { W as RW, H as RH, T } from './region/gen.js';
 import { REACH } from './region/sites.js';
-import { wayBetween, spareWays } from './region/ways.js';
+import { wayBetween, spareWays, STEEP } from './region/ways.js';
 import { SCALE } from './homeland.js';
 import { landArt } from './regionmap.js';
 import { HOUSE_SIZES } from './world.js';
@@ -111,6 +111,7 @@ export function makeLivingMap(THREE, scene, o) {
   // --- villages: one group each, laid out about its centre at true size and scaled up as the view draws back ---
   const smokeTex = tex(drawSmoke()), boatTex = tex(drawBoat());
   const cards = [];   // upright cards (smoke, walkers) turned to face the camera each frame
+  let allPos = [];   // every village's tile (whose land is whose)
   const vills = new Map();   // id -> { key, group, blocks, ground, smokes, boats, x, y }
   const waterNear = (rx, ry) => {   // the way to the nearest open water from a place, or null
     let bestD = 1e9, bx = 0, by = 0;
@@ -140,36 +141,70 @@ export function makeLivingMap(THREE, scene, o) {
       items.push({ x: dx, y: N * TILE + dy, rot, kind });
     }
     const rIn = 20 + 11 * Math.sqrt(n);
-    // fields: a strip an acre, laid side by side in two or three blocks off the homes (dry ground only); then the walled pastures
-    const nf = kn.dead ? 0 : Math.min(28, Math.round(kn.acres || 0)), np = kn.dead ? 0 : Math.min(8, Math.round((kn.flock || 0) / 10));
-    const dirs = [];
-    for (let j = 0; j < 12; j++) { const a = hash(salt, 9) * 6.28 + j * 6.28 / 12, [dx, dy] = spot(rIn + 40, a); if (!isWet(v.x + 0.5 + dx / k, v.y + 0.5 + dy / k)) dirs.push(a); }
-    const pick = [];
-    for (const a of dirs) if (pick.every(b => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) > 1.6) && pick.length < 3) pick.push(a);
-    // each block is a patchwork of strips square to the grid (as the home map's fields lie in the iso view), a lane out to it
+    // fields and pastures lie on the village's own region tiles, at true size (they are never scaled up with the homes, so
+    // they keep to the land): dry tiles clear of the shore by a tile (the finer land's shores wander up to half a tile),
+    // off rivers and crags, nearer this village than any other, off the home map. A tile holds 2-3 strips side by side,
+    // or two walled pastures.
+    const nf = kn.dead ? 0 : Math.min(60, Math.round(kn.acres || 0)), np = kn.dead ? 0 : Math.min(16, Math.round((kn.flock || 0) / 10));
+    const wetT = i => !g.land[i] || g.lake[i];
+    const tiles = [];
+    // the homes are scaled up as the view draws back (by ring, in half steps); the fields keep outside them
+    const inner = (rIn + 6) * ring + k * 0.2, RT = Math.ceil(Math.max(6, inner / k + 4));
+    for (let ty = v.y - RT; ty <= v.y + RT; ty++) for (let tx = v.x - RT; tx <= v.x + RT; tx++) {
+      if (tx < 1 || ty < 1 || tx >= RW - 1 || ty >= RH - 1) continue;
+      const d = Math.hypot(tx - v.x, ty - v.y); if (d > RT || d * k < rIn * 0.9) continue;
+      const under = d * k < inner ? 4 : 0;   // under the scaled-up homes: only when the land outside them runs short
+      const i = ty * RW + tx;
+      if (wetT(i) || g.river[i] || g.slope[i] > STEEP) continue;
+      let ok = true;
+      for (let yy = -1; yy <= 1 && ok; yy++) for (let xx = -1; xx <= 1; xx++) if (wetT(i + yy * RW + xx)) { ok = false; break; }
+      if (!ok) continue;
+      const [hx, hy] = toData(tx + 0.5, ty + 0.5);
+      if (hx > -k * 0.6 && hy > -k * 0.6 && hx < N * TILE + k * 0.6 && hy < N * TILE + k * 0.6) continue;
+      if (Math.hypot(tx - s.x, ty - s.y) <= d) continue;
+      if (allPos.some(o => o.id !== v.nb.id && (Math.hypot(tx - o.x, ty - o.y) < d || (Math.hypot(tx - o.x, ty - o.y) === d && o.id < v.nb.id)))) continue;
+      const t = g.terrain[i], wood = g.forest[i] ? 1 : 0;
+      tiles.push({ tx, ty, d, fc: under + d + ({ [T.PLAIN]: 0, [T.SAND]: 0.8, [T.MOOR]: 1.5, [T.BOG]: 2.5, [T.HIGH]: 3 }[t] ?? 2) + wood + hash(tx, ty, 5) * 0.4,
+        pc: under + d + ({ [T.MOOR]: 0, [T.PLAIN]: 0.6, [T.HIGH]: 1, [T.SAND]: 1, [T.BOG]: 2 }[t] ?? 2) + wood + hash(tx, ty, 6) * 0.4 });
+    }
+    const used = new Set(), lanes = [];
     let far = rIn;
-    const lanes = [];
-    const snapA = t => Math.round(t / (Math.PI / 2)) * (Math.PI / 2);
-    if (pick.length) {
-      const per = pick.map(() => []);
-      for (let i = 0; i < nf + np; i++) per[i % pick.length].push(i);
-      pick.forEach((a, bi) => {
-        const list = per[bi]; if (!list.length) return;
-        const cols = Math.min(4, Math.ceil(Math.sqrt(list.length * 1.4))), rows = Math.ceil(list.length / cols);
-        const turn = snapA(a), cu = Math.cos(turn), su = Math.sin(turn);
-        const W0 = 24, H0 = 46, bw = cols * W0, bh = rows * H0;
-        const r = rIn + 4 + Math.hypot(bw, bh) * 0.4;
-        const cx = Math.cos(a) * r, cy = Math.sin(a) * r;
-        lanes.push([cx, cy]);
-        list.forEach((i, j) => {
-          const c = j % cols, rr = Math.floor(j / cols);
-          const lu = (c + 0.5) * W0 - bw / 2, lv = (rr + 0.5) * H0 - bh / 2;
-          const dx = cx + lu * cu - lv * su, dy = cy + lu * su + lv * cu;
-          if ([[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].some(([ex, ey]) => isWet(v.x + 0.5 + (dx + ex * W0 / 2) / k, v.y + 0.5 + (dy + ey * H0 / 2) / k))) return;
-          (i < nf ? fields : pastures).push({ x: dx, y: dy, w: W0, h: H0, turn, salt: salt * 31 + i });
-        });
-        far = Math.max(far, r + Math.hypot(bw, bh) / 2 + 6);
-      });
+    // worked ground grows in one piece: the best tile first, then the best tile touching what is already taken
+    const at = new Map(tiles.map(t => [t.tx + ',' + t.ty, t]));
+    const touches = t => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => { const o = at.get((t.tx + a) + ',' + (t.ty + b)); return o && used.has(o); });
+    const take = (cost, want) => { const out = [];
+      while (out.length < want) {
+        let best = null;
+        for (const t of tiles) if (!used.has(t) && (!best || (touches(t) - touches(best)) * 2 + best[cost] - t[cost] > 0)) best = t;
+        if (!best) break; used.add(best); out.push(best);
+      }
+      return out; };
+    const fTiles = take('fc', Math.ceil(nf / 2.5)), pTiles = take('pc', Math.ceil(np / 2));
+    let left = nf;
+    for (const t of fTiles) {
+      const cxT = (t.tx - v.x) * k, cyT = (t.ty - v.y) * k;
+      const turn = hash(t.tx >> 1, t.ty >> 1, 7) > 0.5 ? 0 : Math.PI / 2, cu = Math.cos(turn), su = Math.sin(turn);
+      const m = Math.max(1, Math.min(left, hash(t.tx, t.ty, 8) > 0.5 ? 3 : 2)); left -= m;
+      const cuts = [0]; for (let j = 1; j < m; j++) cuts.push(j / m + (hash(t.tx, t.ty, 9 + j) - 0.5) * 0.18); cuts.push(1);
+      for (let j = 0; j < m; j++) {
+        const u = (cuts[j] + cuts[j + 1]) / 2 * k - k / 2, w = (cuts[j + 1] - cuts[j]) * k;
+        fields.push({ x: cxT + u * cu, y: cyT + u * su, w, h: k, turn, salt: salt * 31 + t.tx * 977 + t.ty * 13 + j, fallow: hash(t.tx, t.ty, 20 + j) > 0.82 });
+      }
+      far = Math.max(far, Math.max(Math.abs(cxT), Math.abs(cyT)) + k / 2 + 4);
+    }
+    for (const t of pTiles) {
+      const cxT = (t.tx - v.x) * k, cyT = (t.ty - v.y) * k, turn = hash(t.tx, t.ty, 30) > 0.5 ? 0 : Math.PI / 2;
+      for (let j = 0; j < 2; j++) { const u = (j - 0.5) * k / 2;
+        pastures.push({ x: cxT + u * Math.cos(turn), y: cyT + u * Math.sin(turn), w: k / 2, h: k, turn, salt: salt * 37 + t.tx * 977 + t.ty * 13 + j }); }
+      far = Math.max(far, Math.max(Math.abs(cxT), Math.abs(cyT)) + k / 2 + 4);
+    }
+    // lanes out to the nearest worked tile in each quarter, ending at its edge
+    const worked = fTiles.concat(pTiles);
+    for (let q = 0; q < 4; q++) {
+      const inQ = worked.filter(t => ((Math.round(Math.atan2(t.ty - v.y, t.tx - v.x) / (Math.PI / 2)) % 4) + 4) % 4 === q).sort((p, r) => p.d - r.d);
+      if (!inQ.length) continue;
+      const t = inQ[0], dx = (t.tx - v.x) * k, dy = (t.ty - v.y) * k, L2 = Math.hypot(dx, dy), e = Math.max(0, L2 - k * 0.55) / L2;
+      lanes.push([dx * e, dy * e]);
     }
     const R = Math.ceil(far + 40);
     const boats = !kn.dead && kn.fishing ? waterNear(v.x, v.y) : null;
@@ -202,10 +237,12 @@ export function makeLivingMap(THREE, scene, o) {
         paint(R + f.x + x, R + f.y + y, u, w, Math.min(inU, inW));
       }
     };
+    const FALLOW = season === 3 ? [hexc('#7a7f55'), hexc('#717648')] : [hexc('#8c9455'), hexc('#838b4e')];
     for (const f of L.fields) {
       const tone = T3[(hash(f.salt, 5) * 3) | 0];
       strip(f, (px, py, u, w, inside) => {
         if (inside < 0.5) { put(px, py, HG[(hash(px, py, 7) * 3) | 0]); return; }                  // the hedge
+        if (f.fallow) { put(px, py, FALLOW[hash(px >> 1, py >> 1, 14) > 0.5 ? 0 : 1]); if (hash(px, py, 15) > 0.97) put(px, py, FL, 0.5); return; }
         const row = ((Math.round(u + 100) % 3) + 3) % 3;
         put(px, py, tone);
         if (row === 0) put(px, py, ROW, 0.55);                                                    // the furrow between rows
@@ -234,7 +271,7 @@ export function makeLivingMap(THREE, scene, o) {
   }
   function dropVillage(id) {
     const V = vills.get(id); if (!V) return;
-    root.remove(V.group); V.blocks && V.blocks.root.parent && V.blocks.root.parent.remove(V.blocks.root);
+    root.remove(V.group); root.remove(V.land); V.blocks && V.blocks.root.parent && V.blocks.root.parent.remove(V.blocks.root);
     for (const m of V.smokes) cards.splice(cards.indexOf(m), 1);
     vills.delete(id);
   }
@@ -247,7 +284,8 @@ export function makeLivingMap(THREE, scene, o) {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(L.R * 2, L.R * 2), new THREE.MeshBasicMaterial({ map: tex(gc), transparent: true, depthTest: false, depthWrite: false }));
     ground.material.map.colorSpace = landMat.map.colorSpace;
     if (v.dim) ground.material.color.setRGB(0.62, 0.62, 0.6);   // in the fog, as dim as the land under it
-    ground.renderOrder = -7; ground.frustumCulled = false; group.add(ground);
+    ground.renderOrder = -7; ground.frustumCulled = false;
+    const land = new THREE.Group(); land.position.copy(group.position); land.add(ground); root.add(land);   // true size, never scaled
     const blocks = makeBlocks(THREE, group, wy, m => patch(m, 'thing'), { group: true, atlasH: 512 });
     const items = L.items.slice();
     if (L.boats) {
@@ -263,7 +301,7 @@ export function makeLivingMap(THREE, scene, o) {
       m.userData = { x: it ? it.x : 0, y: it ? it.y - N * TILE : 0, j };
       smokes.push(m); cards.push(m);
     }
-    return { group, blocks, smokes, L, x: v.x, y: v.y };
+    return { group, land, blocks, smokes, L, x: v.x, y: v.y };
   }
 
   // --- labels (HTML over the map): names, and how old our word of each place is ---
@@ -347,17 +385,20 @@ export function makeLivingMap(THREE, scene, o) {
   }
 
   // --- each frame ---
-  let shown = [], lastKey = '', moverKey = '', scaleUp = 1, seasonWas = -1;
+  let shown = [], lastKey = '', moverKey = '', scaleUp = 1, ring = 1, seasonWas = -1;
   function update(state, f) {
     const { t, phase, scale, homeFit, camera, project, region } = f;
     // what is shown: every village we know (and still stands as we know it); rebuilt when that changes
+    allPos = (state.neighbours || []).map(nb => ({ id: nb.id, x: nb.x, y: nb.y }));
     const list = [], mask0 = K.seenMask ? K.seenMask(state) : null;
     for (const nb of state.neighbours || []) {
       const kn = known(state, nb); if (!kn) continue;
       list.push({ nb, k: kn, x: nb.x, y: nb.y, dim: !!(mask0 && !mask0[nb.y * RW + nb.x]) });
     }
     const rev = K.knownRev ? K.knownRev(state) : 0;
-    const key = rev + '|' + state.season + '|' + list.map(v => v.nb.id + ':' + (v.k.dead ? 'x' : Math.round((v.k.folk || 0) / 5) + '.' + Math.round(v.k.acres || 0) + '.' + Math.round((v.k.flock || 0) / 10))).join(',');
+    scaleUp = Math.max(1, Math.min(12, homeFit / scale));
+    ring = Math.min(5, Math.round((1 + (scaleUp - 1) * 0.6) * 2) / 2);   // the homes' scale: they grow less than the view draws back
+    const key = rev + '|' + ring + '|' + state.season + '|' + list.map(v => v.nb.id + ':' + (v.k.dead ? 'x' : Math.round((v.k.folk || 0) / 5) + '.' + Math.round(v.k.acres || 0) + '.' + Math.round((v.k.flock || 0) / 10))).join(',');
     if (key !== lastKey) {
       lastKey = key;
       const fk = rev + '|' + (K.seenMask ? 1 : 0);
@@ -372,8 +413,7 @@ export function makeLivingMap(THREE, scene, o) {
     const mk = state.year + '|' + state.season + '|' + rev + '|' + ((state.trade && state.trade.runs) || []).map(r => r.id).join(',');
     if (mk !== moverKey) { moverKey = mk; setMovers(moversNow(state)); }
     // villages grow as the view draws back, so they stay seen; true size from the whole home map in
-    scaleUp = Math.max(1, Math.min(12, homeFit / scale));
-    for (const V of vills.values()) V.group.scale.set(scaleUp, scaleUp, scaleUp);
+    for (const V of vills.values()) V.group.scale.set(ring, ring, ring);
     // smoke rises from the homes; walkers go out along their way and come back
     for (const V of vills.values()) for (const m of V.smokes) {
       const fr = (t * 0.3 + m.userData.j / 3) % 1;
@@ -421,7 +461,7 @@ export function makeLivingMap(THREE, scene, o) {
     }
     for (const [id, e] of labelEls) if (!seenIds.has(id)) e.style.display = 'none';
   }
-  const villKey = (v, season) => season + '|' + (v.dim ? 'd' : '') + (v.k.dead ? 'x' : Math.round((v.k.folk || 0) / 5) + '.' + Math.round(v.k.acres || 0) + '.' + Math.round((v.k.flock || 0) / 10) + '.' + v.k.kind + '.' + !!v.k.fishing);
+  const villKey = (v, season) => season + '|' + ring + '|' + (v.dim ? 'd' : '') + (v.k.dead ? 'x' : Math.round((v.k.folk || 0) / 5) + '.' + Math.round(v.k.acres || 0) + '.' + Math.round((v.k.flock || 0) / 10) + '.' + v.k.kind + '.' + !!v.k.fishing);
 
   // --- a tap on the region: a village we know, the fog (send a scout), or the land ---
   function pick(state, x, y, unitsPerPx) {
