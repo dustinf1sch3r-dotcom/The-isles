@@ -3297,7 +3297,7 @@ function drawSheepFigure(fr, coat) {
     if (step >= 0) {
       const a = (step / 4 + ph) * Math.PI * 2;
       o = Math.round(Math.cos(a) * 2);                    // the foot ahead (+) or behind (-)
-      lift = Math.sin(a) > 0.5 ? 1 : 0;                   // lifted as it swings forward
+      lift = Math.sin(a) < -0.5 ? 1 : 0;                  // lifted as it swings forward (the foot on the ground goes back)
     }
     const knee = foot - 5, end = foot - lift;
     for (let y = bot - 2; y <= end; y++) {
