@@ -88,6 +88,7 @@ function saveSim() { try { localStorage.setItem(SAVE, JSON.stringify(sim)); } ca
 let sim = loadSim();
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
+const freshGame = !sim; // a new game waits, paused, until the player sets the clock going (Dustin 2026-12-02)
 if (!sim) { sim = newSim(seed, homeWorld, urlStart || 'farm'); sim.site = site; choosing = !urlStart; }
 
 // What the map draws: the home game, or when visiting the visited village's look (look.js) with the home's season.
@@ -1055,7 +1056,7 @@ window.addEventListener('blur', () => held.clear());
 const SPEED_FOR = { 1: 1, 2: 2, 3: 4, 4: 8 };
 
 // --- Seasons pass on a clock ---
-const ui = { speed: 1, worksOpen: false, works: null, menu: false, marksOpen: false, marking: null };
+const ui = { speed: freshGame ? 0 : 1, worksOpen: false, works: null, menu: false, marksOpen: false, marking: null };
 let lastSpeed = 1, menuPrev = 1;
 function setSpeed(v) { ui.speed = v; if (v) lastSpeed = v; acc = 0; refresh(); }
 function setMenu(open) {
@@ -1066,7 +1067,7 @@ function setMenu(open) {
 }
 // settings, kept apart from the game
 const SETTINGS = 'isles2.settings';
-let settings = { autoPause: true };
+let settings = { autoPause: false, yearPause: false }; // both off unless chosen (Dustin 2026-12-02)
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS) || '{}')); } catch (e) { /* none */ }
 function setSetting(k, v) { settings[k] = v; try { localStorage.setItem(SETTINGS, JSON.stringify(settings)); } catch (e) { /* storage off */ } }
 // three kept games, beside the running one
@@ -1096,7 +1097,7 @@ const GREAT = [[/ is raised\./, 'Raised'], [/first copper|first iron|Copper blad
   [/is no more|stands empty/, 'The end'], [/came (down the road|by boat) with/, 'Trade'], [/ asks for \d+/, 'A neighbour asks'],
   [/No smoke rises from/, 'A neighbour is gone'], [/has settled at .* again|to found a new village|settled the ruins of/, 'New neighbours'],
   [/ to hungry /, 'Hard times']];
-const PERIOD = 10;   // seconds a season at 1x (Dustin 2026-12-01: a slower pace, time to decide)
+const PERIOD = 20;   // seconds a season at 1x (Dustin 2026-12-02: slower again, time to decide; was 10, first 6)
 let acc = 0;
 // A refused tap says why, in the banner.
 const WORK_NAME = { field: 'No field', coppice: 'No coppice', pasture: 'No pasture', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary', mill: 'No mill', bakehouse: 'No bakehouse',
@@ -1407,6 +1408,8 @@ function runSeasons(n, onClock = false) {
       if (g) { ui.speed = 0; acc = 0; refresh(); bars.banner(g[1], line, true); return; }
     }
   }
+  // the clock stops each spring, if the player asks it to in Settings (off unless chosen)
+  if (onClock && settings.yearPause && sim.season === 0) { ui.speed = 0; acc = 0; refresh(); bars.banner('A new year', `Spring of year ${sim.year}. Set the clock going again when ready.`, true); return; }
   refresh();
 }
 function refresh() { refreshMarks(); refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); if (visitCell) visitCell.textContent = visitWords().short; setCursor(); updateGhost(); startScreen().set(choosing); }
@@ -1415,7 +1418,7 @@ let startMap = null;
 const startScreen = () => startMap || (startMap = makeStartMap({ seed, site, region: () => region || regionOf(seed), homeLand, begin,
   clearSave: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } } }));
 function begin(start) {
-  sim = newSim(seed, homeWorld, start); sim.site = site; choosing = false; ui.speed = 1; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
+  sim = newSim(seed, homeWorld, start); sim.site = site; choosing = false; ui.speed = 0; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
 }
 const bars = makeUI(view, {

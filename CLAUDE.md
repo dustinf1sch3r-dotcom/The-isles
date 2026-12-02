@@ -375,9 +375,15 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Mouse: wheel zooms at the cursor, left-drag pans, left-click places or tells what is there, right-click stops placing.
   Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, T Trade, V Folk, M the land round home, F field, C coppice, P pasture, G growth marks, R rations, WASD/arrows pan, +/- zoom,
   Esc the game menu (Resume, Save to three slots, Load, New game, Settings, Help). Every button's tooltip names its key.
-- Pace (Dustin 2026-12-01): a season lasts 10 s at 1x (`PERIOD` in main.js; was 6).
-- Play is balanced for long sittings: 8x for quiet years, and the clock pauses itself on great events (a building
-  raised, the smith's steps, fever, hunger deaths, rags, no firewood, a work worked out, the end), unless turned off in Settings.
+- Pace (Dustin 2026-12-02): a season lasts 20 s at 1x (`PERIOD` in main.js; was 10, first 6), so a year is 80 s; speeds stay
+  1x/2x/4x/8x of that. Only the clock slowed: the sim's rates are per season as before. A new game starts paused (Space or a
+  speed sets it going). Settings: 'Pause on great events' and 'Pause each new year' (stops each spring), both off by default (Dustin 2026-12-02).
+- Folk across a season's turn (2026-12-02): no one is ever set down out of sight of where they stood. Folk wade rivers where a
+  road fords them; `markReach` floods the walkable ground from the village's heart each rebuild and spots, doors and takeovers
+  keep to it (a yard shut in by houses is out of reach); a walker with no way stays put. The folk keep their own clock
+  (`ft` in folk.js update, at most 0.1 s a frame), so the long frame when a season turns never jumps them ahead.
+- Play is balanced for long sittings: 8x for quiet years, and, when turned on in Settings (off by default), the clock pauses itself on great events (a building
+  raised, the smith's steps, fever, hunger deaths, rags, no firewood, a work worked out, the end).
 - Map size stays 96x96 until the game grows into a full world of many villages with trade.
 - Home map from the region (Dustin 2026-12-01, all as suggested): the home map is the site's reach; rivers and lakes are water,
   roads ford rivers, no bridges yet; soil sets field yields and shows as a soft tint, named on click; moor is rough grass, crags
