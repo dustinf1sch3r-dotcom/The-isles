@@ -288,7 +288,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   const sailC = () => Math.max(opts.period ? opts.period() : 6, 2, sail ? 2 * Math.abs(sail.x1 - sail.x0) / CARRY_PACE + 3 : 0);
 
   // --- the figures, rebuilt each season ---
-  const posX = new Float32Array(MAX), posY = new Float32Array(MAX);
+  const posX = new Float32Array(MAX), posY = new Float32Array(MAX), faceAt = new Float32Array(MAX).fill(1), rowAt = new Float32Array(MAX), colAt = new Float32Array(MAX);
+  const drawOrder = []; // the figures drawn from the back to the front, so a nearer one stands over a farther one
   let havePos = false;
   const figs = []; // { job, pose, x, y, path, len, t0, wander: {cx, cy, r, far}, face, row, rate, ph, sheep }
   const byJob = {};
@@ -329,7 +330,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     const st = sim.settlements[0], season = sim.season, winter = season === 3;
     // where everyone stands now, so no one jumps when the season turns
     const keep = havePos && lastChange > -1e8;
-    const old = keep ? figs.map((f, i) => ({ job: f.job, look: f.look, x: posX[i], y: posY[i], inside: M[i * 16] === 0, home: !!(f.gone && t >= f.t0 + f.len / WALK), used: false })) : [];
+    const old = keep ? figs.map((f, i) => ({ job: f.job, look: f.look, x: posX[i], y: posY[i], inside: faceAt[i] === 0, home: !!(f.gone && t >= f.t0 + f.len / WALK), used: false })) : [];
     // the same hand at the same work as last season carries on as it was
     const prev = new Map();
     if (keep) figs.forEach((f, i) => { if (f.key && !f.gone) prev.set(f.key, { f, o: old[i] }); });
@@ -754,8 +755,14 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       // no one ever goes out of sight: those at home stand about their door until there is work again
       if ((indoors || (f.gone && t >= f.t0 + f.len / WALK)) && f.pose !== 'sheep') col = POSE.idle;
       f.col = col;
-      place(i, x, y, face, col, f.row);
+      faceAt[i] = face; colAt[i] = col; rowAt[i] = f.row;
     }
+    // they share one depth test without writing depth, so overlapping figures show in the order drawn:
+    // farthest first (in iso the view looks from the south-east, so farther is less x + y; flat, less y)
+    drawOrder.length = n;
+    for (let i = 0; i < n; i++) drawOrder[i] = i;
+    drawOrder.sort(ISO ? (a, b) => (posX[a] + posY[a]) - (posX[b] + posY[b]) || a - b : (a, b) => posY[a] - posY[b] || a - b);
+    for (let k = 0; k < n; k++) { const i = drawOrder[k]; place(k, posX[i], posY[i], faceAt[i], colAt[i], rowAt[i]); }
     if (tradeBoat) {
       tradeBoat.visible = !!sail;
       if (sail) {
@@ -773,7 +780,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   function stats(withPos) {
     if (withPos === 3) return boxes.map(b => ({ ...b }));
     if (withPos === 2) return figs.map(f => [f.key, !!f.carried, !!f.path, !!f.fromDoor, Math.round(f.x), Math.round(f.y), f.wander ? [Math.round(f.wander.sx), Math.round(f.wander.sy), +(f.wander.t0||0).toFixed(1)] : null, +(f.t0||0).toFixed(1)]);
-    if (withPos) return { n: figs.length, pos: figs.map((f, i) => [Math.round(posX[i]), Math.round(posY[i]), M[i * 16] === 0 ? 1 : 0, f.key || ('g' + i), f.col, f.job]) };
+    if (withPos) return { n: figs.length, pos: figs.map((f, i) => [Math.round(posX[i]), Math.round(posY[i]), faceAt[i] === 0 ? 1 : 0, f.key || ('g' + i), f.col, f.job]) };
     return { rebuildMs, routes, noWay, shown: shown && mesh.visible, count: figs.filter(f => f.job !== 'sheep' && !f.gone).length, byJob: { ...byJob }, at: figs.filter(f => f.job !== 'sheep' && !f.gone).map(f => [f.job, Math.round(f.x), Math.round(f.y)]) };
   }
   return { update, stats, mesh };
