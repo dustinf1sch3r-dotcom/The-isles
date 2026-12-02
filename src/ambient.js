@@ -97,8 +97,8 @@ export function makeAmbient(THREE, scene, world, wy, material, opts = {}) {
     if (near) coast.push({ j: ty * N + tx, tx, ty });
   }
   const glintTex = [
-    cv(2, 1, g => px(g, '#7fa3c4', 0, 0, 2, 1)), cv(3, 1, g => px(g, '#7fa3c4', 0, 0, 3, 1)),
-    cv(2, 1, g => px(g, '#a9c3d8', 0, 0, 2, 1)), cv(3, 1, g => { px(g, '#7fa3c4', 0, 0, 3, 1); px(g, '#a9c3d8', 1, 0); }),
+    cv(2, 1, g => px(g, '#cfe0e4', 0, 0, 2, 1)), cv(3, 1, g => px(g, '#cfe0e4', 0, 0, 3, 1)),
+    cv(2, 1, g => px(g, '#f0f4ee', 0, 0, 2, 1)), cv(3, 1, g => { px(g, '#cfe0e4', 0, 0, 3, 1); px(g, '#f0f4ee', 1, 0); }),
   ];
   const glintB = glintTex.map(c => batch(c, 120, 0.8));
   const glints = [];

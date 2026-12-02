@@ -18,6 +18,9 @@ const WALL = hex('#ddcba1'), WALL_L = hex('#e6d6ae'), WALL_D = hex('#b49f74'), P
 const DOOR = hex('#5a3f26'), DOOR_D = hex('#3a2716'), GLASS = hex('#3a3026'), SILL = hex('#8a765a');
 const STONE = ['#6c6a62', '#7c7a71', '#8a877c', '#96928a'].map(hex), MORTAR = hex('#5a574f');
 const MOSS = hex('#6a6a3e');
+// limewash and daub tints for the panels between the timbers: [panel, lit row, shaded row]
+const WASHES = [['#ddcba1', '#e6d6ae', '#b49f74'], ['#d9b97e', '#e4c890', '#b0915a'], ['#e4d6c0', '#efe4d0', '#bba98c'], ['#cfc8b2', '#ddd7c3', '#a9a28c']].map(w => w.map(hex));
+export const ROOF_SLATE = ['#666a70', '#80858b', '#4c5056', '#34373b'];
 
 // The light: from the west, a little from the south, high. In three.js coords (x east, y north, z up).
 const LIGHT = (() => { const v = [-0.75, -0.3, 1], l = Math.hypot(...v); return v.map(a => a / l); })();
@@ -53,8 +56,10 @@ function makeAtlas(THREE, h = 2048) {
 
 // ---- Painting the faces of a timber-framed cottage ----
 // a long wall: daub between posts, a sill beam, a door (front only) and small windows
-function paintLongWall(L, hW, front, salt, paintDoor = false) {
+function paintLongWall(L, hW, front, salt, paintDoor = false, wash = 0) {
+  const [WALL, WALL_L, WALL_D] = WASHES[wash % WASHES.length];
   return (f, W, H) => {
+    const rail = Math.round(H * 0.5), plinth = H >= 10 ? 3 : 0;
     // a door on both long walls (the cross passage), so whichever side faces the way has one
     const door = front ? Math.floor(W * 0.38) : Math.floor(W * 0.62) - 5, dw = 5, dh = Math.min(H - 2, 10);
     const wins = front ? [Math.floor(W * 0.16), Math.floor(W * 0.68)] : [Math.floor(W * 0.16), Math.floor(W * 0.74)];
@@ -65,6 +70,13 @@ function paintLongWall(L, hW, front, salt, paintDoor = false) {
       // posts at the corners and every ~6 px, a sill beam along the foot
       const post = x < 2 || x >= W - 2 || (x % 12 === 0 && x > 4 && x < W - 4);
       if (post) col = x % 2 ? POST_D : POST;
+      // half-timbering: a rail across the middle, a brace in every other bay (the painterly look)
+      if (H >= 8 && !post) {
+        if (y === rail) col = POST;
+        const bay = Math.floor(x / 12), bx = x - bay * 12;
+        if (((bay + salt) & 1) === 0 && y < rail && Math.abs(bx * (rail - 1) / 12 - (rail - 1 - y)) < 0.9) col = POST_D;
+      }
+      if (plinth && y >= H - plinth - 2 && y < H - 2) col = STONE[(hash(x >> 1, y, salt + 9) * 4) | 0];
       if (y >= H - 2) col = y === H - 1 ? POST_D : POST;
       if (y === 0) col = sh(WALL_D, -30);                                 // the eave's shadow
       if (paintDoor && x >= door && x < door + dw && y >= H - dh && y < H - 1) col = (x === door || x === door + dw - 1 || y === H - dh) ? DOOR_D : (x - door) % 2 ? DOOR : sh(DOOR, 8);
@@ -74,7 +86,8 @@ function paintLongWall(L, hW, front, salt, paintDoor = false) {
   };
 }
 // a gable end: the wall, then the daubed triangle up to the ridge (timber edges along the rake)
-function paintGable(D, hW, rise, salt, thatch) {
+function paintGable(D, hW, rise, salt, thatch, wash = 0) {
+  const [WALL, , WALL_D] = WASHES[wash % WASHES.length];
   return (f, W, H) => {
     const wallTop = Math.round(rise * RES);            // rows above this belong to the triangle
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -223,9 +236,9 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
     const walls = wk === 'stone' ? paintStone(salt) : wk === 'board' ? paintBoards(salt) : wk === 'plank' ? paintPlanks(salt) : wk === 'clay' ? paintClay(salt) : null;
     const K = {
       ...k, o, slope,
-      front: atlas.rect(k.L, k.wall, walls || paintLongWall(k.L, k.wall, true, salt)),
-      back: atlas.rect(k.L, k.wall, walls || paintLongWall(k.L, k.wall, false, salt + 3)),
-      gable: atlas.rect(k.D, k.wall + k.rise, wk !== 'daub' ? gabled(walls, k.rise) : paintGable(k.D, k.wall, k.rise, salt, k.thatch)),
+      front: atlas.rect(k.L, k.wall, walls || paintLongWall(k.L, k.wall, true, salt, false, k.wash || 0)),
+      back: atlas.rect(k.L, k.wall, walls || paintLongWall(k.L, k.wall, false, salt + 3, false, k.wash || 0)),
+      gable: atlas.rect(k.D, k.wall + k.rise, wk !== 'daub' ? gabled(walls, k.rise) : paintGable(k.D, k.wall, k.rise, salt, k.thatch, k.wash || 0)),
       roofA: atlas.rect(k.L + 2 * o, slope, paintRoof(k.pal, k.thatch, salt, true)),
       roofB: atlas.rect(k.L + 2 * o, slope, paintRoof(k.pal, k.thatch, salt + 1, false)),
       chim: k.chimney ? atlas.rect(2, 6, paintStone(salt + 4)) : null,
@@ -469,7 +482,9 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
 export const snapTurn = r => Math.round(r / (Math.PI / 2)) * (Math.PI / 2);
 // The block kind for a cottage of HOUSE_SIZES [L, D], tint 0-2, thatched or tiled
 export function cottageKind(L, D, tint, thatch) {
-  return { L, D, wall: Math.round(D * 0.75), rise: Math.round(D * 0.5), pal: (thatch ? ROOF_THATCH : ROOF_TILE)[tint % 3], thatch, chimney: D >= 8 && !thatch };
+  // a third of the tiled roofs are slate; the walls take one of four washes
+  const pal = thatch ? ROOF_THATCH[tint % 3] : tint % 3 === 1 ? ROOF_SLATE : ROOF_TILE[tint % 3];
+  return { L, D, wall: Math.round(D * 0.75), rise: Math.round(D * 0.5), pal, thatch, chimney: D >= 8 && !thatch, wash: (tint + L + (thatch ? 1 : 0)) % 4 };
 }
 export function hutKind(v) {
   const L = v === 2 ? 13 : 11, D = v === 2 ? 9 : 8;

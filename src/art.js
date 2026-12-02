@@ -225,7 +225,7 @@ function paintTerrain(g, world, rng, iso = false) {
       let col = WATER_T[k];
       if (iso) {
         const bb = Bg[j00] * a00 + Bg[j10] * a10 + Bg[j01] * a01 + Bg[j11] * a11;
-        if (bb > 0.4) {
+        if (bb > 0.4 && dd < 2.2) {
           // off a beach: surf breaking on the sand, a band of teal shallows, a second line of foam further out
           const wob = (hashI(fx >> 3, fy >> 3, 3) - 0.5) * 0.02;
           if (w < 0.525 + wob) { set(i, th < 0.65 ? SURF : SURF_D); continue; }
@@ -258,9 +258,9 @@ function paintTerrain(g, world, rng, iso = false) {
     if (iso) {
       // blades of grass, standing up on the screen (along the map's diagonal, toward the north-west): short strokes,
       // each a little lighter or darker than the sward, lit at the tip
-      const dg = fx - fy, al = fx + fy, L = 5, off = (hashI(dg, 0, 11) * L) | 0, sg = Math.floor((al + off) / L), pos = (al + off) - sg * L;
+      const dg = (fx - fy) >> 1, al = fx + fy, L = 6, off = (hashI(dg, 0, 11) * L) | 0, sg = Math.floor((al + off) / L), pos = (al + off) - sg * L;
       const r = hashI(dg, sg, 12);
-      bl = (0.92 + (n2 - 0.6) * 0.3) * (1 + (r - 0.5) * 0.3 + (r > 0.6 && pos < 2 ? 0.14 : 0) - (r < 0.35 && pos > 1 ? 0.12 : 0));
+      bl = (0.92 + (n2 - 0.6) * 0.3) * (1 + (r - 0.5) * 0.24 + (r > 0.6 && pos < 2 ? 0.14 : 0) - (r < 0.35 && pos > 1 ? 0.12 : 0));
     }
     let col = GRASS_T[cl(v, 0, GRASS_T.length - 1) | 0];
     if (soilMap && w <= 0.44) {
@@ -861,7 +861,7 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
   const pal = FIELD_PAL[season], tones = pal.t.map(hex), row = hex(pal.row), fleck = hex(pal.fleck), hi = hex(pal.hi);
   const put = (i, r, gg, b, a = 255) => { d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = a; };
   const shade = (i, f) => { d[i] *= f; d[i + 1] *= f; d[i + 2] *= f; };
-  const bushes = [], stooks = new Map();
+  const bushes = [], stooks = new Map(), plants = [];
   const wobT = new Float32Array(W + 240 * R + 2);
   for (const p of plots) {
     const own = new Set(p.tiles), ca = Math.cos(p.ang), sa = Math.sin(p.ang);
@@ -898,7 +898,7 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
             if (hash(Math.floor(wx / 4), Math.floor(wy / 4), p.id) < 0.05 && hash(FX, FY) < 0.02) bushes.push([FX, FY]);
             continue;
           }
-          if (iso) { isoCrop(d, i, p, alongX, wx, wy, FX, FY, season, tones, row, fleck, hi, shift, reapedP, inside, stooks);
+          if (iso) { isoCrop(d, i, p, alongX, wx, wy, FX, FY, season, tones, row, fleck, hi, shift, reapedP, inside, stooks, plants);
             if (inside < 2.3 && ((inX <= inY && sx > 0) || (inY < inX && sy > 0) || (inX < 2 && sx > 0) || (inY < 2 && sy > 0))) shade(i, inside < 1.8 ? 0.76 : 0.87);
             continue; }
           const v = -wx * sa + wy * ca, u = wx * ca + wy * sa;   // across and along the strips
@@ -949,6 +949,7 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
       }
     }
   }
+  if (plants.length) drawPlants(d, W, plants);
   // stooks: small sheaves, a lit side, a darker side and a tiny shadow down-right
   if (season === 2) {
     const L = hex('#e2cd88'), M = hex('#c4aa62'), D = hex('#8f7743'), Dk = hex('#6f5b33');
@@ -981,43 +982,59 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
 // One fine pixel of crop in the iso view. Rows every 2 world px (4 fine) along one tile axis; across a row:
 // trough, the face turned from the light, the crest, the face turned to it. The light comes from the screen's
 // left, which is world -x (west) and +y (south): rows along x show their +y face lit, rows along y their -x face.
-function isoCrop(d, i, p, alongX, wx, wy, FX, FY, season, tones, row, fleck, hi, shift, reapedP, inside, stooks) {
+function isoCrop(d, i, p, alongX, wx, wy, FX, FY, season, tones, row, fleck, hi, shift, reapedP, inside, stooks, plants) {
   const R = RES, v = alongX ? wy : wx, u = alongX ? wx : wy;
   const vf = Math.floor(v * R), uf = Math.floor(u * R);
   const ph = ((vf % 4) + 4) % 4;
   // role: 0 lit face, 1 crest, 2 shaded face, 3 trough
   const k = alongX ? [3, 2, 1, 0][ph] : [3, 0, 1, 2][ph];
   const strip = Math.floor(v / 6);
-  const base = tones[Math.floor(hash(strip, p.id) * 3)];
-  let r = base[0] + shift, gg = base[1] + shift, b = base[2] + shift;
-  const n = hash(FX, FY, 5), add = (a, c2, e) => { r += a; gg += c2; b += e; }, to = (c2, s = shift) => { r = c2[0] + s; gg = c2[1] + s; b = c2[2] + s; };
-  if (season === 0) {          // bare furrows, first green along the crests
-    if (k === 0) add(14, 12, 8); else if (k === 2) add(-10, -9, -7); else if (k === 3) to(row);
-    if (k === 1 && (uf % 3 === 0) && hash(uf, vf >> 2, p.id) < 0.7) to(hash(uf, vf, 2) < 0.35 ? hi : fleck, 0);
-    else if (n < 0.02) add(6, 5, 4);
-  } else if (season === 1) {   // green wheat standing in rows
-    const t = (hash(uf >> 1, vf >> 2, p.id) - 0.5) * 8;
-    if (k === 0) { add(12 + t, 12 + t, 6 + t); if (n < 0.06) to(hi, 0); }
-    else if (k === 1) add(4 + t * 0.5, 4 + t * 0.5, 2 + t * 0.5);
-    else if (k === 2) add(-12, -11, -7);
-    else to(row);
-  } else if (season === 2) {
-    if (hash(strip, p.id, 9) < reapedP) {   // reaped: stubble lines, stooks down the middle of the strip
-      to(STUBBLE);
-      if (k === 2 || k === 3 || (k === 0 && hash(uf >> 1, vf, 4) < 0.3)) to(STUBBLE_D);
+  // dark ploughed earth in ridges, each strip a shade apart; the crop stands up out of it (plants, drawn after)
+  const sh = Math.round((hash(strip, p.id) - 0.5) * 10) + shift * 0.5;
+  const n = hash(FX, FY, 5);
+  let c2 = k === 0 ? SOIL[2] : k === 1 ? SOIL[1] : k === 2 ? SOIL[0] : SOIL[3];
+  let r = c2[0] + sh, gg = c2[1] + sh, b = c2[2] + sh;
+  if (n < 0.05) { r += 10; gg += 8; b += 5; } else if (n > 0.96) { r -= 8; gg -= 7; b -= 5; }
+  const reaped = season === 2 && hash(strip, p.id, 9) < reapedP;
+  if (season === 3 || reaped) {
+    // stubble lying pale over the earth in short lines
+    if ((k === 0 || k === 1) && hash(uf >> 1, vf, 4) < (season === 3 ? 0.35 : 0.6)) { const t = k === 0 ? STUBBLE : STUBBLE_D; r = t[0] - (season === 3 ? 25 : 0); gg = t[1] - (season === 3 ? 25 : 0); b = t[2] - (season === 3 ? 22 : 0); }
+    if (reaped) {
       const vm = v - strip * 6;
       if (vm >= 2.5 && vm < 3 && ((uf % (11 * R)) + 11 * R) % (11 * R) === 5 && inside > 2.6 && hash(strip, Math.floor(u / 11), p.id) < 0.7) stooks.set(p.id + ',' + strip + ',' + Math.floor(u / 11), [FX, FY]);
-    } else if (k === 0) { if (hash(uf, vf, p.id) < 0.4) to(hi, 0); else add(8, 7, 3); }   // ripe heads catching the light
-    else if (k === 1) add(2, 2, 1);
-    else if (k === 2) add(-16, -15, -9);
-    else to(row);
-  } else {                     // winter: stubble ends in rows, bare earth showing through
-    if (lowNoise(wx, wy, 3.5, p.id + 21) + (hash(FX >> 1, FY >> 1, 23) - 0.5) * 0.12 < 0.3) { to(hi); if (n < 0.15) add(-6, -6, -5); }
-    else if (k === 3) to(row);
-    else if (k === 0 && hash(uf >> 1, vf >> 2, p.id) < 0.55) to(fleck, 0);
-    else if (k === 2) add(-7, -7, -6);
+    }
+  } else if (k === 1 && inside > 1.6 && (((uf + (vf >> 2)) & 1) === 0)) {
+    // a plant on the crest: sprouts in spring, green wheat in summer, ripe gold in autumn
+    const hv = hash(uf, vf, p.id + 41);
+    if (season !== 0 || hv < 0.75) plants.push(FX, FY, season, hv);
   }
   d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = 255;
+}
+// Plants standing up on the screen: a stalk up the map's diagonal (toward the north-west, straight up on screen),
+// leaves out to either side, lit on the left; ripe wheat carries a pale ear. Drawn far to near so nearer ones overlap.
+const SOIL = ['#3e2a1a', '#56391f', '#6c4a2b', '#2e1f14'].map(hex);
+const CROP = [
+  ['#4f7a2a', '#6a9a36', '#8cbc4a', '#a8d060'],          // spring shoots: dark, mid, lit, tip
+  ['#2f561c', '#426c24', '#5a862f', '#76a040'],          // summer wheat
+  ['#8a6420', '#b8902f', '#d9b44a', '#f0d77e'],          // ripe gold
+].map(p => p.map(hex));
+function drawPlants(d, W, plants) {
+  const n = plants.length / 4, order = new Int32Array(n);
+  for (let k = 0; k < n; k++) order[k] = k;
+  order.sort((a, b) => (plants[a * 4] + plants[a * 4 + 1]) - (plants[b * 4] + plants[b * 4 + 1]));
+  const put = (x, y, c) => { if (x < 0 || y < 0 || x >= W || y >= W) return; const i = (y * W + x) * 4; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255; };
+  const shade = (x, y, f) => { if (x < 0 || y < 0 || x >= W || y >= W) return; const i = (y * W + x) * 4; d[i] *= f; d[i + 1] *= f; d[i + 2] *= f; };
+  for (const k of order) {
+    const X = plants[k * 4], Y = plants[k * 4 + 1], season = plants[k * 4 + 2], hv = plants[k * 4 + 3];
+    const C = CROP[season], h = season === 0 ? 1 + (hv < 0.4 ? 1 : 0) : season === 1 ? 3 + (hv < 0.5 ? 1 : 0) : 4 + (hv < 0.5 ? 1 : 0);
+    shade(X + 1, Y, 0.8); shade(X, Y + 1, 0.85);                     // its foot's shadow, down and right
+    for (let t = 0; t < h; t++) {
+      const x = X - t, y = Y - t, top = t === h - 1;
+      put(x, y, top ? C[3] : t === 0 ? C[0] : C[1]);
+      if (season > 0 && t > 0 && !top) { put(x - 1, y, C[2]); if (hv > 0.3) put(x, y - 1, C[0]); }   // leaves: lit left, dark right
+    }
+    if (season === 2) { put(X - h, Y - h + 1, C[3]); put(X - h + 1, Y - h, C[2]); }   // the ear, bending a little
+  }
 }
 
 // Coppice: low stools of hazel and willow in loose rows along the plot's lie, each tile at its own growth.
