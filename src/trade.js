@@ -134,6 +134,7 @@ export function sendable(state, st, g) {
 }
 
 // The neighbour's offer for n of ours: piece by piece, so the worth falls as its store fills (no pump).
+export const PRICE_CAP = 2;   // the most a trade gives past the plain worth (BASE) of the goods
 export function offer(nb, give, n, get, dry = true) {
   if (n <= 0) return { took: 0, back: 0 };
   const store = dry ? { ...nb.store } : nb.store, v = dry ? { ...nb, store } : nb;
@@ -143,9 +144,11 @@ export function offer(nb, give, n, get, dry = true) {
     if (scarcity(v, give) < 0.7) break;                  // it has enough of it
     const p = Math.min(piece, roomOf(v, give));
     if (p <= 0) break;
-    const q = Math.min(p * worth(v, give) / worth(v, get), spareOf(v, get));
+    // worth by scarcity, but never past PRICE_CAP times the plain worth: a folk short of a good pays well, not wildly
+    const rate = Math.min(worth(v, give) / worth(v, get), PRICE_CAP * BASE[give] / BASE[get]);
+    const q = Math.min(p * rate, spareOf(v, get));
     if (q <= 0.01) break;
-    const p2 = q < p * worth(v, give) / worth(v, get) ? q * worth(v, get) / worth(v, give) : p;
+    const p2 = q < p * rate ? q / rate : p;
     store[give] = (store[give] || 0) + p2; store[get] -= q;
     took += p2; back += q;
   }
@@ -196,7 +199,7 @@ export function runTrade(state, st, hands) {
     if (!nb || nb.dead) { r.last = `Last ${word}: no one at ${nb ? nb.name : 'the far end'} to trade with.`; continue; }
     const shut = shutWhy(nb, season, st);
     if (shut) { r.last = shut; r.wait = state.year; continue; }
-    const can = Math.min(r.n, sendable(state, st, r.give));
+    const can = Math.floor(Math.min(r.n, sendable(state, st, r.give)));   // whole goods only: no scraps of cloth sent off
     if (can <= 0) { r.last = `Last ${word}: no ${GOOD_NAMES[r.give]} to spare${T.keep[r.give] || (POOL[r.give] === 'food' && T.keep.food) ? ' (kept)' : ''}.`; r.dry = 0; continue; }
     const ask = carriersFor(nb, can, season, st), h = Math.min(hands, ask);
     hands -= h;
@@ -429,7 +432,8 @@ export function stepNeighbours(state, world, say) {
     }
   }
 }
-const roundAll = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v)]).filter(([, v]) => v > 0));
+// a part of a good still shows as one, so a year never reads 'sent nothing' when something went
+const roundAll = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v > 0.01).map(([k, v]) => [k, Math.max(1, Math.round(v))]));
 
 // The player's answer to a neighbour's ask: Give moves the goods (they fetch it themselves) and raises its bearing.
 export function answerAsk(state, give) {

@@ -12,7 +12,8 @@ import { makeRng } from './rand.js';
 
 export const NEAR = 20, SIDE = 5, SCOUTS_MAX = 3;
 const SCOUT_SIGHT = 8;       // tiles seen round the scout's goal
-const PEDLAR_ODDS = 1 / 3;   // a pedlar comes about once in three years
+const PEDLAR_ODDS = 1 / 3;   // a pedlar comes about once in three years (Dustin's pick)
+const PEDLAR_REACH = 60;     // region tiles: a pedlar tells of villages on his rounds, not of the far end of the isles
 const SEASON_WORDS = ['spring', 'summer', 'autumn', 'winter'];
 
 const regionFor = world => world && world.regionSeed != null && world.site != null ? regionOf(world.regionSeed) : null;
@@ -232,10 +233,10 @@ export function stepKnowledge(state, world, say) {
   if (state.season === 2) {
     const rng = makeRng(((state.seed || 0) * 7919 + state.year * 104729 + 17) >>> 0);
     if (rng.chance(PEDLAR_ODDS)) {
-      const cands = (state.neighbours || []).filter(n => !live[n.id] && n.x != null)
+      const cands = (state.neighbours || []).filter(n => !live[n.id] && n.x != null && Math.hypot(n.x - h.x, n.y - h.y) <= PEDLAR_REACH)
         .map(n => ({ n, age: K.vill[n.id] ? state.year - K.vill[n.id].year : 999, r: rng() }))
         .sort((a, b) => b.age - a.age || a.r - b.r);
-      const k = Math.min(cands.length, rng.int(1, 3)), told = [];
+      const k = Math.min(cands.length, rng.int(1, 2)), told = [];
       for (const c of cands.slice(0, k)) {
         const snap = snapOf(c.n);
         if (rng.chance(0.25)) {

@@ -10,7 +10,7 @@ import { wayBetween, spareWays } from './region/ways.js';
 import { SCALE } from './homeland.js';
 import { landArt } from './regionmap.js';
 import { HOUSE_SIZES } from './world.js';
-import { THATCHED, drawSmoke, drawBoat, toTexture } from './art.js';
+import { THATCHED, drawSmoke, drawBoat, toTexture, FIELD_PAL } from './art.js';
 import { makeBlocks, cottageKind, hutKind } from './blocks.js';
 import { roughFolk, bearingWord, wayWords, plentyShort, GOOD_NAMES } from './trade.js';
 import { trendOf } from './villages.js';
@@ -19,7 +19,6 @@ import * as K from './knowledge.js';
 const hash = (x, y, s = 0) => { let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 const KIND_FOLK = { farm: 'Farmers', hill: 'Hill herders', wood: 'Woodland folk', fish: 'Fisher folk' };
 const HOW = { seen: y => `Seen in year ${y}.`, trade: y => `Heard from traders, year ${y}.`, word: y => `A pedlar's word, year ${y}.` };
-const FIELD = [['#8a9a4e', '#7d8c45'], ['#a3a052', '#8f8c48'], ['#c9a64a', '#b89440'], ['#8a7452', '#7a6648']];   // spring, summer, autumn, winter
 const num = n => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][n] || String(n);
 const list = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a[0] || '';
 
@@ -47,6 +46,12 @@ export function makeLivingMap(THREE, scene, o) {
   const landMat = patch(new THREE.MeshBasicMaterial({ map: tex(landArt(g)), depthTest: false, depthWrite: false }), 'ground');
   plane(RW * k * 8, RH * k * 8, cx, cy, null, -11, { mat: new THREE.MeshBasicMaterial({ color: 0x2a415d, depthTest: false, depthWrite: false }) });
   plane(RW * k, RH * k, cx, cy, null, -10, { mat: landMat });
+  // round home the land is drawn finer, its shores and wood edges wandering, where the view stands closest
+  { const B = 36, bx = Math.max(0, s.x - B), by = Math.max(0, s.y - B), bw = Math.min(RW, s.x + B) - bx, bh = Math.min(RH, s.y + B) - by;
+    const fine = tex(landArt(g, { p: 8, x0: bx, y0: by, w: bw, h: bh }));
+    fine.colorSpace = landMat.map.colorSpace;
+    const [fx, fy] = toData(bx + bw / 2, by + bh / 2);
+    plane(bw * k, bh * k, fx, fy, null, -9.95, { mat: patch(new THREE.MeshBasicMaterial({ map: fine, depthTest: false, depthWrite: false }), 'ground') }); }
   // the land's bounds (for the camera): the box round all land, a little sea round it
   let x0 = RW, y0 = RH, x1 = 0, y1 = 0;
   for (let i = 0; i < RW * RH; i += 2) if (g.land[i]) { const x = i % RW, y = (i / RW) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
@@ -141,38 +146,90 @@ export function makeLivingMap(THREE, scene, o) {
     for (let j = 0; j < 12; j++) { const a = hash(salt, 9) * 6.28 + j * 6.28 / 12, [dx, dy] = spot(rIn + 40, a); if (!isWet(v.x + 0.5 + dx / k, v.y + 0.5 + dy / k)) dirs.push(a); }
     const pick = [];
     for (const a of dirs) if (pick.every(b => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) > 1.6) && pick.length < 3) pick.push(a);
+    // each block is a patchwork of strips square to the grid (as the home map's fields lie in the iso view), a lane out to it
     let far = rIn;
-    if (pick.length) for (let i = 0; i < nf + np; i++) {
-      const a = pick[i % pick.length], j = Math.floor(i / pick.length), row = Math.floor(j / 3), col = (j % 3) - 1;
-      const ux = Math.cos(a), uy = Math.sin(a), r = rIn + 26 + row * 46, w = 26 + hash(salt, i, 6) * 6, h = 40 + hash(salt, i, 7) * 8;
-      const dx = ux * r - uy * col * 32, dy = uy * r + ux * col * 32;
-      if (isWet(v.x + 0.5 + dx / k, v.y + 0.5 + dy / k)) continue;
-      (i < nf ? fields : pastures).push({ x: dx, y: dy, w, h, turn: a + Math.PI / 2 });
-      far = Math.max(far, r + 30);
+    const lanes = [];
+    const snapA = t => Math.round(t / (Math.PI / 2)) * (Math.PI / 2);
+    if (pick.length) {
+      const per = pick.map(() => []);
+      for (let i = 0; i < nf + np; i++) per[i % pick.length].push(i);
+      pick.forEach((a, bi) => {
+        const list = per[bi]; if (!list.length) return;
+        const cols = Math.min(4, Math.ceil(Math.sqrt(list.length * 1.4))), rows = Math.ceil(list.length / cols);
+        const turn = snapA(a), cu = Math.cos(turn), su = Math.sin(turn);
+        const W0 = 24, H0 = 46, bw = cols * W0, bh = rows * H0;
+        const r = rIn + 4 + Math.hypot(bw, bh) * 0.4;
+        const cx = Math.cos(a) * r, cy = Math.sin(a) * r;
+        lanes.push([cx, cy]);
+        list.forEach((i, j) => {
+          const c = j % cols, rr = Math.floor(j / cols);
+          const lu = (c + 0.5) * W0 - bw / 2, lv = (rr + 0.5) * H0 - bh / 2;
+          const dx = cx + lu * cu - lv * su, dy = cy + lu * su + lv * cu;
+          if ([[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].some(([ex, ey]) => isWet(v.x + 0.5 + (dx + ex * W0 / 2) / k, v.y + 0.5 + (dy + ey * H0 / 2) / k))) return;
+          (i < nf ? fields : pastures).push({ x: dx, y: dy, w: W0, h: H0, turn, salt: salt * 31 + i });
+        });
+        far = Math.max(far, r + Math.hypot(bw, bh) / 2 + 6);
+      });
     }
     const R = Math.ceil(far + 40);
     const boats = !kn.dead && kn.fishing ? waterNear(v.x, v.y) : null;
-    return { items, fields, pastures, R, boats, n };
+    return { items, fields, pastures, R, boats, n, lanes, rIn };
   }
+  // the ground round a village, a px a data unit: lanes, the fields as the home map draws them (rows, hedges, the season's
+  // colours from art.js), walled pastures with sheep, a worn green among the homes
+  const hexc = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  const HEDGE = ['#5c6a3a', '#54623a', '#66733f', '#46542f'];
   function groundCanvas(L, season) {
-    const R = L.R, c = document.createElement('canvas'); c.width = c.height = R;   // half a px a data unit
-    const x2 = c.getContext('2d'), q = 0.5;
-    const rect = (f, col) => {
-      x2.save(); x2.translate(R / 2 + f.x * q, R / 2 + f.y * q); x2.rotate(f.turn);
-      x2.fillStyle = col[0]; x2.fillRect(-f.w * q / 2, -f.h * q / 2, f.w * q, f.h * q);
-      x2.fillStyle = col[1]; for (let yy = -f.h * q / 2 + 1; yy < f.h * q / 2; yy += 3) x2.fillRect(-f.w * q / 2, yy, f.w * q, 1);
-      x2.restore();
+    const R = L.R, S = 2 * R, c = document.createElement('canvas'); c.width = c.height = S;
+    const x2 = c.getContext('2d');
+    // lanes from the green to each block of fields
+    x2.strokeStyle = 'rgba(125,104,70,0.8)'; x2.lineWidth = 3; x2.lineCap = 'round';
+    for (const [lx, ly] of L.lanes) { x2.beginPath(); x2.moveTo(R, R); x2.quadraticCurveTo(R + lx * 0.5 + ly * 0.15, R + ly * 0.5 - lx * 0.15, R + lx, R + ly); x2.stroke(); }
+    const img = x2.getImageData(0, 0, S, S), d = img.data;
+    const put = (x, y, col, a = 1) => { x |= 0; y |= 0; if (x < 0 || y < 0 || x >= S || y >= S) return; const o = (y * S + x) * 4;
+      d[o] = d[o] * (1 - a) + col[0] * a; d[o + 1] = d[o + 1] * (1 - a) + col[1] * a; d[o + 2] = d[o + 2] * (1 - a) + col[2] * a; d[o + 3] = Math.max(d[o + 3], 255 * a); };
+    const pal = FIELD_PAL[season], T3 = pal.t.map(hexc), ROW = hexc(pal.row), FL = hexc(pal.fleck), HI = hexc(pal.hi), HG = HEDGE.map(hexc);
+    const strip = (f, paint) => {
+      // a strip a little uneven: each side bowed in or out by a unit or two
+      const cu = Math.cos(f.turn), su = Math.sin(f.turn), hw = f.w / 2, hh = f.h / 2;
+      const j = [hash(f.salt, 1), hash(f.salt, 2), hash(f.salt, 3), hash(f.salt, 4)].map(q => (q - 0.5) * 3);
+      const ext = Math.ceil(Math.hypot(hw, hh)) + 3;
+      for (let y = -ext; y <= ext; y++) for (let x = -ext; x <= ext; x++) {
+        const u = x * cu + y * su, w = -x * su + y * cu;   // into the strip's own axes
+        const eu = hw - 1 + (u < 0 ? j[0] : j[1]) * (0.5 + 0.5 * Math.abs(w) / hh), ew = hh - 1 + (w < 0 ? j[2] : j[3]);
+        const inU = eu - Math.abs(u), inW = ew - Math.abs(w);
+        if (inU < -1.5 || inW < -1.5) continue;
+        paint(R + f.x + x, R + f.y + y, u, w, Math.min(inU, inW));
+      }
     };
-    for (const f of L.fields) rect(f, FIELD[season]);
-    for (const p of L.pastures) {
-      x2.save(); x2.translate(R / 2 + p.x * q, R / 2 + p.y * q); x2.rotate(p.turn);
-      x2.fillStyle = '#9b968a'; x2.fillRect(-p.w * q / 2 - 1, -p.h * q / 2 - 1, p.w * q + 2, p.h * q + 2);
-      x2.fillStyle = season === 3 ? '#7f8a5a' : '#7f9a4c'; x2.fillRect(-p.w * q / 2, -p.h * q / 2, p.w * q, p.h * q);
-      x2.fillStyle = '#e8e2cf'; for (let j = 0; j < 4; j++) x2.fillRect(-p.w * q / 2 + 2 + hash(j, p.w) * (p.w * q - 4), -p.h * q / 2 + 2 + hash(p.h, j) * (p.h * q - 4), 1, 1);
-      x2.restore();
+    for (const f of L.fields) {
+      const tone = T3[(hash(f.salt, 5) * 3) | 0];
+      strip(f, (px, py, u, w, inside) => {
+        if (inside < 0.5) { put(px, py, HG[(hash(px, py, 7) * 3) | 0]); return; }                  // the hedge
+        const row = ((Math.round(u + 100) % 3) + 3) % 3;
+        put(px, py, tone);
+        if (row === 0) put(px, py, ROW, 0.55);                                                    // the furrow between rows
+        else if (row === 1 && season === 2) put(px, py, HI, 0.35);                                // ripe heads catch the light
+        if (hash(px, py, 9) > 0.95) put(px, py, FL, 0.7);
+        if (inside < 2) put(px + 1, py + 1, [40, 34, 20], 0.25);                                  // the hedge's shade on the crop
+      });
+      if (hash(f.salt, 6) > 0.6) { const bx = R + f.x + (hash(f.salt, 10) - 0.5) * f.w, by = R + f.y - f.h / 2; for (let yy = -2; yy <= 2; yy++) for (let xx = -2; xx <= 2; xx++) if (xx * xx + yy * yy <= 4) put(bx + xx, by + yy, HG[xx + yy < 0 ? 2 : 3]); }
     }
-    // a worn green in the middle of the homes
-    x2.fillStyle = 'rgba(120,100,60,0.35)'; x2.beginPath(); x2.arc(R / 2, R / 2, 6 + Math.sqrt(L.n) * 3, 0, 6.29); x2.fill();
+    const WALL = [hexc('#a7a294'), hexc('#8b877a')], TURF = season === 3 ? [hexc('#7d8a58'), hexc('#74804f')] : [hexc('#7f9a4c'), hexc('#76914a')];
+    const WOOL = [hexc('#ece6d4'), hexc('#ece6d4'), hexc('#8a6a48'), hexc('#3e3630')];
+    for (const p of L.pastures) {
+      strip(p, (px, py, u, w, inside) => {
+        if (inside < 1) { put(px, py, WALL[hash(px, py, 11) > 0.5 ? 0 : 1]); return; }
+        put(px, py, TURF[hash(px >> 1, py >> 1, 12) > 0.5 ? 0 : 1]);
+        if (hash(px, py, 13) > 0.985) put(px, py, [214, 206, 120]);                               // a few flowers
+      });
+      for (let s2 = 0; s2 < 5; s2++) { const sx = R + p.x + (hash(p.salt, 20 + s2) - 0.5) * (p.w - 8), sy = R + p.y + (hash(p.salt, 30 + s2) - 0.5) * (p.h - 8), col = WOOL[(hash(p.salt, 40 + s2) * 4) | 0];
+        put(sx, sy, col); put(sx + 1, sy, col); put(sx, sy - 1, col); put(sx + 1, sy - 1, col); put(sx + 2, sy - 1, [40, 34, 26]); }
+    }
+    // a worn green among the homes
+    const gr = 6 + Math.sqrt(L.n) * 4;
+    for (let y = -gr; y <= gr; y++) for (let x = -gr; x <= gr; x++) { const q = Math.hypot(x, y) / gr; if (q < 1) put(R + x, R + y, [128, 110, 72], 0.3 * (1 - q * q)); }
+    x2.putImageData(img, 0, 0);
     return c;
   }
   function dropVillage(id) {
@@ -189,6 +246,7 @@ export function makeLivingMap(THREE, scene, o) {
     const gc = groundCanvas(L, season);
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(L.R * 2, L.R * 2), new THREE.MeshBasicMaterial({ map: tex(gc), transparent: true, depthTest: false, depthWrite: false }));
     ground.material.map.colorSpace = landMat.map.colorSpace;
+    if (v.dim) ground.material.color.setRGB(0.62, 0.62, 0.6);   // in the fog, as dim as the land under it
     ground.renderOrder = -7; ground.frustumCulled = false; group.add(ground);
     const blocks = makeBlocks(THREE, group, wy, m => patch(m, 'thing'), { group: true, atlasH: 512 });
     const items = L.items.slice();
@@ -293,10 +351,10 @@ export function makeLivingMap(THREE, scene, o) {
   function update(state, f) {
     const { t, phase, scale, homeFit, camera, project, region } = f;
     // what is shown: every village we know (and still stands as we know it); rebuilt when that changes
-    const list = [];
+    const list = [], mask0 = K.seenMask ? K.seenMask(state) : null;
     for (const nb of state.neighbours || []) {
       const kn = known(state, nb); if (!kn) continue;
-      list.push({ nb, k: kn, x: nb.x, y: nb.y });
+      list.push({ nb, k: kn, x: nb.x, y: nb.y, dim: !!(mask0 && !mask0[nb.y * RW + nb.x]) });
     }
     const rev = K.knownRev ? K.knownRev(state) : 0;
     const key = rev + '|' + state.season + '|' + list.map(v => v.nb.id + ':' + (v.k.dead ? 'x' : Math.round((v.k.folk || 0) / 5) + '.' + Math.round(v.k.acres || 0) + '.' + Math.round((v.k.flock || 0) / 10))).join(',');
@@ -363,7 +421,7 @@ export function makeLivingMap(THREE, scene, o) {
     }
     for (const [id, e] of labelEls) if (!seenIds.has(id)) e.style.display = 'none';
   }
-  const villKey = (v, season) => season + '|' + (v.k.dead ? 'x' : Math.round((v.k.folk || 0) / 5) + '.' + Math.round(v.k.acres || 0) + '.' + Math.round((v.k.flock || 0) / 10) + '.' + v.k.kind + '.' + !!v.k.fishing);
+  const villKey = (v, season) => season + '|' + (v.dim ? 'd' : '') + (v.k.dead ? 'x' : Math.round((v.k.folk || 0) / 5) + '.' + Math.round(v.k.acres || 0) + '.' + Math.round((v.k.flock || 0) / 10) + '.' + v.k.kind + '.' + !!v.k.fishing);
 
   // --- a tap on the region: a village we know, the fog (send a scout), or the land ---
   function pick(state, x, y, unitsPerPx) {

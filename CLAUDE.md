@@ -78,7 +78,7 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   never use a sim.js import at the top level of trade.js or rough.js (make lists lazily, as `tradeGoods()`, `roughKinds()`).
 - `src/regionmap.js` the start screen: the region map (drawing taken from proto/region/view.js), sites to pick, the three
   marked starts, what each site has plenty of and lacks, and the start buttons (fishing needs a dock). `drawRegion(..., { fog })` (the start
-  screen) draws unnamed place marks, no ways, names or deposit goods. `landArt(g, part)` can draw a box finer (not used yet).
+  screen) draws unnamed place marks, no ways, names or deposit goods. `landArt(g, part)` draws a box finer (the living map round home).
 - `src/sim.js` the settlement, one season per `step()`. No DOM; runs under node. All the tuning
   constants are at the top (rates, crews, costs, seasonal multipliers, death and birth rates).
   Placement rules live here too (`whyNotFarm`, `whyNotWork`, `groundFree`, `nearestSpot`).
@@ -254,6 +254,8 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   each way; a pass shuts the way in winter, a ford in spring; each year with a run wears the track (`nb.used`), a quarter
   faster after 15 ('worn into a road'). The region start screen draws every way (bold for first neighbours and the picked
   village), ford stones and pass notches; the Trade tab and the waymark give the days and what lies on the way.
+  Price cap (2026-12-02, after Dustin saw 1 cloth fetch 28 clay): `offer` gives at most PRICE_CAP 2 times the plain worth (BASE)
+  however scarce a good is; runs send whole goods only; the Trade log shows any part of a good as one.
   Trade worth (Dustin 2026-12-01): `suggestRun` asks for what we are short of (shareOf < 1) when the neighbour has any of it, and
   simcheck's trading player sets a run only for a good it is short of (trade then adds ~8% folk over the starts).
 
@@ -293,10 +295,12 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   the ways; faint borders, ours red; a tap on a village gives folk, trend, plenty/short, way and bearing (no house line until phase 5); fog
   over all but home's reach (NEAR 20 region tiles) and the way to the first neighbour; a tap in fog sends a scout (one grown hand, one
   season, reveals SIDE 5 either side of the route and 8 round the goal; max 3; refused on known land or with under 4 grown spare); trade
-  partners tell of their links each winter; a pedlar ~1 year in 3 (autumn) brings word of 1-3 villages, 1 in 4 wrong (ruin, or folk
-  x0.5/x1.5); villages not live show as last seen/heard with the year; live = within NEAR of home or traded with; the start screen shows
-  only the lay of the land and unnamed places; the Trade tab and news lines show only known villages. On seed 1 pedlars have named every
-  village by year 50 (a lever: PEDLAR_ODDS).
+  partners tell of their links each winter; a pedlar ~1 year in 3 (autumn) brings word of 1-2 villages within PEDLAR_REACH 60 region
+  tiles, 1 in 4 wrong (ruin, or folk x0.5/x1.5); villages not live show as last seen/heard with the year; live = within NEAR of home or traded with; the start screen shows
+  only the lay of the land and unnamed places; the Trade tab and news lines show only known villages.
+  With that, about a third of the villages are known by year 50 on seed 1 (levers PEDLAR_ODDS, PEDLAR_REACH). Fields round region
+  villages are drawn as the home map's: patchwork strips square to the grid, FIELD_PAL colours (art.js), hedges, walled pastures; the
+  land within 36 region tiles of home is drawn finer (`landArt(g, part)` at 8 px a tile, shores displaced by smooth noise).
 
 ## Art and text
 

@@ -745,7 +745,7 @@ export function drawBoat() {
 // hedgerow round the outside, a strip of grass between neighbours, now and then a bush in the hedge.
 // Drawn per fine pixel (RES per world pixel): furrows and crop rows are lit on the side facing the
 // upper left and shadowed on the other; the hedge is leafy clumps that cast a little shade down-right.
-const FIELD_PAL = [
+export const FIELD_PAL = [
   { t: ['#6f5a39', '#675335', '#76603e'], row: '#4e3e28', fleck: '#7f8f4a', hi: '#9aa95c' },    // spring: dark earth, first green
   { t: ['#7c8949', '#748247', '#838e4f'], row: '#5d6a39', fleck: '#8e9a58', hi: '#b4a95c' },    // summer: green wheat, heads turning gold
   // autumn: ripe wheat, warm gold (the autumn ground tint in seasons.js warms it further), with stooks

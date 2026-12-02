@@ -111,7 +111,17 @@ export function landArt(gg, part = null) {
     if (x < 0 || y < 0 || x >= W || y >= H) continue;
     const i = y * W + x;
     for (let py = 0; py < P; py++) for (let px = 0; px < P; px++) {
-      const gx = Math.floor((x * P + px) * k3), gy = Math.floor((y * P + py) * k3), col = landPixel(i, px, py, gx, gy);
+      const gx = Math.floor((x * P + px) * k3), gy = Math.floor((y * P + py) * k3);
+      // finer: each art pixel reads the tile a little off its own, by smooth noise, so shores and wood edges wander
+      // instead of stepping square tile by tile
+      let j = i, ppx = px, ppy = py;
+      if (part) {
+        const fx = x * P + px, fy = y * P + py;
+        const tx = Math.floor(x + (px + 0.5) / P + (smooth(fx, fy, P * 0.9, 41) - 0.5) * 1.1);
+        const ty = Math.floor(y + (py + 0.5) / P + (smooth(fx, fy, P * 0.9, 42) - 0.5) * 1.1);
+        if (tx >= 1 && ty >= 1 && tx < W - 1 && ty < H - 1) { j = ty * W + tx; ppx = ppy = 1; }
+      }
+      const col = landPixel(j, ppx, ppy, gx, gy);
       const o = (((y - y0) * P + py) * w * P + (x - x0) * P + px) * 4;
       d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255;
     }
