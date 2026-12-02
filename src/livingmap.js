@@ -131,7 +131,7 @@ export function makeLivingMap(THREE, scene, o) {
     const spot = (r, a) => [Math.cos(a) * r, Math.sin(a) * r];
     // the drawn rivers near the village, as segments in region tile units (homes keep off them and off the shore)
     const segs = [];
-    for (let y = v.y - 5; y <= v.y + 5; y++) for (let x = v.x - 5; x <= v.x + 5; x++) {
+    for (let y = v.y - 13; y <= v.y + 13; y++) for (let x = v.x - 13; x <= v.x + 13; x++) {
       if (x < 0 || y < 0 || x >= RW || y >= RH) continue;
       const i = y * RW + x; if (!g.river[i] || g.parent[i] < 0) continue;
       const f = g.flow[i]; segs.push([...riverPt(i, RW), ...riverPt(g.parent[i], RW), (f < 160 ? 1.2 : f < 300 ? 1.7 : f < 550 ? 2.3 : f < 1000 ? 2.9 : 3.6) / 6]);   // half the drawn width, in tiles (P0 3 px a tile)
@@ -169,6 +169,7 @@ export function makeLivingMap(THREE, scene, o) {
       const under = d * k < inner ? 4 : 0;   // under the scaled-up homes: only when the land outside them runs short
       const i = ty * RW + tx;
       if (wetT(i) || g.river[i] || g.slope[i] > STEEP) continue;
+      if (nearRiver(tx + 0.5, ty + 0.5, 0.72)) continue;   // a river drawn across the tile's edge or corner
       let ok = true;
       for (let yy = -1; yy <= 1 && ok; yy++) for (let xx = -1; xx <= 1; xx++) if (wetT(i + yy * RW + xx)) { ok = false; break; }
       if (!ok) continue;
