@@ -13,7 +13,7 @@ region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no si
 Saves made before the region map (no `site`) load on the old seeded map; `?map=old` forces it (tools/shot.js uses it).
 
 Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1), ways between villages (fords, passes, travel days), climate (wet windy west, dry east, cold north), herding that pays, living villages (every village on the region map lives, trades, sends out daughters), the isometric view (on main, merged back here with the ghost preview, windmill mills and the dock on posts).
-Next on the roadmap (design review, Dustin 2026-12-01; order in `docs/world-design.md` section 9): the living map (zoom out to see the villages, fog; PR #86), voices/reeve/happenings (draft PR, this branch claude/project-thread-g3ddeb), founding daughters, noble houses, allegiance and war, kings. In flight: see the in-flight memory note; draft PR #64 is a side branch not to merge yet.
+Next on the roadmap (design review, Dustin 2026-12-01; order in `docs/world-design.md` section 9): the living map (zoom out to see the villages, fog; PR #86), voices/reeve/happenings (merged #87), growth marks (this branch, claude/project-thread-f08kop), founding daughters, noble houses, allegiance and war, kings. In flight: see the in-flight memory note; draft PR #64 is a side branch not to merge yet.
 Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more"); `?view=flat` keeps the old top-down view until it is dropped. Built on this branch (#73, fords #78), ported to main (#79) with ghost preview, windmill mills and the dock (#80), then main was merged back here: the dock and boats are mirrored for a west dock (`dockItems(d, shore, dir)` in blocks.js, folk `liftAt`), none inland. Left: snow on blocks and trees, dropping the flat view.
 
 ## Tech
@@ -293,6 +293,15 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   6-12 seasons after each. Every card stops the clock until answered (not a setting) and shows the reeve's advice. The reeve runs
   the board on new games (keeps stewards at 1 per 40, aim from his leaning: careful, open-handed, builder, crafts; food when stores
   run under 3 seasons); old saves have none until named on the Folk tab (V). He proposes up to three works with a Set it button.
+- Growth marks (Dustin 2026-12-02, yes to all 8 picks): `src/marks.js`. `st.marks` maps a tile to 'home' | 'land' | 'craft' |
+  'clear', painted with a 3x3 brush (Works tab, key G). Each season but winter `reeveLays` (called in step after growHomes) takes the
+  first of `reeveSays` that is off its cooldown (4 seasons a kind) and affordable from spare wood and stone (past two seasons'
+  firewood, `houseWood` and builds owed), and lays it: strips from Farmland tiles nearest home, kept only if 60% lies in Farmland and
+  none in Keep clear; buildings on Crafts tiles; camps, quarries, pits and mines anywhere not kept clear. One a season, a banner
+  ('The reeve has laid out ...'), only once some ground is marked, only while `reeve.on` and `reeve.build !== false` (Folk tab switch).
+  Cottages (growHomes): a spot in a Homes mark may stand 80 px further out and is taken first; with none free, one lane into
+  the mark at a time (`branchLane(..., mustInto)`), and `markLaneStuck` stops that until marks are painted again. Keep clear tiles
+  are not homeGround. simcheck's marks section: a player who marks once (folk ~155 at y20, ~240 at y60 vs ~100 left alone).
 
 ## Art and text
 
@@ -303,7 +312,7 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Layout: map on the left, a side panel on the right (Works, Jobs and Ledger tabs) that never covers the map; top bar
   over the map with folk, stores, season, speeds and Menu.
 - Mouse: wheel zooms at the cursor, left-drag pans, left-click places or tells what is there, right-click stops placing.
-  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, T Trade, V Folk, F field, C coppice, P pasture, R rations, WASD/arrows pan, +/- zoom,
+  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, T Trade, V Folk, F field, C coppice, P pasture, G growth marks, R rations, WASD/arrows pan, +/- zoom,
   Esc the game menu (Resume, Save to three slots, Load, New game, Settings, Help). Every button's tooltip names its key.
 - Pace (Dustin 2026-12-01): a season lasts 10 s at 1x (`PERIOD` in main.js; was 6).
 - Play is balanced for long sittings: 8x for quiet years, and the clock pauses itself on great events (a building

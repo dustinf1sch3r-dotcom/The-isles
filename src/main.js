@@ -11,6 +11,7 @@ import { makeFolk } from './folk.js';
 import { openCard, answerCard, setReeve } from './voices.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
+import { paintMarks, brushTiles, setReeveBuilds } from './marks.js';
 import { placeOn, refusal, preview, STRIPS } from './place.js';
 import { drawTreeIso, drawTreeShadow } from './isoart.js';
 import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf, windmillTower, WINDMILL_TOP, dockItems, DOCK_Z } from './blocks.js';
@@ -913,11 +914,18 @@ el.addEventListener('pointerdown', e => {
   startGesture();
   tap = pointers.size === 1 ? { x: local(e)[0], y: local(e)[1], moved: 0 } : null;
   if (e.button === 2) { tap = null; pointers.delete(e.pointerId); startGesture(); return; }
+  if (ui.marking && pointers.size === 1 && !choosing && !bars.asking()) { tap = null; gesture = null; stroke = local(e); paintAt(stroke); }
   e.preventDefault();
 });
 el.addEventListener('pointermove', e => {
   if (!pointers.has(e.pointerId)) return;
   pointers.set(e.pointerId, local(e));
+  if (stroke) {
+    // paint along the way from the last point, a few px at a time, so a quick drag leaves no gaps
+    const [x, y] = local(e), d = Math.hypot(x - stroke[0], y - stroke[1]), n = Math.max(1, Math.ceil(d / 6));
+    for (let i = 1; i <= n; i++) paintAt([stroke[0] + (x - stroke[0]) * i / n, stroke[1] + (y - stroke[1]) * i / n]);
+    stroke = [x, y]; e.preventDefault(); return;
+  }
   if (tap) { const [x, y] = local(e); tap.moved = Math.max(tap.moved, Math.hypot(x - tap.x, y - tap.y)); }
   const p = [...pointers.values()];
   if (gesture?.mode === 'pan' && p.length === 1) {
@@ -938,6 +946,7 @@ el.addEventListener('pointermove', e => {
 const up = e => {
   const wasTap = tap && pointers.size === 1 && pointers.has(e.pointerId) && tap.moved < 6 && e.type === 'pointerup';
   pointers.delete(e.pointerId); startGesture();
+  if (stroke) { stroke = null; if (!pointers.size) gesture = null; saveSim(); refresh(); return; }
   if (wasTap && !choosing && !bars.asking()) {
     const { x, y } = dataAt(tap.x, tap.y);
     const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
@@ -963,8 +972,9 @@ el.addEventListener('wheel', e => {
 }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());
 // a right click puts away the work being set
-el.addEventListener('contextmenu', e => { e.preventDefault(); if (ui.works) { ui.works = null; ui.worksOpen = false; refresh(); } });
-function setCursor() { el.style.cursor = ui.works && !choosing ? 'crosshair' : 'default'; }
+el.addEventListener('contextmenu', e => { e.preventDefault(); if (ui.marking) { stopMarking(); return; } if (ui.works) { ui.works = null; ui.worksOpen = false; refresh(); } });
+function setCursor() { el.style.cursor = (ui.works || ui.marking) && !choosing ? 'crosshair' : 'default'; }
+function stopMarking() { ui.marking = null; stroke = null; refresh(); }
 
 // --- Keys ---
 const held = new Set();
@@ -974,7 +984,7 @@ window.addEventListener('keydown', e => {
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
   if (e.ctrlKey || e.metaKey || e.altKey || choosing) return;
   const k = e.key.toLowerCase();
-  if (k === 'escape') { e.preventDefault(); setMenu(!ui.menu); return; }
+  if (k === 'escape') { e.preventDefault(); if (ui.marking && !ui.menu) stopMarking(); else setMenu(!ui.menu); return; }
   if (ui.menu) return;
   if (k === 'arrowleft' || k === 'arrowright' || k === 'arrowup' || k === 'arrowdown' || k === 'w' || k === 'a' || k === 'd' || k === 's') { held.add(k); e.preventDefault(); return; }
   if (e.repeat) return;
@@ -985,9 +995,10 @@ window.addEventListener('keydown', e => {
   else if (k === 'j') bars.tab('jobs');
   else if (k === 't') bars.tab('trade');
   else if (k === 'v') bars.tab('folk');
-  else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; refresh(); } }
-  else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; refresh(); } }
-  else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; refresh(); } }
+  else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; ui.marking = null; refresh(); } }
+  else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; ui.marking = null; refresh(); } }
+  else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; ui.marking = null; refresh(); } }
+  else if (k === 'g') toggleMarks();
   else if (k === 'r') { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); }
   else if (k === '+' || k === '=') zoomAt(W / 2, H / 2, 1.25);
   else if (k === '-' || k === '_') zoomAt(W / 2, H / 2, 1 / 1.25);
@@ -997,7 +1008,7 @@ window.addEventListener('blur', () => held.clear());
 const SPEED_FOR = { 1: 1, 2: 2, 3: 4, 4: 8 };
 
 // --- Seasons pass on a clock ---
-const ui = { speed: 1, worksOpen: false, works: null, menu: false };
+const ui = { speed: 1, worksOpen: false, works: null, menu: false, marksOpen: false, marking: null };
 let lastSpeed = 1, menuPrev = 1;
 function setSpeed(v) { ui.speed = v; if (v) lastSpeed = v; acc = 0; refresh(); }
 function setMenu(open) {
@@ -1191,8 +1202,87 @@ const refuseTex = (() => { const c = document.createElement('canvas'); c.width =
   g.fillRect(0, 0, 16, 2); g.fillRect(0, 14, 16, 2); g.fillRect(0, 0, 2, 16); g.fillRect(14, 0, 2, 16);
   for (let i = 3; i < 13; i++) { g.fillRect(i, i, 1, 1); g.fillRect(15 - i, i, 1, 1); }
   const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; return t; })();
-el.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.pointerType === 'pen') { ghost.at = local(e); updateGhost(); } });
-el.addEventListener('pointerleave', () => { ghost.at = null; clearGhost(); });
+el.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.pointerType === 'pen') { ghost.at = local(e); updateGhost(); brushAt(); } });
+el.addEventListener('pointerleave', () => { ghost.at = null; clearGhost(); brushAt(); });
+
+// --- Growth marks (G): the player paints ground for the reeve (src/marks.js) ---
+// One canvas over the whole map, 8 px a tile, laid on the ground like the ghost: a faint wash on each marked tile
+// and a dashed edge where a mark meets ground of another kind. Redrawn only when the marks change.
+let stroke = null;   // the last screen point of a marking drag
+const MARK_PX = 8;
+const MARK_COL = { home: [196, 146, 62], land: [184, 164, 64], craft: [160, 78, 52], clear: [104, 102, 96] };
+const markCanvas = document.createElement('canvas');
+markCanvas.width = markCanvas.height = world.N * MARK_PX;
+const markLay = { key: null, any: false, tex: new THREE.CanvasTexture(markCanvas), mesh: null, brush: null };
+markLay.tex.magFilter = THREE.NearestFilter; markLay.tex.minFilter = THREE.NearestFilter; markLay.tex.generateMipmaps = false;
+markLay.mesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(markLay.tex, null));
+markLay.mesh.position.set(SIZE / 2, wy(SIZE / 2), 0);
+markLay.mesh.material.depthTest = false;
+markLay.mesh.renderOrder = 2.8;   // on the ground: over the fields and ways, under homes, works and their shadows   // on the ground: over the fields and ways, under homes, works and their shadows
+markLay.mesh.visible = false; scene.add(markLay.mesh);
+function marksShown() { return !choosing && sim.settlements[0].kind !== 'band' && (!!ui.marking || bars.tabNow() === 'works'); }
+function refreshMarks() {
+  const m = sim.settlements[0].marks || {};
+  const key = Object.entries(m).map(e => e.join(':')).join(',');
+  if (key === markLay.key) return;
+  markLay.key = key; markLay.any = key !== '';
+  const g = markCanvas.getContext('2d'), n = world.N, P = MARK_PX;
+  g.clearRect(0, 0, markCanvas.width, markCanvas.height);
+  const at = (x, y) => (x < 0 || y < 0 || x >= n || y >= n ? null : m[y * n + x] || null);
+  for (const [j, kind] of Object.entries(m)) {
+    const c = MARK_COL[kind]; if (!c) continue;
+    const x = +j % n, y = Math.floor(+j / n), px = x * P, py = y * P;
+    g.fillStyle = `rgba(${c},${kind === 'clear' ? 0.38 : 0.34})`; g.fillRect(px, py, P, P);
+    g.fillStyle = `rgba(${c.map(v => Math.round(v * 0.6))},0.9)`;
+    const w = kind === 'clear' ? 3 : 2;
+    // dashes 2 on, 2 off, counted along the map so they run on from tile to tile
+    for (let i = 0; i < P; i++) {
+      const on = (i >> 1) % 2 === 0;
+      if (!on) continue;
+      if (at(x, y - 1) !== kind) g.fillRect(px + i, py, 1, w);
+      if (at(x, y + 1) !== kind) g.fillRect(px + i, py + P - w, 1, w);
+      if (at(x - 1, y) !== kind) g.fillRect(px, py + i, w, 1);
+      if (at(x + 1, y) !== kind) g.fillRect(px + P - w, py + i, w, 1);
+    }
+  }
+  markLay.tex.needsUpdate = true;
+}
+// the brush under the cursor while marking: the 3 by 3 tiles a press would paint
+const brushCanvas = document.createElement('canvas');
+brushCanvas.width = brushCanvas.height = 3 * MARK_PX;
+markLay.brush = new THREE.Mesh(new THREE.PlaneGeometry(3 * TILE, 3 * TILE), material(new THREE.CanvasTexture(brushCanvas), null));
+markLay.brush.material.map.magFilter = THREE.NearestFilter;
+markLay.brush.material.depthTest = false;
+markLay.brush.renderOrder = ISO ? 0.75 : 29; markLay.brush.visible = false; scene.add(markLay.brush);
+let brushKind = '';
+function brushAt() {
+  const tile = ui.marking && ghost.at && !choosing && !ui.menu ? tileUnder(ghost.at[0], ghost.at[1]) : -1;
+  markLay.brush.visible = tile >= 0;
+  if (tile < 0) return;
+  if (brushKind !== ui.marking) {
+    brushKind = ui.marking;
+    const g = brushCanvas.getContext('2d'), S = brushCanvas.width, c = MARK_COL[ui.marking] || [235, 228, 210];
+    g.clearRect(0, 0, S, S);
+    g.fillStyle = `rgba(${c},0.18)`; g.fillRect(0, 0, S, S);
+    g.fillStyle = ui.marking === 'rub' ? 'rgba(250,244,228,0.95)' : `rgba(${c.map(v => Math.round(v * 0.6))},0.9)`;
+    g.fillRect(0, 0, S, 1); g.fillRect(0, S - 1, S, 1); g.fillRect(0, 0, 1, S); g.fillRect(S - 1, 0, 1, S);
+    markLay.brush.material.map.needsUpdate = true;
+  }
+  const tx = tile % world.N, ty = Math.floor(tile / world.N);
+  markLay.brush.position.set((tx + 0.5) * TILE, wy((ty + 0.5) * TILE), 0);
+}
+function paintAt(pt) {
+  const tile = tileUnder(pt[0], pt[1]);
+  if (tile < 0 || !ui.marking) return;
+  if (paintMarks(sim.settlements[0], world, brushTiles(world, tile, 3), ui.marking === 'rub' ? null : ui.marking)) refreshMarks();
+}
+function toggleMarks() {
+  if (sim.settlements[0].kind === 'band' || choosing) return;
+  bars.tab('works');
+  ui.marksOpen = !ui.marksOpen;
+  if (!ui.marksOpen) ui.marking = null;
+  refresh();
+}
 
 // What the waymark says of the neighbour beyond it.
 function waymarkWords(nb) {
@@ -1271,7 +1361,7 @@ function runSeasons(n, onClock = false) {
   }
   refresh();
 }
-function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); setCursor(); updateGhost(); startScreen().set(choosing); }
+function refresh() { refreshMarks(); refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); setCursor(); updateGhost(); startScreen().set(choosing); }
 // The start screen: the region map, where the player picks a village site and how to begin there.
 let startMap = null;
 const startScreen = () => startMap || (startMap = makeStartMap({ seed, site, region: () => region || regionOf(seed), homeLand, begin,
@@ -1283,7 +1373,10 @@ function begin(start) {
 const bars = makeUI(view, {
   climate: () => world.climate || null,
   speed: v => setSpeed(v),
-  pick: k => { if (ui.works === k) { ui.works = null; ui.worksOpen = false; } else { ui.works = k; ui.worksOpen = true; } refresh(); },
+  marks: () => toggleMarks(),
+  mark: k => { if (ui.marking === k) ui.marking = null; else { ui.marking = k; ui.works = null; ui.worksOpen = false; } refresh(); },
+  setReeveBuilds: v => { setReeveBuilds(sim, v); saveSim(); refresh(); },
+  pick: k => { ui.marking = null; if (ui.works === k) { ui.works = null; ui.worksOpen = false; } else { ui.works = k; ui.worksOpen = true; } refresh(); },
   menu: v => setMenu(v),
   slots: () => [1, 2, 3].map(readSlot),
   autosave: () => readSlot(0),
@@ -1354,6 +1447,10 @@ window.__isles = {
     return { paths: f.length, over, ms, cottages: cs.length, unlinked: footpaths.unlinked };
   },
   marks: () => marks.length,
+  growthMarks: () => ({ ...(sim.settlements[0].marks || {}) }),
+  paintMarks: (tiles, kind) => { paintMarks(sim.settlements[0], world, tiles, kind); saveSim(); refresh(); },
+  marking: () => ui.marking,
+  marksShown: () => markLay.mesh.visible,
   // iso: each cottage's turn as drawn, its door, and whether a footpath leaves it
   faces: () => cottagesOf(sim).map(c => { const r = houseFace.get(c.key), f = lastFoot.find(p => p.k === c.key);
     return { key: c.key, x: Math.round(c.x), y: Math.round(c.y), rot: c.rot, face: r, path: f ? f.pts.map(p => p.map(Math.round)) : null }; }),
@@ -1434,6 +1531,7 @@ function frame() {
       m.scale.setScalar(0.6 + f * 1.1); m.material.opacity = 1 - f;
     });
   }
+  markLay.mesh.visible = marksShown() && markLay.any;
   folk.update(sim, t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
   const [hw, hh] = halfSeen();
   ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value);

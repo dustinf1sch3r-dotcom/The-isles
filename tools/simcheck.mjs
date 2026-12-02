@@ -8,6 +8,7 @@ import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, to
 import { suggestRun, addRun, sendable, spareOf, shareOf } from '../src/trade.js';
 import { roughFolk } from '../src/rough.js';
 import { FX, openCard, answerCard, heartOf, voicesView } from '../src/voices.js';
+import { paintMarks, markAt } from '../src/marks.js';
 // VOICES=0: the folk's moods sway neither work nor births
 if (process.env.VOICES === '0') FX.on = false;
 const REEVE = process.env.REEVE === '1';
@@ -461,6 +462,52 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1, okAll]
   if (Math.max(...wi) > 160) fail('left alone with the reeve, the village does not level off');
 
   if (haps < runs * 2) fail(`too few happenings: ${haps} in ${runs} runs`);
+}
+
+// Growth marks: a player who only marks ground once (Crafts in a ring 6-10 tiles out, Farmland 10-20 on the east,
+// Homes 9-17 on the west, Keep clear a block to the south) and leaves the rest to the reeve. He should beat the
+// village left alone clearly, lay nothing in Keep clear, keep his strips mostly in Farmland and his buildings in Crafts,
+// and fill the Homes mark with cottages first. Marks survive a save.
+{
+  console.log('\nGrowth marks, farm start, 60 years (marked once, the reeve does the rest): folk y20 | y40 | y60, what he laid, homes in the mark');
+  const f20 = [], f40 = [];
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const world = generateWorld(seed), s = newSim(seed, world, 'farm'), st = s.settlements[0], N = world.N, T = world.TILE;
+    const cx = st.x / T, cy = st.y / T, kinds = { craft: [], land: [], home: [], clear: [] };
+    for (let j = 0; j < N * N; j++) {
+      if (world.tiles[j] !== 0) continue;
+      const dx = j % N + 0.5 - cx, dy = Math.floor(j / N) + 0.5 - cy, d = Math.hypot(dx, dy);
+      if (d >= 6 && d < 10) kinds.craft.push(j);
+      else if (d > 9 && d < 17 && dx < -3 && !st.fields.includes(j)) kinds.home.push(j);
+      else if (d >= 18 && d < 26 && Math.abs(dx) < 5 && dy > 0) kinds.clear.push(j);
+      else if (d >= 10 && d < 24) kinds.land.push(j);
+    }
+    for (const k in kinds) paintMarks(st, world, kinds[k], k);
+    const before = new Set([...st.fields, ...st.works.map(w => w.tile), ...st.buildings.map(b => b.tile)]);
+    const laid = {}, folk = [];
+    for (let k = 0; k < 240; k++) {
+      for (const t of step(s, world) || []) if (/reeve has laid/.test(t)) { const w = t.replace(/.*laid out (an? )?/, '').replace(/ in the.*|\./g, ''); laid[w] = (laid[w] || 0) + 1; }
+      if (k % 4 === 3) folk.push(folkOf(st));
+    }
+    const hm = new Set(kinds.home), inHome = (st.homes || []).filter(h => hm.has(Math.floor(h.y / T) * N + Math.floor(h.x / T))).length;
+    const onClear = [...st.fields, ...st.works.map(w => w.tile), ...st.buildings.map(b => b.tile)].filter(j => !before.has(j) && markAt(st, j) === 'clear').length
+      + (st.homes || []).filter(h => markAt(st, Math.floor(h.y / T) * N + Math.floor(h.x / T)) === 'clear').length;
+    const strips = [...st.plots, ...(st.coppices || []), ...(st.pastures || [])].filter(q => !q.tiles.some(t => before.has(t)));
+    const offLand = strips.filter(q => q.tiles.filter(t => markAt(st, t) === 'land').length < q.tiles.length * 0.6).length;
+    const offCraft = st.buildings.filter(b => !before.has(b.tile) && markAt(st, b.tile) !== 'craft').length;
+    f20.push(folk[19]); f40.push(folk[39]);
+    console.log(pad(seed, 4), pad(folk[19]), pad(folk[39]), pad(folk[59]), ' ', Object.entries(laid).map(([k, n]) => `${n} ${k}`).join(', '), `; homes ${inHome} of ${(st.homes || []).length}`);
+    if (onClear) fail(`marks seed ${seed}: ${onClear} things laid in Keep clear`);
+    if (offLand) fail(`marks seed ${seed}: ${offLand} strips laid mostly outside Farmland`);
+    if (offCraft) fail(`marks seed ${seed}: ${offCraft} buildings laid outside Crafts`);
+    if (inHome < Math.min(20, (st.homes || []).length * 0.3)) fail(`marks seed ${seed}: only ${inHome} cottages in the Homes mark`);
+    const r = JSON.parse(JSON.stringify(s));
+    if (JSON.stringify(r.settlements[0].marks) !== JSON.stringify(st.marks)) fail('marks do not survive a save');
+  }
+  const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+  console.log(`mean folk y20 ${mean(f20).toFixed(0)}, y40 ${mean(f40).toFixed(0)} (left alone ~100, tended ~150 / ~300)`);
+  if (mean(f20) < 130) fail('marked and left to the reeve, the village grows too little by year 20');
+  if (mean(f40) < 170) fail('marked and left to the reeve, the village grows too little by year 40');
 }
 
 // Determinism and save/resume.
