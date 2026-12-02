@@ -1,6 +1,6 @@
 // Little folk at work, seen only close up. Purely for show: the settlement is counted in the sim;
 // these figures follow its share of hands (about one hand to a figure) to the fields, works and shops.
-import { drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_FRAMES, FOLK_COLS, FOLK_ROWS, FOLK_LOOKS, FOLK_FOOT, folkRow, toTexture, waymarkAt, drawBoat, sizeOf } from './art.js';
+import { RES, drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_FRAMES, FOLK_COLS, FOLK_ROWS, FOLK_LOOKS, FOLK_FOOT, folkRow, toTexture, waymarkAt, drawBoat, sizeOf } from './art.js';
 import { SIZE, WATER, FOREST, HOUSE_SIZES } from './world.js';
 import { buildingBox, boxOf, offBox } from './tracks.js';
 import { snapTurn } from './blocks.js';
@@ -12,9 +12,9 @@ const CARRY_PACE = 36; // carriers on the road to the neighbour, art px a second
 // the round of a working day: hours at the work, then home a while, the walk both ways between (seconds)
 const AT_WORK = 24, AT_HOME = 7;
 const COMMUTE = new Set(['field', 'wood', 'quarry', 'claypit', 'mine', 'tannery', 'weaver', 'smithy', 'fish']); // art px a second
-// a sheep's row: its coat by its number (about 1 in 6 brown, 1 in 10 black), its wool by the season
-// (shaggy in spring before the shearing, shorn in summer and autumn, thick in winter); rows are folkRow(coat, wool)
-const sheepRow = (n, season) => { const h = hash(n, 31); return folkRow(h < 0.1 ? 2 : h < 0.27 ? 1 : 0, season === 0 ? 0 : season === 3 ? 2 : 1, false, false); };
+// a sheep's row: its coat by its number (about 1 in 6 brown, 1 in 10 black); one fleece the year round
+// (Dustin 2026-12-02); rows are folkRow(coat, 0)
+const sheepRow = (n, season) => { const h = hash(n, 31); return folkRow(h < 0.1 ? 2 : h < 0.27 ? 1 : 0, 0, false, false); };
 const POSE = Object.fromEntries(FOLK_POSES.map((p, i) => [p, i * FOLK_FRAMES]));
 // what each work wears: a straw hat in the fields, a leather apron at the forge and the tannery, a cap at the boats, a spear for the hunt
 const OUTFIT = { field: 1, smithy: 2, tannery: 2, fish: 3, hunt: 4 };
@@ -204,11 +204,14 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   geo.setAttribute('aCell', cellAttr);
   // both sides: a figure facing left is its quad mirrored, which turns it face down
   const ISO = !!opts.iso, ISO_R = Math.SQRT1_2, ISO_UP = 1 / Math.cos(Math.PI / 6);
-  const mat = new THREE.MeshBasicMaterial({ map: toTexture(drawFolkSheet()), transparent: true, depthTest: ISO, depthWrite: false, side: THREE.DoubleSide });
+  const folkTex = toTexture(drawFolkSheet());
+  // folk show only close up, so no smaller levels: a quarter less to hold on the card
+  folkTex.generateMipmaps = false; folkTex.minFilter = THREE.NearestFilter;
+  const mat = new THREE.MeshBasicMaterial({ map: folkTex, transparent: true, depthTest: ISO, depthWrite: false, side: THREE.DoubleSide });
   // Each figure casts its shadow down and to the right, as the houses and trees do, worked out in the shader:
   // a pixel of ground takes shadow from the pixel of the figure the light passes through on its way there,
   // so the shadow keeps the figure's shape, and keeps its way however the figure faces.
-  const FW = cw * 2, FH = ch * 2, FOOTY = FH - FOLK_FOOT * 2 - 0.5, SL = 0.45;
+  const FW = cw * RES, FH = ch * RES, FOOTY = FH - FOLK_FOOT * RES - 0.5, SL = 0.45, GR = RES / 2; // GR: fine px to the old grain
   // iso: the light comes from the west, so the shadow lies on the ground off to the right and only a little
   // toward the viewer; flat on the ground it hugs the feet instead of hanging below them
   const SLX = ISO ? 0.4 : SL, SLY = ISO ? 0.25 : SL;
@@ -238,16 +241,16 @@ export function makeFolk(THREE, scene, world, opts = {}) {
             if (s.x > 0.0 && s.x < ${f1(FW)} && s.y > 0.0 && folkAt(s).a > 0.5) tc = vec4(0.06, 0.07, 0.02, 0.3);
           }${ISO ? `
           // iso: a darker touch right under the feet, so the figure meets the ground
-          if (q.y > ${f1(FOOTY - 1.5)} && q.y < ${f1(FOOTY + 2.5)}) {
+          if (q.y > ${f1(FOOTY - 1.5 * GR)} && q.y < ${f1(FOOTY + 2.5 * GR)}) {
             float a = 0.0;
-            for (int k = -1; k <= 1; k++) for (int j = 1; j <= 3; j++) a += folkAt(vec2(q.x + float(k), floor(q.y) + 0.5 - float(j))).a * step(q.y - float(j), ${f1(FOOTY)});
+            for (int k = -${GR}; k <= ${GR}; k++) for (int j = 1; j <= ${3 * GR}; j++) a += folkAt(vec2(q.x + float(k), floor(q.y) + 0.5 - float(j))).a * step(q.y - float(j), ${f1(FOOTY)});
             if (a > 0.5) tc = vec4(0.05, 0.06, 0.02, 0.42);
           }` : ''}
         }
         ${opts.tint ? 'tc.rgb *= mix(vec3(1.0), uGround, 0.75);' : ''}
         diffuseColor *= tc;`);
   };
-  mat.customProgramCacheKey = () => 'folk2' + (ISO ? '-iso' : '') + (opts.tint ? '-tint' : '');
+  mat.customProgramCacheKey = () => 'folk3' + (ISO ? '-iso' : '') + (opts.tint ? '-tint' : '');
   const mesh = new THREE.InstancedMesh(geo, mat, MAX);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false; mesh.renderOrder = order; mesh.visible = false;
