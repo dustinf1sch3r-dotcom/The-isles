@@ -292,23 +292,75 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
       if (wet(a) || wet(b) || wet(m)) segs.push({ pts: [a, b], w });
     }
     if (!segs.length) return;
+    // Ways that meet in the water (two roads joining at the ford) make one crossing: the shallows fill the hull of
+    // their wet stretches, so no wedge of deep water is left between them.
+    const segGap = (p, q) => {
+      const along = s => { const n = Math.max(1, Math.ceil(Math.hypot(s.pts[1][0] - s.pts[0][0], s.pts[1][1] - s.pts[0][1]) / 2)), o = [];
+        for (let i = 0; i <= n; i++) { const a = [s.pts[0][0] + (s.pts[1][0] - s.pts[0][0]) * i / n, s.pts[0][1] + (s.pts[1][1] - s.pts[0][1]) * i / n]; if (wet(a)) o.push(a); }
+        return o; };
+      const A = along(p), B = along(q);
+      let m = Infinity;
+      for (const a of A) for (const b of B) m = Math.min(m, Math.hypot(a[0] - b[0], a[1] - b[1]));
+      return m;
+    };
+    const grp = segs.map((_, i) => i), root = i => (grp[i] === i ? i : (grp[i] = root(grp[i])));
+    for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) if (segGap(segs[i], segs[j]) < 20) grp[root(i)] = root(j);
+    const hulls = [];
+    for (const r of new Set(segs.map((_, i) => root(i)))) {
+      const mine = segs.filter((_, i) => root(i) === r);
+      if (mine.length < 2) continue;
+      const pts = [];
+      for (const s of mine) for (let i = 0; i <= 24; i++) { const q = [s.pts[0][0] + (s.pts[1][0] - s.pts[0][0]) * i / 24, s.pts[0][1] + (s.pts[1][1] - s.pts[0][1]) * i / 24]; if (wet(q)) pts.push(q); }
+      pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+      const lo = [], hi = [];
+      for (const q of pts) { while (lo.length > 1 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+      for (const q of pts.slice().reverse()) { while (hi.length > 1 && cross(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
+      const h = lo.slice(0, -1).concat(hi.slice(0, -1));
+      if (h.length > 2) hulls.push(h);
+    }
+    const toHull = (h, x, y) => {
+      let inside = true, best = Infinity;
+      for (let i = 0; i < h.length; i++) {
+        const a = h[i], b = h[(i + 1) % h.length], dx = b[0] - a[0], dy = b[1] - a[1];
+        if (dx * (y - a[1]) - dy * (x - a[0]) < 0) inside = false;
+        const L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L));
+        best = Math.min(best, Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy));
+      }
+      return inside ? 0 : best;
+    };
+    // Each fine pixel is placed by its distance from the road's line and how far along the crossing it lies, so
+    // the shallows run straight on from the road with clean, even edges (no light band along the road itself).
+    const near = (fx, fy) => {
+      const x = (fx + 0.5) / RES, y = (fy + 0.5) / RES;
+      let best = Infinity, w = 0;
+      for (const s of segs) {
+        const [a, b] = s.pts, dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L));
+        const d = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+        if (d < best) { best = d; w = s.w; }
+      }
+      let out = best;
+      for (const h of hulls) out = Math.min(out, toHull(h, x, y) + w / 2);
+      return [best, w, out];
+    };
     layer(mg => {
-      for (const s of segs) stroke(mg, s.pts, s.w + 16, 'rgb(255,0,0)');
-      for (const s of segs) stroke(mg, s.pts, s.w + 6, 'rgb(255,255,0)');
-      for (const s of segs) stroke(mg, s.pts, Math.max(1, s.w - 1), 'rgb(0,255,0)');
+      for (const s of segs) stroke(mg, s.pts, s.w + 12, '#fff');
+      for (const h of hulls) { mg.fillStyle = '#fff'; mg.beginPath(); h.forEach((q, i) => (i ? mg.lineTo(q[0], q[1]) : mg.moveTo(q[0], q[1]))); mg.closePath(); mg.fill(); for (let i = 0; i < h.length; i++) stroke(mg, [h[i], h[(i + 1) % h.length]], 16, '#fff'); }
     }, (r, gg, b, a, fx, fy) => {
-      // one even patch of shallows: nothing in it follows the road's line except the slope up each bank
-      const w = wetAt(fx, fy);
-      if (w <= 0.5) return null;
-      const core = r < 128, outer = r > 128 && gg < 128, n = hash(fx, fy, 23), ln = lowNoise(fx, fy, 6, 23);
-      if (core && w < 0.58) return [n < 0.3 ? FORD_MUD_D : FORD_MUD, 0.9];             // the cart slope down the bank
-      if (outer && lowNoise(fx, fy, 12, 41) * 0.7 + ln * 0.3 < 0.5) return null;       // a ragged edge to the shallows
-      const gv = lowNoise(fx, fy, 3, 31);
-      if (hash(fx >> 3, fy, 29) < 0.02 && hash(fx >> 1, fy, 37) < 0.7) return [FORD_RIPPLE, 0.55];   // a few short ripples
-      if (n < 0.035) return [FORD_STONE_D, 0.6];
-      if (n < 0.07) return [FORD_STONE_L, 0.6];
-      if (gv < 0.4) return [gv < 0.25 ? FORD_GRAVEL : FORD_SHALLOW_L, 0.65];          // banks of gravel under the water
-      return [ln > 0.6 ? FORD_SHALLOW_L : FORD_SHALLOW, 0.7];
+      const wv = wetAt(fx, fy);
+      if (wv <= 0.5) return null;
+      const [dr, w, d] = near(fx, fy), half = w / 2;
+      const shal = half + 2.5;                                      // the shallows: a little wider than the road
+      if (d > shal + 2) return null;
+      if (dr < half - 0.5 && wv < 0.6) return [hash(fx, fy, 41) < 0.25 ? FORD_MUD_D : FORD_MUD, 0.95];   // the cart slope down each bank
+      if (d > shal + 0.5) return [FORD_SHALLOW, 0.35];              // a soft step out to the deep water
+      if (d > shal - 0.5) return hash(fx >> 1, fy >> 1, 37) < 0.55 ? [FORD_RIPPLE, 0.45] : [FORD_SHALLOW_L, 0.7];  // the riffle at its edge
+      const n = hash(fx, fy, 23);
+      if (n < 0.012) return [FORD_STONE_D, 0.55];                   // a few pebbles
+      if (n < 0.03) return [FORD_STONE_L, 0.55];
+      const gv = lowNoise(fx, fy, 5, 31);
+      return gv < 0.32 ? [FORD_GRAVEL, 0.32] : gv < 0.5 ? [FORD_SHALLOW_L, 0.75] : [FORD_SHALLOW_L, 0.85];   // gravel under pale water, in soft drifts
     });
   };
   // Roads: stroke a mask, then lay the colour pixel by pixel with stepped alpha for a soft pixel edge.
