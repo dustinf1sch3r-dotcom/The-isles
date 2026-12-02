@@ -97,7 +97,7 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   Placement rules live here too (`whyNotFarm`, `whyNotWork`, `groundFree`, `nearestSpot`).
 - `src/tracks.js` dirt tracks from each work or building to the nearest road (route + smoothing, no DOM).
 - `src/art.js` all pixel art, drawn in code (fields by season, tents, works, buildings, workshops).
-  Art is drawn at `RES = 2` canvas pixels per world pixel (32 px of art per 16 px tile). `canvas(w, h)` scales its
+  Art is drawn at `RES = 4` canvas pixels per world pixel (64 px of art per 16 px tile; was 2 before the painterly look). `canvas(w, h)` scales its
   context, so drawing code works in world pixels: `put(x, y, c)` fills a world pixel, `put(x, y, c, 0.5)` one fine pixel;
   in drawWorks `put.fine(fx, fy)` takes fine coordinates. Size meshes with `sizeOf(canvas)`, never `canvas.width`, and
   copy a scaled canvas with `drawImage(c, 0, 0, w, h)`.
@@ -110,8 +110,8 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   (sim notes `lastYear.stores` each winter).
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
   Isometric (the default; `?view=flat` for the old view): the camera looks from the south-east, 30 degrees up, so a tile is a 2:1 diamond with the map's
-  north-west corner at the top. `cam.scale` is then a zoom step (`isoSteps()`: whole map, 0.5, 1-4); at zoom 1 an art px across
-  the ground is 2 screen px wide. From zoom 1 up the canvas draws at 1/zoom size and is shown blown up with whole pixels
+  north-west corner at the top. `cam.scale` is then a zoom step (`isoSteps()`: whole map, 0.25, 0.5, 1, 2, 3); at zoom 1 a world px across
+  the ground is 4 screen px wide (`ISO_A`), one 64 px art pixel to a screen pixel. From zoom 1 up the canvas draws at 1/zoom size and is shown blown up with whole pixels
   (image-rendering: pixelated), and the centre snaps to whole canvas px, so pixels stay crisp and still while panning.
   All screen <-> ground sums go through `offData`/`offScreen`/`dataAt` (shot.js checks them against the GPU, `screenGL`).
   Homes, the windmill and the works' buildings stand up as blocks (`src/blocks.js`: house/box/cone/frame items in data coords,
@@ -126,12 +126,14 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   out of sight (Dustin's pick). Trees (Dustin: like the mockup) are clumps of leaves with lit caps, shaded rims and seams, pines
   ragged tiers. Upright cutouts (trees, folk) take their foot's depth (`footDepth`), so walls hide them whole, and stay in three's
   transparent list so they draw after the ground layers. drawFields and drawGround take `{ iso }`: crop rows along a grid axis
-  shaded as ridges; water sits lower with an earth bank on its N and W shores. The flat view stays pixel-identical.
+  shaded as ridges; water sits lower with an earth bank on its N and W shores. The flat view draws the same art at 64 px (no longer pixel-identical; it is to be dropped).
   Iso mills: every mill (the starting windmill and each raised) is `windmillTower` in blocks.js (round tower, red cap,
   `WINDMILL_TOP`), its sails an upright wheel on the south face from `makeSails` (main.js). Iso ghost: drawGhost(..., { iso })
   paints only the yards and track; the buildings stand as see-through blocks (`ghostBlocks`, makeBlocks `{ ghost: true }`:
   a depth-only pass first, so only the nearest faces show). `tileUnder` goes through `dataAt`.
   shot.js asks for `view=flat` on every page that names no view (its checks were written for flat); the z-* checks are iso.
+- `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
+  browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
   standalone region-map page (layers, hover), drawing from src/region; `node proto/region/check.mjs` checks the generator. `docs/phase1-trade-plan.md` the build plan for trade. `old/` the previous game: never touch it.
 
@@ -363,6 +365,17 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   TREE_B 30 of home stand up as the home map's trees (x1.9) at the nearest region steps only, on known land. Fields and pastures
   grow with the view (`fsOf(ring)`), each cell checked dry and off rivers as drawn. Fog is pale parchment (feathered; sea clears
   7 tiles off shore), borders smooth (ours red, others dashed), labels with a crisp outline.
+
+- Painterly look (Dustin 2026-12-02, after his reference shots; draw in their spirit, never copy): 64 px a tile (RES 4, `ISO_A` 4,
+  textures mipmapped so far zooms do not sparkle). Iso grass is the sward painted dark olive (`GRASS_I`) with soft clumps of
+  blades stamped on the screen's own pixel grid (`isoTufts` in art.js: column fx - fy, row (fx + fy) / 2); Dustin turned down a
+  busy speckle and a bright fur, keep it calm. Water `WATER_I` teal to deep blue with level wavelets (`isoWaves`), beaches of
+  speckled sand with surf and teal shallows off open water. Fields: dark furrowed earth, ridges 3 world px apart, upright wheat
+  plants (`drawPlants`, screen grid) green to gold. Trees (isoart.js): crowns of many small leaf sprays round a ball with a dark
+  inside, holes showing boughs, ragged pines. Cottages: half-timbered with braces, windows, stone plinth, limewash tints,
+  slate/tile/thatch; blocks.js painters marked `.hi` paint at full RES, the rest at 2 a world px laid as squares (same look).
+  Iso cottages are drawn turned square and nudged off any way they would overlap (`spotOf` in main.js, kept once worked out).
+  Folk, sheep and the works' buildings are still the 32 px art (next pass).
 
 ## Art and text
 
