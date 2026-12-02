@@ -529,3 +529,32 @@ from what the sim already counts; the heart sways work and births a little; the 
 village. Petitions are promises checked against the map. Eight happenings, likelier in easy years, each a card that stops
 the clock with the reeve's advice. The reeve runs the jobs board on new games and proposes works. Growth marks are not in
 this draft; they come next, before founding.
+
+### Growth marks, phase 3 (Dustin 2026-12-02, yes to all eight picks)
+
+The player marks ground where the village should grow, and the reeve fills it. Four kinds of mark: Homes (new
+cottages and their lanes go there first), Farmland (fields, coppice, pasture), Crafts (workshops, mills, bakehouses,
+the granary) and Keep clear (the reeve lays nothing there and no cottage goes up). Marks are painted with a 3x3 brush
+from the Works tab (key G; M is the region map) and show as a faint wash with a dashed edge only while marking or with
+the Works tab open. Inside the marks the reeve lays what he would have proposed, without asking, at most one thing a
+season and only from wood and stone not wanted for firewood, houses or builds already owed; a banner says what he laid
+and the player can take it away. Gathering works go on the nearest deposit anywhere that is not kept clear, once any
+ground is marked. Outside the marks he only proposes. He never pulls down a cottage and never lays great works. A switch
+on the Folk tab stops him building. New games and old saves start with no marks.
+
+### Founding daughter villages, phase 4 (Dustin 2026-12-02, yes to all ten picks)
+
+18. The player founds, any time home can spare a party and still keep 60 folk; the reeve says when home is crowded, but only
+    the player sends. A party goes to an empty place or a ruin on land we know, within 9 days (villages keep to 5); the card
+    shows what the land could hold, its plenty and short, and the days. 15 to 40 folk (25 to start), mostly grown; the reeve
+    packs half a year of food, seed for two fields, wood, a tool a grown hand, some clothing and a tenth of the beasts, and the
+    player can send more grain or tools. The party is seen on the way and founds the village as the next season begins; a
+    winter road costs a few. The daughter runs on the rough sim under its own reeve, picked from two or three by leaning, which
+    shows in how it grows; replacing him costs a little bond. One standing order: Grow, Send surplus home, Take settlers or
+    Hold, and gifts of goods. The bond (close, warm, cool, distant) rises with trade, help and gifts and falls with neglect and
+    heavy sending; distant, it ignores orders, and after two distant years it breaks away and remembers where it came from. A
+    daughter is land we hold (red border), trades with us with nothing lost on the way, and asks us first in hunger; it becomes
+    allegiance in phase 6.
+19. Zooming into a daughter (or any village) shows it at home-map detail, drawn from its rough numbers and updated each season.
+    One seamless world map you can scroll across at village detail (Dustin: to watch daughters live) comes in its own thread,
+    after the painterly graphics work: the world is about 1,500 by 1,500 home tiles, so it must be drawn in pieces as you pan.

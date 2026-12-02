@@ -30,6 +30,7 @@ const FOOD = ['grain', 'fish', 'meat'];
 const needIn = v => v.bands.reduce((a, n, i) => a + n * NEED[i], 0);
 const handsIn = v => v.bands[2] + v.bands[3];
 const alive = v => v && !v.dead;
+const distant = v => (v.daughter.bond ?? 100) < 20;
 const numW = n => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][n] || String(n);
 export const daysWords = d => d === 1 ? "a day's" : `${numW(d)} days'`;
 
@@ -56,7 +57,7 @@ export function wayAt(g, A, B, sea = true) {
 }
 
 // Does the home village put out to the open sea? (as homeland.js: a dock with sea, not a lake, beyond it)
-function seaHome(world) {
+export function seaHome(world) {
   const d = world.dock; if (!d || !world.wkind) return false;
   const n = world.N || 96, T = world.TILE || 16, tx = Math.floor(d.x / T), ty = Math.floor(d.y / T);
   for (let k = 1; k <= 8; k++) { const x = tx + d.dir * k; if (x >= 0 && x < n && world.wkind[ty * n + x] === 1) return true; }
@@ -126,7 +127,7 @@ export function settleWorld(state, world) {
 // --- news: a line for the Trade tab; the clock stops only for villages we trade with (pick 7) ---
 export function tradedWith(state, id) {
   const T = state.trade, nb = state.neighbours.find(n => n.id === id);
-  return id === 1 || !!(T && T.runs.some(r => r.to === id)) || !!(nb && nb.ranYear >= state.year - 3);
+  return id === 1 || !!(T && T.runs.some(r => r.to === id)) || !!(nb && (nb.ranYear >= state.year - 3 || nb.daughter));
 }
 function news(state, text, ids, say) {
   const n = state.news || (state.news = []);
@@ -138,6 +139,7 @@ function news(state, text, ids, say) {
 // --- trade between villages (pick 3) ---
 const linkDays = l => Math.max(1, Math.round(l.days * (1 - 0.25 * Math.min(1, (l.used || 0) / WEAR_YEARS))));
 function deal(state, byId, V) {
+  if (V.daughter && V.daughter.order === 'hold' && !distant(V)) return;
   const shorts = DEAL.filter(g => shareOf(V, g) < 0.5).sort((a, b) => shareOf(V, a) - shareOf(V, b));
   let runs = 0;
   for (const get of shorts) {
@@ -166,6 +168,7 @@ function deal(state, byId, V) {
 // Returns 'home' when the home village is the one asked (trade.js then puts the ask to the player).
 export function whoIsAsked(state, V, byId) {
   const st = state.settlements[0];
+  if (V.daughter && st && st.kind !== 'band' && !distant(V)) return 'home';   // a daughter asks home first
   let best = null, bestFolk = -1;
   for (const l of V.links || []) { const P = byId.get(l.id); if (alive(P) && roughFolk(P) > bestFolk) { best = P; bestFolk = roughFolk(P); } }
   if (state.trade && state.trade.open && st && st.kind !== 'band' && !V.far && V.days <= LINK_DAYS && folkOf(st) > bestFolk) return 'home';
@@ -191,10 +194,7 @@ function outgrown(state, V) {
 }
 function sendParty(g, state, world, V, say) {
   // where: an empty site or a ruin within PARTY_DAYS, the best land first
-  const taken = new Set(state.neighbours.filter(alive).map(n => placeKey(at(n))));
-  const cands = [];
-  (g.spare || []).forEach((p, k) => { if (!state.neighbours.some(n => n.spare === k)) cands.push({ P: { spare: k }, ruin: null }); });
-  for (const n of state.neighbours) if (n.dead && !taken.has(placeKey(at(n)))) cands.push({ P: at(n), ruin: n });
+  const cands = freePlaces(g, state);
   // the best land first; a way is worked out only while the place could still beat the best found (a day at least)
   cands.sort((a, b) => placeOf(g, b.P).folk - placeOf(g, a.P).folk);
   let best = null;
@@ -222,21 +222,37 @@ function sendParty(g, state, world, V, say) {
   V.herd -= herd; V.flock -= flock;
   V.sentYear = state.year;
   const party = { bands, store, acres: 2, herd, flock, houses: 5, from: V.id };
-  const ruin = best.ruin, id = ruin ? ruin.id : Math.max(...state.neighbours.map(n => n.id)) + 1;
-  const nb = villageAt(g, state, world, best.P, id, party);
-  nb.herd0 = herd; nb.flock0 = flock;
+  const nb = settleParty(g, state, world, best.P, best.ruin, party);
+  if (best.ruin) news(state, `Folk from ${V.name} have settled the ruins of ${nb.name}.`, [V.id, nb.id], say);
+  else news(state, `${V.name} sent ${roughFolk(nb)} folk to found a new village, ${nb.name}, ${daysWords(best.w.days)} ${best.w.by === 'sea' ? 'sail' : 'walk'} away.`, [V.id, nb.id], say);
+  return true;
+}
+
+// A party settles a place: an empty spare site, or a ruin taken up. Returns the new village (the ruin's own record when one).
+export function settleParty(g, state, world, P, ruin, party) {
+  const id = ruin ? ruin.id : Math.max(0, ...state.neighbours.map(n => n.id)) + 1;
+  const nb = villageAt(g, state, world, P, id, party);
+  nb.herd0 = party.herd; nb.flock0 = party.flock;
   if (ruin) {
     const keep = { links: ruin.links, ranYear: ruin.ranYear, used: ruin.used, edge: ruin.edge, origin: ruin.origin, helped: {}, refused: {} };
     for (const k of Object.keys(ruin)) delete ruin[k];
     Object.assign(ruin, nb, keep);
-    news(state, `Folk from ${V.name} have settled the ruins of ${ruin.name}.`, [V.id, ruin.id], say);
-  } else {
-    state.neighbours.push(nb);
-    linkUp(g, state, nb);
-    news(state, `${V.name} sent ${roughFolk(nb)} folk to found a new village, ${nb.name}, ${daysWords(best.w.days)} ${best.w.by === 'sea' ? 'sail' : 'walk'} away.`, [V.id, nb.id], say);
+    return ruin;
   }
-  return true;
+  state.neighbours.push(nb);
+  linkUp(g, state, nb);
+  return nb;
 }
+// The places a party could found a village (an empty spare site, or a ruin), and the place's land.
+export function freePlaces(g, state) {
+  const taken = new Set(state.neighbours.filter(alive).map(n => placeKey(at(n))));
+  for (const p of state.parties || []) taken.add(placeKey(p.to));
+  const out = [];
+  (g.spare || []).forEach((p, k) => { if (!state.neighbours.some(n => n.spare === k) && !taken.has('p' + k)) out.push({ P: { spare: k }, ruin: null, p }); });
+  for (const n of state.neighbours) if (n.dead && !taken.has(placeKey(at(n)))) out.push({ P: at(n), ruin: n, p: placeOf(g, at(n)) });
+  return out;
+}
+export { regionFor, placeOf, placeKey, at as placeAt, alive };
 
 // One season of the living world, after every village has stepped (trade.js stepNeighbours calls it).
 export function stepWorld(state, world, say) {

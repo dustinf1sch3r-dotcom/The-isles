@@ -5,7 +5,7 @@
 import { makeRng, valueNoise } from './rand.js';
 import { W as RW, H as RH, T, DEPOSIT_KINDS as RDK, RIVER_FLOW, generateRegion } from './region/gen.js';
 import { REACH, profileSites, neighbourFor } from './region/sites.js';
-import { climateOf } from './region/climate.js';
+import { climateOf, climateAt } from './region/climate.js';
 
 const N = 96;
 export const SCALE = N / (2 * REACH);           // home tiles per region tile
@@ -26,10 +26,13 @@ export function regionOf(seed) {
   return regions.get(seed);
 }
 
-export function homeLand(g, siteIndex) {
-  const s = g.sites[siteIndex];
-  const start = (g.starts || []).find(q => q.site === siteIndex);
-  const rng = makeRng(g.seed * 131 + siteIndex * 7 + 3);
+// `which` is a site index, or { spare: k } for a spare site (a living village's daughter ground): no start, no first neighbour.
+export function homeLand(g, which) {
+  const spare = typeof which === 'object' && which ? which.spare : -1;
+  const siteIndex = spare >= 0 ? -1 : which;
+  const s = spare >= 0 ? g.spare[spare] : g.sites[siteIndex];
+  const start = spare >= 0 ? null : (g.starts || []).find(q => q.site === siteIndex);
+  const rng = makeRng(g.seed * 131 + (spare >= 0 ? 100000 + spare : siteIndex) * 7 + 3);
   const n1 = valueNoise(rng, 3.5), n2 = valueNoise(rng, 9), n3 = valueNoise(rng, 9), n4 = valueNoise(rng, 3.5);
   const nW = valueNoise(rng, 5), nWy = valueNoise(rng, 5), nR = valueNoise(rng, 6), nRy = valueNoise(rng, 6);
   const nC = valueNoise(rng, 4), nS = valueNoise(rng, 5), nH = valueNoise(rng, 7);
@@ -196,12 +199,12 @@ export function homeLand(g, siteIndex) {
   // The first neighbour for each start (trade plan P1): boats reach it only from a dock on the open sea.
   const seaDock = !!dock && wkind[dock.ty * N + dock.tx + dock.dir * 3] === WK.SEA;
   const neighbours = {};
-  for (const k of ['farm', 'fish', 'band']) {
+  for (const k of spare >= 0 ? [] : ['farm', 'fish', 'band']) {
     // a band settles where it will and may have no boats: its neighbour is one it can walk to, where there is one
     const nb = (k === 'band' && neighbourFor(g, siteIndex, k, false)) || neighbourFor(g, siteIndex, k, seaDock);
     if (!nb) continue;
     const o = g.sites[nb.site];
     neighbours[k] = { ...nb, climate: climateOf(g, nb.site), name: o.name, kind: o.kind, folk: o.folk, plenty: o.plenty.slice(), short: o.short.slice(), rough: JSON.parse(JSON.stringify(o.rough)) };
   }
-  return { site: siteIndex, regionSeed: g.seed, climate: climateOf(g, siteIndex), start: start ? start.start : null, tiles, wkind, soil, rock, moor, high, centre, plan, added, towards, dock, neighbours };
+  return { site: spare >= 0 ? null : siteIndex, spare: spare >= 0 ? spare : undefined, regionSeed: g.seed, climate: spare >= 0 ? climateAt(g, s.x, s.y, 3) : climateOf(g, siteIndex), start: start ? start.start : null, tiles, wkind, soil, rock, moor, high, centre, plan, added, towards, dock, neighbours };
 }

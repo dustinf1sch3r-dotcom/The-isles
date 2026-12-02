@@ -6,6 +6,8 @@ import { knownVillages, trendOf, LINK_DAYS } from './villages.js';
 import { knownOf } from './knowledge.js';
 import { GOOD_NAMES as TGOOD, BASE, STEPS, about as aboutRun, addRun, stopRun, setRun, toggleKeep, bearingWord, carriersFor, plentyShort, roughFolk, wayWords, waitWords } from './trade.js';
 import * as rough from './rough.js';
+import * as D from './daughters.js';
+import { MARK_KINDS, MARK_WORDS, reeveBuilds } from './marks.js';
 import { voicesView, heartOf, moodWord, promisesView, reeveOf, LEAN_WORDS, reeveSays, openCard } from './voices.js';
 
 // How the neighbour fares, in plain words.
@@ -94,6 +96,14 @@ const ABOUT = {
   smithy: 'Tools, charcoal and copper.', bloomery: 'Smelts iron from ore.', bogpit: 'Bog iron from wet ground.', ironmine: 'Iron ore from red rock.',
 };
 const KEYS = { field: 'F', coppice: 'C', pasture: 'P' };
+// Growth marks: where the reeve should lay things as the village grows
+const MARK_ABOUT = {
+  home: 'New cottages and their lanes go here first.',
+  land: 'The reeve lays fields, coppice and pasture here.',
+  craft: 'Workshops, mills, bakehouses, the granary.',
+  clear: 'Nothing laid here; no cottage goes up.',
+  rub: 'Takes the marks off the ground.',
+};
 const about = n => n >= 10 ? Math.round(n / 5) * 5 : Math.max(1, Math.round(n));
 const TOOLED = new Set(['field', 'wood', 'quarry', 'claypit']);
 // Bread against pottage, from last year's reckoning in the sim: how much of the grain eaten was baked, how many it fed,
@@ -155,7 +165,7 @@ const HELP = [
   ['Left drag', 'Move about the land.'],
   ['Wheel', 'Draw near or stand back.'],
   ['Left click', 'Set the chosen work, or ask what lies there.'],
-  ['Right click', 'Stop setting works.'],
+  ['Right click', 'Stop setting works or marking.'],
   ['W A S D, arrows', 'Move about the land.'],
   ['+ and -', 'Draw near or stand back.'],
   ['Space', 'Halt or go on.'],
@@ -167,6 +177,7 @@ const HELP = [
   ['F', 'Break a field.'],
   ['C', 'Plant a coppice.'],
   ['P', 'Hedge a pasture.'],
+  ['G', 'Growth marks: show the reeve where the village should grow.'],
   ['R', 'Change the rations.'],
   ['Esc', 'This menu.'],
 ];
@@ -235,9 +246,26 @@ export function makeUI(view, on) {
     tip.style.top = Math.max(8, Math.min(window.innerHeight - tip.offsetHeight - 8, r.top + r.height / 2 - tip.offsetHeight / 2)) + 'px';
   }
   function hideTip() { tip.style.display = 'none'; }
+  // Growth marks (G): a button that opens the kinds, then the kinds and Rub out
+  const marksBtn = h('button', 'btn pick marksbtn');
+  marksBtn.append(h('span', 'nm', 'Growth marks (G)'), h('small', 'what', 'Show the reeve where the village should grow.'));
+  marksBtn.title = 'Growth marks (G)';
+  marksBtn.addEventListener('click', () => on.marks && on.marks());
+  const marksRow = h('div', 'marksbox marksrow');
+  const markBtns = [...MARK_KINDS, 'rub'].map(k => {
+    const b = h('button', 'btn pick');
+    b.dataset.mark = k;
+    b.append(h('span', 'nm', k === 'rub' ? 'Rub out' : MARK_WORDS[k]), h('small', 'what', MARK_ABOUT[k]));
+    b.title = (k === 'rub' ? 'Rub out' : MARK_WORDS[k]) + '. Drag over the land. Right click to stop. (G)';
+    b.addEventListener('click', () => on.mark && on.mark(k));
+    marksRow.append(b);
+    return [k, b];
+  });
   const bandNote = h('p', 'note', 'The band builds nothing while it wanders. Find good ground and settle.');
   const hint = h('p', 'hint', '');
-  worksPane.append(rationBtn, settleBtn, row, bandNote, hint);
+  const marksBox = h('div', 'marksbox');
+  marksBox.append(marksBtn, marksRow);
+  worksPane.append(rationBtn, settleBtn, marksBox, row, bandNote, hint);
   const ledger = h('div', 'ledger');
   const sheet = h('div', 'sheet');
   ledger.append(sheet);
@@ -742,6 +770,13 @@ export function makeUI(view, on) {
       fsheet.append(h('p', '', `The reeve runs the jobs board. He is ${LEAN_WORDS[r.lean] || 'steady'}.`),
         h('p', 'small it', 'Lock a row on the Jobs tab to keep it as you set it.'),
         btn('Run the board yourself', () => on.setReeve && on.setReeve(false)));
+      const lab = h('label', 'toggle'), cb = h('input');
+      cb.type = 'checkbox'; cb.checked = reeveBuilds(state);
+      cb.addEventListener('change', () => { on.setReeveBuilds && on.setReeveBuilds(cb.checked); render(); });
+      lab.append(cb, h('span', '', 'Reeve builds in marks'));
+      fsheet.append(lab, h('p', 'small it', 'Mark ground on the Works tab (G) and he lays what he would ask for there.'));
+      const last = st.reeveLast;
+      if (last) fsheet.append(h('p', 'small', `Last laid in the marks: ${WORK_NAMES[last.work] || last.work}, ${SEASONS[last.season].toLowerCase()} of year ${last.year}.`));
     } else {
       fsheet.append(h('p', '', 'You run the jobs board yourself.'), btn('Name a reeve', () => on.setReeve && on.setReeve(true)));
     }
@@ -758,6 +793,7 @@ export function makeUI(view, on) {
         fsheet.append(row);
       }
     }
+    drawDaughters(btn);
     const heart = Math.round(heartOf(state));
     fsheet.append(h('h3', '', "The folk's heart"));
     fsheet.append(h('p', '', moodWord(heart)), moodBar(heart));
@@ -777,6 +813,37 @@ export function makeUI(view, on) {
     const log = ((state.voices && state.voices.log) || []).slice(-8).reverse();
     if (!log.length) fsheet.append(h('p', 'sub', 'Nothing of note yet.'));
     else { const box = h('div', 'news'); for (const l of log) box.append(h('p', '', `Year ${l.year}. ${l.text}`)); fsheet.append(box); }
+  }
+  // daughter villages (roadmap phase 4): parties on the way, then each daughter's bond, order, reeve and gifts
+  function drawDaughters(btn) {
+    if (!state.living) return;
+    const ds = D.daughtersOf(state), ps = D.partiesOf(state), advice = D.foundingAdvice(state);
+    if (!ds.length && !ps.length && !advice) {
+      fsheet.append(h('h3', '', 'Daughter villages'), h('p', 'small it', 'Press M and tap an empty place on land we know to send a party to found a village.'));
+      return;
+    }
+    fsheet.append(h('h3', '', 'Daughter villages'));
+    if (advice) fsheet.append(h('p', 'small', `The reeve says: ${advice}`));
+    for (const p of ps) fsheet.append(h('p', 'small', `${p.bands.reduce((a, k) => a + k, 0)} folk are on the ${p.by === 'sea' ? 'water' : 'road'} to ${p.name}, led by a reeve ${D.LEAN_ABOUT[p.lean].split(',')[0]}.`));
+    const save = () => { on.save && on.save(); };
+    for (const nb of ds) {
+      const d = nb.daughter, box = h('div', 'voice'), head = h('div', 'vhead');
+      head.append(h('b', '', nb.name), h('span', 'small', `about ${roughFolk(nb)} folk`), h('span', '', `bond: ${D.bondWord(d.bond)}`));
+      box.append(head, moodBar(d.bond));
+      box.append(h('p', 'small', `Founded in year ${d.year}. ${nb.last.fed >= 0.97 ? 'Well fed' : nb.last.fed >= 0.8 ? 'Short of food' : 'Hungry'}. Its reeve is ${D.LEAN_ABOUT[d.lean]}.`));
+      if (D.isDistant(nb)) box.append(h('p', 'small', 'They pay our orders no heed now. Trade, gifts and help in hard times would win them back.'));
+      const orders = h('div', 'row fr');
+      for (const o of D.ORDERS) { const b = btn(D.ORDER_WORDS[o], () => { D.setOrder(state, nb.id, o); save(); }); b.title = D.ORDER_ABOUT[o]; b.classList.toggle('on', d.order === o); orders.append(b); }
+      box.append(h('p', 'small it', `Order: ${D.ORDER_ABOUT[d.order]}`), orders);
+      if (d.order === 'surplus' && d.sent && Object.keys(d.sent).length) box.append(h('p', 'small', `Last autumn they sent ${listGoods(d.sent)}.`));
+      const gifts = h('div', 'row fr'); gifts.append(h('span', 'small', 'Send:'));
+      for (const gd of D.giftGoods()) { const b = btn(`${D.giftSize(gd)} ${TGOOD[gd] || gd}`, () => { D.giftTo(state, nb.id, gd); save(); }); b.title = `A gift from our stores. It warms the bond.`; b.disabled = (state.settlements[0].store[gd] || 0) < 1; gifts.append(b); }
+      const reeves = h('div', 'row fr'); reeves.append(h('span', 'small', 'New reeve:'));
+      for (const l of D.LEANS) if (l !== d.lean) { const b = btn(D.LEAN_SHORT[l], () => { D.newReeve(state, nb.id, l); save(); }); b.title = `Put in a reeve who is ${D.LEAN_ABOUT[l]}. The folk there take it ill.`; reeves.append(b); }
+      box.append(gifts, reeves);
+      if (on.visit) { const b = btn('Go there', () => on.visit(nb.id)); b.title = 'See the village close up'; box.append(b); }
+      fsheet.append(box);
+    }
   }
   // the folk's card over the map, while it waits
   let cardShown = null;
@@ -814,8 +881,12 @@ export function makeUI(view, on) {
     folkPane.style.display = tab === 'folk' ? '' : 'none';
     for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = (band || (LATER[k] && !LATER[k](st))) ? 'none' : ''; }
     row.style.display = band ? 'none' : '';
+    marksBox.style.display = band ? 'none' : '';
     bandNote.style.display = band ? '' : 'none';
-    hint.textContent = ui.works && !band ? HINTS[ui.works] : 'Choose a work, then click the land to set it. Right click to stop.';
+    marksBtn.classList.toggle('on', !!ui.marksOpen);
+    marksRow.style.display = ui.marksOpen ? '' : 'none';
+    for (const [k, b] of markBtns) b.classList.toggle('on', ui.marking === k);
+    hint.textContent = ui.marking && !band ? 'Drag over the land to mark it. Right click or Esc to stop.' : ui.works && !band ? HINTS[ui.works] : 'Choose a work, then click the land to set it. Right click to stop.';
     hint.style.display = band ? 'none' : '';
     settleBtn.style.display = ui.canSettle ? '' : 'none';
     rationBtn.textContent = ''; rationBtn.append(h('small', '', 'Rations'), h('span', '', RATIONS[s.ration]));
@@ -857,6 +928,7 @@ export function makeUI(view, on) {
       if (!sticky) banner.t = setTimeout(() => { banner.style.display = 'none'; }, 4500);
     },
     isOpen: () => tab === 'ledger',
+    tabNow: () => tab,
     menuPage: p => { menuPage = p; ask = null; drawMenu(); },
     asking: () => query.style.display === 'flex' || vcard.style.display === 'flex',
     ask(line, yesLabel, noLabel, answer) {
@@ -867,6 +939,40 @@ export function makeUI(view, on) {
       yes.addEventListener('click', () => close(true)); no.addEventListener('click', () => close(false));
       row.append(no, yes); query.append(h('span', '', line), row);
       query.style.display = 'flex';
+    },
+    // the founding card: how many go, which reeve leads them, what they take; Send or Not now (Dustin 2026-12-02)
+    found(plan, o) {
+      hideBanner();
+      let n = Math.min(o.start, plan.most), lean = o.leans[0];
+      const extra = { grain: 0, tools: 0 };
+      const draw = () => {
+        query.textContent = '';
+        const L = plan.land, pk = o.pack(n, extra);
+        const way = `${plan.days === 1 ? "A day's" : plan.days + " days'"} ${plan.by === 'sea' ? 'sail' : 'walk'} from home.`;
+        const nm = gs => gs.map(g => TGOOD[g] || g).join(', ') || 'nothing';
+        query.append(h('strong', '', plan.ruin ? `Settle the ruins of ${L.name}` : `Found a village at ${L.name}`),
+          h('span', '', `${way} The land could hold about ${Math.round((L.folk || 0) / 10) * 10} folk. Plenty: ${nm(L.plenty)}. Short: ${nm(L.short)}.`));
+        const step = (label, f) => { const b = h('button', 'btn small', label); b.addEventListener('click', () => { f(); draw(); }); return b; };
+        const r1 = h('div', 'row fr');
+        r1.append(h('span', '', 'Who goes:'), step('−', () => { n = Math.max(o.min, n - 5); }), h('b', '', `${pk.folk} folk`), step('+', () => { n = Math.min(plan.most, n + 5); }));
+        const r2 = h('div', 'row fr');
+        r2.append(h('span', '', 'Their reeve:'));
+        for (const l of o.leans) { const b = step(o.leanWords[l], () => { lean = l; }); b.classList.toggle('on', l === lean); r2.append(b); }
+        const S = pk.store, list = Object.keys(S).filter(k => S[k] > 0).map(k => `${S[k]} ${TGOOD[k] || k}`);
+        if (pk.herd) list.push(`${pk.herd} beasts`); if (pk.flock) list.push(`${pk.flock} sheep`);
+        const r3 = h('div', 'row fr');
+        r3.append(h('span', '', 'Send more:'), step(`Grain +20${extra.grain ? ' (' + extra.grain + ')' : ''}`, () => { extra.grain += 20; }), step(`Tools +5${extra.tools ? ' (' + extra.tools + ')' : ''}`, () => { extra.tools += 5; }));
+        if (extra.grain || extra.tools) r3.append(step('Less', () => { extra.grain = 0; extra.tools = 0; }));
+        const row = h('div', 'row'), yes = h('button', 'btn yes', 'Send them'), no = h('button', 'btn no', 'Not now');
+        yes.addEventListener('click', () => { query.style.display = 'none'; o.send(n, extra, lean); });
+        no.addEventListener('click', () => { query.style.display = 'none'; });
+        row.append(no, yes);
+        query.append(r1, r2, h('span', 'small', `${pk.bands[2] + pk.bands[3]} grown, ${pk.bands[1] + pk.bands[0]} young, ${pk.bands[4]} old. The reeve packs: ${list.join(', ') || 'little'}.`), r3,
+          h('span', 'small' + (pk.homeSeasons < 2 ? ' warn' : ''), pk.homeSeasons < 1 ? 'Home would be left with scant food.' : `Home keeps about ${pk.homeSeasons} season${pk.homeSeasons === 1 ? '' : 's'} of food.`),
+          h('span', 'small it', 'They walk this season and found the village as the next begins. Winter roads cost a few.'), row);
+        query.style.display = 'flex';
+      };
+      draw();
     },
   };
   return api;

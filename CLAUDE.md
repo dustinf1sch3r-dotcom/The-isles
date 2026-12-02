@@ -12,8 +12,8 @@ the player picks a village site and a start, and the 96x96 home map is that site
 region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no site: that start's marked site).
 Saves made before the region map (no `site`) load on the old seeded map; `?map=old` forces it (tools/shot.js uses it).
 
-Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1), ways between villages (fords, passes, travel days), climate (wet windy west, dry east, cold north), herding that pays, living villages (every village on the region map lives, trades, sends out daughters), voices, the reeve and happenings, the living map (zoom out past home to the region, fog, scouts, news), the isometric view (on main, merged back here with the ghost preview, windmill mills and the dock on posts).
-Next on the roadmap (design review, Dustin 2026-12-01; order in `docs/world-design.md` section 9): founding daughters, noble houses, allegiance and war, kings. In flight: see the in-flight memory note; draft PR #64 is a side branch not to merge yet.
+Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1), ways between villages (fords, passes, travel days), climate (wet windy west, dry east, cold north), herding that pays, living villages (every village on the region map lives, trades, sends out daughters), voices, the reeve and happenings, the living map (zoom out past home to the region, fog, scouts, news), growth marks (the reeve lays works in marked ground), the isometric view (on main, merged back here with the ghost preview, windmill mills and the dock on posts).
+Founding daughters is built (Folk tab, M then tap an empty place). Next on the roadmap (design review, Dustin 2026-12-01; order in `docs/world-design.md` section 9): one seamless world map (own thread, after the painterly work), noble houses, allegiance and war, kings. In flight: see the in-flight memory note; draft PR #64 is a side branch not to merge yet.
 Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more"); `?view=flat` keeps the old top-down view until it is dropped. Built on this branch (#73, fords #78), ported to main (#79) with ghost preview, windmill mills and the dock (#80), then main was merged back here: the dock and boats are mirrored for a west dock (`dockItems(d, shore, dir)` in blocks.js, folk `liftAt`), none inland. Left: snow on blocks and trees, dropping the flat view.
 
 ## Tech
@@ -72,10 +72,16 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   boats, smoke) scaled up as the view draws back (`scaleUp` = homeFit / scale, max 12), walkers/boats on the ways (villages' deals the season
   after, our runs, daughter parties, scouts; others' only on seen land), HTML labels, `pick` for taps. main.js: `regionSteps()` below
   `isoFit` (whole land, /6, /2.5), `inRegion()`, M (`toggleRegion`), `regionTap` (village or land banner, or a scout ask in fog).
+- `src/look.js` visit view (Dustin 2026-12-02): `syncLook(sim, nb, world)` lays a rough village out as a home-map settlement (newSim on
+  `visitWorld(seed, nb)` = homeLand(g, site or `{ spare: k }`), then fields to acres, pastures flock/8, camp, quarry, shops by folk, homes by
+  houses, all through the click's toggles); what was laid is kept as `nb.look` {ops, homes} so a season only adds or takes up the newest.
+  main.js `?visit=<id>` (Go there on a village's card on the living map, Home button or H back): `world` is the visited land, the home game
+  steps on `homeWorld` and saves as ever; drawing goes through `D()` (the look when visiting); placing, marks and M are off.
 - `src/trade.js` the first neighbour (`firstNeighbour`, from `world.neighbours[start]`, made in homeland.js by `neighbourFor`
   in sites.js), worth by scarcity (`wantOf`, `scarcity`, `worth`), trade runs (`runTrade`, `carryWant`), keeps, hunger asks
   (`answerAsk`), dying out and settling again (`stepNeighbours`). sim.js and rough.js import each other's files in a circle:
   never use a sim.js import at the top level of trade.js or rough.js (make lists lazily, as `tradeGoods()`, `roughKinds()`).
+- `src/daughters.js` founding daughter villages: the party, the journey, orders, bond and breaking away (see 'Founding daughters').
 - `src/voices.js` the folk's voices, the reeve and the happenings (roadmap phase 3; no DOM, own rng `state.voices.rng`, so the
   settlement's rolls are unchanged). `state.voices`: moods `m`, what is remembered `mem` (fades 0.9 a season), `why` (top reasons),
   the open card `ask`, `promises`, `reeve` {on, lean}, `log`. sim.js calls `reeveBoard` before the settlements step, `stepVoices`
@@ -309,6 +315,15 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   6-12 seasons after each. Every card stops the clock until answered (not a setting) and shows the reeve's advice. The reeve runs
   the board on new games (keeps stewards at 1 per 40, aim from his leaning: careful, open-handed, builder, crafts; food when stores
   run under 3 seasons); old saves have none until named on the Folk tab (V). He proposes up to three works with a Set it button.
+- Growth marks (Dustin 2026-12-02, yes to all 8 picks): `src/marks.js`. `st.marks` maps a tile to 'home' | 'land' | 'craft' |
+  'clear', painted with a 3x3 brush (Works tab, key G). Each season but winter `reeveLays` (called in step after growHomes) takes the
+  first of `reeveSays` that is off its cooldown (4 seasons a kind) and affordable from spare wood and stone (past two seasons'
+  firewood, `houseWood` and builds owed), and lays it: strips from Farmland tiles nearest home, kept only if 60% lies in Farmland and
+  none in Keep clear; buildings on Crafts tiles; camps, quarries, pits and mines anywhere not kept clear. One a season, a banner
+  ('The reeve has laid out ...'), only once some ground is marked, only while `reeve.on` and `reeve.build !== false` (Folk tab switch).
+  Cottages (growHomes): a spot in a Homes mark may stand 80 px further out and is taken first; with none free, one lane into
+  the mark at a time (`branchLane(..., mustInto)`), and `markLaneStuck` stops that until marks are painted again. Keep clear tiles
+  are not homeGround. simcheck's marks section: a player who marks once (folk ~155 at y20, ~240 at y60 vs ~100 left alone).
 
 - Living map (Dustin 2026-12-02, yes to all 9 picks): zooming out past the whole home map goes into the region on the same iso slant
   (M there and back); villages drawn from existing iso art, sized by folk, acres and flock; carriers, boats, daughter parties and scouts walk
@@ -323,6 +338,26 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   (the finer land's shores wander), off rivers and crags, nearest this village, off the home map, grown in one piece; 2-3 strips a tile
   (FIELD_PAL colours, hedges, some fallow), two walled pastures a tile. Homes scale up less than the view (`ring`), fields keep outside them; the
   land within 36 region tiles of home is drawn finer (`landArt(g, part)` at 16 px a tile, made on the first zoom out, its edge faded).
+- Founding daughters (Dustin 2026-12-02, yes to all 10 picks): `src/daughters.js` (no DOM). The player founds; the reeve only
+  says so (Folk tab, `foundingAdvice`: home crowded, or short of food past 120 folk). On the living map (M) empty places on land we
+  know carry a small label ('open land', `freeKnown`); a tap there or on a ruin opens the founding card (`ui.found`): `foundPlan`
+  (known land, a way within FOUND_DAYS 9, home keeps HOME_KEEPS 60, not a band), party 15-40 (25 to start, steps of 5), mix as the
+  villages' parties, the reeve packs half a year of food, seed for two fields, wood, a tool a grown hand, some clothing and hides,
+  a tenth of the herd and flocks (`packFor`, which also says how many seasons of food home keeps); Grain +20 / Tools +5 add more;
+  three reeves to pick from (`reeveChoices`, leanings careful / open-handed (hearty) / builder / crafty). `sendFounders` takes them
+  from home now (a winter road costs 8% of the young, grown and elders) into `state.parties`; they walk the season (seen on the
+  living map) and `stepDaughters` (trade.js, after stepWorld) founds the village as the next season begins (villages.js
+  `settleParty`, shared with the villages' own parties), with `nb.daughter` {year, bond, order, lean, low, sent, contact}. The
+  reeve's leaning adds to the rough village's hand shares (`LEAN_HANDS`). Orders (Folk tab): Grow; Send surplus home (each autumn
+  30% of each spare good, 40% under an open-handed reeve, kin carry it so nothing spoils); Take settlers (each winter while home is
+  over 95% of its room and the daughter is fed and has land: up to 4 young and 10 grown); Hold (no trade with other villages).
+  Gifts (20 grain, 5 tools, 20 wood, 10 clothing) and a new reeve (bond -10) from the Folk tab. Bond 0-100 from 80, a word:
+  close 70+, warm 45+, cool 20+, distant. Each year: -4 without contact (-3 open-handed), +6 with a trade run of ours, help in a
+  hunger year +12 (refused -10), gifts by worth, Send surplus home -1 to -6 by what went. Distant: orders ignored; two distant
+  years and it breaks away (`nb.brokeAway`). A daughter is ours on the map (red border, its land washed), counts as traded with
+  (live, news), asks home first in hunger (even before trade opens), and trades with us at no loss on the way. simcheck's
+  daughters section: party of 25 in year 15 on seeds 1-5 (scouting first if nothing is known), neglected breaks away, a gift a
+  year keeps it close, determinism and resume mid-journey.
 - Region map look (Dustin 2026-12-02, yes to all 8 picks): landArt paints the land as the home map does (tile values blended
   between tile middles, the sample point wandered by smooth noise, colours in steps with an ordered dither; `fieldsOf(g)` caches
   each tile's numbers): woods as crowns lit from the west, hill shading lit from the west, crags as cracked grey stone, snow caps
@@ -351,7 +386,7 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Layout: map on the left, a side panel on the right (Works, Jobs and Ledger tabs) that never covers the map; top bar
   over the map with folk, stores, season, speeds and Menu.
 - Mouse: wheel zooms at the cursor, left-drag pans, left-click places or tells what is there, right-click stops placing.
-  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, T Trade, V Folk, M the land round home, F field, C coppice, P pasture, R rations, WASD/arrows pan, +/- zoom,
+  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, T Trade, V Folk, M the land round home, F field, C coppice, P pasture, G growth marks, R rations, WASD/arrows pan, +/- zoom,
   Esc the game menu (Resume, Save to three slots, Load, New game, Settings, Help). Every button's tooltip names its key.
 - Pace (Dustin 2026-12-01): a season lasts 10 s at 1x (`PERIOD` in main.js; was 6).
 - Play is balanced for long sittings: 8x for quiet years, and the clock pauses itself on great events (a building
