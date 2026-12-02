@@ -350,11 +350,13 @@ export function makeUI(view, on) {
       mcard.append(askRow('Begin anew? The running game will be lost unless saved.', () => { menuPage = 'main'; on.reset(); }));
     } else if (menuPage === 'settings') {
       mcard.append(h('h2', '', 'Settings'));
-      const lab = h('label', 'toggle'), cb = h('input');
-      cb.type = 'checkbox'; cb.checked = !!on.settings().autoPause;
-      cb.addEventListener('change', () => on.setSetting('autoPause', cb.checked));
-      lab.append(cb, h('span', '', 'Pause on great events'));
-      mcard.append(lab);
+      for (const [key, words] of [['autoPause', 'Pause on great events'], ['yearPause', 'Pause each new year']]) {
+        const lab = h('label', 'toggle'), cb = h('input');
+        cb.type = 'checkbox'; cb.checked = !!on.settings()[key];
+        cb.addEventListener('change', () => on.setSetting(key, cb.checked));
+        lab.append(cb, h('span', '', words));
+        mcard.append(lab);
+      }
       // the warm light over the land and the shaded edges of the view (the 64 px art itself stays)
       const lab2 = h('label', 'toggle'), cb2 = h('input');
       cb2.type = 'checkbox'; cb2.checked = on.settings().look !== false;

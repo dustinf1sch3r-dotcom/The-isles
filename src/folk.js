@@ -105,7 +105,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     }
   }
   function markBlocks() {
-    for (let cy = 0; cy < G; cy++) for (let cx = 0; cx < G; cx++) block[cy * G + cx] = wet(cx * 4 + 2, cy * 4 + 2) ? 1 : 0;
+    // water blocks the way, except where a road fords a river: there the folk wade over by the road
+    for (let cy = 0; cy < G; cy++) for (let cx = 0; cx < G; cx++) block[cy * G + cx] = !road[cy * G + cx] && wet(cx * 4 + 2, cy * 4 + 2) ? 1 : 0;
     // no one is set down to stand anywhere on a roof: the whole of each, with a margin
     solid.fill(0);
     // nor on the well in the village square
@@ -119,6 +120,27 @@ export function makeFolk(THREE, scene, world, opts = {}) {
           else { const d = offBox(b, cx * 4 + 2, cy * 4 + 2); if (d < 0.5) block[cy * G + cx] = 1; /* the roof: never */ else if (d < 3) block[cy * G + cx] = 2; /* close by the wall: only to squeeze out of a shut yard */ }
     }
   }
+  // the ground a walker can get to from the village's heart (squeezing past the eaves if need be); a yard shut in
+  // all round by houses, or land over water with no ford, is out of reach, so no one is set down there to be stranded
+  const reach = new Uint8Array(G * G);
+  let anyReach = false;
+  function markReach(x, y) {
+    reach.fill(0); anyReach = false;
+    const s = openCell(x, y);
+    if (s < 0) return;
+    const q = [s]; reach[s] = 1; anyReach = true;
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h], cx = i % G, cy = (i / G) | 0;
+      for (const [dx, dy] of STEPS) {
+        const X = cx + dx, Y = cy + dy;
+        if (X < 0 || Y < 0 || X >= G || Y >= G) continue;
+        const j = Y * G + X;
+        if (reach[j] || block[j] === 1 || (dx && dy && (block[cy * G + X] === 1 || block[Y * G + cx] === 1))) continue;
+        reach[j] = 1; q.push(j);
+      }
+    }
+  }
+  const reachable = (x, y) => { if (!anyReach) return true; const c = openCell(x, y); return c >= 0 && reach[c] === 1; };
   // a straight walk from a to b that crosses no water and no house
   const clearLine = (ax, ay, bx, by) => { const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 2.5); for (let j = 1; j <= n; j++) if (blocked(ax + (bx - ax) * j / n, ay + (by - ay) * j / n)) return false; return true; };
   // the nearest open cell to a spot (a door lies against its house)
@@ -160,7 +182,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     const gx = g % G, gy = (g / G) | 0;
     stamp++; heap.length = 0;
     seen[s] = stamp; gS[s] = 0; came[s] = -1; push(0, s);
-    const sx = s % G, sy = (s / G) | 0, budget = Math.min(40000, 4000 + 60 * (Math.abs(sx - gx) + Math.abs(sy - gy)));
+    const sx = s % G, sy = (s / G) | 0, budget = loose && anyReach ? G * G : Math.min(40000, 4000 + 60 * (Math.abs(sx - gx) + Math.abs(sy - gy)));
     let found = s === g, n = 0;
     while (heap.length && !found && n++ < budget) {
       const [, i] = pop(), x = i % G, y = (i / G) | 0;
@@ -277,18 +299,21 @@ export function makeFolk(THREE, scene, world, opts = {}) {
   const free = (x, y, gap) => { for (const p of taken) if (Math.abs(p[0] - x) < gap && Math.abs(p[1] - y) < gap * 0.7) return false; return true; };
   // a free dry spot near (x, y), tried on a small spiral
   function spotNear(x, y, gap = 5, maxR = 40, salt = 0, ok = null) {
-    for (let k = 0; k < 120; k++) {
-      const r = k === 0 ? 0 : 2 + gap * 0.5 * Math.sqrt(k), a = k * 2.39996 + salt;
-      if (r > maxR) break;
-      const px = Math.round(x + Math.cos(a) * r), py = Math.round(y + Math.sin(a) * r);
-      if (dry(px, py) && free(px, py, gap) && (!ok || ok(px, py))) { taken.push([px, py]); return [px, py]; }
-    }
+    // (a spot the folk can walk to first; only where there is none, one they cannot)
+    for (let pass = 0; pass < 2; pass++)
+      for (let k = 0; k < 120; k++) {
+        const r = k === 0 ? 0 : 2 + gap * 0.5 * Math.sqrt(k), a = k * 2.39996 + salt;
+        if (r > maxR) break;
+        const px = Math.round(x + Math.cos(a) * r), py = Math.round(y + Math.sin(a) * r);
+        if (dry(px, py) && (pass || reachable(px, py)) && free(px, py, gap) && (!ok || ok(px, py))) { taken.push([px, py]); return [px, py]; }
+      }
     return null;
   }
   // the way from one spot to another, round the houses and the water and by the roads where they serve
+  let rebuildMs = 0;
   let routes = 0, noWay = 0; // for the checks: how many walks found no way
   function route(hx, hy, x, y) {
-    const way = findWay(hx, hy, x, y);
+    const way = reachable(hx, hy) === reachable(x, y) ? findWay(hx, hy, x, y) : null;
     const path = way || [[hx, hy]];
     routes++; if (!way) noWay++;
     // no way round: walk straight only where nothing stands between, else simply be there
@@ -297,7 +322,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     path.length = 0; path.push(...lp);
     let len = 0;
     for (let i = 1; i < path.length; i++) len += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]);
-    return { path, len };
+    return { path, len, none: !way };
   }
 
   function rebuild(sim, t) {
@@ -329,6 +354,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     // iso: the blocks stand square to the grid, so the folk keep off them as drawn, with a step more for the eaves
     if (ISO) for (const b of boxes) { b.rot = snapTurn(b.rot || 0); b.hx += 1.5; b.hy += 1.5; }
     markBlocks();
+    markReach(hx, hy);
     // each door a step out from the house front (the side the house faces, turned with it)
     doors = hb.map(b => { const d = b.hy + 4; return [b.x - Math.sin(b.rot) * d, b.y + Math.cos(b.rot) * d]; }).sort((a, b) => Math.hypot(a[0] - hx, a[1] - hy) - Math.hypot(b[0] - hx, b[1] - hy)).slice(0, 40);
     const HOME = town ? world.village.r * 0.6 : st.kind === 'band' ? 30 : 50;
@@ -540,8 +566,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
 
     function door(k) {
       // (each a step apart from the others there, so a crowd at one door is still so many folk)
-      if (doors.length) { const d = doors[Math.floor(hash(k, 8) * doors.length)], x = d[0] + (hash(k, 61) - 0.5) * 12, y = d[1] + hash(k, 62) * 5; if (standClear(x, y)) return [x, y];
-        for (let q = 0; q < 24; q++) { const a = q * 2.39996, r = 2 + q * 0.7, X = d[0] + Math.cos(a) * r, Y = d[1] + Math.sin(a) * r; if (dry(X, Y)) return [X, Y]; }
+      if (doors.length) { const d = doors[Math.floor(hash(k, 8) * doors.length)], x = d[0] + (hash(k, 61) - 0.5) * 12, y = d[1] + hash(k, 62) * 5; if (standClear(x, y) && reachable(x, y)) return [x, y];
+        for (let q = 0; q < 24; q++) { const a = q * 2.39996, r = 2 + q * 0.7, X = d[0] + Math.cos(a) * r, Y = d[1] + Math.sin(a) * r; if (dry(X, Y) && reachable(X, Y)) return [X, Y]; }
         return [d[0], d[1]]; }
       for (let q = 0; q < 8; q++) {
         const a = hash(k, 8, q) * 6.283, r = HOME * Math.sqrt(hash(k, 10, q));
@@ -553,7 +579,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     // Each new figure takes over one standing nearby with the same work, else anyone left over, else steps out of a door.
     if (old.length) {
       const fresh = figs.filter(f => !f.boat && !f.carried);
-      const take = (f, pool) => { let best = null, bd = 1e9; for (const o of pool) { if (o.used) continue; const d = Math.hypot(o.x - f.x, o.y - f.y); if (d < bd) { bd = d; best = o; } } if (best) best.used = true; return best; };
+      // (only one who can walk there: anyone shut in a yard stays put, and someone else comes)
+      const take = (f, pool) => { const fr = reachable(f.x, f.y); let best = null, bd = 1e9; for (const o of pool) { if (o.used || reachable(o.x, o.y) !== fr) continue; const d = Math.hypot(o.x - f.x, o.y - f.y); if (d < bd) { bd = d; best = o; } } if (best) best.used = true; return best; };
       const byJ = {};
       for (const o of old) (byJ[o.job] = byJ[o.job] || []).push(o);
       const from = new Map();
@@ -563,23 +590,27 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         let sx, sy;
         const o = from.get(f);
         if (o) { sx = o.x; sy = o.y; }
+        else if (f.job === 'sheep') continue; // a beast new to the herd is simply there with it, never driven out of a door
         else {
           [sx, sy] = door(f.id);
         }
         if (Math.hypot(sx - f.x, sy - f.y) < 2) continue;
-        const r = route(sx, sy, f.x, f.y);
+        let r = route(sx, sy, f.x, f.y);
+        // no way from where they stood after all: they stay there, and this one steps out of a door instead
+        if (r.none && o) { o.used = false; from.delete(f); [sx, sy] = door(f.id); r = route(sx, sy, f.x, f.y); }
         const jx = (hash(f.id, 13) - 0.5) * 6, jy = (hash(f.id, 14) - 0.5) * 6;
         for (let q = 1; q < r.path.length - 1; q++) r.path[q] = [r.path[q][0] + jx, r.path[q][1] + jy];
         f.path = r.path; f.len = r.len; f.t0 = t + (o ? hash(f.id, 11) * 0.6 : hash(f.id, 11) * 3);
-        f.fromDoor = !o; // standing at the door until they step out
+        f.fromDoor = !from.get(f); // standing at the door until they step out
       }
       // those with nothing to do this season walk home and stand about the door
       for (const o of old) {
         if (o.used || figs.length >= MAX) continue;
         // those already standing at a door stay where they are; the rest walk home
         const stay = o.home && standClear(o.x, o.y); // (unless a house has since gone up where they stood)
-        const [dx, dy] = stay ? [o.x, o.y] : door(figs.length + 7);
-        const r = stay ? { path: [[o.x, o.y]], len: 0 } : route(o.x, o.y, dx, dy);
+        let [dx, dy] = stay ? [o.x, o.y] : door(figs.length + 7);
+        let r = stay ? { path: [[o.x, o.y]], len: 0 } : route(o.x, o.y, dx, dy);
+        if (r.none) { dx = o.x; dy = o.y; r = { path: [[o.x, o.y]], len: 0 }; } // no way home from there: they stay where they are
         figs.push({ job: o.job, id: 2000 + figs.length, pose: o.job === 'sheep' ? 'sheep' : 'walk', x: dx, y: dy, path: r.path, len: r.len, t0: t, gone: true, key: 'gone:' + figs.length,
           row: o.job === 'sheep' ? sheepRow(o.id, season) : folkRow(o.look ?? lookFor(o.job, figs.length), OUTFIT[o.job] || 0, winter, ragged), look: o.look, rate: 2, ph: 0, face: 1 });
       }
@@ -590,6 +621,8 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     // (when the houses have changed, those carried on keep their time in the round but take the new way)
     for (const f of figs) {
       if ((f.carried && !homesMoved) || f.boat || f.gone || !COMMUTE.has(f.job)) continue;
+      // (a round whose door still stands and whose way is still open goes on as it was, so no one jumps mid-walk)
+      if (f.carried && f.loop && doors.some(d => Math.hypot(d[0] - f.loop.path[0][0], d[1] - f.loop.path[0][1]) < 8) && f.loop.path.every(p => block[cellOf(p[0], p[1])] !== 1)) continue;
       const [dx, dy] = door(f.id + 50);
       const r = route(dx, dy, f.x, f.y);
       if (r.len < 24) { if (!f.carried) f.loop = null; continue; }
@@ -648,7 +681,11 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     cell[i * 2] = col; cell[i * 2 + 1] = FOLK_ROWS - 1 - row;
   }
 
-  function update(sim, t, dt, scale) {
+  // the folk keep their own clock, which never leaps: a long frame (the season turning, the map redrawn) holds
+  // everyone still for that moment rather than carrying them seconds on at once
+  let ft = 0;
+  function update(sim, t0, dt, scale) {
+    const t = (ft += Math.min(Math.max(0, dt), 0.1));
     const st = sim.settlements[0];
     let built = 0;
     for (const b of st.buildings || []) if (b.built) built++;
@@ -657,7 +694,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     if (changed) {
       if (sim !== keySim) lastChange = -1e9;
       keySim = sim; keySt = st; k[0] = sim.year * 4 + sim.season; k[1] = st.kind; k[2] = st.x | 0; k[3] = st.y | 0; k[4] = (st.works || []).length; k[5] = built; k[6] = opts.homes ? opts.homes().length : 0;
-      rebuild(sim, t);
+      const t1 = performance.now(); rebuild(sim, t); rebuildMs = Math.round(performance.now() - t1);
     }
     shown = scale > SHOW0;
     if (!shown) { mesh.visible = false; havePos = false; if (tradeBoat) tradeBoat.visible = false; return; }
@@ -737,7 +774,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     if (withPos === 3) return boxes.map(b => ({ ...b }));
     if (withPos === 2) return figs.map(f => [f.key, !!f.carried, !!f.path, !!f.fromDoor, Math.round(f.x), Math.round(f.y), f.wander ? [Math.round(f.wander.sx), Math.round(f.wander.sy), +(f.wander.t0||0).toFixed(1)] : null, +(f.t0||0).toFixed(1)]);
     if (withPos) return { n: figs.length, pos: figs.map((f, i) => [Math.round(posX[i]), Math.round(posY[i]), M[i * 16] === 0 ? 1 : 0, f.key || ('g' + i), f.col, f.job]) };
-    return { routes, noWay, shown: shown && mesh.visible, count: figs.filter(f => f.job !== 'sheep' && !f.gone).length, byJob: { ...byJob }, at: figs.filter(f => f.job !== 'sheep' && !f.gone).map(f => [f.job, Math.round(f.x), Math.round(f.y)]) };
+    return { rebuildMs, routes, noWay, shown: shown && mesh.visible, count: figs.filter(f => f.job !== 'sheep' && !f.gone).length, byJob: { ...byJob }, at: figs.filter(f => f.job !== 'sheep' && !f.gone).map(f => [f.job, Math.round(f.x), Math.round(f.y)]) };
   }
   return { update, stats, mesh };
 }
