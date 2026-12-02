@@ -548,6 +548,13 @@ function footpaths(st, cottages, bent) {
   return out;
 }
 let groundKey = '';
+// a lane is drawn once a cottage stands on it (the reeve lays lanes into Homes marks ahead of the cottages:
+// Dustin 2026-12-02, a lane with no cottage looked stray); roads and the works' tracks always
+function shownTracks(st, cottages) {
+  const near = (t, c) => { const p = t.pts; for (let i = 0; i < p.length - 1; i++) { const [ax, ay] = p[i], [bx, by] = p[i + 1], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1;
+    const u = Math.max(0, Math.min(1, ((c.x - ax) * dx + (c.y - ay) * dy) / L)); if (Math.hypot(ax + dx * u - c.x, ay + dy * u - c.y) < 26) return true; } return false; };
+  return (st.tracks || []).filter(t => !t.lane || cottages.some(c => near(t, c)) || (st.homes || []).some(h => near(t, h)));
+}
 function refreshLook() {
   const sim = D();
   const st = sim.settlements[0], farm = isFarm(), band = st.kind === 'band';
@@ -563,7 +570,7 @@ function refreshLook() {
     const paths = farm ? [] : settlementPaths(world, st);
     const bent = farm ? fixRoads().bent : new Map();
     const old = ground.material.map;
-    ground.material.map = oneShot(toTexture(drawGround(world, { iso: ISO, town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? (lastFoot = footpaths(st, cottages, bent)).map(f => ISO ? { ...f, w: 5.5 } : f) : [], bent })));
+    ground.material.map = oneShot(toTexture(drawGround(world, { iso: ISO, town: farm, paths, tracks: band ? [] : shownTracks(st, cottages), foot: farm ? (lastFoot = footpaths(st, cottages, bent)).map(f => ISO ? { ...f, w: 5.5 } : f) : [], bent })));
     ground.material.needsUpdate = true;
     if (old) old.dispose();
   }
@@ -592,6 +599,7 @@ function refreshTrees() {
     }
   }
   const felled = st.kind === 'band' ? {} : (st.felled || {});
+  const planted = st.kind === 'band' ? new Set() : plantedTiles(st);   // no tree stands in a field, coppice or pasture
   // and on the tracks: each track with its bounding box, to test only the trees near it
   const tracks = st.kind === 'band' ? [] : (st.tracks || []).map(t => {
     const xs = t.pts.map(p => p[0]), ys = t.pts.map(p => p[1]);
@@ -601,7 +609,7 @@ function refreshTrees() {
   const touched = new Set();
   for (const o of trees) {
     const tile = Math.floor(o.y / T) * N + Math.floor(o.x / T);
-    const f = o.onDeposit || o.wet || tile in felled || things.some(h => Math.abs(h.x - o.x) < h.w && Math.abs(h.y - o.y) < h.h) || onTrack(o);
+    const f = o.onDeposit || o.wet || tile in felled || planted.has(tile) || things.some(h => Math.abs(h.x - o.x) < h.w && Math.abs(h.y - o.y) < h.h) || onTrack(o);
     o.mesh.setMatrixAt(o.index, f ? HIDDEN : o.matrix); touched.add(o.mesh);
     if (o.shade) { o.shade.mesh.setMatrixAt(o.shade.index, f ? HIDDEN : o.shade.matrix); touched.add(o.shade.mesh); }
   }
