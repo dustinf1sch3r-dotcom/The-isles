@@ -750,7 +750,8 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await x.page.keyboard.press('Space'); const s1 = await sp();
     await x.page.keyboard.press('Space'); const s2 = await sp();
     console.log('space', s0, '->', s1, '->', s2);
-    if (s0 !== 1 || s1 !== 0 || s2 !== 1) fail('Space did not pause and resume');
+    // (a new game starts paused: Space sets it going, and again halts it)
+    if (s0 !== 0 || s1 !== 1 || s2 !== 0) fail('a new game did not start paused, or Space did not go on and halt');
     await x.page.keyboard.press('4'); const s4 = await sp();
     console.log('key 4 speed', s4);
     if (s4 !== 8) fail('key 4 did not set speed 8');
