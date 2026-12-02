@@ -943,7 +943,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     for (const vw of ['iso', 'flat']) {
       const mk = await open(browser, base + `?start=farm&view=${vw}`, desk);
       const v = await mk.page.evaluate(() => window.__isles.village());
-      await mk.page.evaluate(v => window.__isles.set(v.x, v.y, window.__isles.cam().iso ? 1 : 3), v);   // iso: screenAt is in whole canvas px, one a screen px at zoom 1
+      await mk.page.evaluate(v => window.__isles.set(v.x, v.y, window.__isles.cam().iso ? 0.5 : 3), v);   // iso: screenAt is in whole canvas px, one a screen px up to zoom 1; at 0.5 the stroke stays in view (64 px art)
       await mk.page.waitForTimeout(200);
       await mk.page.keyboard.press('g');
       await mk.page.click('button[data-mark="land"]');
