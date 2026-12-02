@@ -3312,6 +3312,7 @@ function drawSheepFigure(fr, coat) {
   const rows = down ? [[0, 3], [0, 4], [1, 5], [2, 6], [3, 6], [4, 6]] : [[1, 3], [0, 4], [0, 5], [1, 6], [2, 6]];
   rows.forEach(([a, b], y) => { for (let x = a; x <= b; x++) set(hx + x, hy + y, x === a || y === 0 ? faceL : y === rows.length - 1 || x === b ? faceD : face); });
   if (down) for (let y = 0; y < 3; y++) set(hx - 1, hy + y + 1, W5[2]);   // the neck reaching down
+  else for (let y = 3; y <= 6; y++) for (let x = -2; x <= 0; x++) set(hx + x, hy + y, x === -2 ? W5[1] : y > 5 ? W5[3] : W5[2]);   // a woolly neck up to the head
   const ey = down ? 2 : 2, ex = down ? 3 : 3;
   set(hx + ex, hy + ey, '#0c0a08');                       // the eye
   set(hx + ex, hy + ey - 1, coat === 2 ? '#4a423a' : '#6a5a48');
