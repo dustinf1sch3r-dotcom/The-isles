@@ -1,6 +1,6 @@
 // Ambient life, visual only: chimney smoke, birds overhead, glints and swell on the water.
 import { HOUSE_SIZES, SIZE } from './world.js';
-import { toTexture, coastField } from './art.js';
+import { RES, toTexture, coastField } from './art.js';
 import { makeRng } from './rand.js';
 
 function cv(w, h, draw) {
@@ -14,7 +14,7 @@ export function makeAmbient(THREE, scene, world, wy, material, opts = {}) {
   const ISO = !!opts.iso, IR = Math.SQRT1_2, IUP = 1 / Math.cos(Math.PI / 6);
   // one instanced sprite batch with a per-instance opacity (kept in the matrix's z scale: the planes are flat, z is unused)
   function batch(canvas, cap, order) {
-    const geo = new THREE.PlaneGeometry(canvas.width, canvas.height);
+    const geo = new THREE.PlaneGeometry(canvas.w ?? canvas.width, canvas.h ?? canvas.height);   // w/h: world size of a finer canvas
     const mat = material(toTexture(canvas), null);
     mat.onBeforeCompile = s => {
       s.vertexShader = 'varying float vAlpha;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlpha = instanceMatrix[2][2];');
@@ -53,15 +53,27 @@ export function makeAmbient(THREE, scene, world, wy, material, opts = {}) {
 
   // --- smoke ---
   // soft round puffs: pale buff on top, a greyer underside so they read on snow as on grass
-  const puffBig = batch(cv(5, 5, g => {
-    px(g, 'rgba(160,153,138,0.75)', 1, 1, 3, 4); px(g, 'rgba(160,153,138,0.75)', 0, 2, 5, 2);
-    px(g, 'rgba(217,210,194,0.95)', 1, 0, 3, 3); px(g, 'rgba(217,210,194,0.95)', 0, 1, 4, 2);
-    px(g, 'rgba(236,231,219,1)', 1, 1, 2, 1);
-  }), 200, 7);
-  const puffSmall = batch(cv(3, 3, g => {
-    px(g, 'rgba(150,143,129,0.7)', 0, 1, 3, 2); px(g, 'rgba(150,143,129,0.7)', 1, 2);
-    px(g, 'rgba(189,181,165,0.95)', 1, 0, 1, 2); px(g, 'rgba(189,181,165,0.95)', 0, 1, 2, 1);
-  }), 200, 7);
+  // drawn at the art's 64 px a tile (R fine px a world px): a puff of three lumps, lit from the upper left,
+  // a soft edge of fainter px
+  const puff = (w, dark, mid, light) => {
+    const R = RES, W = w * R, c = cv(W, W, g => {
+      const lumps = [[0.42, 0.58, 0.34], [0.62, 0.45, 0.3], [0.38, 0.36, 0.26]];
+      for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+        let best = -1, lit = 0;
+        for (const [lx, ly, r] of lumps) {
+          const dx = (x + 0.5) / W - lx, dy = (y + 0.5) / W - ly, d = Math.hypot(dx, dy) / r;
+          if (1 - d > best) { best = 1 - d; lit = -(dx + dy * 1.3) / r; }
+        }
+        if (best < 0) continue;
+        const col = lit > 0.35 ? light : lit > -0.35 ? mid : dark;
+        px(g, best < 0.12 ? col.replace(/[\d.]+\)$/, '0.45)') : col, x, y);
+      }
+    });
+    c.w = w; c.h = w;
+    return c;
+  };
+  const puffBig = batch(puff(5, 'rgba(160,153,138,0.8)', 'rgba(217,210,194,0.95)', 'rgba(238,234,224,1)'), 200, 7);
+  const puffSmall = batch(puff(3, 'rgba(150,143,129,0.75)', 'rgba(189,181,165,0.95)', 'rgba(212,206,192,1)'), 200, 7);
   const chim = HOUSE_SIZES.map(([L, D]) => {
     const W = L + 3, H = D + 5, cx = Math.round(L * 0.68), cy = Math.floor(D / 2) - 3;
     return [cx + 0.5 - W / 2 + 1, cy + 0.5 - H / 2 + 1];
@@ -128,8 +140,16 @@ export function makeAmbient(THREE, scene, world, wy, material, opts = {}) {
     return Math.abs(x - cam.cx) < hw && Math.abs(y - cam.cy) < hh;
   }
 
+  // --- falling snow (iso): small soft flakes drifting down through the view while the snow comes and lies,
+  // more in squalls; Settings can turn them off (main.js passes 0) ---
+  const flake = cv(RES, RES, g => { px(g, 'rgba(240,240,236,0.5)', 0, 1, RES, RES - 2); px(g, 'rgba(240,240,236,0.5)', 1, 0, RES - 2, RES); px(g, 'rgba(250,250,248,1)', 1, 1, RES - 2, RES - 2); });
+  flake.w = 0.9; flake.h = 0.9;
+  const FLAKES = 1500, flakes = ISO ? batch(flake, FLAKES, 8) : null;
+  const FLAKE_H = 60;                                   // world px of air the flakes fall through
+  const fl = []; for (let i = 0; i < FLAKES; i++) fl.push([rnd(), rnd(), rnd(), 0.6 + rnd() * 0.8]);
+
   return {
-    update(t, dt, cam, houses, snow) {
+    update(t, dt, cam, houses, snow, falling = 0) {
       const R = Math.round;
       // smoke
       puffBig.begin(); puffSmall.begin();
@@ -142,7 +162,7 @@ export function makeAmbient(THREE, scene, world, wy, material, opts = {}) {
           // from the chimney of the house as it stands (blocks.js: tiled roofs have one; thatch smokes through its ridge)
           const [L, D] = HOUSE_SIZES[h.variant] || HOUSE_SIZES[0], r = Math.round(h.rot / (Math.PI / 2)) * (Math.PI / 2);
           const c = Math.cos(r), s = Math.sin(r), lx = L / 2 * 0.4, ly = h.variant <= 1 ? 0 : -D / 2 * 0.35;
-          const sx = h.x + lx * c - ly * s, sy = h.y + lx * s + ly * c, z0 = Math.round(D * 0.75) + Math.round(D * 0.5) + (h.variant <= 1 ? 0.5 : 2.5);
+          const sx = h.x + lx * c - ly * s, sy = h.y + lx * s + ly * c, z0 = Math.round(D * 0.9) + Math.round(D * 0.5) + (h.variant <= 1 ? 0.5 : 2.5);
           for (let p = 0; p < 4; p++) {
             const f = (t / 3.2 + p / 4 + i * 0.137) % 1;
             const x = sx + f * 7 + Math.sin(t * 1.1 + p * 1.7 + i) * 1.2 * f, y = sy - f * 3;
@@ -165,6 +185,22 @@ export function makeAmbient(THREE, scene, world, wy, material, opts = {}) {
         }
       }
       puffBig.end(); puffSmall.end();
+      if (flakes) {
+        flakes.begin();
+        // how hard it snows: with the snow coming on, in squalls that pass
+        const W = cam.hw * 2 + 40, H = cam.hh * 2 + 40 + FLAKE_H;
+        // about a flake to every 120 world px of ground seen at the height of a squall, as many as the batch holds
+        const n = Math.min(FLAKES, Math.round(W * H / 120 * Math.min(1, falling * 1.2) * (0.45 + 0.55 * Math.max(0, Math.sin(t / 19) * 0.7 + Math.sin(t / 7.3) * 0.3))));
+        for (let i = 0; i < n; i++) {
+          const [fx, fy, ph, sp] = fl[i];
+          const fall = (t * 7 * sp + ph * FLAKE_H) % FLAKE_H;          // world px fallen since it came into the air
+          const x = cam.cx - W / 2 + (((fx * W + t * 4 * sp + Math.sin(t * 0.9 + ph * 6) * 2) % W) + W) % W;
+          const y = cam.cy - H / 2 + (((fy * H + fall * 0.5) % H) + H) % H;
+          const z = FLAKE_H - fall;
+          flakes.put(x, y, Math.min(1, z / 6, (FLAKE_H - z) / 6) * 0.9, sp, sp, z);
+        }
+        flakes.end();
+      }
       // birds
       for (const b of birdB) b.begin(); for (const b of shadB) b.begin();
       for (const fl of flocks) {

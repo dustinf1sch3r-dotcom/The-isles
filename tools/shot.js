@@ -643,9 +643,17 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       await xv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
       const asked = await xv.page.evaluate(() => {
         const I = window.__isles, st = I.sim().settlements[0];
-        I.setSpeed(0); st.houses = 60; I.step(8); I.set(65 * 16, 57 * 16, 3);
+        I.setSpeed(0); st.houses = 60; I.step(8);
+        // a tile whose field would pull cottages down, nearest (65, 57) (cottages moved when they grew a quarter larger)
+        let at = [65, 57];
+        search: for (let r = 0; r <= 12; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const p = I.previewAt('field', 65 + dx, 57 + dy);
+          if (p.ok && p.gone > 0) { at = [65 + dx, 57 + dy]; break search; }
+        }
+        I.set(at[0] * 16, at[1] * 16, 3);
         const before = I.cottages(), fields = st.fields.length;
-        I.tapAsk('field', 65, 57);
+        I.tapAsk('field', at[0], at[1]);
         return { before, fields, asking: I.asking(), marks: I.marks(), fieldsNow: st.fields.length };
       });
       if (!asked.asking || !asked.marks) fail('a field over cottages did not ask first');

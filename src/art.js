@@ -10,6 +10,7 @@ const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 // world pixels: the context is scaled, so put(x, y) fills a RES x RES block and put(x + 0.5, y, c, 0.5)
 // one fine pixel. c.w and c.h give the size in world pixels, which is what meshes are sized by.
 export const RES = 4;
+const K2 = RES / 2;   // fine px now to one as drawn at 32 px a tile
 function canvas(w, h, res = RES) {
   const c = document.createElement('canvas');
   c.width = Math.round(w * res); c.height = Math.round(h * res); c.w = w; c.h = h;
@@ -1396,57 +1397,82 @@ export function drawSmoke() {
 
 // A drying rack: two posts, a pole, and fish (or strips of meat) hung along it.
 export function drawRack(meat) {
-  const [c, g] = canvas(16, 9), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
+  const [c, g] = canvas(16, 9), put = painter(g), q = 1 / RES, f = (fx, fy, col) => put(fx * q, fy * q, col, q);
   g.fillStyle = 'rgba(30,25,15,0.18)'; g.fillRect(2, 5, 14, 3.5);
   g.fillStyle = 'rgba(30,25,15,0.18)'; g.fillRect(2.5, 5.5, 13, 2);
-  g.fillStyle = '#4a321c'; g.fillRect(0, 2, 2, 5); g.fillRect(13, 2, 2, 5);
-  g.fillStyle = '#5e4226'; g.fillRect(0, 2, 0.5, 5); g.fillRect(13, 2, 0.5, 5);
-  g.fillStyle = '#6b4a2b'; g.fillRect(0, 2, 15, 1);
-  g.fillStyle = '#82603a'; g.fillRect(0, 2, 15, 0.5);
+  const POST = ['#6a4a2c', '#5a3e24', '#4a321c', '#3a2614'];
+  for (const px of [0, 13]) for (let fy = 2 * RES; fy < 7 * RES; fy++) for (let i = 0; i < 2 * RES; i++) f(px * RES + i, fy, POST[Math.min(3, Math.floor(i / (2 * RES) * 4))]);
+  const POLE = ['#a07a4c', '#82603a', '#6b4a2b', '#4e3620'];
+  for (let fy = 0; fy < RES; fy++) for (let fx = 0; fx < 15 * RES; fx++) f(fx, 2 * RES + fy, POLE[fy]);
   for (let x = 2; x < 13; x += 2) {
+    const X = x * RES, Y = 3 * RES, w = RES;
     if (meat) {
-      f(x, 3, '#6a2c1c'); f(x + 0.5, 3, '#8a3c28');
-      for (let y = 3.5; y < 6; y += 0.5) { f(x, y, y < 4.5 ? '#a85238' : '#9e4a30'); f(x + 0.5, y, y < 5 ? '#8a3c28' : '#7a3422'); }
-      f(x, 4, '#c8b08a');                     // a streak of fat
+      // a strip of meat hung to smoke: dark where it is tied, red, lit on its left, a streak of fat, the end ragged
+      const len = 3 * RES - (hash(x, 1, 5) * RES | 0);
+      for (let fy = 0; fy < len; fy++) for (let i = 0; i < w; i++) {
+        let col = fy < 2 ? '#5a2618' : i === 0 ? '#b45e42' : i === w - 1 ? '#7a3422' : fy < len * 0.5 ? '#a85238' : '#9a4a30';
+        if (i === 1 && fy > RES * 0.6 && fy < RES * 1.6) col = '#d0b890';
+        if (fy === len - 1 && (i + x) % 2) continue;
+        f(X + i, Y + fy, col);
+      }
     } else {
-      f(x, 3, '#6f7a7c'); f(x + 0.5, 3, '#6f7a7c');                                   // tail tied to the pole
-      for (let y = 3.5; y < 7; y += 0.5) { f(x, y, y < 5 ? '#c9d1d0' : '#a9b3b6'); f(x + 0.5, y, y < 5 ? '#a9b3b6' : '#8c979b'); }
-      f(x, 6.5, '#5a6466'); f(x + 0.5, 6.5, '#6f7a7c'); f(x, 4.5, '#8c979b');          // head, and a fin line
+      // a fish hung by the tail: the tail tied to the pole, the body silver, lit on its left, darker down the back, the head at the foot
+      const len = 4 * RES - (hash(x, 2, 5) * RES | 0);
+      for (let fy = 0; fy < len; fy++) {
+        const t = fy / len, half = t < 0.15 ? 0.5 + t * 4 : Math.min(1, 0.9 + (0.6 - Math.abs(t - 0.6)) * 0.3);
+        for (let i = 0; i < w; i++) {
+          const u = (i + 0.5) / w;
+          if (Math.abs(u - 0.5) * 2 > half + 0.05) continue;
+          let col = t < 0.12 ? '#6f7a7c' : u < 0.3 ? '#dfe5e3' : u < 0.7 ? '#b9c3c4' : '#8c979b';
+          if (t > 0.86) col = u < 0.5 ? '#6a7476' : '#4e585a';                       // the head
+          else if (Math.abs(t - 0.55) < 0.03) col = '#8c979b';                          // a fin line
+          f(X + i, Y + fy, col);
+        }
+      }
+      f(X + 1, Y + len - 2, '#e8ecea');                                                  // the eye catching the light
     }
   }
   return c;
 }
-// A net spread on the grass to dry.
+// A net spread on the grass to dry: knotted mesh, a cork float or two at its edge.
 export function drawNet() {
-  const [c, g] = canvas(12, 10), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
-  for (let y = 0; y < 20; y++) for (let x = 0; x < 24; x++) {
-    const X = x / 2, Y = y / 2;
-    const inside = Math.abs(X - 5.5) / 6 + Math.abs(Y - 4.5) / 5.5 < 1.05;
-    if (!inside) continue;
-    const a = (x + y) % 5 === 0, b = (x - y + 60) % 5 === 0;
-    if (a && b) f(X, Y, 'rgba(50,36,22,0.95)');                            // knots
-    else if (a || b) f(X, Y, (x + y) % 2 ? 'rgba(82,62,38,0.85)' : 'rgba(70,52,32,0.85)');
+  const [c, g] = canvas(12, 10), put = painter(g), q = 1 / RES, f = (fx, fy, col) => put(fx * q, fy * q, col, q);
+  const m = RES * 1.25;
+  for (let y = 0; y < 10 * RES; y++) for (let x = 0; x < 12 * RES; x++) {
+    const X = x / RES, Y = y / RES;
+    const edge = Math.abs(X - 5.5) / 6 + Math.abs(Y - 4.5) / 5.5 + (hash(x >> 3, y >> 3, 7) - 0.5) * 0.08;
+    if (edge >= 1.05) continue;
+    const a = (x + y) % m < 1, b = (x - y + 1000) % m < 1;
+    if (a && b) { f(x, y, 'rgba(46,32,20,0.95)'); f(x + 1, y + 1, 'rgba(30,25,15,0.25)'); }
+    else if (a || b) f(x, y, (x + y) % 3 ? 'rgba(92,70,44,0.85)' : 'rgba(70,52,32,0.85)');
   }
-  for (const [x, y] of [[0, 4], [11, 5], [5, 0]]) { put(x, y, '#c9c0a8'); f(x, y, '#e0d8c2'); f(x + 0.5, y + 0.5, '#a89f88'); } // floats
+  for (const [x, y] of [[0, 4], [11, 5], [5, 0]]) for (let j = 0; j < RES; j++) for (let i = 0; i < RES; i++) {
+    const d = Math.hypot(i - RES / 2 + 0.5, j - RES / 2 + 0.5);
+    if (d > RES / 2) continue;
+    f(x * RES + i, y * RES + j, i + j < RES - 1 ? '#e0d8c2' : d > RES / 2 - 1 ? '#8f8670' : '#c9c0a8');
+  }
   return c;
 }
-// A hide pegged out to dry.
+// A hide pegged out to dry: the outline smoothed, the flesh side pale and lit to the upper left, the rim curling in shade,
+// the line of the spine, a peg at each leg.
 export function drawHide() {
-  const [c, g] = canvas(10, 9), put = painter(g), f = (x, y, col) => put(x, y, col, 0.5);
+  const [c, g] = canvas(10, 9), put = painter(g), q = 1 / RES, f = (fx, fy, col) => put(fx * q, fy * q, col, q);
   const rows = ['..xxxxx...', '.xxxxxxx..', 'xxxxxxxxx.', '.xxxxxxxx.', '.xxxxxxxx.', 'xxxxxxxxx.', '.xxxxxxx..', '..xxx.xx..', '..........'];
   const at = (x, y) => y >= 0 && y < 9 && x >= 0 && x < 10 && rows[y][x] === 'x';
-  for (let y = 0; y < 18; y++) for (let x = 0; x < 20; x++) {
-    const X = x >> 1, Y = y >> 1;
-    if (!at(X, Y)) continue;
-    let col = hash(x >> 1, y >> 1, 4) < 0.25 ? '#b89566' : '#c8a878';
-    if (!at(X + 1, Y) && (x & 1)) col = '#a8885a';            // curled edges in shade
-    else if (!at(X, Y + 1) && (y & 1)) col = '#a8885a';
-    else if (!at(X - 1, Y) && !(x & 1)) col = '#d6b88a';      // lit edge
-    else if (!at(X, Y - 1) && !(y & 1)) col = '#d6b88a';
-    else if (Math.abs(x - 9) < 1 && y > 3 && y < 13) col = '#b89566'; // the line of the spine
-    f(x / 2, y / 2, col);
+  // how much hide about a point (0..1), from the four world px round it, so the outline runs smooth
+  const cover = (X, Y) => {
+    const i = Math.floor(X - 0.5), j = Math.floor(Y - 0.5), u = X - 0.5 - i, v = Y - 0.5 - j, m = (a, b) => at(a, b) ? 1 : 0;
+    return m(i, j) * (1 - u) * (1 - v) + m(i + 1, j) * u * (1 - v) + m(i, j + 1) * (1 - u) * v + m(i + 1, j + 1) * u * v;
+  };
+  for (let y = 0; y < 9 * RES; y++) for (let x = 0; x < 10 * RES; x++) {
+    const X = (x + 0.5) / RES, Y = (y + 0.5) / RES, e = cover(X, Y);
+    if (e < 0.5) continue;
+    let col = e < 0.62 ? (cover(X - 0.4, Y - 0.4) > e ? '#a8885a' : '#d6b88a') : (X + Y < 7 ? '#cfb080' : '#c2a274');
+    if (e >= 0.62 && Math.abs(X - 4.6) < 0.2 && Y > 1.8 && Y < 6.6) col = '#b08d60';  // the spine
+    else if (e >= 0.62 && hash(x >> 2, y >> 2, 4) < 0.12) col = '#b89566';
+    f(x, y, col);
   }
-  for (const [x, y] of [[1, 2], [8, 2], [0, 5], [8, 5], [2, 7], [7, 7]]) { put(x, y, '#3b2a18'); f(x, y, '#5a4128'); }
+  for (const [x, y] of [[1, 2], [8, 2], [0, 5], [8, 5], [2, 7], [7, 7]]) for (let j = 0; j < RES / 2; j++) for (let i = 0; i < RES / 2; i++) f(x * RES + i + RES / 4, y * RES + j + RES / 4, i + j === 0 ? '#6a5034' : '#3b2a18');
   return c;
 }
 // A fisher's hut: low and round-cornered, with a thatch or turf roof.
@@ -1590,10 +1616,14 @@ export function drawWorks(world, st, year, c0, opts = {}) {
   const meets = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
   if (!world._depBase) {
     const boxes = deposits.map((dep, n) => boxed(() => drawDeposit(dep, n, 100 + n * 17)));
-    world._depBase = { px: d.slice(), boxes };
+    // only the boxes' pixels are kept (the rest is empty), not a whole-map copy (~150 MB at 64 px a tile)
+    const rows = boxes.map(r => r[0] > r[2] ? [] : Array.from({ length: r[3] - r[1] + 1 }, (_, j) => d.slice(((r[1] + j) * W + r[0]) * 4, ((r[1] + j) * W + r[2] + 1) * 4)));
+    world._depBase = { rows, boxes };
+  } else {
+    const base = world._depBase;
+    base.boxes.forEach((r, n) => base.rows[n].forEach((row, j) => d.set(row, ((r[1] + j) * W + r[0]) * 4)));
   }
   const base = world._depBase;
-  d.set(base.px);
   const wb = deposits.map((dep, n) => boxed(() => workAt(n, 100 + n * 17)));
   if (wb.some((r, n) => base.boxes.some((b, m) => m > n && meets(r, b)))) {
     d.fill(0);
@@ -1942,19 +1972,58 @@ function heap(put, cx, cy, rx, ry, salt, pick, lump = 0.6) {
     return pick(-(x / rx + y / ry) * 0.75 + (n - 0.5) * lump + (hash(gx, gy, salt + 1) - 0.5) * 0.25, d, gx, gy);
   });
 }
-// A log seen end on: bark round a pale cut face with growth rings and a dark heart. (fx, fy) fine centre, r fine radius.
-function logEnd(put, fx, fy, r, salt, aged) {
-  const F = put.fine, face = hex(aged ? '#b39a6c' : '#d4b47c'), ring = hex(aged ? '#97805a' : '#b8955e'), bark = hex('#5c4028'), barkL = hex('#7a5a3a');
-  for (let y = -r - 1; y <= r + 1; y++) for (let x = -r - 1; x <= r + 1; x++) {
+// A log seen end on: bark round a pale cut face with growth rings, a darker heart and a check crack, lit from the
+// upper left, a soft shadow down-right. (fx, fy) fine centre; r the radius as drawn at 32 px a tile (logEndF: in fine px).
+function logEnd(put, fx, fy, r, salt, aged) { logEndF(put, fx, fy, (r + 0.6) * K2 - 0.6, salt, aged); }
+function logEndF(put, fx, fy, R, salt, aged) {
+  const F = put.fine, face = hex(aged ? '#b39a6c' : '#d4b47c'), ring = hex(aged ? '#9e8762' : '#bf9d66'), heart = hex(aged ? '#8d7756' : '#a8834e');
+  const bark = hex('#4e3622'), barkL = hex('#7a5a3a'), crackA = hash(salt, 7) * 6.28, sp = Math.max(1.6, R / 3), bw = Math.max(1, R * 0.2);
+  const n = Math.ceil(R) + 2;
+  for (let y = -n; y <= n; y++) for (let x = -n; x <= n; x++) {
     const d = Math.hypot(x + 0.5, y + 0.5);
-    if (d >= r + 0.6) continue;
-    let col = d > r - 0.6 ? (x + y < 0 ? barkL : bark) : Math.round(d) % 2 === 1 && d > 0.9 ? ring : face;
-    if (d < 0.9 && r > 1) col = hex(aged ? '#8d7756' : '#a8834e');
-    if (d <= r - 0.6 && x + y < -r * 0.6) col = shift(col, 10);
-    if (d <= r - 0.6 && hash(x, y, salt) < 0.06) col = shift(col, -12); // a check crack
+    if (d >= R && Math.hypot(x + 0.5 - K2, y + 0.5 - K2) < R) F(fx + x, fy + y, SHADE, 0.3);
+  }
+  for (let y = -n; y <= n; y++) for (let x = -n; x <= n; x++) {
+    const d = Math.hypot(x + 0.5, y + 0.5);
+    if (d >= R) continue;
+    let col;
+    if (d > R - bw) col = x + y < -R * 0.3 ? barkL : bark;
+    else {
+      col = d < (R < 3.5 ? 0.8 : sp * 0.7) ? heart : R >= 3.5 && (d % sp) < 0.75 ? ring : face;
+      if (x + y < -R * 0.6) col = shift(col, 9);
+      else if (x + y > R * 0.7) col = shift(col, -8);
+      const a = Math.atan2(y + 0.5, x + 0.5), da = Math.abs(((a - crackA + 9.42) % 6.28) - 3.14);
+      if (d > sp * 0.6 && da * d < 0.6) col = shift(col, -26);                    // the check crack
+    }
     F(fx + x, fy + y, col);
   }
-  F(fx + r + 1, fy + 1, SHADE, 0.3); F(fx + 1, fy + r + 1, SHADE, 0.3); F(fx + r, fy + r, SHADE, 0.3);
+}
+// A log lying along x seen from above-front: round in section, lit along its top, bark furrowed along its length.
+// Fine coords: (fx0, fy0) its top-left, len long, d thick.
+function logSide(put, fx0, fy0, len, d, salt, pal = LOG_BARK) {
+  const F = put.fine;
+  for (let fy = 0; fy < d; fy++) {
+    const t = (fy + 0.5) / d, base = pal[t < 0.2 ? 0 : t < 0.55 ? 1 : t < 0.82 ? 2 : 3];
+    for (let fx = 0; fx < len; fx++) {
+      let c = base;
+      if (t > 0.15 && t < 0.85 && hash(Math.floor((fx + fy * 7) / 6), fy, salt) < 0.3) c = shift(c, -12); // furrows in the bark
+      if (hash(fx >> 2, fy >> 2, salt + 1) < 0.02) c = pal[3];                                      // a knot
+      F(fx0 + fx, fy0 + fy, c);
+    }
+    F(fx0 + len, fy0 + fy + 1, SHADE, 0.25);
+  }
+  for (let fx = 1; fx <= len; fx++) F(fx0 + fx, fy0 + d, SHADE, 0.3);
+}
+const LOG_BARK = ['#94704a', '#7a5a38', '#5e432a', '#46301c'].map(hex);
+// Old fine coordinates (as drawn at 32 px a tile) laid as K2 x K2 squares: for the few small flat-view pieces kept as they were
+const coarse = put => (x, y, c, a) => { for (let j = 0; j < K2; j++) for (let i = 0; i < K2; i++) put.fine(x * K2 + i, y * K2 + j, c, a); };
+// a soft patch of trodden ground about a yard, at fine scale
+function yardWash(put, cx, cy, rx, ry, col, amax, gain, salt) {
+  const C = hex(col);
+  fineFill(put, cx, cy, -rx - 1, -ry - 1, rx + 1, ry + 1, (x, y) => {
+    const f = Math.hypot(x / rx, y / ry) + (lowNoise(cx + x, cy + y, 3, salt) - 0.5) * 0.35;
+    return f < 1 ? [...C, Math.min(amax, (1 - f) * gain)] : null;
+  });
 }
 // A door at fine scale: a lit frame, dark planks with a seam or two, a step of shadow at the foot. Fine coordinates.
 function doorFine(put, fx, fy, w, h, dark = '#3a2818') {
@@ -2063,34 +2132,38 @@ function mine(put, cx, cy, worn, salt, iron) {
   const sx = cx + 3, sy = cy + 7;
   const PAL = (iron ? ['#5e3e2e', '#86604a', '#9a7058', '#a87a5e'] : ['#5e5d55', '#87857a', '#9a988c', '#a6a397']).map(hex);
   const ORE = hex(iron ? '#9a4424' : '#5f9a86'), ORE2 = hex(iron ? '#b8603a' : '#7ab8a2');
+  // the spoil heap: lumps of rock, each lit on its upper left, a glint of ore among them
   heap(put, sx, sy, hr * 1.4, hr, salt + 2, (l, d, gx, gy) => {
-    const hh = hash(gx, gy, salt);
-    if (hh < 0.07) return l > 0.2 ? ORE2 : ORE;
-    return PAL[l > 0.45 ? 3 : l > 0 ? 2 : l > -0.5 ? 1 : 0];
+    const lump = lowNoise(gx, gy, RES * 0.9, salt + 5), up = lowNoise(gx - 1, gy - 1, RES * 0.9, salt + 5);
+    if (hash(gx >> 1, gy >> 1, salt) < 0.05) return l > 0.2 ? ORE2 : ORE;
+    const k = l > 0.45 ? 3 : l > 0 ? 2 : l > -0.5 ? 1 : 0;
+    return PAL[Math.max(0, Math.min(3, k + (up < lump - 0.06 ? 1 : lump < 0.3 ? -1 : 0)))];
   }, 0.9);
-  // the adit: a dark mouth, deeper in the middle, its edge broken
+  // the adit: a dark mouth, deeper in the middle, its edge broken, the rock lit at its upper lip
   const M0 = hex('#120e0a'), M1 = hex('#2a221a'), M2 = hex('#3e3428');
   fineFill(put, cx, cy, -4.5, -3.5, 4.5, 3.5, (x, y, gx, gy) => {
-    const f = Math.hypot(x / 4.2, (y + 0.5) / 3.6) + (hash(gx, gy, salt + 3) - 0.5) * 0.08;
+    const f = Math.hypot(x / 4.2, (y + 0.5) / 3.6) + (lowNoise(gx, gy, 3, salt + 3) - 0.5) * 0.12;
     return f < 1 ? (f < 0.55 ? M0 : f < 0.85 ? M1 : (x + y < 0 ? M1 : M2)) : null;
   });
-  // timber frame: two props and a lintel, adzed, lit on the left, the lintel's ends showing their rings
-  const WOOD = hex('#5b3e24'), WOODL = hex('#7a5634'), WOODD = hex('#4a321e'), LINT = hex('#9a7248'), LINTD = hex('#7d5a36');
-  const F = put.fine, X = cx * RES, Y = cy * RES;
+  // timber frame: two props and a lintel, round timbers lit on the left, the lintel's ends showing their rings
+  const F = put.fine, X = cx * RES, Y = cy * RES, pw = 2 * K2;
+  const PROP = ['#8a6640', '#6e4e30', '#5b3e24', '#40291a'].map(hex);
   for (const px of [-5, 5]) for (let fy = -3 * RES; fy < 4 * RES; fy++) {
-    F(X + px * RES, Y + fy, WOODL); F(X + px * RES + 1, Y + fy, fy % 5 === 0 ? WOODD : WOOD);
-    F(X + px * RES + 2, Y + fy + 1, SHADE, 0.35); F(X + px * RES + 3, Y + fy + 1, SHADE, 0.15);
+    for (let i = 0; i < pw; i++) {
+      let c = PROP[Math.min(3, Math.floor(i / pw * 4))];
+      if (hash(px, fy >> 2, salt + 7) < 0.15 && i > 0) c = shift(c, -10);               // adze marks
+      F(X + px * RES + i, Y + fy, c);
+    }
+    F(X + px * RES + pw, Y + fy + 1, SHADE, 0.35); F(X + px * RES + pw + 1, Y + fy + 1, SHADE, 0.15);
   }
-  for (let fx = -6 * RES; fx < 7 * RES; fx++) {
-    F(X + fx, Y - 4 * RES, fx < 0 ? shift(LINT, 10) : LINT); F(X + fx, Y - 4 * RES + 1, fx % 6 === 0 ? LINTD : fx < 0 ? LINT : LINTD);
-    F(X + fx, Y - 3 * RES, WOODD); F(X + fx, Y - 3 * RES + 1, M1, 0.6);
-  }
-  logEnd(put, X - 6 * RES - 1, Y - 4 * RES + 1, 1, salt, true); logEnd(put, X + 7 * RES, Y - 4 * RES + 1, 1, salt + 1, true);
+  logSide(put, X - 6 * RES, Y - 4 * RES, 13 * RES, 2 * K2, salt + 9, ['#b08656', '#9a7248', '#7d5a36', '#5e4228'].map(hex));
+  for (let fx = -6 * RES; fx < 7 * RES; fx++) { F(X + fx, Y - 3 * RES, M1, 0.75); F(X + fx, Y - 3 * RES + 1, M1, 0.45); }
+  logEnd(put, X - 6 * RES - K2, Y - 4 * RES + K2, 1, salt, true); logEnd(put, X + 7 * RES, Y - 4 * RES + K2, 1, salt + 1, true);
   // spare props on the ground, to the left of the heap
   for (let k = 0; k < 2; k++) {
-    const lx = X - 9 * RES, ly = Y + (5 + k * 2) * RES;
-    for (let fx = 0; fx < 7 * RES; fx++) { F(lx + fx + k * 2, ly, WOODL); F(lx + fx + k * 2, ly + 1, WOOD); F(lx + fx + k * 2 + 1, ly + 2, SHADE, 0.3); }
-    F(lx + 7 * RES + k * 2, ly, hex('#c6a36a')); F(lx + 7 * RES + k * 2, ly + 1, hex('#a8874f'));
+    const lx = X - 9 * RES + k * 2 * K2, ly = Y + (5 + k * 2) * RES;
+    logSide(put, lx, ly, 7 * RES, RES, salt + 11 + k);
+    logEndF(put, lx + 7 * RES, ly + RES / 2, RES / 2 + 0.2, salt + 13 + k, false);
   }
 }
 
@@ -2128,7 +2201,7 @@ function heather(put, x, y, salt) {
 // A peat bank: a long straight face cut down into the peat, a step of the bank below it where the last turves came off,
 // and the turves stacked in little drying stooks on the heather beside. The face moves back as the bank is worked.
 function peatBank(put, cx, cy, worn, salt) {
-  const F = put.fine, X = cx * RES, Y = cy * RES;
+  const F = coarse(put), X = cx * 2, Y = cy * 2;
   const L = 30 + Math.round(10 * Math.min(1, worn * 40));      // fine px long; grows a little at first, then holds
   const BACK = hex('#2c241b'), BACK2 = hex('#251e17'), LIP = hex('#4e4834'), LIP2 = hex('#5c5638');
   const FACE = ['#1f1914', '#2b2219', '#3a2e22'].map(hex), STEP = hex('#3a3024'), STEP2 = hex('#463928'), WATER = hex('#1a1714'), SHEEN = hex('#5a6260');
@@ -2175,8 +2248,8 @@ function peatBank(put, cx, cy, worn, salt) {
   for (let y = -9; y < -2; y++) F(PX, yTop + y, hex('#8a6c44'));
   F(PX, yTop - 10, hex('#a3845a')); F(PX - 1, yTop - 2, hex('#6a6a66')); F(PX, yTop - 2, hex('#8a8a84')); F(PX + 1, yTop - 2, hex('#6a6a66'));
   F(PX + 1, yTop - 8, SHADE, 0.3); F(PX + 1, yTop - 6, SHADE, 0.3);
-  heather(put, cx - Math.round(L / RES / 2) - 3, cy + 2, salt + 7);
-  heather(put, cx + Math.round(L / RES / 2) + 2, cy - 4, salt + 8);
+  heather(put, cx - Math.round(L / 4) - 3, cy + 2, salt + 7);
+  heather(put, cx + Math.round(L / 4) + 2, cy - 4, salt + 8);
 }
 
 // A bog pit: a hollow cut in the peat with spade-squared sides, rusty brown water standing in it with an oily
@@ -2207,11 +2280,15 @@ function bogPit(put, cx, cy, worn, salt) {
   const ORE = ['#5a3018', '#7e4422', '#a0592c', '#c27a44'].map(hex);
   heap(put, hx, hy, hr * 1.35, hr, salt + 61, l => ORE[l > 0.5 ? 3 : l > 0.05 ? 2 : l > -0.45 ? 1 : 0], 1.3);
   // turves of peat laid out to dry, below the pit
-  const F = put.fine, tx = (cx - Math.round(r) + 1) * RES, ty = (cy + Math.round(r) + 2) * RES;
-  for (let k = 0; k < 3; k++) for (let y = 0; y < 3; y++) for (let x = 0; x < 4; x++) {
-    const X = tx + k * 5, Y = ty + (k % 2);
-    F(X + x, Y + y, y === 0 ? hex('#5e4a34') : x === 3 ? hex('#2e2418') : hex('#433426'));
-    if (y === 2) F(X + x + 1, Y + y + 1, SHADE, 0.3);
+  const F = put.fine, tx = (cx - Math.round(r) + 1) * RES, ty = (cy + Math.round(r) + 2) * RES, k2 = K2;
+  for (let k = 0; k < 3; k++) for (let y = 0; y < 3 * k2; y++) for (let x = 0; x < 4 * k2; x++) {
+    // each turf a squared brick: lit top, the cut face below with the spade's line, the end in shade
+    const X = tx + k * 5 * k2, Y = ty + (k % 2) * k2;
+    let c = y < k2 ? (y === 0 ? hex('#6e583e') : hex('#5e4a34')) : x >= 4 * k2 - k2 ? hex('#2e2418') : y === 2 * k2 ? hex('#3a2c20') : hex('#433426');
+    if (y < k2 && x === 0) c = hex('#7a6448');
+    F(X + x, Y + y, c);
+    if (y === 3 * k2 - 1) F(X + x + k2, Y + y + 1, SHADE, 0.3);
+    if (x === 4 * k2 - 1) F(X + x + 1, Y + y + k2 >> 0, SHADE, 0.25);
   }
   // a few reeds left standing at the rim
   reeds(put, cx - Math.round(r) - 2, cy + 2, salt + 1);
@@ -2243,66 +2320,78 @@ function sapling(put, x, y, r, salt) {
 
 // A woodcutters' camp: a low bark-roofed hut, a stack of cut logs showing their ringed ends, a chopping block and a sawhorse.
 function camp(put, cx, cy, salt) {
-  const shade = [30, 25, 15], F = put.fine;
-  // ground beaten bare, strewn with chips
-  const BARE = hex('#8f8457'), CHIP = hex('#d2bd8e'), CHIP2 = hex('#b89c6a');
-  for (let y = -9; y <= 9; y++) for (let x = -12; x <= 12; x++) {
-    const f = Math.hypot(x / 12, y / 9) + (lowNoise(cx + x, cy + y, 3, 61) - 0.5) * 0.35;
-    if (f < 1) put(cx + x, cy + y, BARE, Math.min(0.6, (1 - f) * 1.4));
-    if (f < 0.9 && hash(cx + x, cy + y, 62) < 0.1) { const h = hash(cx + x, cy + y, 63); F((cx + x) * RES + (h < 0.5 ? 0 : 1), (cy + y) * RES + (h * 4 & 1), h < 0.6 ? CHIP : CHIP2); if (h > 0.8) F((cx + x) * RES + 1, (cy + y) * RES + 1, CHIP); }
+  const F = put.fine, k = K2;
+  // ground beaten bare, a scatter of pale chips
+  yardWash(put, cx, cy, 12, 9, '#8f8457', 0.6, 1.4, 61);
+  const CHIP = hex('#d8c496'), CHIP2 = hex('#b89c6a');
+  for (let q = 0; q < 46; q++) {
+    const a = hash(salt, q, 62) * 6.28, rr = 0.15 + Math.sqrt(hash(salt, q, 63)) * 0.75;
+    const fx = Math.round((cx + Math.cos(a) * rr * 12) * RES), fy = Math.round((cy + Math.sin(a) * rr * 9) * RES), h = hash(salt, q, 64), L = 2 + (h * 3 | 0), along = h < 0.5;
+    for (let i = 0; i < L; i++) F(fx + (along ? i : 0), fy + (along ? 0 : i), i === 0 ? CHIP : CHIP2, 0.9);
+    F(fx + (along ? 1 : 1), fy + (along ? 1 : L), SHADE, 0.25);
   }
-  // the hut, up and to the left: strips of bark laid down the slopes, a ridge pole, a dark doorway
+  // the hut, up and to the left: strips of bark laid down the slopes in overlapping courses, a round ridge pole, a dark doorway
   const hx = cx - 11, hy = cy - 8, L = 10, D = 7, mid = 3;
   boxShadow(put, hx + 2, hy + 1, L + 1, D + 2, 0.3);
-  const UP = hex('#7d6548'), LO = hex('#5e4a33'), RIDGE = hex('#93795a'), RIDGED = hex('#40311f'), EDGE = hex('#3a2c1c');
+  const UP = hex('#7d6548'), LO = hex('#5e4a33'), RIDGE = ['#a88e6a', '#93795a', '#5e4a33', '#40311f'].map(hex), EDGE = hex('#3a2c1c');
   fineFill(put, hx, hy, 0, 0, L, D, (x, y, gx, gy) => {
-    const fx = Math.floor(x * RES), fy = Math.floor(y * RES), W = L * RES, H = D * RES;
-    if ((fx < 2 || fx >= W - 2) && (fy < 2 || fy >= H - 2)) return null;
+    const fx = Math.floor(x * RES), fy = Math.floor(y * RES), W = L * RES, H = D * RES, e = 2 * k, dr = fy - mid * RES;
+    if ((fx < e || fx >= W - e) && (fy < e || fy >= H - e)) return null;
     let col = y < mid ? UP : LO;
-    if (fy === mid * RES - 2) col = RIDGE; else if (fy === mid * RES - 1) col = shift(RIDGE, 14);
-    else if (fy === mid * RES) col = RIDGED; else if (fy === mid * RES + 1) col = shift(RIDGED, 8);
+    if (dr >= -2 * k && dr < 2 * k) col = RIDGE[Math.min(3, Math.floor((dr + 2 * k) / k))];
     else {
-      const strip = Math.floor((fx + hash(fy >> 2, 0, salt) * 2) / 3);
+      const sw = 3 * k, strip = Math.floor((fx + hash(fy >> 3, 0, salt) * 2 * k) / sw), i = (fx + Math.floor(hash(fy >> 3, 0, salt) * 2 * k)) % sw;
       col = shift(col, (hash(strip, y < mid ? 1 : 2, salt) - 0.5) * 22 | 0);
-      if ((fx + 1) % 3 === 0) col = shift(col, -12); // the gaps between the strips
+      if (i === sw - 1) col = shift(col, -16);                     // the gaps between the strips
+      else if (i === 0) col = shift(col, 8);                       // each strip's lit edge
+      const course = (fy - (y < mid ? 0 : mid * RES + 2 * k)) % (6 * k);
+      if (course === 0) col = shift(col, -12); else if (course === 1) col = shift(col, 6); // the strips overlap in courses
       if (fy === 0) col = shift(col, 10);
     }
-    if (fy >= H - 2 || fx < 2 || fx >= W - 2) col = fy === H - 2 ? shift(EDGE, 10) : EDGE;
+    if (fy >= H - e || fx < e || fx >= W - e) col = fy === H - e ? shift(EDGE, 12) : EDGE;
     return col;
   });
-  for (let fx = 2; fx < (L - 1) * RES; fx++) { F(hx * RES + fx, (hy + D) * RES, hex('#b9a47a')); F(hx * RES + fx, (hy + D) * RES + 1, hex('#a08c64')); }
-  for (let fy = 0; fy < 2; fy++) for (let fx = 0; fx < 3; fx++) F((hx + 4) * RES + fx, (hy + D) * RES + fy, fx === 0 ? hex('#5a4028') : hex('#2e2014'));
-  // the woodpile: logs stacked along their length, bark lit on top, the ringed ends on the near side
+  for (let fx = 2 * k; fx < (L - 1) * RES; fx++) for (let j = 0; j < 2 * k; j++) F(hx * RES + fx, (hy + D) * RES + j, hex(j === 0 ? '#c4b088' : j < k ? '#b9a47a' : '#a08c64'));
+  for (let fy = 0; fy < 2 * k; fy++) for (let fx = 0; fx < 3 * k; fx++) F((hx + 4) * RES + fx, (hy + D) * RES + fy, fx === 0 ? hex('#6a4c30') : fx === 1 ? hex('#4a3420') : hex(fy < k ? '#1e140c' : '#2e2014'));
+  // the woodpile: three courses of two logs, bark lit on top, the ringed ends on the near side
   const px = cx + 1, py = cy - 6;
   boxShadow(put, px + 1, py + 1, 12, 8, 0.28);
-  const BARK = hex('#7d5c3a'), BARK2 = hex('#6e5032'), BARKD = hex('#5e432a'), BARKDD = hex('#4a321e');
-  for (let row = 0; row < 3; row++) {
-    const y = (py + row * 2) * RES, len = (row === 0 ? 9 : 11) * RES, x0 = (px + (row === 0 ? 1 : 0)) * RES;
-    for (let fx = 0; fx < len; fx++) {
-      const knot = hash(row, fx, salt) < 0.05;
-      F(x0 + fx, y, shift(BARK, 10)); F(x0 + fx, y + 1, knot ? BARKDD : fx % 7 === 3 ? BARK2 : BARK);
-      F(x0 + fx, y + 2, knot ? BARKDD : BARKD); F(x0 + fx, y + 3, BARKDD);
-    }
-    for (let k = 0; k < 2; k++) logEnd(put, x0 + len + 1, y + 1 + k * 0, 1, salt + row * 3 + k, false);
+  for (let row = 0; row < 3; row++) for (let sub = 0; sub < 2; sub++) {
+    const y = (py + row * 2) * RES + sub * RES, len = ((row === 0 ? 9 : 11) - (hash(row, sub, salt) < 0.4 ? 1 : 0)) * RES, x0 = (px + (row === 0 ? 1 : 0)) * RES;
+    logSide(put, x0, y, len, RES, salt + row * 2 + sub);
+    logEndF(put, x0 + len, y + RES / 2, RES / 2 + 0.3, salt + row * 3 + sub, false);
   }
-  for (let fx = 0; fx < 11 * RES; fx++) F(px * RES + fx, (py + 6) * RES, hex('#3e2a18'), 0.8);
-  // a split log lying by the pile, its pale split face up
-  for (let fx = 0; fx < 7 * RES; fx++) { F(px * RES + fx, (py + 9) * RES, hex(fx < 2 ? '#d6b67c' : '#c8a66e')); F(px * RES + fx, (py + 9) * RES + 1, hex(fx % 4 === 1 ? '#5e432a' : '#6e4e30')); F(px * RES + fx + 2, (py + 10) * RES, shade, 0.3); }
-  // chopping block, its face ringed and hacked, with an axe in it
-  const bx = cx - 3, by = cy + 4;
-  logEnd(put, bx * RES, by * RES, 2, salt + 9, true);
-  F(bx * RES - 1, by * RES, hex('#5a4028')); F(bx * RES, by * RES + 1, hex('#5a4028'));
-  for (let k = 0; k < 4; k++) F(bx * RES - 1 - k, by * RES - 1 - k, hex(k === 0 ? '#5a3c22' : '#8a6440')); // the haft
-  F(bx * RES - 5, by * RES - 4, hex('#b4babc')); F(bx * RES - 5, by * RES - 3, hex('#9aa0a2')); F(bx * RES - 4, by * RES - 5, hex('#7d8486')); F(bx * RES - 6, by * RES - 3, hex('#7d8486'));
+  for (let fx = 0; fx < 11 * RES; fx++) for (let j = 0; j < k; j++) F(px * RES + fx, (py + 6) * RES + j, hex('#3e2a18'), 0.8 - j * 0.3);
+  // a split log lying by the pile, its pale split face up, the grain running along it
+  for (let fx = 0; fx < 7 * RES; fx++) {
+    const X = px * RES + fx, Y = (py + 9) * RES;
+    for (let j = 0; j < 2 * k; j++) F(X, Y + j, hex(fx < 2 ? '#e0c48c' : ((fx >> 2) + j) % 5 === 0 ? '#b8965e' : j === 0 ? '#d6b67c' : '#c8a66e'));
+    for (let j = 0; j < k; j++) F(X, Y + 2 * k + j, hex(j === 0 ? '#6e4e30' : '#4e3420'));
+    F(X + k, Y + 3 * k, SHADE, 0.3);
+  }
+  // chopping block: a round of trunk, bark down its side, its face ringed and hacked, an axe sunk in it
+  const bx = cx - 3, by = cy + 4, R = (2 + 0.6) * k - 0.6, BX = bx * RES, BY = by * RES;
+  for (let y = 0; y <= Math.ceil(R) + 2 * k; y++) for (let x = -Math.ceil(R); x <= Math.ceil(R); x++) {
+    if (Math.abs(x + 0.5) >= R || y < Math.sqrt(Math.max(0, R * R - (x + 0.5) ** 2)) * 0.1) continue;
+    if (y > Math.sqrt(Math.max(0, R * R - (x + 0.5) ** 2)) + 2 * k) continue;
+    F(BX + x, BY + y, LOG_BARK[x < -R * 0.4 ? 1 : x < R * 0.4 ? 2 : 3]);
+  }
+  for (let x = 0; x < 2 * R; x++) F(BX - R + x + k, BY + R + 2 * k, SHADE, 0.3);
+  logEndF(put, BX, BY, R, salt + 9, true);
+  for (let i = -2; i <= 1; i++) F(BX + i, BY - 1 + (i & 1), hex('#5a4028'));                 // the blade's cut in the face
+  const HAFT = hex('#9a7248'), HAFTD = hex('#5a3c22');
+  for (let i = 0; i < 4 * k; i++) { F(BX - 1 - i, BY - 2 - i, HAFT); F(BX - i, BY - 2 - i, HAFTD); F(BX - i + 1, BY - i, SHADE, 0.25); } // the haft
+  const HX = BX - 4 * k - 1, HY = BY - 4 * k - 2;
+  for (const [x, y, c] of [[0, 0, '#c8ced0'], [1, 0, '#b4babc'], [-1, 1, '#9aa0a2'], [0, 1, '#8a9092'], [1, 1, '#7d8486'], [-1, 2, '#7d8486'], [0, 2, '#6a7072'], [2, -1, '#9aa0a2'], [1, -1, '#b4babc']]) F(HX + x, HY + y, hex(c));
   // sawhorse: two crossed pairs of legs and a bar, a log laid on it
-  const sx = cx + 7, sy = cy + 4, LEG = hex('#5b3e24');
-  for (let k = -2 * RES; k <= 2 * RES; k++) for (const ox of [0, 6 * RES]) {
-    F(sx * RES + ox + k, sy * RES + k, LEG); F(sx * RES + ox + k, sy * RES - k, LEG);
-    F(sx * RES + ox + k + 1, sy * RES + k + 1, shade, 0.25);
+  const sx = cx + 7, sy = cy + 4, LEG = hex('#5b3e24'), LEGL = hex('#7a5634');
+  for (let i = -2 * RES; i <= 2 * RES; i++) for (const ox of [0, 6 * RES]) {
+    for (let w = 0; w < k; w++) { F(sx * RES + ox + i + w, sy * RES + i, w ? LEG : LEGL); F(sx * RES + ox + i + w, sy * RES - i, w ? LEG : LEGL); }
+    F(sx * RES + ox + i + k, sy * RES + i + 1, SHADE, 0.25);
   }
-  for (let fx = -1; fx <= 6 * RES + 1; fx++) { F(sx * RES + fx, sy * RES, hex('#8b6a42')); F(sx * RES + fx, sy * RES + 1, hex('#6b4a2b')); }
-  for (let fx = -2; fx <= 6 * RES + 3; fx++) { F(sx * RES + fx, sy * RES - 3, hex('#8a6a46')); F(sx * RES + fx, sy * RES - 2, hex('#6b4e30')); }
-  logEnd(put, sx * RES + 6 * RES + 4, sy * RES - 2, 1, salt + 11, false);
+  for (let fx = -k; fx <= 6 * RES + k; fx++) for (let j = 0; j < k; j++) F(sx * RES + fx, sy * RES + j, hex(j ? '#6b4a2b' : '#8b6a42'));
+  logSide(put, sx * RES - 2 * k, sy * RES - 5, 6 * RES + 4 * k, 5, salt + 11);
+  logEndF(put, sx * RES + 6 * RES + 2 * k, sy * RES - 2.5, 2.6, salt + 11, false);
 }
 
 // --- Big buildings: roofs, walls and the work of raising them, at fine scale ---
@@ -2554,13 +2643,9 @@ function shopFrame(put, x0, y0, L, D, b, stone) { raising(put, x0, y0, L, D, b, 
 
 // The tannery: a low timber shed, soaking pits dark with bark liquor, and hides stretched on frames to dry.
 function tannery(put, cx, cy, b) {
-  const x0 = cx - 11, y0 = cy - 9, L = 11, D = 7, F = put.fine;
+  const x0 = cx - 11, y0 = cy - 9, L = 11, D = 7, F = put.fine, k = K2;
   if (!b.built) { shopFrame(put, x0, y0, L, D, b, false); return; }
-  // the yard, trodden bare
-  for (let y = -10; y <= 11; y++) for (let x = -13; x <= 13; x++) {
-    const f = Math.hypot(x / 13, y / 10.5) + (lowNoise(cx + x, cy + y, 3, 71) - 0.5) * 0.35;
-    if (f < 1) put(cx + x, cy + y, hex('#8a7f55'), Math.min(0.55, (1 - f) * 1.3));
-  }
+  yardWash(put, cx, cy, 13, 10.5, '#8a7f55', 0.55, 1.3, 71);
   if (!ISO_BODY) {
     boxShadow(put, x0 + 2, y0 + 1, L + 1, D + 3, 0.3);
     shopRoof(put, x0, y0, L, D, tileRoof(cx * 7 + cy), 9, 72);
@@ -2568,38 +2653,49 @@ function tannery(put, cx, cy, b) {
     doorFine(put, (x0 + 5) * RES - 1, (y0 + D) * RES, 4, 4, '#2e2014');
   }
   // soaking pits: sunk vats lined with planks, the liquor brown and still, a sheen where the sky is in it, a hide soaking
-  const RIML = hex('#8d6a43'), RIMD = hex('#5e4429'), LIP = hex('#33281a'), LIQ = hex('#4e3d22'), LIQ2 = hex('#5a4628'), SHEEN = hex('#7d6a45'), HIDE = hex('#a88a5c');
+  const RIML = hex('#8d6a43'), RIMD = hex('#5e4429'), LIP = hex('#33281a'), LIQ = hex('#4e3d22'), LIQ2 = hex('#56442a'), SHEEN = hex('#7d6a45'), HIDE = hex('#a88a5c');
   const pit = (px, py, w, h, salt) => {
     boxShadow(put, px + 1, py + 1, w + 2, h + 2, 0.28);
     fineFill(put, px, py, 0, 0, w + 2, h + 2, (x, y, gx, gy) => {
-      const fx = Math.floor(x * RES), fy = Math.floor(y * RES), FW = (w + 2) * RES, FH = (h + 2) * RES;
-      const rim = fx < 2 || fy < 2 || fx >= FW - 2 || fy >= FH - 2;
-      if (rim && (fx < 2 || fx >= FW - 2) && (fy < 2 || fy >= FH - 2)) return fx === 1 && fy === 1 ? RIMD : null;
-      if (rim) { let c = fy < 2 || fx < 2 ? RIML : RIMD; if (fy === 0 || fx === 0) c = shift(c, 12); return ((fx + fy) % 6 === 0) ? shift(c, -16) : c; } // planks and their joints
-      if (fy < 4 || fx < 3) return LIP;
-      if (fy === 5 && fx > 4 && fx < FW - 4) return SHEEN;
-      if (salt === 73 && fx > 5 && fx < FW - 4 && fy > 6 && fy < FH - 3 && hash(gx >> 1, gy >> 1, salt) < 0.85) return fy === 7 ? shift(HIDE, 14) : HIDE;
-      return hash(gx, gy, salt) < 0.12 ? LIQ2 : LIQ;
+      const fx = Math.floor(x * RES), fy = Math.floor(y * RES), FW = (w + 2) * RES, FH = (h + 2) * RES, e = 2 * k;
+      const rim = fx < e || fy < e || fx >= FW - e || fy >= FH - e;
+      if (rim && (fx < e || fx >= FW - e) && (fy < e || fy >= FH - e)) return (fx < e && fy < e) ? RIMD : null;
+      if (rim) {
+        const near = fy < e || fx < e, i = near ? (fy < e ? fy : fx) : (fy >= FH - e ? fy - (FH - e) : fx - (FW - e));
+        let c = near ? RIML : RIMD;
+        if (i === 0) c = shift(c, 14); else if (i === e - 1) c = shift(c, -14);     // each plank lit on its outer edge
+        const along = fy < e || fy >= FH - e ? fx : fy;
+        if (along % (6 * k) === 0) c = shift(c, -20);                              // the joints between planks
+        if (along % (6 * k) === 2 && i === 1) c = hex('#3a3430');                   // a nail
+        return c;
+      }
+      if (fy < 4 * k || fx < 3 * k) return fy < 4 * k && fx >= 3 * k && fy >= 3 * k ? shift(LIP, 8) : LIP; // the inner side, in shade
+      if (fy === 5 * k && fx > 4 * k && fx < FW - 4 * k) return SHEEN;
+      if (fy === 5 * k + 1 && fx > 6 * k && fx < FW - 6 * k) return mixC(SHEEN, LIQ, 0.5);
+      if (salt === 73 && fx > 5 * k && fx < FW - 4 * k && fy > 6 * k && fy < FH - 3 * k && lowNoise(gx, gy, 3, salt) < 0.7) return fy <= 7 * k ? shift(HIDE, 14) : lowNoise(gx, gy, 2, salt + 1) > 0.6 ? shift(HIDE, -10) : HIDE;
+      return lowNoise(gx, gy, 5, salt) > 0.6 ? LIQ2 : LIQ;
     });
   };
   pit(cx + 2, cy - 8, 5, 3, 73); pit(cx + 2, cy - 2, 5, 3, 74); pit(cx + 9, cy - 5, 3, 3, 75);
   // a stirring pole laid across the far pit
-  for (let k = 0; k < 9 * RES; k++) { F((cx + 1) * RES + k, (cy - 3) * RES + (k >> 3), hex('#8b6a42')); F((cx + 1) * RES + k + 1, (cy - 3) * RES + (k >> 3) + 1, SHADE, 0.3); }
-  // drying frames: two posts and a pole, a hide laced into it with cords at its edges, hair side pale, ragged at the rim
+  for (let i = 0; i < 9 * RES; i++) {
+    const X = (cx + 1) * RES + i, Y = (cy - 3) * RES + Math.floor(i / (8 * k));
+    F(X, Y, hex('#a8865a')); F(X, Y + 1, hex('#8b6a42')); F(X, Y + 2, hex('#6b4a2b')); F(X + 1, Y + 3, SHADE, 0.3);
+  }
+  // drying frames (the flat view; iso stands them up as cards): two posts and a pole, a hide laced into it
   const HAIR = hex('#dcc8a0'), HAIR2 = hex('#cbb085'), RAG = hex('#a88a5c'), LACE = hex('#4a3620');
   const rack = (fx0, fy0, rows, salt) => {
     const w = Math.max(...rows.map(r => r[0] + r[1])) + 1, X = fx0 * RES, Y = fy0 * RES;
-    for (let fy = 0; fy < (rows.length + 2) * RES; fy++) for (const px of [X, X + (w + 1) * RES]) { F(px, fy + Y, hex('#6b4a2b')); F(px + 1, fy + Y, hex('#4a321e')); F(px + 2, fy + Y + 1, SHADE, 0.3); }
-    for (let fx = 0; fx <= (w + 1) * RES + 1; fx++) { F(X + fx, Y, hex('#8a6a46')); F(X + fx, Y + 1, hex(fx % 6 ? '#6b4a2b' : '#5b3e24')); }
+    for (let fy = 0; fy < (rows.length + 2) * RES; fy++) for (const px of [X, X + (w + 1) * RES]) for (let i = 0; i < 2 * k; i++) { F(px + i, fy + Y, hex(i < k ? '#7a5634' : '#4a321e')); F(px + 2 * k, fy + Y + 1, SHADE, 0.3); }
+    for (let fx = 0; fx <= (w + 1) * RES + 2 * k; fx++) for (let j = 0; j < k; j++) F(X + fx, Y + j, hex(j === 0 ? '#8a6a46' : fx % (6 * k) ? '#6b4a2b' : '#5b3e24'));
     shadowFine(put, fx0 + 1, fy0 + 1, 0, 0, w + 2, rows.length + 1, (x, y) => { const r = rows[Math.floor(y - 1)]; return r && x - 1 >= r[0] && x - 1 < r[0] + r[1]; }, 0.22);
     fineFill(put, fx0 + 1, fy0 + 1, 0, 0, w, rows.length, (x, y, gx, gy) => {
       const r = rows[Math.floor(y)];
       if (!r || x < r[0] || x >= r[0] + r[1]) return null;
       const edge = x < r[0] + 0.5 || x >= r[0] + r[1] - 0.5 || y >= rows.length - 0.5;
-      if (edge) return ((gx + gy) % 3 === 0) ? LACE : RAG;
+      if (edge) return ((gx + gy) % (3 * k) === 0) ? LACE : RAG;
       let col = x + y * 2 < w ? HAIR : HAIR2;
-      if (hash(gx, gy, salt) < 0.12) col = shift(col, -12);
-      if (lowNoise(gx, gy, 3, salt) > 0.72) col = mixC(col, RAG, 0.5);
+      if (lowNoise(gx, gy, 3 * k, salt) > 0.72) col = mixC(col, RAG, 0.5);
       return col;
     });
   };
@@ -2612,10 +2708,7 @@ function tannery(put, cx, cy, b) {
 function weavingShed(put, cx, cy, b) {
   const x0 = cx - 9, y0 = cy - 9, L = 13, D = 7, F = put.fine;
   if (!b.built) { shopFrame(put, x0, y0, L, D, b, false); return; }
-  for (let y = -9; y <= 11; y++) for (let x = -12; x <= 13; x++) {
-    const f = Math.hypot(x / 12.5, y / 10) + (lowNoise(cx + x, cy + y, 3, 81) - 0.5) * 0.35;
-    if (f < 1) put(cx + x, cy + y, hex('#8f8a5a'), Math.min(0.45, (1 - f) * 1.2));
-  }
+  yardWash(put, cx + 0.5, cy + 1, 12.5, 10, '#8f8a5a', 0.45, 1.2, 81);
   const C1 = hex('#a0704c'), C3 = hex('#7e5438');
   if (!ISO_BODY) weaveBody(put, cx, cy, x0, y0, L, D, F);
   // a line between two posts with fleeces and skeins hung over it
@@ -2652,25 +2745,42 @@ function weaveYard(put, cx, cy, F, C1, C3) {
   weaveCloth(F, cx, cy, C1, C3);
 }
 function weaveLine(F, X, Y) {
-  for (let fy = 0; fy < 4 * RES; fy++) for (const x of [0, 7 * RES]) { F(X + x, Y + fy, hex('#6b4a2b')); F(X + x + 1, Y + fy, hex('#4a321e')); F(X + x + 2, Y + fy + 1, SHADE, 0.3); }
-  for (let fx = 0; fx <= 7 * RES + 1; fx++) F(X + fx, Y, hex('#7a5a36'));
-  const FL = hex('#e9e1c8'), FL2 = hex('#cbbf9e'), FL3 = hex('#f4eedc');
-  for (const dx of [1, 5]) for (let fy = 1; fy < 6; fy++) for (let fx = 0; fx < 5; fx++) { // fleeces, curly
-    if ((fy === 5 && (fx === 0 || fx === 4))) continue;
-    const h = hash(X + dx * RES + fx, Y + fy, 84);
-    F(X + dx * RES + fx, Y + fy, fy === 5 || fx === 4 ? FL2 : h < 0.25 ? FL3 : h > 0.8 ? FL2 : FL);
-    if (fy === 5) F(X + dx * RES + fx + 1, Y + fy + 1, SHADE, 0.3);
+  const k = K2;
+  for (let fy = 0; fy < 4 * RES; fy++) for (const x of [0, 7 * RES]) for (let i = 0; i < 2 * k; i++) { F(X + x + i, Y + fy, hex(i < k ? '#7a5634' : '#4a321e')); F(X + x + 2 * k, Y + fy + 1, SHADE, 0.3); }
+  for (let fx = 0; fx <= 7 * RES + 2 * k; fx++) F(X + fx, Y, hex(fx % 4 ? '#7a5a36' : '#9a7a50'));
+  const FL = hex('#e9e1c8'), FL2 = hex('#d6cbad'), FL3 = hex('#f4eedc'), FLD = hex('#b9ac8c');
+  for (const dx of [1, 5]) for (let fy = 1; fy < 6 * k; fy++) for (let fx = 0; fx < 5 * k; fx++) { // fleeces, curly, lit to the left
+    const u = fx / (5 * k), foot = 5.5 * k + Math.sin(u * 7 + dx) * k * 0.5;
+    if (fy > foot) continue;
+    const curl = lowNoise(X + dx * RES + fx, Y + fy, 1.8 * k, 84);
+    let c = u < 0.35 ? FL3 : u < 0.7 ? FL : FL2;
+    if (curl > 0.64) c = shift(c, -14);
+    if (fy > foot - k || u > 0.9) c = FLD;
+    F(X + dx * RES + fx, Y + fy, c);
+    if (fy > foot - 1) F(X + dx * RES + fx + 1, Y + fy + 1, SHADE, 0.3);
   }
-  for (let fy = 1; fy < 6; fy++) for (let fx = 0; fx < 3; fx++) { // a skein of dyed yarn, twisted
-    F(X + 3 * RES + 1 + fx, Y + fy, ((fx + fy) % 3 === 0) ? hex('#9a7d50') : hex('#b89a6a'));
-    if (fy === 5) F(X + 3 * RES + 2 + fx, Y + fy + 1, SHADE, 0.3);
+  for (let fy = 1; fy < 6 * k; fy++) for (let fx = 0; fx < 3 * k; fx++) { // a skein of dyed yarn, twisted
+    const t = ((fx + fy) % (k * 3)) / (k * 3);
+    F(X + 3 * RES + k + fx, Y + fy, hex(t < 0.3 ? '#d0b482' : t < 0.75 ? '#b89a6a' : '#8a6c44'));
+    if (fy === 6 * k - 1) F(X + 3 * RES + 2 * k + fx, Y + fy + 1, SHADE, 0.3);
   }
 }
 function weaveCloth(F, cx, cy, C1, C3) {
-  // lengths of finished cloth, folded and stacked by the loom
-  const fx0 = (cx - 2) * RES, fy0 = (cy + 8) * RES;
-  for (let k = 0; k < 3; k++) for (let fx = 0; fx < 7; fx++) { F(fx0 + fx, fy0 + k * 2 - 4, k === 1 ? hex('#c8b48c') : C1); F(fx0 + fx, fy0 + k * 2 - 3, k === 1 ? hex('#a8946c') : C3); }
-  for (let fx = 0; fx < 7; fx++) F(fx0 + fx + 1, fy0 + 2, SHADE, 0.3);
+  // lengths of finished cloth, folded and stacked by the loom: each fold lit on top, its folded edge rounded at the right
+  const k = K2, fx0 = (cx - 2) * RES, fy0 = (cy + 8) * RES, W = 7 * k;
+  const PAL = [[shift(C1, 14), C1, C3, shift(C3, -14)], ['#dcc8a0', '#c8b48c', '#a8946c', '#8a7654'].map(hex), [shift(C1, 6), shift(C1, -6), shift(C3, -6), shift(C3, -20)]];
+  for (let s = 0; s < 3; s++) {
+    const P = PAL[s], Y = fy0 + (s - 2) * 2 * k, w = W - (s === 0 ? k : 0);
+    for (let fy = 0; fy < 2 * k; fy++) for (let fx = 0; fx < w; fx++) {
+      const t = fy / (2 * k);
+      let c = P[t < 0.25 ? 0 : t < 0.5 ? 1 : t < 0.8 ? 2 : 3];
+      if (fx >= w - 1) c = P[3];
+      else if (fx % (2 * k) === 0 && t > 0.25 && t < 0.8) c = shift(c, -6);                 // the weave's check, faint
+      F(fx0 + fx, Y + fy, c);
+    }
+  }
+  for (let fx = 0; fx < W; fx++) { F(fx0 + fx + k, fy0 + 2 * k, SHADE, 0.3); F(fx0 + fx + k, fy0 + 2 * k + 1, SHADE, 0.15); }
+  for (let fy = -4 * k; fy < 2 * k; fy++) F(fx0 + W, fy0 + fy + 1, SHADE, 0.25);
 }
 
 // The bloomery by the smithy: a squat shaft furnace of clay on a footing of stones, its throat glowing,
@@ -2681,7 +2791,11 @@ function bloomery(put, cx, cy, b) {
     const ST = ['#9c998e', '#827f75', '#b4b0a4'].map(hex);
     for (let a = 0; a < 26; a++) {
       const fx = Math.round((cx + Math.cos(a / 26 * 6.28) * 3.6) * RES), fy = Math.round((cy + 2 + Math.sin(a / 26 * 6.28) * 3) * RES);
-      if (hash(fx, fy, 101) < 0.85) { F(fx, fy, ST[2]); F(fx + 1, fy, ST[0]); F(fx, fy + 1, ST[1]); F(fx + 1, fy + 1, ST[1]); F(fx + 2, fy + 2, SHADE, 0.3); }
+      if (hash(fx, fy, 101) < 0.85) for (let j = 0; j <= 2 * K2; j++) for (let i = 0; i <= 2 * K2; i++) {
+        if ((i === 0 || i === 2 * K2) && (j === 0 || j === 2 * K2)) continue;
+        if (i === 2 * K2 || j === 2 * K2) { F(fx + i + 1, fy + j + 1, SHADE, 0.3); continue; }
+        F(fx + i, fy + j, i + j < K2 ? ST[2] : i + j < 2 * K2 + 1 ? ST[0] : ST[1]);
+      }
     }
     if (b.paid) heap(put, cx + 1, cy + 9, 2.4, 1.4, 107, l => hex(l > 0.3 ? '#b88a5c' : l > -0.3 ? '#a87a4e' : '#8a5e3c'));
     if (b.progress > 0) fineFill(put, cx, cy + 2, -3.5, -3, 3.5, 3, (x, y) => { const f = Math.hypot(x / 3.2, y / 2.6); return f < 1 && f > 1 - 0.3 * (1 + b.progress * 3) ? hex(x + y < 0 ? '#a87a54' : '#8a6a44') : null; });
@@ -2727,21 +2841,21 @@ function bloomFurnace(put, cx, cy, F) {
     if (d < 1) put(cx + x, cy - 9 + y, hex(d < 0.5 ? '#dcd8cc' : '#cfcabe'), 0.4 - d * 0.3);
   }
   // the tapping arch at the foot, glowing, a dribble of slag, and the bellows of hide beside it
-  const AX = cx * RES, AY = (cy + 3) * RES;
+  const AX = cx * 2, AY = (cy + 3) * 2, F2 = coarse(put);
   const arch = [[1, 0, 0], [2, 0, 0], [0, 1, 0], [1, 1, 2], [2, 1, 3], [3, 1, 0], [0, 2, 1], [1, 2, 4], [2, 2, 5], [3, 2, 1], [0, 3, 1], [1, 3, 3], [2, 3, 4], [3, 3, 2]];
-  for (const [x, y, c] of arch) F(AX + x - 1, AY + y, EMB[c]);
-  F(AX, AY + 4, EMB[4], 0.5); F(AX + 1, AY + 4, EMB[3], 0.45); F(AX + 1, AY + 5, EMB[2], 0.3);
+  for (const [x, y, c] of arch) F2(AX + x - 1, AY + y, EMB[c]);
+  F2(AX, AY + 4, EMB[4], 0.5); F2(AX + 1, AY + 4, EMB[3], 0.45); F2(AX + 1, AY + 5, EMB[2], 0.3);
 }
-function bloomBellows(put, cx, cy, F) {
-  const BX = (cx - 9) * RES, BY = (cy + 2) * RES;
+function bloomBellows(put, cx, cy, F0) {
+  const F = coarse(put), BX = (cx - 9) * 2, BY = (cy + 2) * 2;
   const BL = ['#a8865a', '#8a6a44', '#6b5034', '#4a321e', '#c4a272'].map(hex);
   for (let y = 0; y < 5; y++) for (let x = 0; x < 7; x++) {
     if ((y === 0 || y === 4) && (x === 0 || x === 6)) continue;
-    let c = y === 0 ? BL[4] : y === 4 ? BL[3] : x === 0 ? BL[0] : (x + y) % 3 === 0 ? BL[2] : BL[1]; // the hide in folds between boards
+    let c = y === 0 ? BL[4] : y === 4 ? BL[3] : x === 0 ? BL[0] : (x + y) % 3 === 0 ? BL[2] : BL[1];
     if (y === 2) c = BL[2];
     F(BX + x, BY + y, c);
   }
-  for (let k = 0; k < 4; k++) F(BX + 7 + k, BY + 2 + (k >> 1), BL[3]); // the nozzle toward the furnace
+  for (let k = 0; k < 4; k++) F(BX + 7 + k, BY + 2 + (k >> 1), BL[3]);
   for (let x = 0; x < 7; x++) F(BX + x + 1, BY + 5, SHADE, 0.35);
 }
 
@@ -2750,10 +2864,13 @@ function bloomBellows(put, cx, cy, F) {
 function smithy(put, cx, cy, b) {
   const x0 = cx - 8, y0 = cy - 9, L = 12, D = 7, F = put.fine;
   if (!b.built) { shopFrame(put, x0, y0, L, D, b, true); return; }
+  yardWash(put, cx + 1, cy, 13, 10.5, '#6e6a52', 0.5, 1.3, 91);
   for (let y = -10; y <= 11; y++) for (let x = -12; x <= 14; x++) {
     const f = Math.hypot(x / 13, y / 10.5) + (lowNoise(cx + x, cy + y, 3, 91) - 0.5) * 0.35;
-    if (f < 1) put(cx + x, cy + y, hex('#6e6a52'), Math.min(0.5, (1 - f) * 1.3));
-    if (f < 0.7 && hash(cx + x, cy + y, 92) < 0.06) F((cx + x) * RES + (hash(x, y, 97) < 0.5 ? 0 : 1), (cy + y) * RES, hex('#4a4640'), 0.6); // cinders
+    if (f < 0.7 && hash(cx + x, cy + y, 92) < 0.06) { // cinders, a fine px or two, lit on top
+      const fx = (cx + x) * RES + Math.floor(hash(x, y, 97) * RES), fy = (cy + y) * RES + Math.floor(hash(x, y, 98) * RES);
+      F(fx, fy, hex('#5a564e'), 0.7); F(fx + 1, fy, hex('#3a3630'), 0.7); F(fx + 1, fy + 1, SHADE, 0.2);
+    }
   }
   // charcoal clamp: a low dark mound, turf patches on it, the near side catching a little light, a vent smoking
   const kx = cx + 8, ky = cy - 5;
@@ -2783,26 +2900,26 @@ function smithy(put, cx, cy, b) {
   if (!ISO_BODY) smithyStack(put, sx, sy, F);
   if (!ISO_BODY) smithyYard(put, cx, cy, F);
 }
-function smithyStack(put, sx, sy, F) {
+function smithyStack(put, sx, sy, F0) {
+  const F = coarse(put);
   boxShadow(put, sx + 1, sy + 1, 4, 5, 0.35);
   fineFill(put, sx, sy, 0, 0, 4, 5, (x, y, gx, gy) => {
-    const fx = Math.floor(x * RES), fy = Math.floor(y * RES);
+    const fx = Math.floor(x * 2), fy = Math.floor(y * 2);
     if (fx >= 7 || fy >= 9) return hex('#6e6b62');
     if (fy % 3 === 2 || (fx + (fy / 3 | 0) * 2) % 4 === 0) return hex('#7c786d');
-    return fy % 3 === 0 ? hex('#c3bfb3') : hash(gx >> 2, fy, 98) < 0.5 ? hex('#b2aea2') : hex('#9e9a8e');
+    return fy % 3 === 0 ? hex('#c3bfb3') : hash(gx >> 3, fy, 98) < 0.5 ? hex('#b2aea2') : hex('#9e9a8e');
   });
-  for (const [x, y, c] of [[2, 2, 0], [3, 2, 1], [4, 2, 1], [5, 2, 0], [2, 3, 1], [3, 3, 5], [4, 3, 4], [5, 3, 1], [2, 4, 1], [3, 4, 4], [4, 4, 3], [5, 4, 2], [2, 5, 0], [3, 5, 2], [4, 5, 2], [5, 5, 0]]) F(sx * RES + x, sy * RES + y, EMB_S[c]);
-  F(sx * RES + 3, sy * RES - 3, hex('#f0b860'), 0.8); F(sx * RES + 6, sy * RES - 6, hex('#e08a3a'), 0.6);
-  // a puff of grey smoke drifting off
+  for (const [x, y, c] of [[2, 2, 0], [3, 2, 1], [4, 2, 1], [5, 2, 0], [2, 3, 1], [3, 3, 5], [4, 3, 4], [5, 3, 1], [2, 4, 1], [3, 4, 4], [4, 4, 3], [5, 4, 2], [2, 5, 0], [3, 5, 2], [4, 5, 2], [5, 5, 0]]) F(sx * 2 + x, sy * 2 + y, EMB_S[c]);
+  F(sx * 2 + 3, sy * 2 - 3, hex('#f0b860'), 0.8); F(sx * 2 + 6, sy * 2 - 6, hex('#e08a3a'), 0.6);
   fineFill(put, sx + 2, sy - 3, -1, -5, 7, 2, (x, y, gx, gy) => {
-    const d = Math.min(Math.hypot(x - 1.5, y + 1) / 2.2, Math.hypot(x - 4, y + 3.5) / 2) + (lowNoise(gx, gy, 2, 99) - 0.5) * 0.3;
+    const d = Math.min(Math.hypot(x - 1.5, y + 1) / 2.2, Math.hypot(x - 4, y + 3.5) / 2) + (lowNoise(gx, gy, 4, 99) - 0.5) * 0.3;
     return d < 1 ? [...hex(d < 0.45 ? '#dcd8cc' : d < 0.75 ? '#c8c4b8' : '#b8b4a8'), 0.55 - d * 0.35] : null;
   });
 }
-function smithyYard(put, cx, cy, F) {
-  // the anvil on its block: a lit face, a horn to the left, a dark waist; and a quench tub of staves and a hoop
-  const AX = (cx - 5) * RES, AY = (cy + 6) * RES;
-  logEnd(put, AX + 4, AY + 3, 2, 99, true);
+function smithyYard(put, cx, cy, F0) {
+  const F = coarse(put);
+  const AX = (cx - 5) * 2, AY = (cy + 6) * 2;
+  logEnd(put, (AX + 4) * K2, (AY + 3) * K2, 2, 99, true);
   const ANV = ['#c4c2bc', '#a4a29c', '#7a7872', '#4e4c48', '#3a3834'].map(hex);
   const anvil = ['..1110000...', '.111000000..', '2222233333..', '...3344....', '...3344....'];
   anvil.forEach((row, y) => [...row].forEach((ch, x) => {
@@ -2810,7 +2927,7 @@ function smithyYard(put, cx, cy, F) {
     F(AX - 2 + x, AY - 2 + y, ch === '0' || ch === '1' ? ANV[ch === '1' ? 0 : 1] : ch === '2' ? ANV[2] : ch === '3' ? ANV[3] : ANV[4]);
   }));
   for (let x = 0; x < 10; x++) F(AX - 1 + x, AY + 1, SHADE, 0.25);
-  const TX = (cx + 1) * RES, TY = (cy + 7) * RES, STV = hex('#6b4a2b'), STVL = hex('#8a6440'), HOOP = hex('#3e3c38'), WAT = hex('#34506a'), SKY = hex('#5a7890');
+  const TX = (cx + 1) * 2, TY = (cy + 7) * 2, STV = hex('#6b4a2b'), STVL = hex('#8a6440'), HOOP = hex('#3e3c38'), WAT = hex('#34506a'), SKY = hex('#5a7890');
   for (let y = 0; y < 6; y++) for (let x = 0; x < 6; x++) {
     const d = Math.hypot(x - 2.5, y - 2.5);
     if (d > 3.1) continue;
@@ -2830,13 +2947,13 @@ export const FOLK_FOOT = 2.5;     // world px from the cell's foot up to where t
 export const FOLK_FRAMES = 4;
 // hammer, scrape and loom bring their own block, hide or loom; the bare forms are for a workshop, where the anvil,
 // the drying frames and the loom are drawn already
-export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep', 'hammerBare', 'scrapeBare', 'loomBare', 'carry'];
+export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep', 'hammerBare', 'scrapeBare', 'loomBare', 'carry', 'sheepWalk'];
 export const FOLK_LOOKS = 8;      // 0-4 grown folk in dyed wool, 5 an elder, 6-7 the band in hides
 export const FOLK_OUTFITS = ['plain', 'hat', 'apron', 'cap', 'spear'];
 export const FOLK_COLS = FOLK_POSES.length * FOLK_FRAMES, FOLK_ROWS = 2 * 2 * FOLK_OUTFITS.length * FOLK_LOOKS;
 export const folkRow = (look, outfit, winter, ragged) => (((ragged ? 2 : 0) + (winter ? 1 : 0)) * FOLK_OUTFITS.length + outfit) * FOLK_LOOKS + look;
 
-const FW = 20, FH = 24;            // a cell in fine pixels; figures are drawn on a 16 x 20 frame set 2 in from the left
+const FW = 40, FH = 48;            // a cell in fine pixels (RES 4); figures stand on a 32 x 40 frame set 4 in from the left, 2 down
 const LOOKS = [
   // garb, dye [main, trim], winter dye, cloak, hair, hose, coif
   { kirtle: 0, dye: ['#b8a27a', '#7e6a48'], wdye: ['#8a7858', '#5c4c34'], cloak: '#6a5640', hair: '#4a3222', hose: '#7a6448' },
@@ -2929,176 +3046,293 @@ POSES.carry = POSES.walk; // a carrier on the road, a pack on the back (drawn in
 for (const k of ['hammer', 'scrape', 'loom']) POSES[k + 'Bare'] = POSES[k].map(f => ({ ...f, prop: null }));
 
 function drawFolkFigure(pose, fr, look, outfit, winter, ragged) {
+  // Drawn at 64 px a tile: the poses are worked out on the old 16 x 20 frame and laid here at twice the pixels
+  // (K), so a figure stands as tall as before with real shapes: a round head with an eye, nose and ear, hair,
+  // sleeves and hands, folds in the cloth, shoes with toes.
+  const K = 2;
   const px = new Array(FW * FH).fill(null);
-  const set = (x, y, c) => { x = Math.round(x) + 2; y = Math.round(y) + 1; if (x >= 0 && y >= 0 && x < FW && y < FH && c) px[y * FW + x] = c; };
-  const line = (x0, y0, x1, y1, c, from = 0) => {
-    const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) || 1;
-    for (let k = from; k <= n; k++) set(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, c);
+  const set = (x, y, c) => { x = Math.round(x) + 4; y = Math.round(y) + 2; if (x >= 0 && y >= 0 && x < FW && y < FH && c) px[y * FW + x] = c; };
+  const has = (x, y) => { x = Math.round(x) + 4; y = Math.round(y) + 2; return x >= 0 && y >= 0 && x < FW && y < FH && !!px[y * FW + x]; };
+  // a thick stroke from a to b (fine px), lit on its upper-left side, shaded on its lower-right
+  const limb = (ax, ay, bx, by, w, cs) => {
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1, L = Math.sqrt(L2);
+    let nx = -dy / L, ny = dx / L; if (nx + ny > 0) { nx = -nx; ny = -ny; }    // the normal toward the light
+    const r = w / 2;
+    for (let y = Math.floor(Math.min(ay, by) - r - 1); y <= Math.ceil(Math.max(ay, by) + r + 1); y++)
+      for (let x = Math.floor(Math.min(ax, bx) - r - 1); x <= Math.ceil(Math.max(ax, bx) + r + 1); x++) {
+        const qx = x + 0.5 - ax, qy = y + 0.5 - ay, u = Math.max(0, Math.min(1, (qx * dx + qy * dy) / L2));
+        const ex = qx - dx * u, ey = qy - dy * u;
+        if (ex * ex + ey * ey > r * r) continue;
+        const s = (ex * nx + ey * ny) / r;                 // 1 on the lit side, -1 on the far side
+        set(x, y, cs.length === 1 ? cs[0] : s > 0.45 ? cs[0] : s < -0.35 ? cs[2] : cs[1]);
+      }
   };
   const L = LOOKS[look], child = pose === 'child';
   const P = POSES[pose][fr];
   const sit = P.sit || 0, lean = P.lean || 0, drop = P.drop || 0;
-  // the build: a grown body is 16 fine pixels tall (a head of 4), a child's 11 (a head of 4)
+  // the build, on the old frame: a grown body is 16 tall (a head of 4), a child's 11
   const headTop = (child ? 8 : 2) + sit, shY = (child ? 12 : 6) + sit, hipY = (child ? 14 : 12) + sit;
-  const S = (child ? 0.5 : 1);
   let [cl, dk] = winter && !ragged ? L.wdye : L.dye;
   if (ragged) { cl = mixHex(cl, RAGGED, 0.55); dk = mixHex(dk, RAGGED, 0.4); }
-  const clL = shadeHex(cl, 18), clD = shadeHex(cl, -22), hose = ragged ? SKIN_D : winter ? shadeHex(L.hose, -12) : L.hose, hoseD = shadeHex(hose, -16);
+  const clL = shadeHex(cl, 18), clD = shadeHex(cl, -22), clF = shadeHex(cl, -10);
+  const hose = ragged ? SKIN_D : winter ? shadeHex(L.hose, -12) : L.hose, hoseD = shadeHex(hose, -16), hoseL = shadeHex(hose, 12);
   const cloaked = winter && !ragged && !child;
   const cloak = L.cloak, cloakL = shadeHex(cloak, 14), cloakD = shadeHex(cloak, -18);
-  const torsoX = r => 6 + Math.round(lean * (hipY - r) / Math.max(1, hipY - shY - drop)); // left edge of the body at row r
-  const top = shY + drop, hx = torsoX(top);
+  const tx = r => 6 + lean * (hipY - r) / Math.max(1, hipY - shY - drop);  // left edge of the body at old row r
+  const top = shY + drop, hx = Math.round(tx(top));
   const kirtle = L.kirtle && !child;
   const shoe = ragged ? SKIN_D : SHOE;
+  const Kp = v => v * K + 1;                                          // an old pixel's middle, in fine px
 
-  // arms: from the shoulder to the hand, a sleeve and a hand
-  const arm = (sx, sy, hand, c) => { if (!hand) return; line(sx, sy, hand[0], hand[1], c); set(hand[0], hand[1], SKIN); };
   const hands = P.hands || [[hx - 1, top + (child ? 3 : 5)], [hx + 4, top + (child ? 3 : 5)]];
-  const sleeve = cloaked ? cloak : cl, sleeveD = cloaked ? cloakD : clD;
+  const sleeve = cloaked ? [cloakL, cloak, cloakD] : [clL, cl, clD];
+  const sleeveB = cloaked ? [cloak, cloakD, shadeHex(cloak, -30)] : [cl, clD, shadeHex(cl, -34)];
   const shift = h => h && (child ? [h[0], h[1] + 6] : h);
   const hB = shift(hands[0]), hF = shift(hands[1]);
+  const hand = (h, lit) => { const x = Kp(h[0]) - 1, y = Kp(h[1]) - 1; set(x, y, lit ? SKIN_L : SKIN); set(x + 1, y, SKIN); set(x, y + 1, SKIN); set(x + 1, y + 1, SKIN_D); };
+  const arm = (sx, sy, h, cs, lit) => { if (!h) return; limb(Kp(sx), Kp(sy), Kp(h[0]), Kp(h[1]) - 0.5, child ? 2.2 : 2.8, cs); hand(h, lit); };
 
-  // tool behind the body when raised behind the head
+  // the tool: a shaft two fine px thick and a head of its own shape
   const tool = P.tool;
   const drawTool = () => {
     if (!tool) return;
-    const [kind, a, b] = tool, dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1, ux = dx / n, uy = dy / n;
-    if (kind === 'oar') { line(a[0], a[1], b[0], b[1], '#8a6a44'); set(b[0], b[1], '#6a5034'); set(b[0] - 1, b[1], '#6a5034'); return; }
-    line(a[0], a[1], b[0], b[1], HANDLE);
-    // the side the head turns to: downward, or forward when the shaft runs down
-    let pxv = -uy, pyv = ux; if (pyv < 0 || (Math.abs(pyv) < 0.3 && pxv < 0)) { pxv = -pxv; pyv = -pyv; }
-    const bx = b[0], by = b[1];
-    if (kind === 'hoe') { set(bx + pxv, by + pyv, METAL); set(bx + 2 * pxv, by + 2 * pyv, METAL_D); }
-    else if (kind === 'axe') { set(bx, by, METAL_D); set(bx + pxv, by + pyv, METAL); set(bx + pxv - ux, by + pyv - uy, METAL); set(bx - pxv, by - pyv, METAL_D); }
-    else if (kind === 'pick') { set(bx, by, METAL_D); set(bx + pxv, by + pyv, METAL); set(bx - pxv, by - pyv, METAL); set(bx + 2 * pxv - ux, by + 2 * pyv - uy, METAL_D); set(bx - 2 * pxv - ux, by - 2 * pyv - uy, METAL_D); }
-    else if (kind === 'hammer') { set(bx, by, METAL_D); set(bx + pxv, by + pyv, METAL); set(bx - pxv, by - pyv, METAL_D); set(bx + ux, by + uy, METAL); }
-    else if (kind === 'sickle') { set(bx + ux, by + uy, METAL); set(bx + ux + 1, by + uy + 1, METAL); set(bx + 1, by + 2, METAL_D); }
-    else if (kind === 'scraper') { set(bx, by, METAL); set(bx + 1, by, METAL_D); }
+    const [kind, a, b] = tool;
+    const ax = Kp(a[0]), ay = Kp(a[1]), bx = Kp(b[0]), by = Kp(b[1]);
+    const dx = bx - ax, dy = by - ay, n = Math.hypot(dx, dy) || 1, ux = dx / n, uy = dy / n;
+    let qx = -uy, qy = ux; if (qy < 0 || (Math.abs(qy) < 0.3 && qx < 0)) { qx = -qx; qy = -qy; }   // the side the head turns to
+    const at = (s, t, c) => set(bx + ux * s + qx * t, by + uy * s + qy * t, c);
+    if (kind === 'oar') {
+      limb(ax, ay, bx, by, 1.6, ['#a07e52', '#8a6a44', '#6a5034']);
+      for (let s = -4; s <= 0; s++) for (let t = -1; t <= 1; t++) at(s, t, t < 0 ? '#9a7a50' : t > 0 ? '#5a4430' : '#7a5c3c');
+      return;
+    }
+    limb(ax, ay, bx, by, 1.6, ['#94704a', HANDLE, '#5a3e24']);
+    if (kind === 'hoe') { for (let t = 1; t <= 4; t++) { at(0, t, t === 4 ? METAL_D : METAL); at(-1, t, METAL_D); } at(0, 0, METAL_D); }
+    else if (kind === 'axe') {
+      for (let t = -2; t <= 3; t++) for (let s = -2; s <= 1; s++) { if (t >= 2 && s < -1 + (t - 2)) continue; if (t <= -1 && s !== 0 && s !== -1) continue; at(s, t, t >= 2 ? (s === 1 ? '#d8d4c6' : METAL) : METAL_D); }
+    }
+    else if (kind === 'pick') { for (let t = -5; t <= 5; t++) { const s = -Math.round(Math.abs(t) * Math.abs(t) / 9); at(s, t, Math.abs(t) > 3 ? METAL_D : t < 0 ? METAL : '#8e8a7e'); at(s - 1, t, METAL_D); } }
+    else if (kind === 'hammer') { for (let t = -2; t <= 2; t++) for (let s = -1; s <= 1; s++) at(s, t, s === -1 || t === -2 ? '#c6c2b4' : t === 2 || s === 1 ? METAL_D : METAL); }
+    else if (kind === 'sickle') { for (let k = 0; k <= 7; k++) { const g = k / 7 * Math.PI * 1.1; at(1 + Math.sin(g) * 3, 3 - Math.cos(g) * 3 - 3, k > 5 ? METAL_D : METAL); } }
+    else if (kind === 'scraper') { for (let t = -2; t <= 2; t++) { at(1, t, METAL); at(2, t, Math.abs(t) === 2 ? METAL_D : '#c6c2b4'); } }
   };
   const behind = tool && tool[2][0] < hx + 1;
-  // props set beside the worker, drawn first
-  if (P.prop === 'block') { for (let x = 12; x <= 15; x++) for (let y = 13; y <= 16; y++) set(x, y, y === 13 ? '#8a7054' : x === 15 ? '#4e3c2a' : '#6a5440'); }
-  if (P.prop === 'hide') { line(15, 8, 15, 16, '#5a4028'); for (let y = 10; y <= 16; y++) for (let x = 12; x <= 14; x++) set(x, y, (x + y) % 3 ? '#c8a878' : '#b89566'); line(12, 9, 15, 9, '#5a4028'); }
-  if (P.prop === 'loom') { line(13, 1, 13, 16, '#6a4a2c'); line(15, 0, 15, 16, '#5a3e24'); line(13, 1, 15, 0, '#6a4a2c'); for (let y = 3; y <= 12; y++) set(14, y, y % 2 ? '#e2d6b8' : '#cfc2a0'); line(12, 13, 15, 13, '#6a4a2c'); }
+  // props set beside the worker, drawn first (old-frame boxes, filled at the finer grain)
+  const box = (x0, y0, x1, y1, f) => { for (let y = y0 * K; y <= y1 * K + 1; y++) for (let x = x0 * K; x <= x1 * K + 1; x++) set(x, y, f(x, y)); };
+  if (P.prop === 'block') {
+    box(12, 13, 15, 16, (x, y) => y <= 26 ? (y === 26 ? '#9a8060' : x % 5 === 1 ? '#7e6448' : '#8a7054') : x >= 30 ? '#4e3c2a' : y % 4 === 0 ? '#5e4a36' : '#6a5440');
+    for (let x = 25; x <= 30; x++) set(x, 25, x === 25 ? '#8e8a7e' : '#727064');    // the iron laid on it
+  }
+  if (P.prop === 'hide') {
+    limb(31, 15, 31, 33, 1.6, ['#6e5234', '#5a4028', '#45301e']); limb(24, 18, 31, 18, 1.4, ['#6e5234', '#5a4028', '#45301e']);
+    for (let y = 19; y <= 33; y++) for (let x = 24 + (y > 30 ? 1 : 0); x <= 30 - (y > 31 ? 1 : 0); x++) set(x, y, x === 24 ? '#d4b688' : (x * 3 + y * 5) % 7 === 0 ? '#b0905e' : x === 30 ? '#a8885c' : '#c8a878');
+  }
+  if (P.prop === 'loom') {
+    limb(27, 2, 27, 33, 1.6, ['#7a5a38', '#6a4a2c', '#4e3420']); limb(31, 0, 31, 33, 1.6, ['#6a4e30', '#5a3e24', '#42301c']);
+    limb(26, 2, 32, 0, 1.4, ['#7a5a38', '#6a4a2c', '#4e3420']);
+    for (let y = 5; y <= 25; y++) for (let x = 28; x <= 30; x++) set(x, y, (x + (y >> 1)) % 2 ? '#e2d6b8' : '#cfc2a0');
+    for (let x = 28; x <= 30; x++) set(x, 26, '#8a7a60');
+    for (let x = 28; x <= 30; x += 2) for (let y = 27; y <= 30; y++) set(x, y, '#9c8c70');   // warp weights hanging
+    limb(24, 27, 31, 27, 1.4, ['#7a5a38', '#6a4a2c', '#4e3420']);
+  }
   if (behind) drawTool();
   // the back arm, behind the body
-  arm(hx, top + 1, hB, sleeveD);
-  // legs: from the hip to the foot, two pixels wide; the back leg in shade
+  arm(hx + 0.5, top + 1, hB, sleeveB, false);
+  // legs, hip to foot, in hose; shoes with a toe forward
   if (!sit) {
     const feet = P.feet || STAND.feet;
-    const leg = (hipX, f, c) => {
-      const fx = f[0], fy = child ? f[1] : f[1];
-      line(hipX, hipY, fx, fy, c); line(hipX + 1, hipY, fx + 1, fy, c);
-      set(fx, fy + 1, shoe); set(fx + 1, fy + 1, shoe); if (!ragged) set(fx + 2, fy + 1, shadeHex(SHOE, 10));
+    const leg = (hipX, f, cs, front) => {
+      const fx = Kp(f[0]) + 0.5, fy = f[1] * K + 1.5;
+      limb(Kp(hipX) + 0.5, hipY * K + 1, fx, fy, child ? 2.4 : 3, cs);
+      const sy = f[1] * K + 2;
+      for (let x = Math.round(fx) - 2; x <= Math.round(fx) + 2 + (ragged ? 0 : 1); x++) { set(x, sy, x === Math.round(fx) - 2 ? shadeHex(shoe, 8) : shoe); set(x, sy + 1, shoe); }
+      if (!ragged) { set(Math.round(fx) - 1, sy, shadeHex(SHOE, 22)); set(Math.round(fx) + 3, sy + 1, shadeHex(SHOE, 10)); }
+      if (front && !ragged) set(Math.round(fx) + 2, sy, shadeHex(SHOE, 14));
     };
-    const fB = feet[0], fF = feet[1];
-    leg(6, fB, kirtle ? hoseD : hoseD);
-    leg(8, fF, hose);
+    leg(6, feet[0], [hose, hoseD, shadeHex(hose, -30)], false);
+    leg(8, feet[1], [hoseL, hose, hoseD], true);
   }
-  // the body: a tunic to the knee, or a kirtle to the ankle
-  for (let r = top; r <= hipY; r++) {
-    const x0 = torsoX(r);
-    for (let x = x0; x <= x0 + 3; x++) set(x, r, x === x0 ? clL : x === x0 + 3 ? clD : cl);
+  // the body: shoulders rounded, lit down the left, a fold or two in the cloth, a neck opening in the trim dye
+  const W = 8;
+  for (let y = top * K; y <= hipY * K + 1; y++) {
+    const x0 = Math.round(tx(y / K) * K);
+    for (let i = 0; i < W; i++) {
+      if (y === top * K && (i === 0 || i === W - 1)) continue;          // round shoulders
+      const c = i === 0 ? clL : i === 1 ? mixHex(clL, cl, 0.5) : i >= W - 2 ? clD : (i === 4 && y > top * K + 3) ? clF : cl;
+      set(x0 + i, y, c);
+    }
   }
-  const beltY = hipY - 2;
-  if (!child && !sit) for (let x = torsoX(beltY); x <= torsoX(beltY) + 3; x++) set(x, beltY, dk);
+  const neckX = Math.round(tx(top) * K);
+  if (!cloaked) { for (let i = 3; i <= 5; i++) set(neckX + i, top * K, dk); set(neckX + 4, top * K + 1, dk); if (!child) set(neckX + 5, top * K + 1, SKIN_D); }
+  const beltY = (hipY - 2) * K + 1;
+  if (!child && !sit) {
+    const bx = Math.round(tx(beltY / K) * K);
+    for (let i = 0; i < W; i++) { set(bx + i, beltY, dk); set(bx + i, beltY + 1, shadeHex(dk, -14)); }
+    set(bx + 6, beltY, METAL); set(bx + 6, beltY + 1, METAL_D);         // the buckle at the front
+    if (outfit !== 2) { set(bx + 5, beltY + 2, LEATHER); set(bx + 5, beltY + 3, LEATHER); set(bx + 6, beltY + 3, LEATHER_D); } // a pouch
+  }
   if (!sit && !child) {
-    // the hem, below the hip
-    const hemTo = kirtle ? 16 : hipY + 1;
+    // the skirts below the hip: a tunic to the knee, or a kirtle to the ankle, with folds
+    const hemTo = (kirtle ? 16 : hipY + 1) * K + 1;
     const fF = (P.feet || STAND.feet)[1][0], fB = (P.feet || STAND.feet)[0][0];
-    for (let r = hipY + 1; r <= hemTo; r++) {
-      const u = (r - hipY) / Math.max(1, hemTo - hipY);
-      const x0 = kirtle ? Math.round(6 - u * 1.2 + (fB < 5 ? -u : 0)) : 6, x1 = kirtle ? Math.round(9 + u * 1.2 + (fF > 8 || fB > 8 ? u : 0)) : 9;
+    for (let y = hipY * K + 2; y <= hemTo; y++) {
+      const u = (y - hipY * K - 1) / Math.max(1, hemTo - hipY * K - 1);
+      const x0 = Math.round(kirtle ? 12 - u * 2.6 + (fB < 5 ? -u * 2 : 0) : 12 - u), x1 = Math.round(kirtle ? 19 + u * 2.6 + (fF > 8 || fB > 8 ? u * 2 : 0) : 19 + u);
       for (let x = x0; x <= x1; x++) {
-        if (ragged && r === hemTo && (x + look) % 2 === 0) continue; // torn
-        set(x, r, x === x0 ? clL : x === x1 || r === hemTo ? clD : cl);
+        if (ragged && y >= hemTo - 1 && (x + look + (y === hemTo ? 1 : 0)) % 3 === 0) continue;   // torn
+        const fold = kirtle && (x - x0) % 4 === 3 && x < x1 - 1;
+        set(x, y, x === x0 ? clL : x >= x1 - 1 ? clD : y === hemTo ? clD : fold ? clF : cl);
       }
     }
-  } else if (child) { for (let x = 6; x <= 9; x++) set(x, hipY + 1, x === 9 ? clD : cl); }
-  if (ragged) { set(torsoX(top + 2) + 2, top + 2, clD); set(torsoX(top + 4) + 1, top + 4, shadeHex(cl, -30)); }
-  // the apron: leather down the front
-  if (outfit === 2 && !child) for (let r = top + 2; r <= hipY + 1; r++) { const x0 = torsoX(Math.min(r, hipY)) + 1; set(x0 + 1, r, LEATHER); set(x0 + 2, r, r > hipY ? LEATHER_D : LEATHER); if (r > top + 3) set(x0, r, LEATHER_D); }
-  // the cloak over the shoulders in winter
-  if (cloaked) for (let r = top; r <= top + 3; r++) { const x0 = torsoX(r) - (r > top ? 1 : 0), x1 = torsoX(r) + 3 + (r > top ? 1 : 0); for (let x = x0; x <= x1; x++) set(x, r, x === x0 ? cloakL : x === x1 || r === top + 3 ? cloakD : cloak); }
-  // the head: a round head, the face to the right, hair, coif, hat or hood on top
-  const hX = hx + (lean > 0 ? 1 : 0), hY = headTop + drop;
-  const hair = L.hair, hairD = shadeHex(hair, -20);
-  const H = (x, y, c) => set(hX + x, hY + y, c);
-  const face = P.look === -1 ? -1 : 1; // looking back over the shoulder
-  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
-    if ((y === 0 || y === 3) && (x === 0 || x === 3)) continue;
-    const fx = face > 0 ? x : 3 - x;
-    H(x, y, y === 3 ? (fx === 1 ? SKIN_D : SKIN) : fx >= 2 ? (fx === 2 ? SKIN_L : SKIN) : SKIN_D);
+  } else if (child) { for (let y = hipY * K + 2; y <= hipY * K + 3; y++) for (let x = 12; x <= 19; x++) set(x, y, x >= 18 ? clD : x === 12 ? clL : cl); }
+  if (ragged) { const rx = Math.round(tx(top + 2) * K); set(rx + 4, top * K + 5, clD); set(rx + 5, top * K + 6, clD); set(rx + 2, top * K + 9, shadeHex(cl, -30)); set(rx + 3, top * K + 9, shadeHex(cl, -30)); }
+  // the apron: leather down the front, its strings round the neck
+  if (outfit === 2 && !child) for (let y = top * K + 3; y <= hipY * K + 3; y++) {
+    const x0 = Math.round(tx(Math.min(y / K, hipY)) * K) + 3;
+    for (let i = 0; i <= 4; i++) set(x0 + i, y, i === 0 ? '#7c5a3c' : i === 4 || y > hipY * K + 2 ? LEATHER_D : LEATHER);
   }
-  const back = face > 0 ? 0 : 3, back2 = face > 0 ? 1 : 2;
+  // the cloak over the shoulders in winter, hanging to the waist
+  if (cloaked) for (let y = top * K - 1; y <= top * K + 8; y++) {
+    const ext = y < top * K + 1 ? 0 : y < top * K + 3 ? 1 : 2, x0 = Math.round(tx(y / K) * K) - ext, x1 = Math.round(tx(y / K) * K) + W - 1 + ext;
+    for (let x = x0; x <= x1; x++) set(x, y, x <= x0 + 1 ? cloakL : x >= x1 - 1 || y === top * K + 8 ? cloakD : (x - x0) % 4 === 2 && y > top * K + 2 ? shadeHex(cloak, -8) : cloak);
+  }
+  if (cloaked) { const cx0 = Math.round(tx(top) * K); set(cx0 + 5, top * K + 1, '#a89a6a'); }   // the brooch
+  // the head: a round head, the face to the right, an eye, a nose, an ear; hair, coif, hat or hood on top
+  const face = P.look === -1 ? -1 : 1;                                // looking back over the shoulder
+  const cx = (hx + (lean > 0 ? 1 : 0)) * K + 4, cy = (headTop + drop) * K + 4;  // the head's middle, fine px
+  const R = 3.9;
+  const hair = L.hair, hairD = shadeHex(hair, -22), hairL = shadeHex(hair, 18);
+  const inHead = (x, y) => { const a = x + 0.5 - cx, b = y + 0.5 - cy; return a * a + b * b <= R * R; };
   const hood = cloaked && outfit !== 3;
-  if (hood) {
-    H(1, -1, cloakL); H(2, -1, cloak); H(0, 0, cloakL); H(1, 0, cloak); H(2, 0, cloak); H(3, 0, cloakD);
-    H(back, 1, cloak); H(back2, 1, cloakD); H(back, 2, cloakD); H(back, 3, cloakD); H(back2, 3, cloakD);
-    H(-1 * (face > 0 ? 1 : -1) + (face > 0 ? 0 : 3), 2, cloakD);
-  } else {
-    const hc = L.coif && !ragged ? L.coif : hair, hcD = L.coif && !ragged ? shadeHex(L.coif, -26) : hairD;
-    H(1, 0, hc); H(2, 0, hc); H(back, 1, hcD); H(back2, 1, hc); H(face > 0 ? 2 : 1, 0, hc);
-    if (!L.coif || ragged) { H(back, 2, hairD); }
-    if (L.coif && !ragged) { H(back, 2, hcD); H(back, 3, hcD); }
-    if (L.kirtle && !L.coif && !child) { H(back, 3, hairD); set(hx, top, hairD); set(hx, top + 1, hairD); } // long hair down the back
-    if (outfit === 1 && !winter) { H(-1, 1, STRAW_D); H(4, 1, STRAW_D); for (let x = 0; x < 4; x++) H(x, 1, x < 2 ? STRAW : STRAW_D); H(1, 0, STRAW); H(2, 0, STRAW); H(1, -1, STRAW); H(2, -1, STRAW_D); }
-    if (outfit === 3) { H(0, 0, CAP); H(1, 0, shadeHex(CAP, 16)); H(2, 0, CAP); H(3, 0, shadeHex(CAP, -14)); H(back, 1, shadeHex(CAP, -14)); H(1, -1, CAP); }
+  const coif = L.coif && !ragged;
+  for (let y = Math.floor(cy - R); y <= Math.ceil(cy + R); y++) for (let x = Math.floor(cx - R); x <= Math.ceil(cx + R); x++) {
+    if (!inHead(x, y)) continue;
+    const a = (x + 0.5 - cx) * face, b = y + 0.5 - cy;                // a > 0 toward the face
+    const lit = -(x + 0.5 - cx) * 0.6 - b * 0.8;
+    let c = lit > 1.6 ? SKIN_L : lit < -1.8 ? SKIN_D : SKIN;
+    const hairy = b < -1.2 + Math.max(0, -a) * 0.2 || (a < -0.6 && b < 2.2) || (a < 0.6 && b < -0.6);
+    if (hairy && !hood) c = coif ? (lit > 0.8 ? '#ece4d0' : lit < -1.2 ? shadeHex(L.coif, -26) : L.coif) : (lit > 1.2 ? hairL : lit < -1.0 || (x + y) % 3 === 0 ? hairD : hair);
+    set(x, y, c);
   }
-  if (outfit === 3 && cloaked) { H(0, 0, CAP); H(1, 0, shadeHex(CAP, 16)); H(2, 0, CAP); H(1, -1, CAP); }
+  if (!hood) {
+    set(cx + face * 1.5 - 0.5, cy - 0.5, '#2a2018');                  // the eye
+    set(cx + face * 1.5 - 0.5, cy - 1.5, coif ? shadeHex(L.coif, -26) : hairD); // the brow
+    set(cx + face * 4 - 0.5, cy + 0.5, SKIN_D);                    // the nose, one px proud of the face
+    set(cx + face * 2 - 0.5, cy + 2.5, '#9a6a4e');                    // the mouth
+    if (!coif) set(cx - face * 0.6 - 0.5, cy + 0.5, SKIN_D);           // the ear
+    if (L.elder) { set(cx + face * 2.5 - 0.5, cy + 3.5, '#d8d4c8'); set(cx + face * 1.5 - 0.5, cy + 3.5, '#c8c4b8'); set(cx + face * 3.5 - 0.5, cy + 2.5, '#c8c4b8'); } // a beard
+    // long hair down the back, or the coif's tail
+    if (kirtle && !coif) for (let y = cy + 1; y <= top * K + 5; y++) { set(cx - face * 3 - 0.5, y, hairD); set(cx - face * 2 - 0.5, y, y > cy + 3 ? hair : hairD); }
+    if (coif) for (let y = cy + 1; y <= cy + 5; y++) { set(cx - face * 3 - 0.5, y, shadeHex(L.coif, -26)); set(cx - face * 2 - 0.5, y, L.coif); }
+    if (outfit === 1 && !winter) {                                    // the straw hat, a wide brim and a crown
+      for (let x = -6; x <= 6; x++) { set(cx + x - 0.5, cy - 1.5, x < -3 ? STRAW : STRAW_D); set(cx + x - 0.5, cy - 0.5, Math.abs(x) > 4 ? STRAW_D : null); }
+      for (let y = -5; y <= -2; y++) for (let x = -3; x <= 3; x++) if (!(y === -5 && Math.abs(x) === 3)) set(cx + x - 0.5, cy + y - 0.5, y === -2 ? '#8a6a3a' : x < 0 ? STRAW : (x + y) % 2 ? STRAW_D : STRAW);
+    }
+  }
+  if (hood) {                                                         // the hood leaves the face open
+    for (let y = Math.floor(cy - R - 1); y <= Math.ceil(cy + R + 1); y++) for (let x = Math.floor(cx - R - 1); x <= Math.ceil(cx + R + 1); x++) {
+      const a = (x + 0.5 - cx), b = y + 0.5 - cy, r = Math.hypot(a, b);
+      if (r > R + 1) continue;
+      if (a * face > 0.8 && b > -1.6 && r < R + 0.6) continue;
+      const lit = -a * 0.6 - b * 0.8;
+      set(x, y, lit > 1.5 ? cloakL : lit < -1.6 ? cloakD : cloak);
+    }
+    set(cx + face * 1.8 - 0.5, cy + 0.5, '#2a2018');
+    set(cx + face * 4 - 0.5, cy + 1.5, SKIN_D);
+  }
+  if (outfit === 3) {                                                 // the boatman's red cap, its tip falling back
+    const capL = shadeHex(CAP, 16), capD = shadeHex(CAP, -14);
+    for (let y = -5; y <= -2; y++) for (let x = -4; x <= 4; x++) {
+      if ((x * x) / 16 + ((y + 2) * (y + 2)) / 10 > 1.05) continue;
+      set(cx + x - 0.5, cy + y - 0.5, x < -1 ? capL : x > 2 || y === -2 ? capD : CAP);
+    }
+    set(cx - face * 4 - 0.5, cy - 3.5, capD); set(cx - face * 5 - 0.5, cy - 2.5, capD);
+  }
   // the front arm and the tool, over the body
-  arm(hx + 3, top + 1, hF, sleeve);
-  if (!P.hands) set(hF[0], hF[1] - 1, sleeve);
+  arm(hx + 3, top + 1, hF, sleeve, true);
   if (!behind) drawTool();
-  if (hF && tool && tool[0] !== 'oar') set(hF[0], hF[1], SKIN_L);
+  if (hF && tool && tool[0] !== 'oar') hand(hF, true);
   // a hunter's spear, upright in the front hand when walking or standing
   if (outfit === 4 && (pose === 'walk' || pose === 'idle') && !child) {
-    const sx = Math.min(15, hF[0] + 1);
-    line(sx, 0, sx, 17, HANDLE); set(sx, 0, METAL); set(sx, 1, METAL_D); set(hF[0], hF[1], SKIN_L);
+    const sx = Math.min(31, Kp(hF[0]) + 2);
+    limb(sx, 3, sx, 35, 1.4, ['#94704a', HANDLE, '#5a3e24']);
+    for (let y = -2; y <= 3; y++) { const w = y < 0 ? 0 : y < 3 ? 1 : 0; for (let x = -w; x <= w; x++) set(sx + x - 0.5, y, x < 0 || y < 1 ? '#c6c2b4' : METAL); }
+    hand(hF, true);
   }
   if (pose === 'carry') drawPack(set, top);
   return px;
 }
 
-// A sheep side-on, facing right, lit from the top left like the folk. coat: 0 off-white, 1 brown, 2 black;
-// wool: 0 shaggy (spring, before the shearing), 1 shorn (summer and autumn), 2 thick (winter).
+// A sheep side-on, facing right, lit from the top left like the folk. coat: 0 off-white, 1 brown, 2 black.
+// One fleece the year round (Dustin 2026-12-02: the sheep do not change with the season). Drawn at 64 px a tile:
+// a fleece of round curls, a long face with an eye and an ear, legs with knees and dark hooves.
 // Frames: 0 standing, 1 head down at the grass, 2-3 walking.
-export const SHEEP_COATS = 3, SHEEP_WOOLS = 3;
+export const SHEEP_COATS = 3, SHEEP_WOOLS = 1;
 const SHEEP_PAL = [
-  [['#ece5d3', '#d8cfba', '#b7ac94', '#9c907a'], ['#e6d9c4', '#d2c2aa', '#b4a38a', '#9a8a72']],   // off-white: fleece, shorn
-  [['#a3805c', '#8a6a4a', '#6e5339', '#5a432e'], ['#b08e70', '#977657', '#7a5d43', '#634a34']],   // brown
-  [['#5a544d', '#45403a', '#332f2b', '#262320'], ['#6a625a', '#544d46', '#403a34', '#2f2a26']],   // black
+  ['#f2ecdc', '#e2d9c4', '#c9bea6', '#a89c84', '#8c806a'],   // off-white: light to deep
+  ['#b08c66', '#9a7854', '#7f6142', '#664c33', '#523c28'],   // brown
+  ['#6a635b', '#544e47', '#403b35', '#2f2b27', '#221f1c'],   // black
 ];
-function drawSheepFigure(fr, coat, wool) {
+function drawSheepFigure(fr, coat) {
   const px = new Array(FW * FH).fill(null);
-  const set = (x, y, c) => { x += 2; y += 1; if (x >= 0 && y >= 0 && x < FW && y < FH) px[y * FW + x] = c; };
-  const shorn = wool === 1, shaggy = wool === 0, thick = wool === 2;
-  const [L, B, D, DD] = SHEEP_PAL[coat][shorn ? 1 : 0];
-  const face = coat === 2 ? '#1e1a16' : '#2e261e', faceL = coat === 2 ? '#3a332c' : '#4a3d30', leg = coat === 2 ? '#1e1a16' : '#30281f';
-  const foot = 16;                                     // the hooves stand on this fine row
-  const walk = fr >= 2, down = fr === 1;
-  // the body: an oval of wool, bigger before the shearing and in winter
-  const x0 = shorn ? 4 : 3, x1 = shorn ? 11 : 12, top = shorn ? 10 : thick ? 8 : 9, bot = shorn ? 13 : 14;
-  const cx = (x0 + x1) / 2, cy = (top + bot) / 2, rx = (x1 - x0) / 2 + 0.5, ry = (bot - top) / 2 + 0.5;
-  // legs first, so the wool hangs over them
-  const legs = fr === 2 ? [[5, -1], [7, 1], [9, 1], [11, -1]] : fr === 3 ? [[5, 1], [7, -1], [9, -1], [11, 1]] : [[5, 0], [7, 0], [9, 0], [11, 0]];
-  for (const [x, o] of legs) for (let y = bot; y <= foot; y++) set(x + (y === foot ? o : 0), y, x === 7 || x === 11 ? leg : faceL);
-  for (let y = top - 1; y <= bot + 1; y++) for (let x = x0 - 1; x <= x1 + 1; x++) {
-    const nx = (x - cx) / rx, ny = (y - cy) / ry, r = nx * nx + ny * ny;
-    const tuft = ((x * 7 + y * 13) % 5) / 5;          // curls make the edge uneven
-    if (r > (shorn ? 1.0 : 0.95 + tuft * 0.35)) continue;
-    const lit = -nx * 0.55 - ny * 0.9 + (shorn ? 0 : (tuft - 0.5) * 0.5);
-    set(x, y, lit > 0.45 ? L : lit > -0.25 ? B : lit > -0.8 ? D : DD);
+  const set = (x, y, c) => { x = Math.round(x) + 4; y = Math.round(y) + 2; if (x >= 0 && y >= 0 && x < FW && y < FH && c) px[y * FW + x] = c; };
+  const W5 = SHEEP_PAL[coat];
+  const face = coat === 2 ? '#1c1814' : '#2c241c', faceL = coat === 2 ? '#3a332c' : '#54463a', faceD = coat === 2 ? '#121010' : '#1e1812';
+  const leg = coat === 2 ? '#1e1a16' : '#3a3026', legL = coat === 2 ? '#3a332c' : '#5a4a3a', hoof = '#161210';
+  const foot = 35;                                       // the hooves' last row
+  // frames 0 standing, 1 grazing, 2-3 the old two-step walk; 4-7 a smoother walk (Dustin 2026-12-02): the legs move
+  // in diagonal pairs through four steps, each foot swinging from the knee and lifting as it comes forward,
+  // the body rising a px as the legs pass under it
+  const step = fr >= 4 ? fr - 4 : -1, down = fr === 1;
+  const bob = step === 1 || step === 3 ? -1 : 0;
+  // the body: an oval of fleece, ~18 x 10 fine px
+  const x0 = 6, x1 = 25, top = 17 + bob, bot = 28 + bob;
+  const cx = (x0 + x1) / 2, cy = (top + bot) / 2, rx = (x1 - x0) / 2, ry = (bot - top) / 2;
+  // legs first, so the fleece hangs over them; the far pair darker
+  const sw = fr === 2 ? 1 : fr === 3 ? -1 : 0;
+  // [x, near, phase]: near hind with far fore, far hind with near fore
+  const legs = [[10, false, 0.5], [14, true, 0], [20, false, 0], [23, true, 0.5]];
+  for (const [x, near, ph] of legs) {
+    let o = sw * (near === (x < 16) ? 1 : -1), lift = 0;
+    if (step >= 0) {
+      const a = (step / 4 + ph) * Math.PI * 2;
+      o = Math.round(Math.cos(a) * 2);                    // the foot ahead (+) or behind (-)
+      lift = Math.sin(a) < -0.5 ? 1 : 0;                  // lifted as it swings forward (the foot on the ground goes back)
+    }
+    const knee = foot - 5, end = foot - lift;
+    for (let y = bot - 2; y <= end; y++) {
+      const xx = x + (y > knee ? Math.round(o * (y - knee) / (end - knee)) : 0);
+      const hoofRow = y >= end - 1;
+      set(xx, y, hoofRow ? hoof : near ? legL : leg); set(xx + 1, y, hoofRow ? hoof : leg);
+      if (y === knee && near) set(xx, y, leg);            // the knee
+    }
   }
-  // shaggy wool hangs in locks below the belly
-  if (shaggy) for (let x = x0 + 1; x <= x1 - 1; x += 2) set(x, bot + 1, D);
-  if (thick) { set(x0 + 2, top - 1, L); set(x0 + 5, top - 1, L); }
-  // the head: a small dark face, an ear back; up, or down at the grass
-  const hx = x1 + (shorn ? 1 : 0), hy = down ? bot + 1 : top - (shorn ? 0 : 1);
-  if (down) { set(hx, hy - 2, face); set(hx, hy - 1, face); set(hx + 1, hy - 1, faceL); set(hx + 1, hy, face); set(hx + 2, hy, face); set(hx + 1, hy + 1, face); set(hx - 1, hy - 2, faceL); }
-  else { set(hx, hy + 1, face); set(hx, hy + 2, face); set(hx + 1, hy, faceL); set(hx + 1, hy + 1, face); set(hx + 2, hy + 1, face); set(hx + 2, hy + 2, face); set(hx, hy, faceL); set(hx - 1, hy, face); }
-  // a tail at the back
-  set(x0 - 1, top + 1, shorn ? D : B);
+  // the fleece: curls of a few px each, lit from the top left, in five tones
+  for (let y = top - 2; y <= bot + 2; y++) for (let x = x0 - 2; x <= x1 + 2; x++) {
+    const nx = (x + 0.5 - cx) / rx, ny = (y + 0.5 - cy) / ry, r = nx * nx + ny * ny;
+    // curls: a lumpy edge from small rounded bumps
+    const bump = 0.12 * Math.cos(Math.atan2(ny, nx) * 9 + coat) + 0.05 * Math.cos(Math.atan2(ny, nx) * 15);
+    if (r > 1 + bump) continue;
+    // each curl shades from its own top-left, so the fleece reads as tufts, not a flat oval
+    const ux = ((x - x0) % 4 + 4) % 4, uy = ((y - top + ((x >> 2) & 1) * 2) % 4 + 4) % 4;
+    const curl = (ux === 0 || uy === 0) ? 0.25 : (ux === 3 || uy === 3) ? -0.3 : 0;
+    const lit = -nx * 0.55 - ny * 0.85 + curl;
+    set(x, y, W5[lit > 0.6 ? 0 : lit > 0.05 ? 1 : lit > -0.45 ? 2 : lit > -0.95 ? 3 : 4]);
+  }
+  // the head: a long dark face, the eye, the ear back, a woolly poll; up, or down at the grass
+  // a neck of wool, then the head: a long dark face with the muzzle lowest; up, or down at the grass
+  const hx = x1 - 2, hy = down ? bot - 4 : top - 2;
+  const rows = down ? [[0, 3], [0, 4], [1, 5], [2, 6], [3, 6], [4, 6]] : [[1, 3], [0, 4], [0, 5], [1, 6], [2, 6]];
+  rows.forEach(([a, b], y) => { for (let x = a; x <= b; x++) set(hx + x, hy + y, x === a || y === 0 ? faceL : y === rows.length - 1 || x === b ? faceD : face); });
+  if (down) for (let y = 0; y < 3; y++) set(hx - 1, hy + y + 1, W5[2]);   // the neck reaching down
+  else for (let y = 3; y <= 6; y++) for (let x = -2; x <= 0; x++) set(hx + x, hy + y, x === -2 ? W5[1] : y > 5 ? W5[3] : W5[2]);   // a woolly neck up to the head
+  const ey = down ? 2 : 2, ex = down ? 3 : 3;
+  set(hx + ex, hy + ey, '#0c0a08');                       // the eye
+  set(hx + ex, hy + ey - 1, coat === 2 ? '#4a423a' : '#6a5a48');
+  set(hx - 1, hy + 1, faceL); set(hx - 2, hy + 2, face);  // the ear back
+  for (const [x, y] of [[1, -1], [2, -1], [0, 0]]) set(hx + x, hy + y, W5[1]);       // wool on the poll
+  // the tail at the back
+  set(x0 - 2, top + 3, W5[2]); set(x0 - 2, top + 4, W5[3]); set(x0 - 3, top + 4, W5[3]); set(x0 - 2, top + 5, W5[3]);
   return px;
 }
 
@@ -3124,7 +3358,7 @@ export function drawFolkSheet() {
     FOLK_POSES.forEach((pose, p) => {
       for (let fr = 0; fr < FOLK_FRAMES; fr++) {
         const ox = (p * FOLK_FRAMES + fr) * cwF, oy = row * chF;
-        if (pose === 'sheep') { blit(drawSheepFigure(fr, look % SHEEP_COATS, outfit % SHEEP_WOOLS), ox, oy); continue; }
+        if (pose === 'sheep' || pose === 'sheepWalk') { blit(drawSheepFigure(fr + (pose === 'sheepWalk' ? 4 : 0), look % SHEEP_COATS), ox, oy); continue; }
         blit(drawFolkFigure(pose, fr, look, outfit, winter, ragged), ox, oy);
       }
     });
@@ -3217,10 +3451,12 @@ export function drawWaymark(c, world, nb) {
 // A carrier's pack: a bundle of goods in a hide wrap, roped, riding high on the back (the figure faces right).
 const PACK = ['#a07e56', '#8a6a46', '#6e5236', '#c4a478', '#4a3622'];
 function drawPack(set, top) {
-  for (let y = top - 1; y <= top + 6; y++) for (let x = 1; x <= 6; x++) {
-    if ((y === top - 1 || y === top + 6) && (x === 1 || x === 6)) continue;
-    set(x, y, y === top - 1 ? PACK[3] : x === 1 ? PACK[2] : y === top + 6 ? PACK[2] : (x + y) % 4 === 0 ? PACK[1] : PACK[0]);
+  // fine px (the figure's own grain): a hide-wrapped bundle from just above the shoulder to the waist
+  const y0 = top * 2 - 2, y1 = top * 2 + 13;
+  for (let y = y0; y <= y1; y++) for (let x = 2; x <= 13; x++) {
+    if ((y === y0 || y === y1) && (x === 2 || x === 13)) continue;
+    set(x, y, y === y0 ? PACK[3] : x <= 3 ? PACK[2] : x >= 12 || y === y1 ? PACK[2] : (x * 3 + y * 5) % 11 === 0 ? PACK[1] : x <= 5 ? shadeHex(PACK[0], 8) : PACK[0]);
   }
-  for (let x = 1; x <= 6; x++) set(x, top + 2, PACK[4]);          // the rope round it
-  set(7, top, PACK[4]); set(8, top + 1, PACK[4]); set(8, top + 2, PACK[4]); // the strap over the shoulder
+  for (let x = 2; x <= 13; x++) { set(x, y0 + 5, PACK[4]); set(x, y0 + 11, PACK[4]); }   // the ropes round it
+  for (let k = 0; k <= 4; k++) set(14 + k * 0.6, y0 + 2 + k, PACK[4]);                      // the strap over the shoulder
 }

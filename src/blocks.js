@@ -169,56 +169,98 @@ function paintRoof(pal, thatch, salt, lit) {
   out.hi = true;
   return out;
 }
+// Wall and stuff painters, at the full 64 px a tile (R art px a world px): structure from shapes and edges, each
+// stone, board or plank lit on its top and left and shaded on its lower right, no busy speckle (Dustin 2026-12-02).
+const hiP = fn => { fn.hi = true; return fn; };
+// dressed stone in courses of uneven height, stones of uneven length, each with its own tone and edges
 function paintStone(salt, pal = STONE, mortar = MORTAR) {
-  return (f, W, H) => {
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const course = Math.floor(y / 3), off = course % 2 ? 2 : 0;
-      let col = pal[Math.floor(hash((x + off) >> 2, course, salt) * pal.length)];
-      if (y % 3 === 2 || (x + off) % 4 === 3) col = mortar;
-      f(x, y, col);
+  return hiP((f, W, H, R = RES) => {
+    const k = R / 2, courses = [];
+    for (let y = 0, i = 0; y < H; i++) { const h = Math.round((hash(i, 3, salt) < 0.5 ? 2.5 : 3.5) * k); courses.push([y, h, i]); y += h; }
+    for (const [cy, ch, ci] of courses) {
+      // the stones of this course: lengths 3-6 world px, each course starting at its own offset
+      const cuts = []; for (let x = -Math.round(hash(ci, 5, salt) * 4 * k), j = 0; x < W; j++) { const w = Math.round((3 + hash(ci, j, salt + 2) * 3) * k); cuts.push([x, w, j]); x += w; }
+      for (const [sx, sw, sj] of cuts) {
+        const tone = pal[Math.floor(hash(sj, ci, salt + 4) * pal.length)], bump = (hash(sj, ci, salt + 6) - 0.5) * 10;
+        for (let y = cy; y < Math.min(H, cy + ch); y++) for (let x = Math.max(0, sx); x < Math.min(W, sx + sw); x++) {
+          const u = x - sx, v = y - cy;
+          let col;
+          if (v === ch - 1 || u === sw - 1) col = mortar;                                    // the mortar joints
+          else if (v === 0 || u === 0) col = sh(tone, 14 + bump);                            // lit edge
+          else if (v === ch - 2 || u === sw - 2) col = sh(tone, -14 + bump);                 // shaded edge
+          else col = sh(tone, bump + ((u + v * 2) % 7 === 0 && hash(x, y, salt) < 0.5 ? -6 : 0));
+          f(x, y, col);
+        }
+      }
     }
-  };
+  });
 }
 
-// horizontal boards (weatherboard on the post mill, plank sheds): boards 3 fine px deep, a dark gap under each
+// horizontal boards (sheds, the post mill): 1.5 world px deep, lit along the top, a dark lap under each,
+// butt joints staggered, a nail head at each
 function paintBoards(salt, pal = ['#a68c68', '#9a8060', '#b09670', '#a08664']) {
-  const BD = pal.map(hex), GAP = hex('#6e5a42');
-  return (f, W, H) => {
+  const BD = pal.map(hex), GAP = hex('#5e4a34');
+  return hiP((f, W, H, R = RES) => {
+    const bh = Math.round(1.5 * R), seg = 16 * R;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      let col = y % 3 === 2 ? GAP : BD[Math.floor(hash(y / 3 | 0, x >> 3, salt) * BD.length)];
-      if (y % 3 === 0) col = sh(col, 10);
-      if (x % 16 === 15 && y % 3 !== 2) col = sh(col, -14);
+      const row = Math.floor(y / bh), v = y % bh, xs = x + (row % 3) * Math.round(seg / 3), j = Math.floor(xs / seg), u = xs % seg;
+      let col = BD[Math.floor(hash(row, j, salt) * BD.length)];
+      col = sh(col, (hash(row * 7 + (u >> 4), v, salt + 1) - 0.5) * 6);                 // long grain
+      if (v === 0) col = sh(col, 12); else if (v === bh - 1) col = GAP; else if (v === bh - 2) col = sh(col, -10);
+      if (u === 0 && v < bh - 1) col = sh(GAP, 8);
+      if ((u === 2 || u === seg - 3) && v === 2) col = hex('#3a3026');                   // nails
       f(x, y, col);
     }
-  };
+  });
 }
-// upright planks with dark joints (tannery and weaving sheds)
+// upright planks with dark joints (sheds): 2.5 world px wide, grain up the plank, a knot here and there, the foot weathered
 function paintPlanks(salt) {
-  const PL = ['#8a6a46', '#7d5f3e', '#94744e'].map(hex), JOINT = hex('#4a3620');
-  return (f, W, H) => {
+  const PL = ['#8a6a46', '#7d5f3e', '#94744e'].map(hex), JOINT = hex('#45321e');
+  return hiP((f, W, H, R = RES) => {
+    const pw = Math.round(2.5 * R);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      let col = x % 4 === 3 ? JOINT : PL[Math.floor(hash(x >> 2, y >> 4, salt) * 3)];
-      if (hash(x, y, salt + 1) < 0.08) col = sh(col, -10);
-      if (y >= H - 2) col = sh(JOINT, 10);
+      const p = Math.floor(x / pw), u = x % pw;
+      let col = PL[Math.floor(hash(p, 1, salt) * 3)];
+      col = sh(col, (hash(p * 13 + u, y >> 3, salt + 1) - 0.5) * 7);
+      const kx = Math.round(pw * (0.3 + hash(p, 2, salt) * 0.4)), ky = Math.round(H * hash(p, 3, salt));
+      if (Math.hypot(u - kx, (y - ky) * 0.7) < R * 0.45) col = sh(col, -26);              // a knot
+      if (u === 0) col = sh(col, 12); else if (u === pw - 1) col = JOINT; else if (u === pw - 2) col = sh(col, -12);
+      if (y >= H - R) col = mix(col, JOINT, 0.35 + 0.3 * (y - (H - R)) / R);             // damp at the foot
       f(x, y, col);
     }
-  };
+  });
 }
-// daubed clay (ovens, furnaces): warm, mottled, a little soot toward the top
+// daubed clay (ovens, furnaces): warm and smooth, smoothed by hand in broad patches, a crack or two, soot at the top
 function paintClay(salt, pal = ['#c98f52', '#b97d45', '#a66a38', '#8a5530']) {
   const CL = pal.map(hex), SOOT = hex('#4a3a2e');
-  return (f, W, H) => {
+  return hiP((f, W, H, R = RES) => {
+    const P = 3 * R;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      let col = CL[Math.floor(hash(x >> 1, y >> 1, salt) * 2 + (y > H * 0.6 ? 1 : 0))];
-      if (hash(x, y, salt + 3) < 0.12) col = sh(col, -12);
-      if (y < H * 0.18 && hash(x, y, salt + 5) < 0.6) col = mix(col, SOOT, 0.5);
+      const px = Math.floor((x + (Math.floor(y / P) % 2) * (P >> 1)) / P), py = Math.floor(y / P);
+      let col = CL[Math.floor(hash(px, py, salt) * 2 + (y > H * 0.6 ? 1 : 0))];
+      const u = (x + (Math.floor(y / P) % 2) * (P >> 1)) % P, v = y % P;
+      if (v === 0 && u < P - 2) col = sh(col, 8); else if (u === P - 1 && hash(px, py, salt + 2) < 0.5) col = sh(col, -10);
+      if (hash(px, py, salt + 4) < 0.15 && Math.abs((u - v * 0.6) - P * 0.3) < 0.6) col = sh(col, -28);   // a crack
+      if (y < H * 0.22) col = mix(col, SOOT, 0.55 * (1 - y / (H * 0.22)) + (hash(x >> 1, y >> 1, salt + 5) - 0.5) * 0.2);
       f(x, y, col);
     }
-  };
+  });
 }
-function paintFlat(c) { const col = hex(c); return (f, W, H) => { for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) f(x, y, sh(col, (hash(x, y, 9) - 0.5) * 10)); }; }
-// timber for frames and beams
-const paintTimber = paintFlat('#7a5a36');
+// a plain stuff, gently mottled in soft patches
+function paintFlat(c) {
+  const col = hex(c);
+  return hiP((f, W, H, R = RES) => { for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) f(x, y, sh(col, (hash(Math.floor(x / R), Math.floor(y / R), 9) - 0.5) * 8)); });
+}
+// timber for frames and beams: grain along it, an edge lit and an edge shaded every beam's width
+const paintTimber = hiP((f, W, H, R = RES) => {
+  const T = hex('#7a5a36');
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const v = y % (2 * R);
+    let col = sh(T, (hash(y, x >> 4, 21) - 0.5) * 12);
+    if (v === 0) col = sh(T, 14); else if (v === 2 * R - 1) col = sh(T, -22);
+    f(x, y, col);
+  }
+});
 
 // any wall paint, cut to a gable: clear above the rake
 function gabled(paint, rise) {
@@ -232,7 +274,7 @@ function gabled(paint, rise) {
 
 // ---- Geometry: faces pushed as quads/triangles with uvs into an atlas rect and a shade from their normal ----
 function builder() {
-  const pos = [], uv = [], col = [];
+  const pos = [], uv = [], col = [], up = [];
   // pts: [x, y, z] in three coords; tuv: matching [u, v] in 0..1 of the rect
   function face(pts, tuv, r, normal, tint = 1) {
     const [u0, v0, u1, v1] = r.uv(), s = shadeOf(normal) * tint;
@@ -241,9 +283,10 @@ function builder() {
       pos.push(...pts[k]);
       uv.push(u0 + (u1 - u0) * tuv[k][0], v0 + (v1 - v0) * tuv[k][1]);
       col.push(s, s, s);
+      up.push(normal[2] / (Math.hypot(normal[0], normal[1], normal[2]) || 1));   // how much the face looks up (snow)
     }
   }
-  return { face, pos, uv, col };
+  return { face, pos, uv, col, up };
 }
 
 // A kind of building: its size and its painted faces. kind: { L, D, wall, rise, roof pal, thatch, stone }
@@ -284,6 +327,7 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
   }
 
   const mat = new THREE.MeshBasicMaterial({ map: atlas.tex, vertexColors: true, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide });
+  mat.userData.up = true;   // faces carry aUp, so the snow lies on roofs and not down the walls
   patch(mat);
   if (opts.ghost) { mat.opacity = 0.72; mat.depthWrite = false; mat.depthFunc = THREE.LessEqualDepth; }
   const depthMat = opts.ghost ? new THREE.MeshBasicMaterial({ map: atlas.tex, alphaTest: 0.5, colorWrite: false, side: THREE.DoubleSide }) : null;
@@ -348,7 +392,8 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
   const MATS = {};
   const matRect = m => MATS[m] || (MATS[m] = atlas.rect(48, 48, m === 'stone' ? paintStone(31) : m === 'board' ? paintBoards(32) : m === 'plank' ? paintPlanks(33)
     : m === 'tower' ? paintStone(35, ['#c9b48e', '#bfa983', '#d3bf98', '#b8a27c'].map(hex), hex('#a08a66'))
-    : m === 'barrel' ? paintBarrel : m === 'clay' ? paintClay(34) : m === 'timber' ? paintTimber : m === 'soot' ? paintFlat('#2e241c') : m === 'cloth' ? paintFlat('#ddd3bb') : paintFlat(m)));
+    : m === 'barrel' ? paintBarrel : m === 'clay' ? paintClay(34) : m === 'timber' ? paintTimber : m === 'soot' ? paintFlat('#2e241c') : m === 'cloth' ? paintFlat('#ddd3bb') : m === 'clamp' ? paintClamp : m === 'iron' ? paintIron : m === 'ironTop' ? paintIronTop
+    : m === 'staves' ? paintStaves : m === 'tubWater' ? paintTubWater : m === 'slag' ? paintSlag : m === 'wool' ? paintWool : m === 'bellows' ? paintBellows : paintFlat(m)));
   const quadUV = (w, h) => [[0, 0], [Math.min(1, w / 48), 0], [Math.min(1, w / 48), Math.min(1, h / 48)], [0, Math.min(1, h / 48)]];
   // a box: centre (x, y) turned by rot, L x D, from z0 up H; sides in mat, top in top (or mat)
   function addBox(b, it, shadows) {
@@ -449,6 +494,7 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+    g.setAttribute('aUp', new THREE.Float32BufferAttribute(b.up, 1));
     mesh = new THREE.Mesh(g, mat); mesh.renderOrder = opts.ghost ? 29.5 : 3; mesh.frustumCulled = false; root.add(mesh);
     // the ghost: a pass that only marks depth first, so only its nearest faces show through (none of its insides)
     if (opts.ghost) { depthMesh = new THREE.Mesh(g, depthMat); depthMesh.renderOrder = 29.4; depthMesh.frustumCulled = false; root.add(depthMesh); }
@@ -520,11 +566,11 @@ export const snapTurn = r => Math.round(r / (Math.PI / 2)) * (Math.PI / 2);
 export function cottageKind(L, D, tint, thatch) {
   // a third of the tiled roofs are slate; the walls take one of four washes
   const pal = thatch ? ROOF_THATCH[tint % 3] : tint % 3 === 1 ? ROOF_SLATE : ROOF_TILE[tint % 3];
-  return { L, D, wall: Math.round(D * 0.75), rise: Math.round(D * 0.5), pal, thatch, chimney: D >= 8 && !thatch, wash: (tint + L + (thatch ? 1 : 0)) % 4 };
+  return { L, D, wall: Math.round(D * 0.9), rise: Math.round(D * 0.5), pal, thatch, chimney: D >= 8 && !thatch, wash: (tint + L + (thatch ? 1 : 0)) % 4 };
 }
 export function hutKind(v) {
-  const L = v === 2 ? 13 : 11, D = v === 2 ? 9 : 8;
-  return { L, D, wall: 3, rise: Math.round(D * 0.6), pal: v === 1 ? ROOF_TURF : ROOF_THATCH[0], thatch: true, chimney: false };
+  const L = v === 2 ? 16 : 14, D = v === 2 ? 11 : 10;
+  return { L, D, wall: 5, rise: Math.round(D * 0.6), pal: v === 1 ? ROOF_TURF : ROOF_THATCH[0], thatch: true, chimney: false };
 }
 
 // The bodies of the works' buildings as blocks, standing where drawWorks (art.js) paints them flat: each body's
@@ -550,52 +596,186 @@ function paintSails(f, W, H) {
 }
 // ---- Yard props standing up: drying racks, the wool line, the loom (cards painted a fine pixel at a time) ----
 const CLEAR = 'rgba(0,0,0,0)';
-// a hide laced into a frame: the top pole, then the hide's rows [start, width] in world px from the left post
+// smooth value noise for the yard props' paintings (cell in fine px)
+function vnoise(x, y, cell, salt) {
+  const fx = x / cell, fy = y / cell, i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
+  const s = t => t * t * (3 - 2 * t), a = hash(i, j, salt), b = hash(i + 1, j, salt), c = hash(i, j + 1, salt), d = hash(i + 1, j + 1, salt);
+  return (a + (b - a) * s(u)) * (1 - s(v)) + (c + (d - c) * s(u)) * s(v);
+}
+// a pole seen side on, H fine px thick: lit along its top, dark beneath, an adze mark now and then
+function poleRow(fy, H, fx, salt) {
+  const t = fy / Math.max(1, H - 1);
+  let c = hex(t < 0.25 ? '#a07a4c' : t < 0.6 ? '#7e5c36' : t < 0.85 ? '#664828' : '#4a321c');
+  if (hash(fx >> 3, 0, salt) < 0.25 && t > 0.2 && t < 0.7) c = sh(c, -10);
+  return c;
+}
+// a hide laced into a frame: the top pole, then the hide's rows [start, width] in world px from the left post.
+// At full detail: the hide's outline smoothed from its rows, the hair side pale and lit to the left, the rim curling
+// darker, cords lacing it to the pole and the posts, the spine a faint line down the middle.
 function paintRack(rows, salt) {
-  const HAIR = hex('#dcc8a0'), HAIR2 = hex('#cbb085'), RAG = hex('#a88a5c'), LACE = hex('#4a3620');
-  return (f, W, H) => {
+  const HAIR = hex('#dcc8a0'), HAIR2 = hex('#cbb085'), HAIRD = hex('#b39568'), RAG = hex('#9c7e52'), LACE = hex('#4a3620');
+  const edgeAt = y => {
+    const k = y - 0.5, i = Math.max(0, Math.min(rows.length - 1, Math.floor(k))), j = Math.min(rows.length - 1, i + 1), u = Math.max(0, Math.min(1, k - i));
+    const A = rows[i], B = rows[j];
+    return [A[0] + (B[0] - A[0]) * u, A[0] + A[1] + (B[0] + B[1] - A[0] - A[1]) * u];
+  };
+  const out = (f, W, H, R = RES) => {
+    const Wd = W / R, mid = rows.reduce((m, r) => m + r[0] + r[1] / 2, 0) / rows.length;
     for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
-      const x = fx / 2 - 0.5, y = fy / 2 - 1, r = rows[Math.floor(y)];
-      if (fy < 2) { f(fx, fy, fy === 0 ? hex('#8a6a46') : hex(fx % 6 ? '#6b4a2b' : '#5b3e24')); continue; }
-      if (!r || x < r[0] || x >= r[0] + r[1]) { f(fx, fy, CLEAR); continue; }
-      const edge = x < r[0] + 0.5 || x >= r[0] + r[1] - 0.5 || y >= rows.length - 0.5;
-      let col = edge ? ((fx + fy) % 3 === 0 ? LACE : RAG) : x + y * 2 < W / 2 ? HAIR : HAIR2;
-      if (!edge && hash(fx, fy, salt) < 0.12) col = sh(col, -12);
+      if (fy < R) { f(fx, fy, poleRow(fy, R, fx, salt)); continue; }          // the top pole
+      const x = (fx + 0.5) / R - 0.5, y = (fy + 0.5) / R - 1;
+      if (y >= rows.length) { f(fx, fy, CLEAR); continue; }
+      let [l, r] = edgeAt(Math.max(0.5, y));
+      const wob = (vnoise(fx, fy, R * 1.5, salt) - 0.5) * 0.5;
+      l += wob; r -= wob * 0.7;
+      const bot = rows.length - 0.2 + (vnoise(fx, 0, R * 1.2, salt + 3) - 0.5) * 0.6;
+      if (x < l || x >= r || y >= bot) {
+        // cords from the hide out to the posts, one every two world px
+        if (y > 0.5 && y < bot - 0.5 && fy % (R * 2) === R && (x < l && x > -0.5 || x >= r && x < Wd)) { f(fx, fy, LACE); continue; }
+        f(fx, fy, CLEAR); continue;
+      }
+      const dl = x - l, dr = r - x, db = bot - y, e = Math.min(dl, dr, db);
+      let col;
+      if (e < 0.3) col = dl <= dr && dl < db ? RAG : sh(RAG, -14);                 // the curled rim, darker on the shade side
+      else if (e < 0.55) col = dl <= dr && dl < db ? HAIR : HAIRD;
+      else {
+        const lit = (x - l) / Math.max(1, r - l) + y / rows.length * 0.5;
+        col = lit < 0.45 ? HAIR : lit < 0.85 ? HAIR2 : HAIRD;
+        if (Math.abs(x - mid) < 0.3 && y > 1 && y < rows.length - 1.5) col = sh(col, -12); // the spine
+        else if (vnoise(fx, fy, R * 1.2, salt + 7) > 0.72) col = sh(col, -8);
+      }
+      if (y < 0.3 && (fx % (R * 2)) < 2) col = LACE;                                // laced to the pole
       f(fx, fy, col);
     }
   };
+  out.hi = true;
+  return out;
 }
-// fleeces and a skein of yarn hung over a line between two posts (posts drawn as boxes)
-function paintWoolLine(f, W, H) {
-  const FL = hex('#e9e1c8'), FL2 = hex('#cbbf9e'), FL3 = hex('#f4eedc');
+// fleeces and a skein of yarn hung over a line between two posts (posts drawn as boxes). At full detail: the line
+// a twisted rope, each fleece folded over it, curly and lit to the left, rounded at the foot; the skein twisted.
+function paintWoolLine(f, W, H, R = RES) {
+  const FL = hex('#e9e1c8'), FL2 = hex('#d6cbad'), FL3 = hex('#f4eedc'), FLD = hex('#b9ac8c'), ROPE = hex('#7a5a36'), ROPEL = hex('#9a7a50');
+  const YARN = hex('#b89a6a'), YARND = hex('#8a6c44'), YARNL = hex('#d0b482');
   for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    const x = (fx + 0.5) / R, y = (fy + 0.5) / R;
     let col = CLEAR;
-    if (fy === 0) col = hex('#7a5a36');
-    else if (fy < 6) {
-      for (const dx of [2, 10]) if (fx >= dx && fx < dx + 5 && !(fy === 5 && (fx === dx || fx === dx + 4))) {
-        const h = hash(fx, fy, 84); col = fy === 5 || fx === dx + 4 ? FL2 : h < 0.25 ? FL3 : h > 0.8 ? FL2 : FL;
+    if (fy < Math.max(2, R / 2)) col = (fx + fy) % 4 === 0 ? ROPEL : ROPE;
+    else for (const dx of [1, 5]) {
+      const u = (x - dx) / 2.5, foot = 2.7 + 0.25 * Math.sin(u * 7 + dx);
+      if (u > 0 && u < 1 && y < foot) {
+        const curl = vnoise(fx, fy, R * 0.45, 85 + dx);
+        let c = u < 0.35 ? FL3 : u < 0.7 ? FL : FL2;
+        if (curl > 0.64) c = sh(c, -14); else if (curl < 0.24) c = sh(c, 6);
+        if (y > foot - 0.35 || u > 0.92) c = FLD;
+        col = c;
       }
-      if (fx >= 7 && fx < 10) col = (fx + fy) % 3 === 0 ? hex('#9a7d50') : hex('#b89a6a');
+    }
+    if (x >= 3.6 && x < 4.6 && y < 2.8 && fy >= R / 2) {
+      const t = ((fx + fy) % (R + 1)) / (R + 1);
+      col = y > 2.5 ? YARND : t < 0.3 ? YARNL : t < 0.75 ? YARN : YARND;
     }
     f(fx, fy, col);
   }
 }
-// the loom: two uprights, a beam, the warp, and a band of checked cloth woven so far
-function paintLoom(f, W, H) {
-  const UPR = hex('#8b6a42'), UPRL = hex('#a8865a'), WARP = hex('#e6dcc0'), WARPD = hex('#bfb396');
-  const C1 = hex('#a0704c'), C2 = hex('#946446'), C3 = hex('#7e5438');
+paintWoolLine.hi = true;
+// the loom: two uprights, a beam, the warp, a band of checked cloth woven so far, the warp weights below
+function paintLoom(f, W, H, R = RES) {
+  const UPR = hex('#7e5c36'), UPRL = hex('#a8865a'), UPRD = hex('#5e4226'), WARP = hex('#e6dcc0'), WARPD = hex('#bfb396');
+  const C1 = hex('#a0704c'), C2 = hex('#8a5c3e'), C3 = hex('#6e4630'), WEFT = hex('#c8b48c'), WEIGHT = hex('#8f8b80');
+  const post = Math.max(2, Math.round(R * 0.9)), beam = Math.max(2, Math.round(R * 0.9));
   for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    const y = fy / R;
     let col = CLEAR;
-    if (fx < 2 || fx >= W - 2) col = fx % 2 ? UPR : UPRL;
-    else if (fy < 2) col = fy ? hex('#7a5a36') : UPRL;
-    else if (fy < 4) col = fx % 2 ? WARP : WARPD;
-    else if (fy === 4) col = hex('#c8b48c');
-    else if (fy < 7) col = ((fx >> 1) + (fy >> 1)) % 2 ? C1 : C2;
-    else if (fy === 7) col = C3;
-    else if (fy < H - 1 && fx % 2) col = WARPD;
+    if (fx < post || fx >= W - post) { const k = fx < post ? fx : fx - (W - post); col = k === 0 ? UPRL : k === post - 1 ? UPRD : UPR; }
+    else if (fy < beam) col = fy === 0 ? UPRL : fy === beam - 1 ? UPRD : UPR;
+    else if (y < 1.6) col = fx % 2 ? WARP : WARPD;
+    else if (y < 1.8) col = WEFT;
+    else if (y < 3) {
+      const cx = Math.floor(fx / Math.max(2, R * 0.75)), cy = Math.floor(fy / Math.max(1, R * 0.4));
+      col = (cx + cy) % 2 ? C1 : C2;
+      if (fx % 2 === 0) col = sh(col, -6);
+      if (y > 2.8) col = C3;
+    }
+    else if (fx % 3 === 1) col = WARPD;
+    if (y > H / R - 0.6 && fx >= post && fx < W - post && fx % 6 >= 1 && fx % 6 <= 3) col = fy === H - 1 ? sh(WEIGHT, -20) : WEIGHT;
     f(fx, fy, col);
   }
 }
+paintLoom.hi = true;
+// The yard props' own materials, at full detail.
+// a charcoal clamp: earthed over with turf, the charcoal dark where it shows through, the turf lit along its upper edge
+function paintClamp(f, W, H, R = RES) {
+  const CH = ['#221f1b', '#2c2824', '#38332c', '#4a443a'].map(hex), TURF = ['#46522c', '#566436', '#687642'].map(hex), EARTH = hex('#5a4a36');
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    // slow patches only: the cone's cap stretches its corner of the painting, so fine marks would streak
+    const n = vnoise(x, y, R * 4, 61), m = vnoise(x + 31, y, R * 5, 62);
+    let col = CH[n > 0.66 ? 3 : n > 0.48 ? 2 : n > 0.3 ? 1 : 0];
+    if (m > 0.68) { col = TURF[m > 0.8 ? 2 : m > 0.73 ? 1 : 0]; if (vnoise(x + 31, y - 2, R * 5, 62) <= 0.68) col = sh(col, 14); }
+    else if (m < 0.14) col = EARTH;
+    f(x, y, col);
+  }
+}
+paintClamp.hi = true;
+// worked iron: dark, a cold sheen along the lit edge
+function paintIron(f, W, H, R = RES) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let col = hex(y < 2 ? '#b4b2ac' : y < R * 0.5 ? '#8a8882' : '#64625c');
+    if (vnoise(x, y, R, 71) > 0.72) col = sh(col, -10);
+    f(x, y, col);
+  }
+}
+paintIron.hi = true;
+const paintIronTop = Object.assign((f, W, H, R = RES) => {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) f(x, y, hex(y < 2 || x < 2 ? '#cecbc4' : vnoise(x, y, R, 72) > 0.62 ? '#a09e98' : '#aeaca5'));
+}, { hi: true });
+// a tub of staves: each stave lit on its left, dark joints, two iron hoops
+function paintStaves(f, W, H, R = RES) {
+  const ST = ['#8a5a34', '#7e5230', '#946240'].map(hex), J = hex('#4a3220'), HOOP = hex('#3a3634'), HOOPL = hex('#5e5a54');
+  const sw = Math.max(3, Math.round(R * 1.25)), hw = Math.max(2, R / 2);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const k = Math.floor(x / sw), i = x % sw;
+    let col = i === sw - 1 ? J : i === 0 ? sh(ST[k % 3], 14) : ST[k % 3];
+    if (i > 0 && i < sw - 1 && vnoise(x * 4, y, R * 2, 73 + k) > 0.74) col = sh(col, -10);
+    for (const h of [Math.round(R * 0.4), Math.round(R * 1.3)]) if (y >= h && y < h + hw) col = y === h ? HOOPL : HOOP;
+    f(x, y, col);
+  }
+}
+paintStaves.hi = true;
+// water in the tub: dark, the sky in it toward the far rim, a lit rim of staves
+const paintTubWater = Object.assign((f, W, H, R = RES) => {
+  const w = R * 2.8;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const rim = x < 2 || y < 2 || x >= w - 2 || y >= w - 2;
+    f(x, y, hex(rim ? (x < 2 || y < 2 ? '#a07a4c' : '#5e4228') : y < R * 1.1 ? '#5a7890' : (x + 2 * y) % 11 === 0 ? '#45627c' : '#34506a'));
+  }
+}, { hi: true });
+// slag: glassy black lumps, a grey sheen on their tops, a rust stain or two
+function paintSlag(f, W, H, R = RES) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const n = vnoise(x, y, R * 0.9, 81), up = vnoise(x, y - 2, R * 0.9, 81);
+    let col = hex(n > 0.6 ? (up < n - 0.04 ? '#7e7870' : '#4a4640') : n > 0.35 ? '#34302c' : '#24201e');
+    if (vnoise(x, y, R * 2, 82) > 0.78 && n > 0.3) col = hex('#5e3a24');
+    f(x, y, col);
+  }
+}
+paintSlag.hi = true;
+// washed wool heaped: cream curls lit on their tops
+function paintWool(f, W, H, R = RES) {
+  const C = ['#b5aa8a', '#cdc2a2', '#e2d9bd', '#f2ecd8'].map(hex);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const c = vnoise(x, y, R * 0.6, 86), up = vnoise(x, y - 2, R * 0.6, 86);
+    f(x, y, C[c > 0.55 ? (up < c - 0.04 ? 3 : 2) : c > 0.3 ? 2 : c > 0.18 ? 1 : 0]);
+  }
+}
+paintWool.hi = true;
+// a hide bellows: the leather folded in pleats between two boards
+function paintBellows(f, W, H, R = RES) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const t = y / R, p = Math.floor(y / Math.max(1, R * 0.4)) % 2;
+    f(x, y, hex(t < 0.35 ? '#a8865a' : t > H / R - 0.35 ? '#5e4428' : p ? '#7a5a3a' : '#8e6c46'));
+  }
+}
+paintBellows.hi = true;
 const MILL_ROOF = ['#7a6e60', '#8d8070', '#5e5448', '#4e4438'];
 export function bodiesOf(b, world) {
   const N = world.N, T = world.TILE || 16, cx = (b.tile % N) * T + 8, cy = Math.floor(b.tile / N) * T + 8;
@@ -612,8 +792,9 @@ export function bodiesOf(b, world) {
     const [x, y] = at(dx, dy); out.push({ shape: 'frame', x, y, rot: a, L, D, H, rise, progress: b.progress > 0 ? b.progress : 0.15 });
   };
   const S = { // per type: the body's centre (about ox, oy), size, wall and roof rise
-    granary: [0.5, -0.5, 13, 9, 4, 5], longhouse: [0, -0.5, 38, 11, 4, 7], mill: [0, 0, 10, 8, 9, 3], bakehouse: [-2.5, -0.5, 9, 7, 4, 4],
-    tannery: [-5.5, -4.5, 11, 7, 4, 4], weaver: [-2.5, -4.5, 13, 7, 4, 4], smithy: [-2, -4.5, 12, 7, 4, 4],
+    // walls tall enough that the folk stand about two thirds of them (Dustin 2026-12-02: bigger buildings, same folk)
+    granary: [0.5, -0.5, 15, 11, 7, 6], longhouse: [0, -0.5, 38, 13, 9, 8], mill: [0, 0, 12, 10, 11, 4], bakehouse: [-2.5, -0.5, 11, 9, 8, 5],
+    tannery: [-5.5, -5, 13, 9, 8, 5], weaver: [-2.5, -5, 15, 9, 8, 5], smithy: [-2, -5, 14, 9, 9, 5],
   }[b.type];
   if (!S) return out;
   const [dx, dy, L, D, wall, rise] = S;
@@ -640,15 +821,15 @@ export function bodiesOf(b, world) {
     for (const px of [6.5, 13.5]) box(px, 7, { L: 0.8, D: 0.8, H: 4.3, mat: 'timber' });
     card(10, 7, { W: 7, H: 4, key: 'woolline', paint: paintWoolLine });
     card(-2.5, -0.4, { W: 7.5, H: 4, key: 'loom', paint: paintLoom });
-    cone(-7, 7, { r0: 3.2, r1: 1.2, H: 2.2, mat: '#ddd3b6' });
+    cone(-7, 7, { r0: 3.2, r1: 1.2, H: 2.2, mat: 'wool', n: 12 });
   } else if (b.type === 'smithy') {
-    cone(8, -5, { r0: 4.2, r1: 1.4, H: 3.4, mat: '#3a3028', n: 12 });               // the charcoal clamp
+    cone(8, -5, { r0: 4.2, r1: 1.4, H: 3.4, mat: 'clamp', n: 14 });               // the charcoal clamp
     box(-3, 7.5, { L: 2, D: 2, H: 2, mat: 'timber', top: '#b39a6c' });               // the anvil's block
-    box(-3.3, 7.2, { L: 4, D: 1.3, H: 1.2, z0: 2, mat: '#7a7872', top: '#a4a29c', shadow: false });
-    box(2.5, 8.5, { L: 2.8, D: 2.8, H: 1.8, mat: '#6b4a2b', top: '#34506a' });          // the quench tub
+    box(-3.3, 7.2, { L: 4, D: 1.3, H: 1.2, z0: 2, mat: 'iron', top: 'ironTop', shadow: false });
+    box(2.5, 8.5, { L: 2.8, D: 2.8, H: 1.8, mat: 'staves', top: 'tubWater' });          // the quench tub
     if (b.bloom && b.bloom.built) {
-      cone(-15, 11, { r0: 3.2, r1: 1, H: 2, mat: '#3e3a34' });                         // the slag heap
-      box(-19.2, 5.2, { L: 3.5, D: 2, H: 1.2, mat: '#8a6a44', top: '#a8865a' });       // the bellows
+      cone(-15, 11, { r0: 3.2, r1: 1, H: 2, mat: 'slag', n: 12 });                         // the slag heap
+      box(-19.2, 5.2, { L: 3.5, D: 2, H: 1.2, mat: 'bellows', top: '#a8865a' });       // the bellows
     }
   } else if (b.type === 'bakehouse') box(-10.5, 1, { L: 3.5, D: 7, H: 2, mat: 'timber', top: '#b39a6c' }); // the oven wood
   if (b.type === 'granary') {
@@ -657,13 +838,13 @@ export function bodiesOf(b, world) {
   } else if (b.type === 'longhouse') house(dx, dy, { L, D, wall, rise });
   else if (b.type === 'mill') { // the farm village's own windmill: tower and red cap (sails turn in main.js; the ghost's stand still)
     const [x, y] = at(0, 0); out.push(...windmillTower(x, y));
-    if (b.still) out.push({ shape: 'card', x, y: y + 6.2, rot: 0, W: 30, H: 30, z0: WINDMILL_TOP - 1 - 15, key: 'millsails', paint: paintSails });
+    if (b.still) out.push({ shape: 'card', x, y: y + 7.8, rot: 0, W: 36, H: 36, z0: WINDMILL_TOP - 1 - 18, key: 'millsails', paint: paintSails });
   } else if (b.type === 'bakehouse') {
     house(dx, dy, { L, D, wall, rise });
     box(dx + 2, dy, { L: 1.8, D: 1.8, H: wall + rise + 2.5, mat: 'stone' });
     const [x, y] = at(5, 1);
     out.push({ shape: 'cone', x, y, r0: 3.4, r1: 0.8, H: 5, mat: 'clay', n: 10 });
-  } else if (b.type === 'tannery' || b.type === 'weaver') house(dx, dy, { L, D, wall, rise, walls: 'plank' });
+  } else if (b.type === 'tannery' || b.type === 'weaver') house(dx, dy, { L, D, wall, rise, wash: b.type === 'weaver' ? 2 : 1 });   // half-timbered, as the cottages
   else if (b.type === 'smithy') {
     house(dx, dy, { L, D, wall, rise, walls: 'stone' });
     box(2, -7.5, { L: 2.6, D: 2.6, H: wall + rise + 3, mat: 'stone', top: 'soot' });
@@ -678,11 +859,11 @@ export function bodiesOf(b, world) {
 
 // The windmill (the farm village's own, and every mill raised): a round whitewashed tower and a boarded red cap.
 // Its sails turn on the south face (main.js makeSails), at WINDMILL_TOP - 1.
-export const WINDMILL_TOP = 22;
+export const WINDMILL_TOP = 27;
 export function windmillTower(x, y) {
   const TOP = WINDMILL_TOP;
-  return [{ shape: 'cone', x, y, r0: 7, r1: 5, H: TOP - 4, mat: 'tower', n: 12, capH: 0 },
-    { shape: 'cone', x, y, r0: 6, r1: 5.4, H: 4, z0: TOP - 4, mat: '#8c4a30', n: 12, capH: 5, capMat: '#6e3a24' }];
+  return [{ shape: 'cone', x, y, r0: 8.75, r1: 6.25, H: TOP - 5, mat: 'tower', n: 12, capH: 0 },
+    { shape: 'cone', x, y, r0: 7.5, r1: 6.75, H: 5, z0: TOP - 5, mat: '#8c4a30', n: 12, capH: 6, capMat: '#6e3a24' }];
 }
 
 // ---- The boats and the dock (iso) ----
@@ -717,13 +898,18 @@ function paintHullFloor(f, W, H) {
   }
 }
 // staves with dark joins, two iron hoops
-function paintBarrel(f, W, H) {
+function paintBarrel(f, W, H, R = RES) {
+  const sw = Math.round(1.5 * R);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let col = x % 3 === 2 ? hex('#5a3a20') : x % 3 ? hex('#8a5a34') : hex('#a06a40');
-    if (y === 1 || y === 5) col = hex('#3a2a1e');
+    const u = x % sw;
+    let col = u === sw - 1 ? hex('#4a301a') : u === 0 ? hex('#a87244') : hex('#8a5a34');
+    col = sh(col, (hash(Math.floor(x / sw), y >> 2, 44) - 0.5) * 8);
+    const hy = Math.floor(y / R);
+    if (hy === 1 || hy === 5) col = y % R === 0 ? hex('#5a5048') : hex('#2e2620');   // iron hoops
     f(x, y, col);
   }
 }
+paintBarrel.hi = true;
 // the dock's deck: boards laid across, lit on one edge, dark gaps, grain, knots and nail heads (as drawDock)
 function paintDeck(len) {
   return (f, W, H) => {
@@ -743,15 +929,21 @@ function paintDeck(len) {
   };
 }
 // a crate's side: a dark frame, boards, a lit top edge
-function paintCrate(f, W, H) {
+function paintCrate(f, W, H, R = RES) {
+  const PL = ['#b08a55', '#a8824e', '#b89260'].map(hex), GAP = hex('#5e4226'), FR = hex('#7a5a36'), FRL = hex('#9a7648'), NAIL = hex('#3a3430');
+  const pw = Math.max(3, Math.round(R * 1.15)), fw = Math.max(2, Math.round(R * 0.5));
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let col = y % 3 === 2 ? '#94703f' : (x + y) % 5 ? '#b08a55' : '#a8824e';
-    if (y === 0) col = '#c49c64';
-    if (x === 0 || x === W - 1) col = '#6d5030';
-    if (y === H - 1) col = '#5a4028';
+    const k = Math.floor(y / pw), i = y % pw;
+    let col = i === pw - 1 ? GAP : i === 0 ? sh(PL[k % 3], 14) : PL[k % 3];
+    if (i > 0 && i < pw - 1 && hash(x >> 3, k, 75 + y % 2) < 0.1) col = sh(col, -12);       // the grain
+    const edge = x < fw || x >= W - fw;
+    if (edge) col = x === 0 ? FRL : x === W - 1 ? sh(FR, -20) : FR;                      // the corner battens
+    if (edge && i === Math.floor(pw / 2) && (x === 1 || x === W - 2)) col = NAIL;
+    if (y === H - 1) col = sh(GAP, -10);
     f(x, y, col);
   }
 }
+paintCrate.hi = true;
 // How high the dock's deck stands over the water, in art px
 export const DOCK_Z = 3;
 // The dock on its posts: d is the world's dock ({ x, y, size }), its deck from x - size/2 to x + size/2, 12 wide;

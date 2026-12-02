@@ -71,6 +71,12 @@ const wy = y => SIZE - y;
 
 // the year's colours and snow, shared by the map's materials (kind null: fire and smoke, left alone)
 const seasons = makeSeasons(THREE);
+// A whole-map canvas (64 px a tile) is ~150 MB; once its texture is on the GPU the canvas is never read again,
+// so let it go. The texture is not drawn again: a redraw makes a new canvas and texture.
+function oneShot(tex) {
+  tex.onUpdate = () => { tex.onUpdate = null; tex.image.width = tex.image.height = 0; };
+  return tex;
+}
 function material(tex, kind = 'thing') {
   // iso: things on the ground hide behind the buildings' walls (the ground itself never tests depth)
   const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: ISO && kind !== 'ground', depthWrite: false, side: THREE.DoubleSide });
@@ -107,22 +113,20 @@ resyncLook();
 const D = () => (VISIT && look) || sim;
 
 // Fields overlay, redrawn only when the season or the fields change.
-const fieldCanvas = drawFields(world, D().settlements[0].plots, sim.season, null, null, D().settlements[0].coppices, D().settlements[0].pastures, { iso: ISO });
-const fieldTex = toTexture(fieldCanvas);
+// Each draw is a fresh canvas, let go once it is on the GPU (oneShot), so no whole-map canvas lingers.
+let fieldTex = oneShot(toTexture(drawFields(world, D().settlements[0].plots, sim.season, null, null, D().settlements[0].coppices, D().settlements[0].pastures, { iso: ISO })));
 const fieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldTex, 'ground'));
 fieldMesh.position.set(SIZE / 2, SIZE / 2, 0);
 fieldMesh.renderOrder = 0.5;
 scene.add(fieldMesh);
-// the fields as they were, laid over the new look and fading out, so a change comes on slowly
-const fieldWas = document.createElement('canvas');
-// kept at half the fields' size: it only fades out, so its finer detail is not missed, and it takes a quarter the memory
-fieldWas.width = fieldCanvas.width >> 1; fieldWas.height = fieldCanvas.height >> 1;
-const fieldWasTex = toTexture(fieldWas);
-const fieldWasMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldWasTex, 'ground'));
+// the fields as they were, laid over the new look and fading out, so a change comes on slowly:
+// the old texture itself moves over to this mesh (no copy), and is let go once the fade is done
+const fieldWasMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldTex, 'ground'));
 fieldWasMesh.position.set(SIZE / 2, SIZE / 2, 0);
 fieldWasMesh.renderOrder = 0.55;
 fieldWasMesh.visible = false;
 scene.add(fieldWasMesh);
+let fieldWasTex = null;
 const FIELD_FADE = 2.5; // seconds
 let fieldKey = '', fieldFadeAt = -1e9;
 // a coppice redraws as it is planted, grows a year, is cut, or goes untended
@@ -133,20 +137,17 @@ function refreshFields() {
   const sim = D();
   const st = sim.settlements[0], key = sim.season + ':' + st.kind + ':' + st.fields.join(',') + '|' + coppiceKey(st) + '|' + pastureKey(st);
   if (key === fieldKey) return;
-  if (fieldKey) {
-    const g = fieldWas.getContext('2d');
-    g.clearRect(0, 0, fieldWas.width, fieldWas.height); g.imageSmoothingEnabled = false; g.drawImage(fieldCanvas, 0, 0, fieldWas.width, fieldWas.height);
-    fieldWasTex.needsUpdate = true; fieldFadeAt = performance.now() / 1000;
-  }
-  fieldKey = key;
   const terr = st.kind === 'band' ? { x: world.village.x, y: world.village.y, r: (TERRITORY_R + 1.5) * world.TILE } : null;
-  drawFields(world, st.plots, sim.season, fieldCanvas, terr, st.coppices, st.pastures, { iso: ISO });
-  fieldTex.needsUpdate = true;
+  const tex = oneShot(toTexture(drawFields(world, st.plots, sim.season, null, terr, st.coppices, st.pastures, { iso: ISO })));
+  if (fieldWasTex) fieldWasTex.dispose();
+  if (fieldKey) { fieldWasTex = fieldTex; fieldWasMesh.material.map = fieldTex; fieldFadeAt = performance.now() / 1000; }
+  else fieldTex.dispose();
+  fieldKey = key;
+  fieldTex = tex; fieldMesh.material.map = tex;
 }
 
 // Works overlay: deposits, pits, camps, felled woods, big buildings. Redrawn only when they change.
-const worksCanvas = drawWorks(world, null, 1, undefined, { iso: ISO });
-const worksTex = toTexture(worksCanvas);
+let worksTex = oneShot(toTexture(drawWorks(world, null, 1, undefined, { iso: ISO }))); // a fresh canvas each draw, as the fields
 const worksMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(worksTex));
 worksMesh.position.set(SIZE / 2, SIZE / 2, 0);
 worksMesh.renderOrder = 0.6;
@@ -163,9 +164,10 @@ function refreshWorks() {
       + (b.bloom ? 'f' + (b.bloom.built ? 'B' : b.bloom.paid ? 'P' : '') + (b.bloom.progress > 0 ? 'r' : '') : '')).join(','), (sim.neighbours || []).map(n => (n.edge ? n.edge.x + ',' + n.edge.y : '') + (n.dead ? 'd' : '')).join(',')].join('|');
   if (key === worksKey) return;
   worksKey = key;
-  drawWorks(world, st.kind === 'band' ? null : st, sim.year, worksCanvas, { iso: ISO });
+  const worksCanvas = drawWorks(world, st.kind === 'band' ? null : st, sim.year, undefined, { iso: ISO });
   for (const nb of sim.neighbours || []) drawWaymark(worksCanvas, world, nb); // where the way to a neighbour leaves the map
-  worksTex.needsUpdate = true;
+  worksTex.dispose();
+  worksMesh.material.map = worksTex = oneShot(toTexture(worksCanvas));
   refreshMills(st);
   if (blocks) {
     workBlocks = st.kind === 'band' ? [] : (st.buildings || []).flatMap(b => bodiesOf(b, world));
@@ -559,7 +561,7 @@ function refreshLook() {
     const paths = farm ? [] : settlementPaths(world, st);
     const bent = farm ? fixRoads().bent : new Map();
     const old = ground.material.map;
-    ground.material.map = toTexture(drawGround(world, { iso: ISO, town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? (lastFoot = footpaths(st, cottages, bent)).map(f => ISO ? { ...f, w: 5.5 } : f) : [], bent }));
+    ground.material.map = oneShot(toTexture(drawGround(world, { iso: ISO, town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? (lastFoot = footpaths(st, cottages, bent)).map(f => ISO ? { ...f, w: 5.5 } : f) : [], bent })));
     ground.material.needsUpdate = true;
     if (old) old.dispose();
   }
@@ -748,12 +750,12 @@ function makeSails(cx, cy) {
   if (ISO) {
     // iso: the sails turn in an upright wheel on the south face of the tower's cap (the tower is a block)
     const wheel = new THREE.Group();
-    wheel.position.set(cx, wy(cy + 6.2), WINDMILL_TOP - 1);
+    wheel.position.set(cx, wy(cy + 7.8), WINDMILL_TOP - 1);
     wheel.rotation.x = Math.PI / 2;          // the wheel's plane stands upright, facing south
     scene.add(wheel);
     const spin = new THREE.Group(); wheel.add(spin);
     const sailMat = material(sailTex.blade);
-    for (let k = 0; k < 4; k++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(20, 5).translate(10, 0, 0), sailMat); m.rotation.z = k * Math.PI / 2; m.renderOrder = 6; spin.add(m); }
+    for (let k = 0; k < 4; k++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(24, 6).translate(12, 0, 0), sailMat); m.rotation.z = k * Math.PI / 2; m.renderOrder = 6; spin.add(m); }
     const hubM = new THREE.Mesh(new THREE.CircleGeometry(1.6, 8), new THREE.MeshBasicMaterial({ color: 0x3e2a1a })); hubM.position.z = 0.1; spin.add(hubM);
     return {
       a: 0,
@@ -769,7 +771,7 @@ function makeSails(cx, cy) {
   shadow.matrixAutoUpdate = false; shadow.renderOrder = 4.9;
   parts.push(shadow);
   const blades = [0, 1, 2, 3].map(() => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(20, 5).translate(10, 0, 0), material(sailTex.blade));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(24, 6).translate(12, 0, 0), material(sailTex.blade));
     m.position.set(hubX, wy(hubY), 0); m.renderOrder = 6; parts.push(m); return m;
   });
   const hub = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ color: 0x3e2a1a, depthTest: false }));
@@ -1701,6 +1703,7 @@ function frame() {
   seasons.set(yearPeek ?? sim.season + (choosing ? 0 : Math.min(1, acc / PERIOD)));
   const fade = (performance.now() / 1000 - fieldFadeAt) / FIELD_FADE;
   fieldWasMesh.visible = fade < 1;
+  if (fade >= 1 && fieldWasTex) { fieldWasTex.dispose(); fieldWasTex = null; } // the old fields are gone from the GPU too
   if (fade < 1) fieldWasMesh.material.opacity = 1 - fade * fade * (3 - 2 * fade);
   const hamlet = D().settlements[0].kind === 'hamlet';
   for (const b of boats) {
@@ -1720,7 +1723,7 @@ function frame() {
   markLay.mesh.visible = marksShown() && markLay.any;
   folk.update(D(), t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
   const [hw, hh] = halfSeen();
-  ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value);
+  ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value, settings.flakes === false ? 0 : seasons.uniforms.uSnow.value);
   if (living) living.update(sim, { t, phase: choosing ? 0 : phasePeek ?? Math.min(1, acc / PERIOD), scale: cam.scale, homeFit: isoFit(), camera, region: inRegion() && !choosing,
     project: (x, y) => { const [a, b] = offScreen(x - snap.cx, y - snap.cy); return [VX + a, VY + b]; } });
   grade.render(scene, camera, ISO && settings.look !== false);

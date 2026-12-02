@@ -203,7 +203,7 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   simcheck's 'all' player hedges one per 30 folk when clothing runs short; `PASTURE=0` runs it without.
   Look (Dustin 2026-12-01): fields are wheat (never 'corn'), bright gold in autumn until reaped. Pasture is even green turf
   with clover and flowers inside a grey dry-stone wall (fields keep hedges and furrows). Sheep are side-on like the folk:
-  off-white, some brown and black, shaggy in spring, shorn in summer and autumn, thick in winter; a pasture shows its whole flock.
+  off-white, some brown and black, one fleece the year round (Dustin 2026-12-02: no change by season); a pasture shows its whole flock.
 - Bread (2026-12-01): grain milled and baked feeds in full; grain eaten unground (pottage) feeds 3/4. Jobs rows Millers
   and Bakers (food, as needed, sized to the grain to be eaten). A mill holds 6 millers (45 grain a season each), a bakehouse
   4 bakers (27 each); several of each may be built (Works tab; mill 35 wood, bakehouse 25 wood). Without a mill 2 grind
@@ -380,7 +380,16 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   inside, holes showing boughs, ragged pines. Cottages: half-timbered with braces, windows, stone plinth, limewash tints,
   slate/tile/thatch; blocks.js painters marked `.hi` paint at full RES, the rest at 2 a world px laid as squares (same look).
   Iso cottages are drawn turned square and nudged off any way they would overlap (`spotOf` in main.js, kept once worked out).
-  Folk, sheep and the works' buildings are still the 32 px art (next pass).
+  Part 2 (Dustin 2026-12-02): folk and sheep at twice the pixels (cell 40 x 48 fine px; the poses stay on the old 16 x 20 frame,
+  laid at K = 2 in drawFolkFigure: round head with eye, nose, ear, brow, hair or coif, sleeves and hands, cloth folds, belt and
+  pouch, shoes; the folk sheet has no mipmaps, folk show only close up). The works' walls (stone in courses, boards, planks, clay,
+  timber, barrels in blocks.js) paint at full RES; tannery and weaving shed are half-timbered like the cottages, smithy and
+  granary stone, mills keep the tower and red cap. Snow (seasons.js) on the 64 px grain in soft drifts; block faces carry
+  `aUp` so roofs and lids take an even blanket, not walls. Ground drifts (Dustin 2026-12-02 'make the snow look better'): broad
+  noise lit from the west with cool blue shaded slopes, a two-step edge, glints; ways (tan earth) turn to slush; snow caps on lit leaves.
+  Bigger buildings, same folk (Dustin 2026-12-02): HOUSE_SIZES a quarter larger, cottage walls 0.9 D, works' bodies taller
+  (bodiesOf S), the mill tower WINDMILL_TOP 27 with longer sails, so folk stand about two thirds of a wall. Falling snow in winter (ambient.js flakes, iso), Settings 'Falling
+  snow' (`settings.flakes`). Smoke puffs drawn at full RES.
 
 ## Art and text
 
