@@ -17,6 +17,7 @@ import { paintMarks, brushTiles, setReeveBuilds } from './marks.js';
 import { placeOn, refusal, preview, STRIPS } from './place.js';
 import { drawTreeIso, drawTreeShadow } from './isoart.js';
 import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf, windmillTower, WINDMILL_TOP, dockItems, DOCK_Z } from './blocks.js';
+import { syncLook, visitWorld } from './look.js';
 import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
@@ -26,7 +27,7 @@ const STARTS = ['farm', 'fish', 'band'];
 const urlStart = STARTS.includes(params.get('start')) ? params.get('start') : null;
 // Which map: a site on the region map (?site=N, or the running game's), else the old seeded map for saves made
 // before the region map. A new game with no site named starts on the region's farm start (or the start asked for).
-function peekSave() { try { const d = JSON.parse(localStorage.getItem(SAVE) || 'null'); return d && d.v === 1 && d.seed === seed && d.settlements ? d : null; } catch (e) { return null; } }
+function peekSave() { try { const d = JSON.parse(localStorage.getItem(SAVE) || 'null'); return d && d.v >= 1 && d.seed === seed && d.settlements ? d : null; } catch (e) { return null; } }
 let site = params.has('site') ? Math.max(0, parseInt(params.get('site'), 10) || 0) : null;
 const oldMap = params.get('map') === 'old';   // the old seeded map (tools/shot.js checks placement on it)
 if (!oldMap) {
@@ -36,7 +37,13 @@ if (!oldMap) {
 }
 const region = site == null ? null : regionOf(seed);
 if (region && site >= region.sites.length) site = 0;
-const world = region ? generateWorld(seed, homeLand(region, site)) : generateWorld(seed);
+const homeWorld = region ? generateWorld(seed, homeLand(region, site)) : generateWorld(seed);
+// Visiting (?visit=<id>): another living village drawn at home-map detail, read-only, while the home game runs on.
+// `world` is then the visited village's land; the home game still steps on `homeWorld`.
+const visitId = region && params.has('visit') ? parseInt(params.get('visit'), 10) : null;
+const visitOf = d => d && (d.site ?? null) === site && (d.neighbours || []).find(n => n.id === visitId && n.id !== 0 && !n.dead && (n.site != null || n.spare != null));
+const VISIT = visitId != null && !!visitOf(peekSave());
+const world = VISIT ? visitWorld(seed, visitOf(peekSave())) : homeWorld;
 const ISO = params.get('view') !== 'flat';   // the isometric view, the default; ?view=flat keeps the old top-down one
 
 const view = document.getElementById('view');
@@ -74,16 +81,28 @@ scene.add(ground);
 // --- The settlement: saved after each season under its own key ---
 function loadSim() {
   const d = peekSave();
-  return d && (d.site ?? null) === site ? upgrade(d, world) : null;
+  return d && (d.site ?? null) === site ? upgrade(d, homeWorld) : null;
 }
 function saveSim() { try { localStorage.setItem(SAVE, JSON.stringify(sim)); } catch (e) { /* storage off */ } }
 let sim = loadSim();
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
-if (!sim) { sim = newSim(seed, world, urlStart || 'farm'); sim.site = site; choosing = !urlStart; }
+if (!sim) { sim = newSim(seed, homeWorld, urlStart || 'farm'); sim.site = site; choosing = !urlStart; }
+
+// What the map draws: the home game, or when visiting the visited village's look (look.js) with the home's season.
+let look = null, visitCell = null;
+function resyncLook() {
+  if (!VISIT) return;
+  const nb = (sim.neighbours || []).find(n => n.id === visitId);
+  if (!nb || nb.dead) return;   // a ruin now: the look stays as it was
+  const L = syncLook(sim, nb, world);
+  look = { ...sim, start: L.start, settlements: L.settlements, neighbours: [], visiting: nb };
+}
+resyncLook();
+const D = () => (VISIT && look) || sim;
 
 // Fields overlay, redrawn only when the season or the fields change.
-const fieldCanvas = drawFields(world, sim.settlements[0].plots, sim.season, null, null, sim.settlements[0].coppices, sim.settlements[0].pastures, { iso: ISO });
+const fieldCanvas = drawFields(world, D().settlements[0].plots, sim.season, null, null, D().settlements[0].coppices, D().settlements[0].pastures, { iso: ISO });
 const fieldTex = toTexture(fieldCanvas);
 const fieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldTex, 'ground'));
 fieldMesh.position.set(SIZE / 2, SIZE / 2, 0);
@@ -105,6 +124,7 @@ const coppiceKey = st => (st.coppices || []).map(c => c.id + ':' + Math.floor(c.
 // a pasture redraws as it is hedged, stocked, or goes untended
 const pastureKey = st => (st.pastures || []).map(p => p.id + ':' + Math.floor(p.hedged * 10) + ':' + (p.tended < 0.5 ? 'u' : '') + ':' + Math.min(4, Math.floor(p.flock / 2))).join(',');
 function refreshFields() {
+  const sim = D();
   const st = sim.settlements[0], key = sim.season + ':' + st.kind + ':' + st.fields.join(',') + '|' + coppiceKey(st) + '|' + pastureKey(st);
   if (key === fieldKey) return;
   if (fieldKey) {
@@ -127,6 +147,7 @@ worksMesh.renderOrder = 0.6;
 scene.add(worksMesh);
 let worksKey = '';
 function refreshWorks() {
+  const sim = D();
   const st = sim.settlements[0];
   const stage = a => (a < 6 ? 0 : a < 11 ? 1 : a < 15 ? 2 : 3 + Math.floor((a - 15) / 5));
   const felled = Object.entries(st.felled || {}).map(([k, y]) => k + ':' + stage(sim.year - y)).join(',');
@@ -202,7 +223,7 @@ HOUSE_SIZES.forEach(([L, D], vi) => {
 const houseRank = byType('house').sort((a, b) => Math.hypot(a.x - world.village.x, a.y - world.village.y) - Math.hypot(b.x - world.village.x, b.y - world.village.y));
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 // (house counts are tracked below)
-const isFarm = () => sim.start === 'farm';
+const isFarm = () => D().start === 'farm';
 
 // --- Everything a hamlet, a camp or a new village puts on the ground, from pools of sprites ---
 const pools = {};
@@ -490,6 +511,7 @@ function footpaths(st, cottages, bent) {
 }
 let groundKey = '';
 function refreshLook() {
+  const sim = D();
   const st = sim.settlements[0], farm = isFarm(), band = st.kind === 'band';
   const where = `${sim.start}:${st.kind}:${Math.round(st.x)}:${Math.round(st.y)}`;
   const cottages = farm ? cottagesOf(sim) : [];
@@ -519,6 +541,7 @@ function refreshLook() {
 
 // Trees are hidden where anything is put, on felled ground and on open rock and clay.
 function refreshTrees() {
+  const sim = D();
   const st = sim.settlements[0], T = world.TILE, N = world.N;
   const things = props ? props.out.map(h => ({ x: h.x, y: h.y, w: 13, h: 13 })) : [];
   if (isFarm()) for (const h of st.homes || []) things.push({ x: h.x, y: h.y, w: 12, h: 12 });
@@ -583,6 +606,7 @@ function cottagesOf(s) {
 }
 
 function refreshHouses() {
+  const sim = D();
   refreshLook();
   const st = sim.settlements[0], farm = isFarm();
   // the map shows the houses the folk have built (a farmstead's barns and byres count in with them)
@@ -766,7 +790,7 @@ const folk = makeFolk(THREE, scene, world, { dockZ: ISO ? DOCK_Z : 0, homes: () 
 // and an art px across the ground is 2 * scale screen px wide. From zoom 1 up the canvas draws at 1/scale and the
 // browser blows it up with whole pixels (canvas image-rendering: pixelated), so the pixels stay crisp squares.
 // the living map: the region round home, its villages and the fog, seen by zooming out past the whole home map (M)
-const living = ISO && region && world.site != null ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view }) : null;
+const living = ISO && region && world.site != null && !VISIT ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view }) : null;
 const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
 let W = 1, H = 1;
 const ISO_A = 2;                                  // screen px per art px along the ground's x at zoom 1
@@ -871,6 +895,7 @@ function resize() {
 
 // Start: the village, wide enough to show the shore too; the hamlet or the camp close up.
 function startView() {
+  const sim = D();
   const r = view.getBoundingClientRect();
   W = Math.max(1, r.width); H = Math.max(1, r.height);
   const st = sim.settlements[0];
@@ -965,6 +990,7 @@ const up = e => {
     const { x, y } = dataAt(tap.x, tap.y);
     const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
     if (living && (inRegion() || tx < 0 || ty < 0 || tx >= world.N || ty >= world.N)) regionTap(x, y);
+    else if (VISIT) { const v = visitWords(); bars.banner(v.title, v.text); }
     else if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty, true);
     else if (ui.worksOpen && ui.works === 'coppice') toggleCoppiceAt(tx, ty, true);
     else if (ui.worksOpen && ui.works === 'pasture') togglePastureAt(tx, ty, true);
@@ -1011,6 +1037,8 @@ window.addEventListener('keydown', e => {
   else if (k === 't') bars.tab('trade');
   else if (k === 'm') toggleRegion();
   else if (k === 'v') bars.tab('folk');
+  else if (k === 'h') { if (VISIT) goHome(); }
+  else if (VISIT && 'fcpg'.includes(k)) { /* only looking */ }
   else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; ui.marking = null; refresh(); } }
   else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; ui.marking = null; refresh(); } }
   else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; ui.marking = null; refresh(); } }
@@ -1164,7 +1192,7 @@ function tileUnder(sx, sy) {
 // Show the ghost for the cursor, now or soon. Called as the mouse moves, the view moves, or the village changes.
 function updateGhost(soon = true) {
   const mode = ui.worksOpen && ui.works;
-  if (!mode || choosing || ui.menu || !ghost.at || bars.asking() || pointers.size || sim.settlements[0].kind === 'band') { clearGhost(); return; }
+  if (VISIT || !mode || choosing || ui.menu || !ghost.at || bars.asking() || pointers.size || sim.settlements[0].kind === 'band') { clearGhost(); return; }
   const tile = tileUnder(ghost.at[0], ghost.at[1]);
   if (tile < 0) { clearGhost(); return; }
   const key = mode + ':' + tile + ':' + sim.year + ':' + sim.season + ':' + worksKey + ':' + fieldKey;
@@ -1236,7 +1264,7 @@ markLay.mesh.position.set(SIZE / 2, wy(SIZE / 2), 0);
 markLay.mesh.material.depthTest = false;
 markLay.mesh.renderOrder = 2.8;   // on the ground: over the fields and ways, under homes, works and their shadows   // on the ground: over the fields and ways, under homes, works and their shadows
 markLay.mesh.visible = false; scene.add(markLay.mesh);
-function marksShown() { return !choosing && sim.settlements[0].kind !== 'band' && (!!ui.marking || bars.tabNow() === 'works'); }
+function marksShown() { return !choosing && !VISIT && sim.settlements[0].kind !== 'band' && (!!ui.marking || bars.tabNow() === 'works'); }
 function refreshMarks() {
   const m = sim.settlements[0].marks || {};
   const key = Object.entries(m).map(e => e.join(':')).join(',');
@@ -1293,7 +1321,7 @@ function paintAt(pt) {
   if (paintMarks(sim.settlements[0], world, brushTiles(world, tile, 3), ui.marking === 'rub' ? null : ui.marking)) refreshMarks();
 }
 function toggleMarks() {
-  if (sim.settlements[0].kind === 'band' || choosing) return;
+  if (VISIT || sim.settlements[0].kind === 'band' || choosing) return;
   bars.tab('works');
   ui.marksOpen = !ui.marksOpen;
   if (!ui.marksOpen) ui.marking = null;
@@ -1365,7 +1393,8 @@ function pastureWords(p) {
 let cardWas = 1;   // the speed to go on at once a card is answered
 function runSeasons(n, onClock = false) {
   const said = [];
-  for (let k = 0; k < n; k++) said.push(...(step(sim, world) || []));
+  for (let k = 0; k < n; k++) said.push(...(step(sim, homeWorld) || []));
+  resyncLook();
   saveSim();
   // a petition or a happening waits for the player's answer: the clock stops until it is given (voices.js)
   if (onClock && openCard(sim)) { cardWas = ui.speed || cardWas; ui.speed = 0; acc = 0; refresh(); return; }
@@ -1377,13 +1406,13 @@ function runSeasons(n, onClock = false) {
   }
   refresh();
 }
-function refresh() { refreshMarks(); refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); setCursor(); updateGhost(); startScreen().set(choosing); }
+function refresh() { refreshMarks(); refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); if (visitCell) visitCell.textContent = visitWords().short; setCursor(); updateGhost(); startScreen().set(choosing); }
 // The start screen: the region map, where the player picks a village site and how to begin there.
 let startMap = null;
 const startScreen = () => startMap || (startMap = makeStartMap({ seed, site, region: () => region || regionOf(seed), homeLand, begin,
   clearSave: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } } }));
 function begin(start) {
-  sim = newSim(seed, world, start); sim.site = site; choosing = false; ui.speed = 1; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
+  sim = newSim(seed, homeWorld, start); sim.site = site; choosing = false; ui.speed = 1; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
 }
 const bars = makeUI(view, {
@@ -1392,7 +1421,7 @@ const bars = makeUI(view, {
   marks: () => toggleMarks(),
   mark: k => { if (ui.marking === k) ui.marking = null; else { ui.marking = k; ui.works = null; ui.worksOpen = false; } refresh(); },
   setReeveBuilds: v => { setReeveBuilds(sim, v); saveSim(); refresh(); },
-  pick: k => { ui.marking = null; if (ui.works === k) { ui.works = null; ui.worksOpen = false; } else { ui.works = k; ui.worksOpen = true; } refresh(); },
+  pick: k => { if (VISIT) { bars.banner('Not your land', 'You are only looking. Go home to lay out works.'); return; } ui.marking = null; if (ui.works === k) { ui.works = null; ui.worksOpen = false; } else { ui.works = k; ui.worksOpen = true; } refresh(); },
   menu: v => setMenu(v),
   slots: () => [1, 2, 3].map(readSlot),
   autosave: () => readSlot(0),
@@ -1407,15 +1436,46 @@ const bars = makeUI(view, {
   answerCard: i => { const c = openCard(sim), t = answerCard(sim, i); saveSim(); if (c && t) bars.banner(c.title, t); setSpeed(cardWas || 1); },
   setReeve: on => { setReeve(sim, on); saveSim(); refresh(); },
   ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
-  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
+  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } if (VISIT) { location.search = visitUrl(null); return; } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
   begin,
   settle: () => {
     if (!canSettle(sim.settlements[0])) return;
-    settle(sim, world); saveSim(); refresh();
+    settle(sim, homeWorld); saveSim(); refresh();
     bars.banner('A village is founded', 'The wandering is over. Here the folk will stay.');
   },
 });
+// Visiting: the way there and back (the page loads again with or without ?visit=), and what the visited village is.
+function visitUrl(id) {
+  const q = new URLSearchParams(location.search);
+  if (id == null) q.delete('visit'); else q.set('visit', id);
+  if (!q.has('site') && site != null) q.set('site', site);
+  return '?' + q.toString();
+}
+function goVisit(id) { saveSim(); location.search = visitUrl(id); }
+function goHome() { saveSim(); location.search = visitUrl(null); }
+function visitWords() {
+  const nb = look && look.visiting, st = look && look.settlements[0];
+  if (!nb) return { short: '', title: '', text: '' };
+  const folk = nb.bands.reduce((a, b) => a + b, 0), fed = (nb.last && nb.last.fed) ?? 1;
+  const kind = { farm: 'Farmers', hill: 'Hill folk', wood: 'Woodland folk', fish: 'Fisher folk' }[nb.kind] || 'Folk';
+  const food = Math.round(['grain', 'fish', 'meat', 'milk', 'wild'].reduce((a, g) => a + (nb.store[g] || 0), 0));
+  const fedW = nb.dead ? 'It stands empty.' : fed >= 0.97 ? 'They eat well.' : fed >= 0.85 ? 'They eat thin.' : 'They go hungry.';
+  return { short: `At ${nb.name}: ${nb.dead ? 'empty' : folk + ' folk'}`, title: nb.name,
+    text: `${kind}, ${folk} folk. ${fedW} ${food} food in store, ${Math.round(nb.store.wood || 0)} wood. ${st.plots.length} fields, ${Math.round(nb.herd || 0)} beasts, ${Math.round(nb.flock || 0)} sheep. You are only looking: press H to go home.` };
+}
+
+if (VISIT) {
+  const group = document.querySelector('.bar.top .group'), menuB = group && group.querySelector('.menu');
+  if (group) {
+    visitCell = document.createElement('span'); visitCell.className = 'cell when';
+    const home = document.createElement('button'); home.className = 'btn menu'; home.textContent = 'Home'; home.title = 'Go home (H)';
+    home.addEventListener('click', goHome);
+    group.insertBefore(home, menuB || null);
+    const cells = document.querySelector('.bar.top .cells'); if (cells) cells.append(visitCell);
+  }
+}
 refresh();
+if (VISIT) { const v = visitWords(); bars.banner(v.title, v.text); }
 
 // For the test script: read and set the camera, and drive the settlement.
 window.__isles = {
@@ -1432,12 +1492,17 @@ window.__isles = {
   regionAt: (rx, ry) => { const [x, y] = living.toData(rx, ry); return offScreen(x - snap.cx, y - snap.cy).map((v, i) => v + (i ? VY : VX)); },
   startMap: () => startScreen(),
   sim: () => sim,
+  visiting: () => (VISIT ? visitId : null),
+  visitLook: () => (look ? JSON.parse(JSON.stringify(look.settlements[0])) : null),
+  lookOps: () => (look ? look.visiting.look.ops.slice() : null),
+  goHome: () => goHome(),
+  goVisit: id => goVisit(id),
   card: () => openCard(sim),
   answerCard: i => { answerCard(sim, i); saveSim(); refresh(); },
   waymark: () => (sim.neighbours && sim.neighbours[0] ? waymarkAt(world, sim.neighbours[0]) : null),
   begin: start => begin(start),
   choosing: () => choosing,
-  settle: (force) => { if (force || canSettle(sim.settlements[0])) { settle(sim, world); saveSim(); refresh(); bars.banner('A village is founded', 'The wandering is over. Here the folk will stay.'); return true; } return false; },
+  settle: (force) => { if (force || canSettle(sim.settlements[0])) { settle(sim, homeWorld); saveSim(); refresh(); bars.banner('A village is founded', 'The wandering is over. Here the folk will stay.'); return true; } return false; },
   step: n => runSeasons(n),
   setSpeed: v => setSpeed(v),
   speed: () => ui.speed,
@@ -1525,6 +1590,12 @@ function toggleRegion() {
 function regionTap(x, y) {
   const r = living.pick(sim, x, y, 1 / (ISO_A * cam.scale));
   if (!r) { bars.hideBanner(); return; }
+  if (r.village && r.words) {
+    if (r.village.dead) { bars.banner(r.words[0], r.words[1] + ' None live there to visit.'); return; }
+    if (r.village.site == null && r.village.spare == null) { bars.banner(r.words[0], r.words[1]); return; }
+    bars.ask(`${r.words[0]}. ${r.words[1]}`, 'Go there', 'Not now', yes => { if (yes) goVisit(r.id); });
+    return;
+  }
   if (r.words) { bars.banner(r.words[0], r.words[1]); return; }
   if (!r.fog || !Know.scoutPlan) return;
   const plan = Know.scoutPlan(sim, world, r.fog.x, r.fog.y);
@@ -1558,7 +1629,7 @@ function frame() {
     if (vx || vy) panBy(-vx * 600 * dt, -vy * 600 * dt);
   }
   if (mills.length) {
-    const turning = millsTurning(sim.settlements[0]);
+    const turning = millsTurning(D().settlements[0]);
     for (const m of mills) if (turning.has(m.sails)) m.sails.set(m.sails.a - dt * 0.5);
   }
   for (const m of marks) m.material.opacity = 0.6 + 0.4 * Math.sin(t * 5); // the marked cottages pulse
@@ -1569,15 +1640,15 @@ function frame() {
   const fade = (performance.now() / 1000 - fieldFadeAt) / FIELD_FADE;
   fieldWasMesh.visible = fade < 1;
   if (fade < 1) fieldWasMesh.material.opacity = 1 - fade * fade * (3 - 2 * fade);
-  const hamlet = sim.settlements[0].kind === 'hamlet';
+  const hamlet = D().settlements[0].kind === 'hamlet';
   for (const b of boats) {
-    b.m.visible = (b.k === 0 && sim.settlements[0].kind !== 'band') || hamlet;
+    b.m.visible = (b.k === 0 && D().settlements[0].kind !== 'band') || hamlet;
     b.m.position.set(b.x, wy(b.y) + Math.sin(t * 1.3 + b.k * 2) * 0.6, 0);
     b.m.rotation.z = -b.rot + Math.sin(t * 0.9 + b.k) * 0.04;
   }
   if (flame.visible) flame.scale.set(1 + Math.sin(t * 9) * 0.12, 1 + Math.sin(t * 13 + 1) * 0.18, 1);
   if (flame.visible) {
-    const st = sim.settlements[0];
+    const st = D().settlements[0];
     smokes.forEach((m, i) => {
       const f = ((t * 0.35 + i / 3) % 1);
       m.position.set(st.x + Math.sin(t * 0.7 + i * 2) * 2 + f * 8, wy(st.y) + 4 + f * 26, 0);
@@ -1585,7 +1656,7 @@ function frame() {
     });
   }
   markLay.mesh.visible = marksShown() && markLay.any;
-  folk.update(sim, t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
+  folk.update(D(), t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
   const [hw, hh] = halfSeen();
   ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value);
   if (living) living.update(sim, { t, phase: choosing ? 0 : phasePeek ?? Math.min(1, acc / PERIOD), scale: cam.scale, homeFit: isoFit(), camera, region: inRegion() && !choosing,

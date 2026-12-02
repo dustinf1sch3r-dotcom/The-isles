@@ -981,6 +981,47 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       await mk.ctx.close();
     }
 
+    // (visit) another living village drawn at home-map detail while the home game runs on; nothing laid reshuffles
+    {
+      const vs = await open(browser, base + '?seed=1&start=farm&view=iso', desk);
+      await vs.page.evaluate(() => localStorage.clear());
+      await vs.page.reload();
+      await vs.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+      await vs.page.evaluate(() => { window.__isles.setSpeed(0); window.__isles.step(4 * 30); });
+      const pickId = await vs.page.evaluate(() => { const s = window.__isles.sim(), live = s.neighbours.filter(n => !n.dead && (n.site != null || n.spare != null));
+        live.sort((a, b) => b.bands.reduce((x, y) => x + y, 0) - a.bands.reduce((x, y) => x + y, 0)); return live.length ? live[0].id : null; });
+      if (pickId == null) fail('visit: no live neighbour to visit');
+      else {
+        const yearWas = await vs.page.evaluate(() => window.__isles.sim().year);
+        await vs.page.goto(base + `?seed=1&view=iso&visit=${pickId}`);
+        await vs.page.waitForFunction(() => window.__isles, null, { timeout: 30000 });
+        await vs.page.evaluate(() => window.__isles.setSpeed(0));
+        const at = await vs.page.evaluate(() => ({ id: window.__isles.visiting(), st: window.__isles.visitLook(), year: window.__isles.sim().year, v: window.__isles.village() }));
+        const st = at.st;
+        console.log('visit', at.id, st && st.name, 'fields', st && st.plots.length, 'pastures', st && (st.pastures || []).length, 'buildings', st && st.buildings.length, 'homes', st && (st.homes || []).length, 'year', at.year);
+        if (at.id !== pickId || !st) fail('visit: did not open the visited village');
+        if (at.year !== yearWas) fail('visit: the home game did not carry on (year ' + at.year + ' vs ' + yearWas + ')');
+        if (st && st.plots.length + (st.pastures || []).length < 1) fail('visit: the visited village has nothing laid out');
+        for (const z of [1, 2]) {
+          await vs.page.evaluate(([v, z]) => window.__isles.set(v.x, v.y, z), [at.v, z]);
+          await vs.page.waitForTimeout(500);
+          await vs.page.screenshot({ path: path.join(out, `v-visit-z${z}.png`) });
+        }
+        const ops0 = await vs.page.evaluate(() => window.__isles.lookOps());
+        await vs.page.evaluate(() => window.__isles.step(4));
+        const after = await vs.page.evaluate(() => ({ ops: window.__isles.lookOps(), year: window.__isles.sim().year, saved: JSON.parse(localStorage.getItem('isles2.sim')).year }));
+        const kept = ops0.every((o, i) => after.ops[i] && after.ops[i].k === o.k && after.ops[i].t === o.t);
+        console.log('visit after a year: ops', ops0.length, '->', after.ops.length, 'kept', kept, 'year', after.year, 'saved', after.saved);
+        if (!kept) fail('visit: what was laid reshuffled after a year');
+        if (after.year !== at.year + 1 || after.saved !== after.year) fail('visit: the home game did not step and save while visiting');
+        await vs.page.keyboard.press('h');
+        await vs.page.waitForFunction(() => window.__isles && !location.search.includes('visit'), null, { timeout: 30000 });
+        await vs.page.waitForFunction(() => window.__isles && window.__isles.visiting, null, { timeout: 30000 });
+        if (await vs.page.evaluate(() => window.__isles.visiting())) fail('visit: H did not go home');
+      }
+      await vs.ctx.close();
+    }
+
     // (y) a phone still loads without errors
     const y = await open(browser, base + '?map=old&start=farm', phone, { hasTouch: true });
     await y.page.waitForTimeout(300);

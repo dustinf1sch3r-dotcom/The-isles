@@ -584,7 +584,7 @@ export function makeLivingMap(THREE, scene, o) {
       const R = Math.max(70 * scaleUp, 18 * unitsPerPx);
       if (d < R && d < bd) { bd = d; best = v; }
     }
-    if (best) return { village: best.nb, words: villageWords(state, best.nb, best.k) };
+    if (best) return { village: best.nb, id: best.nb.id, words: villageWords(state, best.nb, best.k) };
     const ix = Math.floor(rx), iy = Math.floor(ry);
     if (ix < 0 || iy < 0 || ix >= RW || iy >= RH) return null;
     const mask = K.seenMask ? K.seenMask(state) : null;
