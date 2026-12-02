@@ -140,8 +140,16 @@ export function makeAmbient(THREE, scene, world, wy, material, opts = {}) {
     return Math.abs(x - cam.cx) < hw && Math.abs(y - cam.cy) < hh;
   }
 
+  // --- falling snow (iso): small soft flakes drifting down through the view while the snow comes and lies,
+  // more in squalls; Settings can turn them off (main.js passes 0) ---
+  const flake = cv(RES, RES, g => { px(g, 'rgba(240,240,236,0.5)', 0, 1, RES, RES - 2); px(g, 'rgba(240,240,236,0.5)', 1, 0, RES - 2, RES); px(g, 'rgba(250,250,248,1)', 1, 1, RES - 2, RES - 2); });
+  flake.w = 0.9; flake.h = 0.9;
+  const FLAKES = 1500, flakes = ISO ? batch(flake, FLAKES, 8) : null;
+  const FLAKE_H = 60;                                   // world px of air the flakes fall through
+  const fl = []; for (let i = 0; i < FLAKES; i++) fl.push([rnd(), rnd(), rnd(), 0.6 + rnd() * 0.8]);
+
   return {
-    update(t, dt, cam, houses, snow) {
+    update(t, dt, cam, houses, snow, falling = 0) {
       const R = Math.round;
       // smoke
       puffBig.begin(); puffSmall.begin();
@@ -177,6 +185,22 @@ export function makeAmbient(THREE, scene, world, wy, material, opts = {}) {
         }
       }
       puffBig.end(); puffSmall.end();
+      if (flakes) {
+        flakes.begin();
+        // how hard it snows: with the snow coming on, in squalls that pass
+        const W = cam.hw * 2 + 40, H = cam.hh * 2 + 40 + FLAKE_H;
+        // about a flake to every 120 world px of ground seen at the height of a squall, as many as the batch holds
+        const n = Math.min(FLAKES, Math.round(W * H / 120 * Math.min(1, falling * 1.2) * (0.45 + 0.55 * Math.max(0, Math.sin(t / 19) * 0.7 + Math.sin(t / 7.3) * 0.3))));
+        for (let i = 0; i < n; i++) {
+          const [fx, fy, ph, sp] = fl[i];
+          const fall = (t * 7 * sp + ph * FLAKE_H) % FLAKE_H;          // world px fallen since it came into the air
+          const x = cam.cx - W / 2 + (((fx * W + t * 4 * sp + Math.sin(t * 0.9 + ph * 6) * 2) % W) + W) % W;
+          const y = cam.cy - H / 2 + (((fy * H + fall * 0.5) % H) + H) % H;
+          const z = FLAKE_H - fall;
+          flakes.put(x, y, Math.min(1, z / 6, (FLAKE_H - z) / 6) * 0.9, sp, sp, z);
+        }
+        flakes.end();
+      }
       // birds
       for (const b of birdB) b.begin(); for (const b of shadB) b.begin();
       for (const fl of flocks) {

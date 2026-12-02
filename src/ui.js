@@ -361,6 +361,12 @@ export function makeUI(view, on) {
       cb2.addEventListener('change', () => on.setSetting('look', cb2.checked));
       lab2.append(cb2, h('span', '', 'Warm light and shaded edges'));
       mcard.append(lab2);
+      // snow falling in the winter (the snow lying stays)
+      const lab3 = h('label', 'toggle'), cb3 = h('input');
+      cb3.type = 'checkbox'; cb3.checked = on.settings().flakes !== false;
+      cb3.addEventListener('change', () => on.setSetting('flakes', cb3.checked));
+      lab3.append(cb3, h('span', '', 'Falling snow'));
+      mcard.append(lab3);
     } else if (menuPage === 'help') {
       mcard.append(h('h2', '', 'Help'));
       const t = h('div', 'rows help');
