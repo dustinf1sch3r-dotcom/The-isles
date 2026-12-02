@@ -6,6 +6,7 @@ import { knownVillages, trendOf, LINK_DAYS } from './villages.js';
 import { knownOf } from './knowledge.js';
 import { GOOD_NAMES as TGOOD, BASE, STEPS, about as aboutRun, addRun, stopRun, setRun, toggleKeep, bearingWord, carriersFor, plentyShort, roughFolk, wayWords, waitWords } from './trade.js';
 import * as rough from './rough.js';
+import { voicesView, heartOf, moodWord, promisesView, reeveOf, LEAN_WORDS, reeveSays, openCard } from './voices.js';
 
 // How the neighbour fares, in plain words.
 const fareOf = nb => rough.roughFare ? rough.roughFare(nb) : (nb.last && nb.last.fed >= 0.97 ? 'well fed' : nb.last && nb.last.fed >= 0.8 ? 'short of food' : 'hungry');
@@ -35,6 +36,20 @@ const TRADE_CSS = `
   .rows.chg.tr { grid-template-columns: minmax(0, 1fr) auto 3.6em 2.8em 2.8em; column-gap: 6px; font-size: 14px; }
   .rows.chg.tr .hd { white-space: nowrap; }
   .query.tradeask { top: 140px; }
+  .query.voicecard { top: 200px; max-width: 440px; flex-direction: column; align-items: stretch; gap: 6px; }
+  .query.voicecard .row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .query.voicecard .advise { font-size: 13px; font-style: italic; color: #5d4630; text-align: right; }
+  .folk .mbar { display: block; height: 8px; margin: 3px 0; border: 1px solid #8a7a5c; background: #e8dcc0; }
+  .folk .mbar span { display: block; height: 100%; }
+  .folk .mbar .good { background: #7d8f5a; } .folk .mbar .mid { background: #b8863b; } .folk .mbar .bad { background: #9a4b3c; }
+  .folk .voice { margin-top: 10px; font-size: 14px; border-left: 2px solid #c9b78f; padding-left: 6px; }
+  .folk .voice .vhead { display: flex; gap: 6px; } .folk .voice .vhead b { flex: 1; }
+  .folk .small { margin: 1px 0; font-size: 12px; color: #5d4630; }
+  .folk .small.it { font-style: italic; }
+  .folk .prop { display: flex; gap: 6px; align-items: center; margin-top: 4px; font-size: 13px; }
+  .folk .prop span { flex: 1; }
+  .folk .news p { margin: 2px 0; font-size: 13px; }
+  .cell.heart { cursor: pointer; }
 `;
 
 const GOOD_NAMES = { grain: 'Grain', fish: 'Fish', meat: 'Meat', milk: 'Milk', wild: 'Wild food' };
@@ -146,6 +161,7 @@ const HELP = [
   ['Space', 'Halt or go on.'],
   ['1 2 3 4', 'Pace of the seasons: 1×, 2×, 4×, 8×.'],
   ['B, L, J', 'Works, Ledger or Jobs.'],
+  ['V', 'Folk: the voices, the reeve, petitions.'],
   ['T', 'Trade, once neighbours have come to trade.'],
   ['M', 'Stand back to see the land round home, the villages known and the fog; again to come home. Click the fog to send a scout.'],
   ['F', 'Break a field.'],
@@ -158,6 +174,9 @@ const HELP = [
 export function makeUI(view, on) {
   const top = h('div', 'bar top');
   const tFolk = h('span', 'cell'), tStore = h('span', 'cell'), tWhen = h('span', 'cell when');
+  const tHeart = h('span', 'cell heart');
+  tHeart.title = 'How the folk feel (V for the Folk tab)';
+  tHeart.addEventListener('click', () => setTab('folk'));
   const speeds = h('div', 'group');
   const speedBtns = [0, 1, 2, 4, 8].map(v => {
     const b = h('button', 'btn speed', v ? v + '×' : '‖');
@@ -172,14 +191,14 @@ export function makeUI(view, on) {
   menuBtn.addEventListener('click', () => on.menu(true));
   speeds.append(menuBtn);
   const left = h('div', 'cells');
-  left.append(tFolk, tStore, tWhen);
+  left.append(tFolk, tStore, tWhen, tHeart);
   top.append(left, speeds);
 
   // The side panel: Works and Ledger.
   const panel = h('div', 'panel');
   const tabs = h('div', 'tabs');
   const tabBtns = {};
-  for (const [k, name, key] of [['works', 'Works', 'B'], ['ledger', 'Ledger', 'L'], ['jobs', 'Jobs', 'J'], ['trade', 'Trade', 'T']]) {
+  for (const [k, name, key] of [['works', 'Works', 'B'], ['ledger', 'Ledger', 'L'], ['jobs', 'Jobs', 'J'], ['folk', 'Folk', 'V'], ['trade', 'Trade', 'T']]) {
     const b = h('button', 'tab', name);
     b.dataset.tab = k; b.title = `${name} (${key})`;
     b.addEventListener('click', () => setTab(k));
@@ -228,7 +247,10 @@ export function makeUI(view, on) {
   const trade = h('div', 'ledger jobs trade');
   const tsheet = h('div', 'sheet');
   trade.append(tsheet);
-  pbody.append(worksPane, ledger, jobs, trade);
+  const folkPane = h('div', 'ledger jobs folk');
+  const fsheet = h('div', 'sheet');
+  folkPane.append(fsheet);
+  pbody.append(worksPane, ledger, jobs, folkPane, trade);
   const css = h('style', '', TRADE_CSS);
   document.head.append(css);
   panel.append(tabs, pbody);
@@ -323,9 +345,11 @@ export function makeUI(view, on) {
   const query = h('div', 'query');
   // the neighbour's ask, a card of its own over the map
   const tradeAsk = h('div', 'query tradeask');
-  view.append(top, banner, query, tradeAsk);
+  // a petition or happening from the folk, waiting for an answer
+  const vcard = h('div', 'query voicecard');
+  view.append(top, banner, query, tradeAsk, vcard);
   document.body.append(panel, tip, start, menu);
-  for (const el of [top, panel, start, menu, banner, query, tradeAsk]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
+  for (const el of [top, panel, start, menu, banner, query, tradeAsk, vcard]) for (const ev of ['pointerdown', 'wheel']) el.addEventListener(ev, e => e.stopPropagation());
 
   let state = null, tab = 'works', lastUI = {};
   const tradeOpen = () => !!(state && state.trade && state.trade.open);
@@ -695,11 +719,84 @@ export function makeUI(view, on) {
     tradeAsk.style.display = 'flex';
   }
 
+  // the Folk tab: the reeve, the folk's heart and each voice, promises, and what has lately passed
+  const moodBar = m => {
+    const b = h('span', 'mbar'), f = h('span', m >= 50 ? 'good' : m >= 35 ? 'mid' : 'bad');
+    f.style.width = Math.max(0, Math.min(100, m)) + '%'; b.append(f); b.title = moodWord(m); return b;
+  };
+  function drawFolk() {
+    const st = state.settlements[0], band = st.kind === 'band';
+    fsheet.textContent = '';
+    fsheet.append(h('h2', '', 'Folk'));
+    fsheet.append(h('h3', '', 'The reeve'));
+    const r = reeveOf(state);
+    const btn = (label, f) => { const b = h('button', 'btn small', label); b.addEventListener('click', () => { f(); render(); }); return b; };
+    if (band) fsheet.append(h('p', 'sub', 'The band has no reeve while it wanders.'));
+    else if (r && r.on) {
+      fsheet.append(h('p', '', `The reeve runs the jobs board. He is ${LEAN_WORDS[r.lean] || 'steady'}.`),
+        h('p', 'small it', 'Lock a row on the Jobs tab to keep it as you set it.'),
+        btn('Run the board yourself', () => on.setReeve && on.setReeve(false)));
+    } else {
+      fsheet.append(h('p', '', 'You run the jobs board yourself.'), btn('Name a reeve', () => on.setReeve && on.setReeve(true)));
+    }
+    const world = on.world ? on.world() : null;
+    let says = [];
+    if (!band && r) try { says = reeveSays(state, world); } catch (e) { says = []; }
+    if (says.length) {
+      fsheet.append(h('p', 'sub', 'The reeve would have you set'));
+      for (const p of says) {
+        const row = h('div', 'prop');
+        const b = h('button', 'btn small', 'Set it');
+        b.addEventListener('click', () => { on.pick && on.pick(p.work); setTab('works'); });
+        row.append(h('span', '', p.why), b);
+        fsheet.append(row);
+      }
+    }
+    const heart = Math.round(heartOf(state));
+    fsheet.append(h('h3', '', "The folk's heart"));
+    fsheet.append(h('p', '', moodWord(heart)), moodBar(heart));
+    for (const v of voicesView(state)) {
+      const box = h('div', 'voice'), head = h('div', 'vhead');
+      head.append(h('b', '', v.name), h('span', 'small', v.byAge ? `(about ${v.size} folk)` : `(${v.size} hands)`), h('span', '', v.word));
+      box.append(head, moodBar(v.mood), h('p', 'small it', v.about));
+      for (const [n, w] of v.why) box.append(h('p', 'small', `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)} ${w}`));
+      fsheet.append(box);
+    }
+    const pr = promisesView(state);
+    if (pr.length) {
+      fsheet.append(h('h3', '', 'Promises'));
+      for (const p of pr) fsheet.append(h('p', 'small', `${p.voice}: ${p.words} (by year ${p.by})`));
+    }
+    fsheet.append(h('h3', '', 'Lately'));
+    const log = ((state.voices && state.voices.log) || []).slice(-8).reverse();
+    if (!log.length) fsheet.append(h('p', 'sub', 'Nothing of note yet.'));
+    else { const box = h('div', 'news'); for (const l of log) box.append(h('p', '', `Year ${l.year}. ${l.text}`)); fsheet.append(box); }
+  }
+  // the folk's card over the map, while it waits
+  let cardShown = null;
+  function drawCard() {
+    const c = state && !lastUI.choosing ? openCard(state) : null;
+    if (c === cardShown && (!c || vcard.style.display === 'flex')) return;
+    cardShown = c;
+    if (!c) { vcard.style.display = 'none'; return; }
+    vcard.textContent = '';
+    const row = h('div', 'row');
+    c.opts.forEach((o, i) => {
+      const b = h('button', 'btn', o.label);
+      b.addEventListener('click', () => { vcard.style.display = 'none'; on.answerCard && on.answerCard(i); });
+      row.append(b);
+    });
+    vcard.append(h('strong', '', c.title), h('span', '', c.text), row);
+    if (c.opts[c.advise]) vcard.append(h('span', 'advise', `The reeve says: ${c.opts[c.advise].label.toLowerCase()}.`));
+    vcard.style.display = 'flex';
+  }
+
   function render() {
     if (tab === 'trade' && !tradeOpen()) tab = 'works';
     tabBtns.trade.style.display = tradeOpen() ? '' : 'none';
     trade.style.display = tab === 'trade' ? '' : 'none';
     drawAsk();
+    drawCard();
     const s = state, ui = lastUI;
     const st = s.settlements[0];
     const band = st.kind === 'band';
@@ -708,6 +805,7 @@ export function makeUI(view, on) {
     if (tab !== 'works') hideTip();
     ledger.style.display = tab === 'ledger' ? '' : 'none';
     jobs.style.display = tab === 'jobs' ? '' : 'none';
+    folkPane.style.display = tab === 'folk' ? '' : 'none';
     for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = (band || (LATER[k] && !LATER[k](st))) ? 'none' : ''; }
     row.style.display = band ? 'none' : '';
     bandNote.style.display = band ? '' : 'none';
@@ -717,6 +815,7 @@ export function makeUI(view, on) {
     rationBtn.textContent = ''; rationBtn.append(h('small', '', 'Rations'), h('span', '', RATIONS[s.ration]));
     if (tab === 'ledger') { const y = pbody.scrollTop; drawLedger(); pbody.scrollTop = y; }
     if (tab === 'jobs') { const y = pbody.scrollTop; drawJobs(); pbody.scrollTop = y; }
+    if (tab === 'folk') { const y = pbody.scrollTop; drawFolk(); pbody.scrollTop = y; }
     if (tab === 'trade') { const y = pbody.scrollTop; drawTrade(); pbody.scrollTop = y; }
   }
   function showBanner(title, line) { api.banner(title, line); }
@@ -729,6 +828,8 @@ export function makeUI(view, on) {
       tFolk.textContent = `Folk ${folkOf(st)}`;
       tStore.textContent = seasons ? `Stores: ${seasons} season${seasons === 1 ? '' : 's'}` : 'Stores: scant';
       tWhen.textContent = `${SEASONS[s.season]}, year ${s.year}`;
+      tHeart.style.display = s.voices ? '' : 'none';
+      if (s.voices) tHeart.textContent = `Heart: ${moodWord(heartOf(s))}`;
       for (const [v, b] of speedBtns) b.classList.toggle('on', v === ui.speed);
       start.style.display = ui.choosing ? 'flex' : 'none';
       top.style.visibility = ui.choosing ? 'hidden' : '';
@@ -751,7 +852,7 @@ export function makeUI(view, on) {
     },
     isOpen: () => tab === 'ledger',
     menuPage: p => { menuPage = p; ask = null; drawMenu(); },
-    asking: () => query.style.display === 'flex',
+    asking: () => query.style.display === 'flex' || vcard.style.display === 'flex',
     ask(line, yesLabel, noLabel, answer) {
       hideBanner();
       query.textContent = '';

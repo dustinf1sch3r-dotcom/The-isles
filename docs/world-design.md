@@ -520,3 +520,12 @@ The old phases from 4 on are replaced by this order (settled 2026-12-01, after t
     all but home's reach and the way to the first neighbour; scouts sent by a tap in the fog (one grown hand for a season); word from
     trade partners each year and from pedlars about one year in three, a quarter of it wrong; what is not seen live shows as it was,
     with the year; the start screen shows only the lay of the land and unnamed places; the Trade tab lists only villages we know.
+
+### Voices, a reeve and happenings, phase 3 (overnight draft, 2026-12-02, awaiting Dustin's OK)
+
+Built while Dustin slept, with the picks made in line with this doc and the design review; each is listed in the draft
+PR so it can be changed. Five voices (the elders, the young, the field folk, herders and boatmen, the crafts) with moods
+from what the sim already counts; the heart sways work and births a little; the very unhappy leave for the biggest near
+village. Petitions are promises checked against the map. Eight happenings, likelier in easy years, each a card that stops
+the clock with the reeve's advice. The reeve runs the jobs board on new games and proposes works. Growth marks are not in
+this draft; they come next, before founding.

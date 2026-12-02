@@ -7,6 +7,10 @@ import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, to
   bloomeryAllowed, hasBloomery, ironMineAllowed, setStewards, stewardsNeeded, setAim } from '../src/sim.js';
 import { suggestRun, addRun, sendable, spareOf, shareOf } from '../src/trade.js';
 import { roughFolk } from '../src/rough.js';
+import { FX, openCard, answerCard, heartOf, voicesView } from '../src/voices.js';
+// VOICES=0: the folk's moods sway neither work nor births
+if (process.env.VOICES === '0') FX.on = false;
+const REEVE = process.env.REEVE === '1';
 // STEWARDS=0 runs the 'all' player with no stewards (the board in its default order)
 const STEWARDS = process.env.STEWARDS !== '0';
 // COPPICE=0 runs the 'all' player without planting coppice
@@ -77,6 +81,8 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
   const shops = mode0 === 'all' || mode0 === 'more' ? ['smithy', 'tannery', 'weaver'] : mode0 === 'nocloth' ? ['smithy'] : [];
   const world = onRegion ? regionWorld(seed, start) : generateWorld(seed);
   const s = newSim(seed, world, start);
+  // the players below run the jobs board themselves, as before the reeve (REEVE=1 lets him run it); the voices section has him
+  if (!REEVE) s.voices.reeve.on = false;
   // the far north (climate): grain barely ripens, so this player lives by herds, pastures and boats, not fields
   const north = onRegion && world.climate && world.climate.cold > 0.75;
   const st = s.settlements[0];
@@ -422,6 +428,39 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1, okAll]
     if (bad.length) fail(`tracks seed ${seed}: ${bad.length} field tiles on a track`);
     console.log(pad(seed, 4), lines.join('; '), `; fields on tracks ${bad.length}`);
   }
+}
+
+// The voices, the reeve and the happenings: petitions and happenings come, moods stay in bounds, and few leave.
+// 'alone' lets every card lapse (petitions unanswered, happenings the do-nothing answer); 'advised' takes the reeve's advice on
+// happenings and refuses petitions (this player builds nothing, so it could keep no promise). The band wanders.
+{
+  console.log('\nVoices, 60 years: petitions, happenings, mean heart (years 10-60), lowest voice, folk who left, promises kept/broken, folk at y60');
+  console.log('start   seed  answers   asks  haps  heart  lowest  left  kept  broke   folk');
+  let asks = 0, haps = 0, runs = 0;
+  for (const start of ['farm', 'fish', 'band']) for (const seed of [1, 2, 3]) for (const mode of ['alone', 'advised']) {
+    const world = generateWorld(seed), s = newSim(seed, world, start);
+    let a = 0, hp = 0, heart = 0, n = 0, low = 100;
+    for (let k = 0; k < 240; k++) {
+      step(s, world);
+      const c = openCard(s);
+      if (c) { if (c.kind === 'petition') a++; else hp++; if (mode === 'advised') answerCard(s, c.kind === 'petition' ? 1 : c.advise); }
+      if (s.year > 10) { heart += heartOf(s); n++; for (const v of voicesView(s)) low = Math.min(low, v.mood); }
+    }
+    const v = s.voices, folk = folkOf(s.settlements[0]);
+    asks += a; haps += hp; runs++;
+    console.log(`${start.padEnd(6)} ${pad(seed, 5)}  ${mode.padEnd(7)} ${pad(a)} ${pad(hp, 5)} ${pad((heart / n).toFixed(0))} ${pad(low.toFixed(0), 7)} ${pad(v.left, 5)} ${pad(v.kept, 5)} ${pad(v.broken, 6)} ${pad(folk)}`);
+    if (v.left > folk * 0.25) fail(`${start} seed ${seed} ${mode}: ${v.left} folk left in 60 years`);
+    if (heart / n < 25 || heart / n > 85) fail(`${start} seed ${seed} ${mode}: mean heart ${(heart / n).toFixed(0)} out of bounds`);
+  }
+  if (asks < runs * 2) fail(`too few petitions: ${asks} in ${runs} runs`);
+  // the reeve's own worth: a farm start left alone, 60 years, with him and without (mean folk of years 20-60)
+  const alone = (seed, on) => { const world = generateWorld(seed), s = newSim(seed, world, 'farm'); s.voices.reeve.on = on; let f = 0;
+    for (let k = 0; k < 240; k++) { step(s, world); if (k >= 80) f += folkOf(s.settlements[0]) / 160; } return f; };
+  const wi = [1, 2, 3, 4, 5].map(q => alone(q, true)), wo = [1, 2, 3, 4, 5].map(q => alone(q, false));
+  console.log(`farm left alone, mean folk years 20-60: with the reeve ${wi.map(v => v.toFixed(0)).join(' ')}, without ${wo.map(v => v.toFixed(0)).join(' ')}`);
+  if (Math.max(...wi) > 160) fail('left alone with the reeve, the village does not level off');
+
+  if (haps < runs * 2) fail(`too few happenings: ${haps} in ${runs} runs`);
 }
 
 // Determinism and save/resume.
