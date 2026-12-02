@@ -16,6 +16,7 @@ import { makeBlocks, cottageKind, hutKind } from './blocks.js';
 import { roughFolk, bearingWord, wayWords, plentyShort, GOOD_NAMES } from './trade.js';
 import { trendOf } from './villages.js';
 import * as K from './knowledge.js';
+import * as D from './daughters.js';
 
 const hash = (x, y, s = 0) => { let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 // fields' scale for the homes' scale ring: a little less, so the homes still stand out among them
@@ -155,7 +156,7 @@ export function makeLivingMap(THREE, scene, o) {
   function drawBorders(state, shown) {
     const x2 = borC.getContext('2d'); x2.clearRect(0, 0, BW, BH);
     const vs = [{ id: 0, x: s.x + 0.5, y: s.y + 0.5, home: true }];
-    for (const v of shown) if (!v.k.dead) vs.push({ id: v.nb.id, x: v.x + 0.5, y: v.y + 0.5 });
+    for (const v of shown) if (!v.k.dead) vs.push({ id: v.nb.daughter ? 0 : v.nb.id, x: v.x + 0.5, y: v.y + 0.5 });   // a daughter's land is ours
     // the box to work over
     let X0 = RW, Y0 = RH, X1 = 0, Y1 = 0;
     for (const v of vs) { X0 = Math.min(X0, v.x - REACH - 1); Y0 = Math.min(Y0, v.y - REACH - 1); X1 = Math.max(X1, v.x + REACH + 1); Y1 = Math.max(Y1, v.y + REACH + 1); }
@@ -474,6 +475,8 @@ export function makeLivingMap(THREE, scene, o) {
     for (const V of state.neighbours || []) if (V.founded && yS - (V.founded.year * 4 + 3) <= 1 && yS >= V.founded.year * 4 + 3) {
       const F = byId.get(V.founded.from); if (!F) continue; const pts = ptsBetween(at(F), at(V)); if (pts) out.push({ pts, sea: false, n: 5, key: 'f' + V.id, oneWay: true });
     }
+    // our own founding parties, on their way this season
+    for (const [i, p] of (state.parties || []).entries()) { const pts = ptsBetween(home, p.to); if (pts) out.push({ pts, sea: p.by === 'sea', n: p.by === 'sea' ? 1 : 5, key: 'rp' + i, oneWay: true }); }
     // our scouts
     for (const sc of (K.scoutsOut ? K.scoutsOut(state) : [])) if (sc.pts && sc.pts.length > 1) out.push({ pts: sc.pts, sea: false, n: 1, scout: true, key: 'sc' + sc.x + ',' + sc.y });
     return out;
@@ -493,7 +496,7 @@ export function makeLivingMap(THREE, scene, o) {
   }
 
   // --- each frame ---
-  let shown = [], lastKey = '', moverKey = '', scaleUp = 1, ring = 1, seasonWas = -1;
+  let shown = [], lastKey = '', moverKey = '', scaleUp = 1, ring = 1, seasonWas = -1, freeKey = '', freeShown = [];
   function update(state, f) {
     const { t, phase, scale, homeFit, camera, project, region } = f;
     if (!fineMade && region) { fineMade = true; makeFine(); }
@@ -512,14 +515,14 @@ export function makeLivingMap(THREE, scene, o) {
       lastKey = key;
       const fk = rev + '|' + (K.seenMask ? 1 : 0);
       if (fk !== fogKey) { fogKey = fk; drawFog(state); }
-      const bk = rev + '|' + list.filter(v => !v.k.dead).map(v => v.nb.id).join(',');
+      const bk = rev + '|' + list.filter(v => !v.k.dead).map(v => v.nb.id + (v.nb.daughter ? 'd' : '')).join(',');
       if (bk !== borKey) { borKey = bk; drawBorders(state, list); }
       const want = new Map(list.map(v => [v.nb.id, v]));
       for (const id of [...vills.keys()]) { const V = vills.get(id), v = want.get(id); if (!v || V.key !== villKey(v, state.season)) dropVillage(id); }
       for (const v of list) if (!vills.has(v.nb.id)) { const V = buildVillage(v, state.season); V.key = villKey(v, state.season); V.v = v; vills.set(v.nb.id, V); }
       shown = list;
     }
-    const mk = state.year + '|' + state.season + '|' + rev + '|' + ((state.trade && state.trade.runs) || []).map(r => r.id).join(',');
+    const mk = state.year + '|' + state.season + '|' + rev + '|' + ((state.trade && state.trade.runs) || []).map(r => r.id).join(',') + '|' + (state.parties || []).length;
     if (mk !== moverKey) { moverKey = mk; setMovers(moversNow(state)); }
     const tk = rev + '|' + (K.seenMask ? 1 : 0) + '|' + list.length;
     if (tk !== treeKey && scaleUp > 1.5 && scaleUp < 3) { treeKey = tk; buildTrees(state); }
@@ -566,6 +569,20 @@ export function makeLivingMap(THREE, scene, o) {
         if (e.dataset.h !== html) { e.innerHTML = html; e.dataset.h = html; }
         e.style.left = sx + 'px'; e.style.top = ty + 'px'; e.style.display = 'block';
       }
+      // empty places on land we know: where a party of ours could found a village
+      const fk = rev + '|' + (state.neighbours || []).length + '|' + (state.parties || []).length;
+      if (fk !== freeKey) { freeKey = fk; const m = K.seenMask ? K.seenMask(state) : null; freeShown = D.freeKnown ? D.freeKnown(state, world, m) : []; }
+      for (const c of freeShown) {
+        const [dx, dy] = toData(c.p.x + 0.5, c.p.y + 0.5), [sx, sy] = project(dx, dy);
+        if (sx < -100 || sy < -60 || sx > view.clientWidth + 100 || sy > view.clientHeight + 60) continue;
+        const box = [sx - 50, sy - 8, sx + 50, sy + 26];
+        if (placed.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+        placed.push(box);
+        const id = 'free' + c.key, e = labelFor(id); seenIds.add(id);
+        const html = `<span style="font-size:12px;color:#5d4630">&#9675; <i>${c.p.name}</i></span>${far ? '' : '<br><i style="font-size:10px;color:#5d4630;opacity:0.75">open land</i>'}`;
+        if (e.dataset.h !== html) { e.innerHTML = html; e.dataset.h = html; }
+        e.style.left = sx + 'px'; e.style.top = (sy - 6) + 'px'; e.style.display = 'block';
+      }
       const [hx, hy] = project(N * TILE / 2, N * TILE / 2), e = labelFor('home'); seenIds.add('home');
       const html = `<b style="color:#7a1f1a;font-size:15px">${s.name}</b>`;
       if (e.dataset.h !== html) { e.innerHTML = html; e.dataset.h = html; }
@@ -585,15 +602,20 @@ export function makeLivingMap(THREE, scene, o) {
       if (d < R && d < bd) { bd = d; best = v; }
     }
     if (best) return { village: best.nb, words: villageWords(state, best.nb, best.k) };
+    // an empty place we know: offered for founding (labels below name them)
     const ix = Math.floor(rx), iy = Math.floor(ry);
     if (ix < 0 || iy < 0 || ix >= RW || iy >= RH) return null;
     const mask = K.seenMask ? K.seenMask(state) : null;
     if (mask && !mask[iy * RW + ix]) return { fog: { x: ix, y: iy } };
+    const free = D.placeNear(state, world, rx, ry);
+    if (free && !free.ruin && (!mask || mask[free.p.y * RW + free.p.x])) return { place: free.P, words: [free.p.name, 'Open land with no one on it. Good ground for a village.'] };
     return { land: { x: ix, y: iy }, words: landWords(state, ix, iy) };
   }
   function villageWords(state, nb, kn) {
     if (kn.dead) return [`Ruins of ${kn.name}`, `No smoke rises here. ${kn.live ? '' : HOW[kn.how] ? HOW[kn.how](kn.year) : ''}`.trim()];
     const bits = [`${KIND_FOLK[kn.kind] || 'Folk'}, about ${kn.folk >= 20 ? Math.round(kn.folk / 10) * 10 : kn.folk} folk${kn.live ? ', ' + trendOf(nb) : ''}.`];
+    if (nb.daughter) bits.unshift(`Our daughter village, founded in year ${nb.daughter.year}. The bond is ${D.bondWord(nb.daughter.bond)}; its order: ${D.ORDER_WORDS[nb.daughter.order].toLowerCase()}. Orders on the Folk tab.`);
+    else if (nb.brokeAway) bits.unshift(`Founded by us in year ${nb.brokeAway.founded}; went its own way in year ${nb.brokeAway.year}.`);
     const ps = kn.live ? plentyShort(nb) : kn.plenty && kn.short ? kn : null;
     if (ps) {
       const pl = ps.plenty.map(q => GOOD_NAMES[q] || q), sh = ps.short.map(q => GOOD_NAMES[q] || q);

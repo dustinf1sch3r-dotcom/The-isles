@@ -10,6 +10,7 @@ import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
 import { makeLivingMap } from './livingmap.js';
 import * as Know from './knowledge.js';
+import * as Found from './daughters.js';
 import { openCard, answerCard, setReeve } from './voices.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
@@ -1423,6 +1424,7 @@ window.__isles = {
   toggleRegion: () => toggleRegion(),
   zoomOut: () => { const st = isoSteps(); cam.scale = st[0]; applyCamera(); },
   regionTap: (x, y) => regionTap(x, y),
+  freeKnown: () => Found.freeKnown(sim, world, Know.seenMask(sim)).map(c => ({ x: c.p.x, y: c.p.y, name: c.p.name })),
   regionData: (rx, ry) => living.toData(rx, ry),
   movers: () => living.movers(),
   phase: v => { phasePeek = v; },
@@ -1525,6 +1527,21 @@ function toggleRegion() {
 function regionTap(x, y) {
   const r = living.pick(sim, x, y, 1 / (ISO_A * cam.scale));
   if (!r) { bars.hideBanner(); return; }
+  // an empty place, or a ruin: send a party to found a daughter village there (Dustin 2026-12-02)
+  const P = r.place || (r.village && r.village.dead ? (r.village.site != null ? { site: r.village.site } : { spare: r.village.spare }) : null);
+  if (P && Found.foundPlan) {
+    const plan = Found.foundPlan(sim, world, P);
+    if (!plan.ok) { bars.banner(r.words ? r.words[0] : 'No one can go', plan.why); return; }
+    bars.found(plan, { start: Found.PARTY_START, min: Found.PARTY_MIN, leans: Found.reeveChoices(sim), leanWords: Found.LEAN_SHORT,
+      pack: (n, extra) => Found.packFor(sim, n, extra),
+      send: (n, extra, lean) => {
+        const sent = Found.sendFounders(sim, world, P, n, extra, lean);
+        saveSim(); refresh();
+        if (sent.ok) bars.banner('The party sets out', `${sent.party.bands.reduce((a, k) => a + k, 0)} folk set out for ${sent.party.name}. They will found the village as the season turns.`);
+        else bars.banner('No one went', sent.why);
+      } });
+    return;
+  }
   if (r.words) { bars.banner(r.words[0], r.words[1]); return; }
   if (!r.fog || !Know.scoutPlan) return;
   const plan = Know.scoutPlan(sim, world, r.fog.x, r.fog.y);
