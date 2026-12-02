@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Isles: Region Map</title>
+<style>
+  :root { --paper: #e9ddc1; --border: #b9a77c; --ink: #3b2a18; --sea: #315780; }
+  html, body { margin: 0; height: 100%; background: #2b4a6c; color: var(--ink); font-family: Georgia, serif; overflow: hidden; }
+  #wrap { display: flex; height: 100%; }
+  #map { flex: 1; position: relative; min-width: 0; }
+  #map canvas { display: block; cursor: grab; }
+  #map canvas.drag { cursor: grabbing; }
+  #side { width: 330px; flex: none; background: var(--paper); border-left: 3px solid var(--border); padding: 14px 16px;
+    box-sizing: border-box; overflow-y: auto; font-size: 14px; line-height: 1.4; }
+  h1 { font-size: 20px; margin: 0 0 2px; font-weight: normal; }
+  .sub { font-size: 12px; opacity: .75; margin-bottom: 10px; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+  button, input { font-family: Georgia, serif; font-size: 13px; color: var(--ink); background: #f3ead4;
+    border: 1px solid var(--border); border-radius: 3px; padding: 3px 8px; }
+  button:hover { background: #fff6e0; }
+  button.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  input { width: 70px; }
+  .box { border: 1px solid var(--border); background: #f3ead4; border-radius: 3px; padding: 8px 10px; margin: 10px 0; min-height: 40px; }
+  .box b { font-weight: bold; }
+  .legend div { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
+  .sw { width: 14px; height: 10px; border: 1px solid #0003; flex: none; }
+  .note { font-size: 12px; opacity: .8; }
+  hr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="map"><canvas id="cv"></canvas></div>
+  <div id="side">
+    <h1>The Isles</h1>
+    <div class="sub">The lay of the land, drawn from a seed</div>
+    <div class="row">Seed <input id="seed" type="number" min="1"> <button id="go">Draw</button> <button id="new">New seed</button></div>
+    <div class="row" id="layers"></div>
+    <div class="box" id="tile">Hold the mouse over the land.</div>
+    <div class="legend" id="legend"></div>
+    <hr>
+    <div class="note" id="about"></div>
+    <div class="note">The dashed box is the size of today's whole map, 96 tiles a side. Wheel to draw near, drag to move.</div>
+  </div>
+</div>
+<script type="module" src="./view.js"></script>
+</body>
+</html>

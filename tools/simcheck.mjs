@@ -1,9 +1,20 @@
 // Runs the settlement headless and checks it behaves. Usage: node tools/simcheck.mjs
 // Exits non-zero if a target or the determinism checks fail.
 import { generateWorld } from '../src/world.js';
+import { regionOf, homeLand } from '../src/homeland.js';
 import { network, nearestOn, trackTiles } from '../src/tracks.js';
 import { newSim, step, folkOf, needOf, canFarm, toggleField, settle, canWork, toggleWork, bestCampTile, canCoppice, toggleCoppice, canPasture, togglePasture,
   bloomeryAllowed, hasBloomery, ironMineAllowed, setStewards, stewardsNeeded, setAim } from '../src/sim.js';
+import { suggestRun, addRun, sendable, spareOf, shareOf } from '../src/trade.js';
+import { roughFolk } from '../src/rough.js';
+import { FX, openCard, answerCard, heartOf, voicesView } from '../src/voices.js';
+import { paintMarks, markAt } from '../src/marks.js';
+import * as Found from '../src/daughters.js';
+import { freePlaces } from '../src/villages.js';
+import { sendScout } from '../src/knowledge.js';
+// VOICES=0: the folk's moods sway neither work nor births
+if (process.env.VOICES === '0') FX.on = false;
+const REEVE = process.env.REEVE === '1';
 // STEWARDS=0 runs the 'all' player with no stewards (the board in its default order)
 const STEWARDS = process.env.STEWARDS !== '0';
 // COPPICE=0 runs the 'all' player without planting coppice
@@ -58,11 +69,26 @@ function addWorkNear(state, world, type) {
 // a bog pit and an iron mine; 'nocloth' like 'all' with no tannery
 // or weaving shed; 'noshops' like 'all' with no workshops at all; 'nocamp' the woodcutters' camp taken away;
 // 'more' like 'all', building another weaving shed or smithy whenever those it has are all crewed near their most.
+// The home map of a marked start on the region map (new games); the old seeded map otherwise (the targets below).
+let onRegion = false;
+// trading: the player sets trade runs once trade opens (the trade section below)
+let trading = false;
+const regionWorlds = new Map();
+function regionWorld(seed, start) {
+  const k = seed + start;
+  if (!regionWorlds.has(k)) { const g = regionOf(seed); regionWorlds.set(k, generateWorld(seed, homeLand(g, g.starts.find(q => q.start === start).site))); }
+  return regionWorlds.get(k);
+}
+
 function run(seed, years, mode0, start = 'farm', settleAt = -1) {
   const mode = mode0 === 'nocloth' || mode0 === 'noshops' || mode0 === 'more' ? 'all' : mode0;
   const shops = mode0 === 'all' || mode0 === 'more' ? ['smithy', 'tannery', 'weaver'] : mode0 === 'nocloth' ? ['smithy'] : [];
-  const world = generateWorld(seed);
+  const world = onRegion ? regionWorld(seed, start) : generateWorld(seed);
   const s = newSim(seed, world, start);
+  // the players below run the jobs board themselves, as before the reeve (REEVE=1 lets him run it); the voices section has him
+  if (!REEVE) s.voices.reeve.on = false;
+  // the far north (climate): grain barely ripens, so this player lives by herds, pastures and boats, not fields
+  const north = onRegion && world.climate && world.climate.cold > 0.75;
   const st = s.settlements[0];
   if (mode === 'none') st.fields.length = 0;
   if (mode === 'nocamp') st.works.length = 0;
@@ -87,6 +113,11 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
         && (st.coppices || []).length < 1 + Math.ceil(folkOf(st) / 100)) addCoppiceNear(s, world);
       // and hedges a pasture when clothing runs short, about one for every thirty folk
       if (mode === 'all' && PASTURE && y >= 5 && st.store.clothing + st.store.cloth + st.store.leather < folkOf(st) * 0.2 && (st.pastures || []).length < Math.ceil(folkOf(st) / 30)) addPastureNear(s, world);
+      // in the far north, a hedged pasture for about every fifteen folk instead of more fields
+      if (north && PASTURE && (st.pastures || []).length < Math.ceil(folkOf(st) / 15)) addPastureNear(s, world);
+      // and cuts a peat bank when firewood runs short and peat lies within about 25 tiles of home
+      if (mode === 'all' && st.store.wood < folkOf(st) * 0.6 && !st.works.some(w => w.type === 'peatbank')
+        && world.deposits.some(d => d.kind === 'peat' && d.tiles.some(t => Math.hypot(t % world.N + 0.5 - st.x / world.TILE, Math.floor(t / world.N) + 0.5 - st.y / world.TILE) <= 25))) addWorkNear(s, world, 'peatbank');
       for (const w of st.works.filter(w => w.type === 'wood' && w.cleared)) { st.works.splice(st.works.indexOf(w), 1); addWorkNear(s, world, 'wood'); }
       // a bakehouse for about every hundred folk, a mill for about every two hundred and fifty (the old oven and windmill count)
       if (BREAD && y >= 2) {
@@ -115,6 +146,21 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
         }
       }
     }
+    // the trading player: each year two runs, our most spare good for what we lack most that they have, after harvest
+    if (trading && s.trade.open && st.kind !== 'band') {
+      s.trade.runs.length = 0;
+      // a fishing hamlet lives by its boats: it lets food go to buy what it lacks
+      if (start === 'fish') s.trade.keep.food = false;
+      const one = suggestRun(s, st, 1);
+      // ragged folk send for clothing first: hides, wool, leather or cloth, whichever the neighbour has most to spare
+      if (st.clad < 0.7) { const c = ['clothing', 'cloth', 'leather', 'hides', 'wool'].map(g => [g, spareOf(s.neighbours[0], g)]).sort((a, b) => b[1] - a[1])[0]; if (c[1] >= 5 && c[0] !== one.give) one.get = c[0]; }
+      const n1 = Math.min(48, Math.round(sendable(s, st, one.give) * 0.3));
+      if (n1 >= 6 && shareOf(st, one.get) < 1) addRun(s, st, 1, one.give, one.get, n1, [2]);   // only for what we are short of
+      // and the hamlet sends the summer's catch for hides or wool when its folk go thin (the plan's fish-for-hides run)
+      if (start === 'fish' && st.clad < 0.8) { const nb = s.neighbours[0], c = ['hides', 'wool', 'leather', 'cloth'].sort((a, b) => spareOf(nb, b) - spareOf(nb, a))[0]; if (spareOf(nb, c) >= 5) addRun(s, st, 1, 'fish', c, 36, [1]); }
+      const two = suggestRun(s, st, 1);
+      if (two.give !== one.give && two.get !== one.get) { const n2 = Math.min(36, Math.round(sendable(s, st, two.give) * 0.2)); if (n2 >= 6 && shareOf(st, two.get) < 1) addRun(s, st, 1, two.give, two.get, n2, [0]); }
+    }
     for (let q = 0; q < 4; q++) {
       if (st.kind === 'band') {
         const site = st.sites[st.site], r0 = site.rich;
@@ -123,7 +169,7 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
         if (st.sites.some(z => z !== st.sites[st.site] && z.rich > 0 && z.rich < 1 && z.stays)) regrow = true;
         continue;
       }
-      if (adds && st.sown >= st.fields.length && st.store.grain < needOf(st) * 6) addFieldNear(s, world);
+      if (adds && !north && st.sown >= st.fields.length && st.store.grain < needOf(st) * 6) addFieldNear(s, world);
       const before = Object.keys(st.felled);
       step(s, world);
       for (const k of before) if (!(k in st.felled)) regrown++;
@@ -153,11 +199,126 @@ const scen = [
   ['Starting fields, full rations, 50 years', 50, 'start', [0, 10, 20, 30, 40, 50], r => { const e = r.folk.slice(40).reduce((a, c) => a + c, 0) / 11; return e >= 70 && e <= 125 && Math.min(...r.folk) > 45; } /* mean of years 40-50: one year swings with a famine */],
   ['Adding fields as stores run low, 100 years', 100, 'add', [0, 20, 40, 60, 80, 100], r => { const m = r.folk.slice(70).reduce((a, c) => a + c, 0) / 31; return m >= 200 && r.folk[20] >= 120; /* mean of years 70-100: one late famine swings a single decade; no ceiling: growth is uncapped */ }],
   ['No fields at all, 20 years', 20, 'none', [0, 5, 10, 15, 20], r => r.folk[20] < 60 && r.folk[20] > 5],
-  ['Fishing hamlet, no fields, 50 years', 50, 'start', [0, 10, 20, 30, 40, 50], r => r.folk.slice(5).every(f => f >= 30 && f <= 75) && r.hungryYears >= 1, 'fish'],
+  ['Fishing hamlet, no fields, 50 years', 50, 'start', [0, 10, 20, 30, 40, 50], r => r.folk.slice(5).every(f => f >= 30 && f <= 85) && r.hungryYears >= 1, 'fish'] /* the herd feeds more since herding pays (2026-12-01): up to 85 */,
   ['Fishing hamlet adding fields as stores run low, 100 years', 100, 'add', [0, 20, 40, 60, 80, 100], r => r.folk[100] > 120, 'fish'],
   ['Wandering band, never settling, 50 years', 50, 'start', [0, 10, 20, 30, 40, 50], r => r.folk.slice(5).every(f => f >= 18 && f <= 52) && r.sites >= 4 && r.dip && r.regrow, 'band'],
   ['Band settling in year 5, then adding fields, 100 years', 100, 'add', [0, 5, 20, 40, 60, 80, 100], r => r.folk[100] > 80, 'band', 5, (rs => rs.reduce((a, r) => a + r.folk[40], 0) / rs.length > (BREAD ? 60 : 70))] /* bread's ovens and pottage slow a new village; y40 is a mean over the seeds, as a famine just after settling sets one seed back for decades */,
 ];
+// Region starts: each marked start's home map on the region map, as new games begin. Tended ('all', the band
+// settling in year 5); printed for now, and only a dead village fails, while the region map is new.
+{
+  onRegion = true;
+  const marks = [0, 10, 20, 40, 60];
+  console.log('\nRegion starts, tended, 60 years');
+  console.log('seed start', marks.map(y => pad('y' + y)).join(''), pad('hunger'), pad('hyears'), pad('fields'), pad('soilX'));
+  for (let seed = 1; seed <= 4; seed++) for (const start of ['farm', 'fish', 'band']) {
+    const r = run(seed, 60, start === 'band' ? 'add' : start === 'fish' ? (process.env.FISHMODE || 'add') : 'all', start, start === 'band' ? 5 : -1);
+    const w = r.world, sx = w.soil && r.st.fields.length ? r.st.fields.reduce((t, f) => t + [1, 1.25, 0.75, 0.5][w.soil[f]], 0) / r.st.fields.length : 1;
+    console.log(pad(seed, 4), start.padEnd(5), marks.map(y => pad(r.folk[y])).join(''), pad(r.hunger), pad(r.hungryYears), pad(r.fields), pad(sx.toFixed(2)));
+    if (r.folk[60] < 15) fail(`region ${start} seed ${seed}: the village died out`);
+  }
+  onRegion = false;
+}
+// Trade with the first neighbour (docs/phase1-trade-plan.md section 6): the same tended player with and without trade
+// runs on each region start, seeds 1 to 5. Trade must not leave the villages worse off taken together, kept goods are
+// never sent, and the neighbours live.
+{
+  onRegion = true;
+  console.log('\nTrade with the first neighbour, tended, 60 years (mean folk of years 50-60, without | with trade)');
+  console.log('seed start  nb        without   with  clad  sent tools  nbFolk  runs');
+  let sumA = 0, sumB = 0, sentKept = 0;
+  const mean = r => Math.round(r.folk.slice(50).reduce((a, c) => a + c, 0) / 11);
+  for (let seed = 1; seed <= 5; seed++) for (const start of ['farm', 'fish', 'band']) {
+    const mode = start === 'band' ? 'add' : 'all', at = start === 'band' ? 5 : -1;
+    const a = run(seed, 60, mode, start, at);
+    trading = true; const b = run(seed, 60, mode, start, at); trading = false;
+    const log = b.s.trade.log, out = k => log.reduce((t, l) => t + (l.out[k] || 0), 0);
+    const kept = out('tools') + out('coppertools') + out('irontools');
+    sentKept += kept;
+    sumA += mean(a); sumB += mean(b);
+    const nb = b.s.neighbours[0];
+    console.log(pad(seed, 4), start.padEnd(5), nb.name.slice(0, 10).padEnd(10), pad(mean(a)), pad(mean(b)), pad(b.st.clad.toFixed(2)), pad(kept), pad(nb.dead ? 'dead' : roughFolk(nb), 7),
+      '  ' + log.slice(-1).map(l => Object.entries(l.out).map(([k, v]) => v + ' ' + k).join(', ') + ' -> ' + Object.entries(l.in).map(([k, v]) => v + ' ' + k).join(', ')).join(''));
+  }
+  console.log(`all starts: without ${sumA}, with trade ${sumB}`);
+  if (sumB < sumA * 0.97) fail('trade leaves the villages worse off');
+  if (sentKept) fail('kept goods were sent');
+  // determinism with a neighbour and trade runs: the same twice, and saved and resumed
+  const go = cut => {
+    const world = regionWorld(2, 'farm'); let s = newSim(2, world, 'farm');
+    for (let k = 0; k < 240; k++) {
+      if (k === cut) s = JSON.parse(JSON.stringify(s));
+      if (s.trade.open && !s.trade.runs.length) addRun(s, s.settlements[0], 1, null, null, 24, [0, 2]);
+      step(s, world);
+    }
+    return JSON.stringify(s);
+  };
+  const d1 = go(-1), d2 = go(-1), d3 = go(130);
+  console.log(`trade: same seed twice identical: ${d1 === d2}; saved and resumed identical: ${d1 === d3}`);
+  if (d1 !== d2 || d1 !== d3) fail('trade not deterministic or resume differs');
+  onRegion = false;
+}
+// Daughter villages (roadmap phase 4): a farm start left to itself sends a party of 25 in year 15 to the best place it can
+// reach (scouting first where none is known), then either neglects the daughter or keeps in touch (a gift of grain a year).
+// Folk are not lost or made on the way; home keeps its 60; the daughter is founded the next season and lives; neglected it
+// breaks away, kept in touch it stays close; the same twice and saved mid-journey give the same world.
+{
+  onRegion = true;
+  const go = (seed, keep, resumeAt = -1) => {
+    const world = regionWorld(seed, 'farm'), g = regionOf(seed);
+    let sim = newSim(seed, world, 'farm'); sim.site = world.site;
+    const say = () => {};
+    let sent = null, before = 0, got = null;
+    for (let s = 0; s < 4 * 45; s++) {
+      if (s === resumeAt) sim = JSON.parse(JSON.stringify(sim));
+      step(sim, world, say);
+      while (openCard(sim)) answerCard(sim, 0);
+      if (!sent && sim.year >= 15) {
+        const places = freePlaces(g, sim).map(c => ({ c, plan: Found.foundPlan(sim, world, c.P) }));
+        const ok = places.filter(q => q.plan.ok).sort((a, b) => b.plan.land.folk - a.plan.land.folk)[0];
+        if (ok) {
+          const st = sim.settlements[0]; before = folkOf(st);
+          const r = Found.sendFounders(sim, world, ok.c.P, 25, {}, 'careful');
+          if (!r.ok) { fail(`daughters seed ${seed}: party refused (${r.why})`); return null; }
+          sent = r.party;
+          if (folkOf(st) + r.party.bands.reduce((a, k) => a + k, 0) + r.party.lost !== before) fail(`daughters seed ${seed}: folk lost or made on the way`);
+          if (folkOf(st) < Found.HOME_KEEPS) fail(`daughters seed ${seed}: home kept ${folkOf(st)} folk`);
+        } else if (sim.season === 0 && !(sim.known && sim.known.scouts && sim.known.scouts.length)) {
+          // nothing known within reach: send a scout toward the nearest likely place
+          const h = g.sites[world.site], c = places.filter(q => q.plan.why && q.plan.why.startsWith('No one knows')).sort((a, b) => Math.hypot(a.c.p.x - h.x, a.c.p.y - h.y) - Math.hypot(b.c.p.x - h.x, b.c.p.y - h.y))[0];
+          if (c) sendScout(sim, world, c.c.p.x, c.c.p.y);
+        }
+      }
+      const d = sent && sim.neighbours.find(n => n.name === sent.name && n.founded && n.founded.from === 0);
+      if (d && !got) got = { year: sim.year };
+      if (d && d.daughter && keep && sim.season === 1) Found.giftTo(sim, d.id, 'grain');
+    }
+    const d = sent && sim.neighbours.find(n => n.name === sent.name && n.founded && n.founded.from === 0);
+    return { sent, d, got, sim };
+  };
+  const rows = [];
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const lone = go(seed, false), kept = go(seed, true);
+    if (!lone || !kept) continue;
+    if (!lone.sent) { console.log(`daughters seed ${seed}: no place within reach by year 45`); continue; }
+    const D1 = lone.d, D2 = kept.d;
+    rows.push(`  seed ${seed}: party to ${lone.sent.name} (${lone.sent.days} days); founded year ${lone.got && lone.got.year}; neglected: ${D1 ? (D1.dead ? 'dead' : roughFolk(D1) + ' folk, ' + (D1.daughter ? 'bond ' + Found.bondWord(D1.daughter.bond) : 'broke away ' + D1.brokeAway.year)) : '?'}; kept in touch: ${D2 ? (D2.dead ? 'dead' : roughFolk(D2) + ' folk, ' + (D2.daughter ? 'bond ' + Found.bondWord(D2.daughter.bond) : 'broke away')) : '?'}`);
+    if (!D1 || !D2 || D1.dead || D2.dead) fail(`daughters seed ${seed}: the daughter died or was never founded`);
+    else {
+      if (D1.daughter) fail(`daughters seed ${seed}: neglected 30 years and still a daughter`);
+      if (!D2.daughter || D2.daughter.bond < 45) fail(`daughters seed ${seed}: kept in touch and still drifted`);
+    }
+  }
+  console.log('\nDaughter villages (a party of 25 in year 15, 30 years on)'); for (const r of rows) console.log(r);
+  if (rows.length < 3) fail('daughters: fewer than three seeds could found a village');
+  const a = JSON.stringify(go(2, true).sim.neighbours), b = JSON.stringify(go(2, true).sim.neighbours), c = JSON.stringify(go(2, true, 61).sim.neighbours);
+  console.log(`daughters: same seed twice identical: ${a === b}; saved on the way and resumed identical: ${a === c}`);
+  if (a !== b || a !== c) fail('daughters not deterministic or resume differs');
+  onRegion = false;
+}
+// ONLY=region node tools/simcheck.mjs runs just the region starts
+if (process.env.ONLY === 'region') process.exit(bad ? 1 : 0);
+
 for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1, okAll] of scen) {
   const rs = [];
   console.log(`\n${title}`);
@@ -329,6 +490,85 @@ for (const [title, years, mode, marks, ok, start = 'farm', settleAt = -1, okAll]
     if (bad.length) fail(`tracks seed ${seed}: ${bad.length} field tiles on a track`);
     console.log(pad(seed, 4), lines.join('; '), `; fields on tracks ${bad.length}`);
   }
+}
+
+// The voices, the reeve and the happenings: petitions and happenings come, moods stay in bounds, and few leave.
+// 'alone' lets every card lapse (petitions unanswered, happenings the do-nothing answer); 'advised' takes the reeve's advice on
+// happenings and refuses petitions (this player builds nothing, so it could keep no promise). The band wanders.
+{
+  console.log('\nVoices, 60 years: petitions, happenings, mean heart (years 10-60), lowest voice, folk who left, promises kept/broken, folk at y60');
+  console.log('start   seed  answers   asks  haps  heart  lowest  left  kept  broke   folk');
+  let asks = 0, haps = 0, runs = 0;
+  for (const start of ['farm', 'fish', 'band']) for (const seed of [1, 2, 3]) for (const mode of ['alone', 'advised']) {
+    const world = generateWorld(seed), s = newSim(seed, world, start);
+    let a = 0, hp = 0, heart = 0, n = 0, low = 100;
+    for (let k = 0; k < 240; k++) {
+      step(s, world);
+      const c = openCard(s);
+      if (c) { if (c.kind === 'petition') a++; else hp++; if (mode === 'advised') answerCard(s, c.kind === 'petition' ? 1 : c.advise); }
+      if (s.year > 10) { heart += heartOf(s); n++; for (const v of voicesView(s)) low = Math.min(low, v.mood); }
+    }
+    const v = s.voices, folk = folkOf(s.settlements[0]);
+    asks += a; haps += hp; runs++;
+    console.log(`${start.padEnd(6)} ${pad(seed, 5)}  ${mode.padEnd(7)} ${pad(a)} ${pad(hp, 5)} ${pad((heart / n).toFixed(0))} ${pad(low.toFixed(0), 7)} ${pad(v.left, 5)} ${pad(v.kept, 5)} ${pad(v.broken, 6)} ${pad(folk)}`);
+    if (v.left > folk * 0.25) fail(`${start} seed ${seed} ${mode}: ${v.left} folk left in 60 years`);
+    if (heart / n < 25 || heart / n > 85) fail(`${start} seed ${seed} ${mode}: mean heart ${(heart / n).toFixed(0)} out of bounds`);
+  }
+  if (asks < runs * 2) fail(`too few petitions: ${asks} in ${runs} runs`);
+  // the reeve's own worth: a farm start left alone, 60 years, with him and without (mean folk of years 20-60)
+  const alone = (seed, on) => { const world = generateWorld(seed), s = newSim(seed, world, 'farm'); s.voices.reeve.on = on; let f = 0;
+    for (let k = 0; k < 240; k++) { step(s, world); if (k >= 80) f += folkOf(s.settlements[0]) / 160; } return f; };
+  const wi = [1, 2, 3, 4, 5].map(q => alone(q, true)), wo = [1, 2, 3, 4, 5].map(q => alone(q, false));
+  console.log(`farm left alone, mean folk years 20-60: with the reeve ${wi.map(v => v.toFixed(0)).join(' ')}, without ${wo.map(v => v.toFixed(0)).join(' ')}`);
+  if (Math.max(...wi) > 160) fail('left alone with the reeve, the village does not level off');
+
+  if (haps < runs * 2) fail(`too few happenings: ${haps} in ${runs} runs`);
+}
+
+// Growth marks: a player who only marks ground once (Crafts in a ring 6-10 tiles out, Farmland 10-20 on the east,
+// Homes 9-17 on the west, Keep clear a block to the south) and leaves the rest to the reeve. He should beat the
+// village left alone clearly, lay nothing in Keep clear, keep his strips mostly in Farmland and his buildings in Crafts,
+// and fill the Homes mark with cottages first. Marks survive a save.
+{
+  console.log('\nGrowth marks, farm start, 60 years (marked once, the reeve does the rest): folk y20 | y40 | y60, what he laid, homes in the mark');
+  const f20 = [], f40 = [];
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const world = generateWorld(seed), s = newSim(seed, world, 'farm'), st = s.settlements[0], N = world.N, T = world.TILE;
+    const cx = st.x / T, cy = st.y / T, kinds = { craft: [], land: [], home: [], clear: [] };
+    for (let j = 0; j < N * N; j++) {
+      if (world.tiles[j] !== 0) continue;
+      const dx = j % N + 0.5 - cx, dy = Math.floor(j / N) + 0.5 - cy, d = Math.hypot(dx, dy);
+      if (d >= 6 && d < 10) kinds.craft.push(j);
+      else if (d > 9 && d < 17 && dx < -3 && !st.fields.includes(j)) kinds.home.push(j);
+      else if (d >= 18 && d < 26 && Math.abs(dx) < 5 && dy > 0) kinds.clear.push(j);
+      else if (d >= 10 && d < 24) kinds.land.push(j);
+    }
+    for (const k in kinds) paintMarks(st, world, kinds[k], k);
+    const before = new Set([...st.fields, ...st.works.map(w => w.tile), ...st.buildings.map(b => b.tile)]);
+    const laid = {}, folk = [];
+    for (let k = 0; k < 240; k++) {
+      for (const t of step(s, world) || []) if (/reeve has laid/.test(t)) { const w = t.replace(/.*laid out (an? )?/, '').replace(/ in the.*|\./g, ''); laid[w] = (laid[w] || 0) + 1; }
+      if (k % 4 === 3) folk.push(folkOf(st));
+    }
+    const hm = new Set(kinds.home), inHome = (st.homes || []).filter(h => hm.has(Math.floor(h.y / T) * N + Math.floor(h.x / T))).length;
+    const onClear = [...st.fields, ...st.works.map(w => w.tile), ...st.buildings.map(b => b.tile)].filter(j => !before.has(j) && markAt(st, j) === 'clear').length
+      + (st.homes || []).filter(h => markAt(st, Math.floor(h.y / T) * N + Math.floor(h.x / T)) === 'clear').length;
+    const strips = [...st.plots, ...(st.coppices || []), ...(st.pastures || [])].filter(q => !q.tiles.some(t => before.has(t)));
+    const offLand = strips.filter(q => q.tiles.filter(t => markAt(st, t) === 'land').length < q.tiles.length * 0.6).length;
+    const offCraft = st.buildings.filter(b => !before.has(b.tile) && markAt(st, b.tile) !== 'craft').length;
+    f20.push(folk[19]); f40.push(folk[39]);
+    console.log(pad(seed, 4), pad(folk[19]), pad(folk[39]), pad(folk[59]), ' ', Object.entries(laid).map(([k, n]) => `${n} ${k}`).join(', '), `; homes ${inHome} of ${(st.homes || []).length}`);
+    if (onClear) fail(`marks seed ${seed}: ${onClear} things laid in Keep clear`);
+    if (offLand) fail(`marks seed ${seed}: ${offLand} strips laid mostly outside Farmland`);
+    if (offCraft) fail(`marks seed ${seed}: ${offCraft} buildings laid outside Crafts`);
+    if (inHome < Math.min(20, (st.homes || []).length * 0.3)) fail(`marks seed ${seed}: only ${inHome} cottages in the Homes mark`);
+    const r = JSON.parse(JSON.stringify(s));
+    if (JSON.stringify(r.settlements[0].marks) !== JSON.stringify(st.marks)) fail('marks do not survive a save');
+  }
+  const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+  console.log(`mean folk y20 ${mean(f20).toFixed(0)}, y40 ${mean(f40).toFixed(0)} (left alone ~100, tended ~150 / ~300)`);
+  if (mean(f20) < 130) fail('marked and left to the reeve, the village grows too little by year 20');
+  if (mean(f40) < 170) fail('marked and left to the reeve, the village grows too little by year 40');
 }
 
 // Determinism and save/resume.
