@@ -818,7 +818,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     }
     console.log('iso steps', zsteps.map(s => +s.toFixed(3)).join(' '));
     // whole map, then close up
-    await z.page.evaluate(() => window.__isles.set(0, 0, 0.01));
+    await z.page.evaluate(() => window.__isles.set(0, 0, 0.001));   // well below the furthest step
     if ((await cam(z.page)).scale !== zsteps[0]) fail('iso: zoom-out did not stop at the whole map');
     await z.page.waitForTimeout(150);
     await z.page.screenshot({ path: path.join(out, 'z2-iso-whole.png') });
