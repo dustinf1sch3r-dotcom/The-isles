@@ -16,10 +16,10 @@ function canvas(w, h) {
 // the tree kinds of art.js (TREES), sized up for the upright view as in the mockup Dustin picked: crown radius
 // in world px, kind, crown palette dark to light
 export const TREES_ISO = [
-  { r: 7.0, kind: 'oak', c: ['#2c4326', '#456538', '#587a43', '#748f50', '#8ea35e'] },
-  { r: 5.8, kind: 'oak', c: ['#2c4126', '#43633a', '#557743', '#6c8a4c', '#859d58'] },
-  { r: 6.4, kind: 'pine', c: ['#1f3322', '#2c4630', '#385739', '#4a6b45', '#5d7d50'] },
-  { r: 4.8, kind: 'birch', c: ['#3a4f2c', '#5a7845', '#6e8d50', '#88a35e', '#a3b66d'] },
+  { r: 7.0, kind: 'oak', c: ['#1c2e17', '#2c4621', '#3c5a29', '#517233', '#6a8a3e', '#86a24c'] },
+  { r: 5.8, kind: 'oak', c: ['#1d2d18', '#2e4524', '#3f5a2d', '#546f37', '#6d8743', '#879f52'] },
+  { r: 6.4, kind: 'pine', c: ['#142519', '#1f3624', '#2a4630', '#38583b', '#4a6b47', '#5d7d55'] },
+  { r: 4.8, kind: 'birch', c: ['#2a3f20', '#435f2f', '#57773a', '#6f9046', '#8aa955', '#a6bf66'] },
 ];
 const BARK = ['#3e2c1c', '#5a4028', '#6e5234'].map(hex), BIRCH = ['#8a8270', '#d8d2bf', '#ece6d2'].map(hex);
 const sizeOf = (v, sub) => TREES_ISO[v].r * (1 + (sub - 1) * 0.1);
@@ -38,11 +38,11 @@ export function drawTreeIso(v, sub = 0) {
   const f = (x, y, col) => { g.fillStyle = css(col); g.fillRect(x, y, 1, 1); };
   const C = t.c.map(hex), ph = sub * 1.7 + v;
   // the trunk, lit on its left: up into the crown
-  const tw = birch ? 1 : 2, ttop = foot - Math.round(cz * RES);
+  const tw = birch ? RES / 2 : RES, ttop = foot - Math.round(cz * RES);
   for (let y = ttop; y <= foot; y++) for (let x = -tw; x < tw; x++) {
     const P = birch ? BIRCH : BARK;
     let col = x === -tw ? P[2] : x === tw - 1 ? P[0] : P[1];
-    if (birch && hash(x, y >> 1, 5) < 0.2) col = hex('#3a3a30');
+    if (birch && hash(x >> 1, (y / (RES / 2)) | 0, 5) < 0.2) col = hex('#3a3a30');
     if (!birch && y < ttop + (foot - ttop) * 0.55) col = P[0];   // in the crown's shade
     f(cx + x, y, col);
     if (!birch && y >= foot - 1) { f(cx - tw - 1, y, P[1]); f(cx + tw, y, P[0]); }   // roots
@@ -62,7 +62,10 @@ export function drawTreeIso(v, sub = 0) {
         l = -dx / half * 0.8 + (1 - u) * 0.35 + (hash(x, y, 9 + sub) - 0.5) * 0.35 - (u > 0.86 ? 0.45 : 0);
       }
       if (l === null) continue;
-      f(x, y, d ? C[0] : l > 0.75 ? C[4] : l > 0.35 ? C[3] : l > -0.05 ? C[2] : C[1]);
+      // needles: short strokes along each tier, a step lighter on their upper edge
+      const nd = ((x + (y >> 1)) % 3 === 0) ? 0.18 : ((y & 1) ? -0.12 : 0);
+      const L2 = l + nd;
+      f(x, y, d ? C[0] : L2 > 0.9 ? C[5] : L2 > 0.55 ? C[4] : L2 > 0.2 ? C[3] : L2 > -0.15 ? C[2] : C[1]);
     }
   } else clumps(f, FW, FH, cx, ccy, R, RY, C, makeRng(v * 31 + sub * 7 + 3), birch);
   c.footY = 0.5; // world px from the canvas bottom to the foot
@@ -114,6 +117,15 @@ function clumps(f, FW, FH, cx, ccy, R, RY, C, rng, birch) {
     if (n.includes(-1)) k = n[0] === -1 || n[1] === -1 ? 0 : Math.min(k, 1);
     else if (n[1] >= 0 && n[1] < i || n[0] >= 0 && n[0] < i) { /* lies over the one behind: keep */ }
     else if (n[3] > i || n[2] > i) k = Math.max(0, Math.min(k, 1));   // the shade under a clump in front
+    else {
+      // leaves: little sprays a world px or so across, set like scales, each lit on its upper left and dark
+      // on its lower right, some sunk in shade between
+      const LS = RES + 1, row = Math.floor(y / LS), lx = (x + (row & 1) * (LS >> 1)) % LS, ly = y % LS, cell = hash(Math.floor((x + (row & 1) * (LS >> 1)) / LS), row, 23);
+      if (cell < 0.22) k--;
+      else if (lx + ly <= 1) k++;
+      else if (lx + ly >= 2 * LS - 3) k--;
+      k = Math.max(1, Math.min(5, k));
+    }
     f(x, y, C[k]);
   }
 }

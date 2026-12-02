@@ -9,7 +9,7 @@ const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 // Art is drawn at RES canvas pixels per world pixel (a 16 px tile is 32 px of art). Drawing code works in
 // world pixels: the context is scaled, so put(x, y) fills a RES x RES block and put(x + 0.5, y, c, 0.5)
 // one fine pixel. c.w and c.h give the size in world pixels, which is what meshes are sized by.
-export const RES = 2;
+export const RES = 4;
 function canvas(w, h, res = RES) {
   const c = document.createElement('canvas');
   c.width = Math.round(w * res); c.height = Math.round(h * res); c.w = w; c.h = h;
@@ -24,8 +24,10 @@ export const sizeOf = c => [c.w ?? c.width, c.h ?? c.height];
 export function toTexture(c) {
   const t = new THREE.CanvasTexture(c);
   t.magFilter = THREE.NearestFilter;
-  t.minFilter = THREE.NearestFilter;
-  t.generateMipmaps = false;
+  // drawn at 64 px a tile: further out than one art px a screen px, a box-filtered level is sampled (still nearest),
+  // so the ground does not sparkle
+  t.minFilter = THREE.NearestMipmapNearestFilter;
+  t.generateMipmaps = true;
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -45,6 +47,8 @@ const ROAD = hex('#c9b98a'), ROAD_D = hex('#b8a678'), ROAD_L = hex('#d6c89c'), P
 // a strip of foam and a lip of sand mark the shore; forest edges cast a little shade onto the grass.
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
 const GRASS_T = ['#838d51', '#8a9456', '#909a5b', '#97a05f', '#9ea563', '#a5aa68', '#acb06e'].map(hex);
+// iso grass at 64 px a tile: a deeper, richer sward (dark to light), the tufts stamped over it shade these
+const GRASS_I = ['#3a5524', '#405c27', '#46632a', '#4d6a2e', '#547232', '#5b7936', '#63803a'].map(hex);
 const FOREST_T = ['#34502e', '#3a5631', '#405c35', '#466239', '#4d683d'].map(hex);
 const WATER_T = ['#5a8bb0', '#4f80a8', '#46769f', '#3f6c97', '#3a658f', '#355e87', '#315780'].map(hex);
 const FORD_SHALLOW = hex('#6f98ad'), FORD_SHALLOW_L = hex('#83a8b4'), FORD_GRAVEL = hex('#9c9886'), FORD_STONE_L = hex('#bdb5a0'), FORD_STONE_D = hex('#6e6a5c'), FORD_RIPPLE = hex('#dce8ec'), FORD_MUD = hex('#8a7550'), FORD_MUD_D = hex('#6f5d3e');
@@ -94,6 +98,43 @@ export function coastField(world) {
     return b + (nz(px, py, 9) - 0.5) * 0.5 + (nz(px + 500, py, 4) - 0.5) * 0.22;
   };
 }
+// Iso grass at 64 px a tile: tufts stamped over the sward. Worked on the screen's own pixel grid: in iso a fine
+// pixel (fx, fy) lands on screen column X = fx - fy and half-row r = fx + fy (X and r always alike, odd or even),
+// so a run of r steps up one column is a stroke standing straight up the screen. Each tuft is a fan of blades from
+// one foot, lit on the left (the light comes from the west), darker to the right, with a shadow under its foot.
+// Its colours are the sward's own colour there, shaded, so soil tints and drifts carry through. Far tufts first.
+function isoTufts(px, mask, W, Ng, X0, XU, G) {
+  const CW = 5, CH = 3;                                   // one tuft to a cell of 5 x 3 screen px
+  const at = (X, Y) => { const r = 2 * Y + (X & 1), fx = (r + X) >> 1, fy = (r - X) >> 1; return fx < 0 || fy < 0 || fx >= W || fy >= W ? -1 : fy * W + fx; };
+  const mul = (j, br, bg, bb, k) => { const o = j * 4; px[o] = Math.min(255, br * k); px[o + 1] = Math.min(255, bg * k); px[o + 2] = Math.min(255, bb * k); };
+  const swd = (fx, fy) => { const x0 = X0[fx], u = XU[fx], y0 = X0[fy], v = XU[fy], j = y0 * G + x0; return Ng[j] * (1 - u) * (1 - v) + Ng[j + 1] * u * (1 - v) + Ng[j + G] * (1 - u) * v + Ng[j + G + 1] * u * v; };
+  const cols = Math.ceil(2 * W / CW);
+  for (let cy = 0; cy < W / CH + 2; cy++) for (let cx = -cols / 2 - 1; cx < cols / 2 + 1; cx++) {
+    const h1 = hashI(cx, cy, 41), h2 = hashI(cx, cy, 42), h3 = hashI(cx, cy, 43);
+    const X = Math.round(cx * CW + (h1 - 0.5) * CW * 0.8), Y = Math.round(cy * CH + (h2 - 0.5) * CH * 0.8);
+    const foot = at(X, Y); if (foot < 0 || mask[foot] !== 1) continue;
+    const fx = foot % W, fy = (foot / W) | 0, n = swd(fx, fy);
+    // thicker, taller grass where the sward drifts lush, thinner where it drifts dry
+    if (h3 > 0.5 + n * 0.55) continue;
+    const o = foot * 4, br = px[o], bg = px[o + 1], bb = px[o + 2];
+    const tall = 4 + ((h3 * 11) | 0) % 3 + (n > 0.75 ? 1 : 0);
+    // a dark hollow under the foot, longer to the right (the light is from the west)
+    for (let dx = -1; dx <= 2; dx++) { const j = at(X + dx, Y + 1); if (j >= 0 && mask[j] === 1) mul(j, br, bg, bb, dx >= 2 ? 0.8 : 0.68); }
+    for (let dx = -2; dx <= 2; dx++) {
+      const hb = hashI(X + dx, Y, 44);
+      if (dx && hb < 0.3) continue;                       // gaps between the blades
+      const len = Math.max(1, tall - Math.abs(dx) * 1.5 + (hb > 0.8 ? 1 : 0) | 0);
+      // blades alternate a lit and a deeper stroke so each stands apart; the left side lit, the right shaded
+      const side = (dx < 0 ? 1.12 : dx > 0 ? 0.9 : 1.04) * ((dx & 1) ? 0.88 : 1.06);
+      for (let k = 0; k < len; k++) {
+        const j = at(X + dx, Y - k); if (j < 0 || mask[j] === 0) continue;
+        const tip = k === len - 1;
+        mul(j, br, bg, bb, k === 0 ? 0.82 : side * (tip ? (dx <= 0 ? 1.4 : 1.2) : 0.98 + k * 0.05));
+      }
+    }
+  }
+}
+
 function paintTerrain(g, world, rng, iso = false) {
   const { tiles, shade } = world, T = TILE;
   const nz = smallNoise(world.seed * 31 + 5);
@@ -124,7 +165,7 @@ function paintTerrain(g, world, rng, iso = false) {
   // a colour packed as one 32-bit pixel (bytes r, g, b, a in memory), kept on the colour's array
   const LE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
   const pack = col => col.p ?? (col.p = LE ? ((255 << 24) | (col[2] << 16) | (col[1] << 8) | col[0]) >>> 0 : ((col[0] << 24) | (col[1] << 16) | (col[2] << 8) | 255) >>> 0);
-  for (const col of [...WATER_T, ...FOREST_T, ...GRASS_T, FOAM, FOAM_D, SAND, SAND_D, WET, ...BEACH, BEACH_WET, BEACH_WET_D, ...SHALLOW, SURF, SURF_D]) pack(col);
+  for (const col of [...WATER_T, ...FOREST_T, ...GRASS_T, ...GRASS_I, FOAM, FOAM_D, SAND, SAND_D, WET, ...BEACH, BEACH_WET, BEACH_WET_D, ...SHALLOW, SURF, SURF_D]) pack(col);
   const set = (i, col) => { d32[i >> 2] = col.p; };
   const px = img.data, shadeSet = (i, r, g2, b, k) => { px[i] = Math.min(255, r * k); px[i + 1] = Math.min(255, g2 * k); px[i + 2] = Math.min(255, b * k); px[i + 3] = 255; };
   // The smooth fields (water, depth, woods, sward, shade) are worked out once per world pixel corner and
@@ -208,6 +249,8 @@ function paintTerrain(g, world, rng, iso = false) {
   const RICH = hex('#71913f'), DUN = hex('#aca170'), HEATH = hex('#8f7f6a'), FEN = hex('#6c7c5e'), REED = hex('#52603f');
   const ROCK = ['#5f5e57', '#77766d', '#8d8b80', '#a3a195', '#b8b6aa'].map(hex);
   for (const col of [REED, ...ROCK]) pack(col);
+  const mask = iso ? new Uint8Array(W * W) : null;   // iso: 1 grass (tufts stand on it), 2 sand (blades may lean over it)
+  const GR = iso ? GRASS_I : GRASS_T;
   const blend = (a, b, t) => { const c = [a[0] + (b[0] - a[0]) * t | 0, a[1] + (b[1] - a[1]) * t | 0, a[2] + (b[2] - a[2]) * t | 0]; return pack(c); };
   for (let fy = 0; fy < W; fy++) {
     const y0 = X0[fy], vv = XU[fy], row = y0 * G, b4 = (fy & 3) * 4;
@@ -241,28 +284,22 @@ function paintTerrain(g, world, rng, iso = false) {
     const f = Fg[j00] * a00 + Fg[j10] * a10 + Fg[j01] * a01 + Fg[j11] * a11, n2 = Ng[j00] * a00 + Ng[j10] * a10 + Ng[j01] * a01 + Ng[j11] * a11;
     if (f > 0.5) {
       const k = cl((f - 0.5) * 3 + n2 * 2.4 + th * 1.2 - 0.6, 0, FL) | 0;
-      set(i, FOREST_T[FL - k]); continue;
+      set(i, FOREST_T[FL - k]); if (iso) mask[i >> 2] = 1; continue;
     }
     const bb = iso ? Bg[j00] * a00 + Bg[j10] * a10 + Bg[j01] * a01 + Bg[j11] * a11 : 0;
     if (bb > 0.4) {
       // a beach: wet sand at the water, dry golden sand above it, and the turf's ragged edge behind
       const wide = 0.2 * Math.min(1, (bb - 0.4) * 2.5), edge = 0.44 - wide + (n2 - 0.6) * 0.06;
       if (w > 0.47) { set(i, th < 0.55 ? BEACH_WET : BEACH_WET_D); continue; }
-      if (w > edge) { const k2 = cl((w - edge) / (0.47 - edge) * 2.2 + th * 1.4 - 0.5 + (hashI(fx >> 1, fy, 21) - 0.5) * 0.8, 0, 3) | 0; set(i, BEACH[k2]); continue; }
-      if (w > edge - 0.03 && th < 0.5) { set(i, GRASS_T[0]); continue; }
+      if (w > edge) { mask[i >> 2] = 2; const k2 = cl((w - edge) / (0.47 - edge) * 2.2 + th * 1.4 - 0.5 + (hashI(fx >> 1, fy, 21) - 0.5) * 0.8, 0, 3) | 0; set(i, BEACH[k2]); continue; }
+      if (w > edge - 0.03 && th < 0.5) { mask[i >> 2] = 1; set(i, GR[0]); continue; }
     }
     // grass: the old tile shades, blended smooth, with drifts of lighter and darker sward
     const s = Sg[j00] * a00 + Sg[j10] * a10 + Sg[j01] * a01 + Sg[j11] * a11;
     let v = s * 3.2 + (n2 - 0.6) * 3 + th * 1.1 + 1.6, bl = 1;
     if (f > 0.3) v -= (f - 0.3) * 9;                            // the woods' shade spills onto the grass
-    if (iso) {
-      // blades of grass, standing up on the screen (along the map's diagonal, toward the north-west): short strokes,
-      // each a little lighter or darker than the sward, lit at the tip
-      const dg = (fx - fy) >> 1, al = fx + fy, L = 6, off = (hashI(dg, 0, 11) * L) | 0, sg = Math.floor((al + off) / L), pos = (al + off) - sg * L;
-      const r = hashI(dg, sg, 12);
-      bl = (0.92 + (n2 - 0.6) * 0.3) * (1 + (r - 0.5) * 0.24 + (r > 0.6 && pos < 2 ? 0.14 : 0) - (r < 0.35 && pos > 1 ? 0.12 : 0));
-    }
-    let col = GRASS_T[cl(v, 0, GRASS_T.length - 1) | 0];
+    let col = GR[cl(v, 0, GR.length - 1) | 0];
+    if (iso && w <= 0.38) mask[i >> 2] = 1;
     if (soilMap && w <= 0.44) {
       const { ch, at } = soilMap, rk = at(ch[4], fx, fy) + (n2 - 0.6) * 0.5;
       if (rk > 0.5) { set(i, ROCK[cl((rk - 0.5) * 3 + n2 * 2.2 + th * 1.3 - 0.4, 0, ROCK.length - 1) | 0]); continue; }
@@ -275,6 +312,7 @@ function paintTerrain(g, world, rng, iso = false) {
     else if (w > 0.38) col = th < 0.5 ? WET : col;              // damp ground behind it
     if (bl !== 1) shadeSet(i, col[0], col[1], col[2], bl); else set(i, col);
   }}
+  if (iso) isoTufts(px, mask, W, Ng, X0, XU, G);
   g.putImageData(img, 0, 0);
   // tufts, in fine pixels: a dark blade or two with a sunlit tip, a few low flowers, leaf litter in the woods,
   // and calm ripples on the sea
@@ -288,6 +326,7 @@ function paintTerrain(g, world, rng, iso = false) {
     if (t === FOREST) { if (rng.chance(0.35)) { P(x, y, rng.chance(0.7) ? '#2b4227' : '#56673a', h); if (rng.chance(0.3)) P(x + h, y, '#2b4227', h); } continue; }
     if (rng.chance(0.04)) { const f = rng.pick(fl); P(x, y, f, h); if (rng.chance(0.5)) P(x + h, y + h, f, h); continue; }
     // a blade leaning a little left or right: two or three fine pixels, the top one lit
+    if (iso) continue;
     const lean = rng.chance(0.5) ? h : -h, tall = rng.chance(0.4) ? 3 : 2;
     for (let j = 0; j < tall; j++) P(x + (j === tall - 1 ? lean : 0), y - j * h, j === tall - 1 && rng.chance(0.6) ? lit : (j ? dk : dk2), h);
   }
@@ -985,9 +1024,9 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
 function isoCrop(d, i, p, alongX, wx, wy, FX, FY, season, tones, row, fleck, hi, shift, reapedP, inside, stooks, plants) {
   const R = RES, v = alongX ? wy : wx, u = alongX ? wx : wy;
   const vf = Math.floor(v * R), uf = Math.floor(u * R);
-  const ph = ((vf % 4) + 4) % 4;
-  // role: 0 lit face, 1 crest, 2 shaded face, 3 trough
-  const k = alongX ? [3, 2, 1, 0][ph] : [3, 0, 1, 2][ph];
+  // ridges 3 world px apart; role: 0 lit face, 1 crest, 2 shaded face, 3 trough
+  const PR = 3 * R, ph = ((vf % PR) + PR) % PR, q = (ph * 4 / PR) | 0;
+  const k = alongX ? [3, 2, 1, 0][q] : [3, 0, 1, 2][q];
   const strip = Math.floor(v / 6);
   // dark ploughed earth in ridges, each strip a shade apart; the crop stands up out of it (plants, drawn after)
   const sh = Math.round((hash(strip, p.id) - 0.5) * 10) + shift * 0.5;
@@ -1003,7 +1042,7 @@ function isoCrop(d, i, p, alongX, wx, wy, FX, FY, season, tones, row, fleck, hi,
       const vm = v - strip * 6;
       if (vm >= 2.5 && vm < 3 && ((uf % (11 * R)) + 11 * R) % (11 * R) === 5 && inside > 2.6 && hash(strip, Math.floor(u / 11), p.id) < 0.7) stooks.set(p.id + ',' + strip + ',' + Math.floor(u / 11), [FX, FY]);
     }
-  } else if (k === 1 && inside > 1.6 && (((uf + (vf >> 2)) & 1) === 0)) {
+  } else if (ph === (PR * 5 >> 3) && inside > 1.6 && ((uf + Math.floor(vf / PR) * 2) % 5 + 5) % 5 === 0) {
     // a plant on the crest: sprouts in spring, green wheat in summer, ripe gold in autumn
     const hv = hash(uf, vf, p.id + 41);
     if (season !== 0 || hv < 0.75) plants.push(FX, FY, season, hv);
@@ -1019,21 +1058,38 @@ const CROP = [
   ['#8a6420', '#b8902f', '#d9b44a', '#f0d77e'],          // ripe gold
 ].map(p => p.map(hex));
 function drawPlants(d, W, plants) {
+  // on the screen's pixel grid, as the grass tufts: column X = fx - fy, row Y = (fx + fy) / 2
+  const at = (X, Y) => { const r = 2 * Y + (X & 1), fx = (r + X) >> 1, fy = (r - X) >> 1; return fx < 0 || fy < 0 || fx >= W || fy >= W ? -1 : (fy * W + fx) * 4; };
   const n = plants.length / 4, order = new Int32Array(n);
   for (let k = 0; k < n; k++) order[k] = k;
   order.sort((a, b) => (plants[a * 4] + plants[a * 4 + 1]) - (plants[b * 4] + plants[b * 4 + 1]));
-  const put = (x, y, c) => { if (x < 0 || y < 0 || x >= W || y >= W) return; const i = (y * W + x) * 4; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255; };
-  const shade = (x, y, f) => { if (x < 0 || y < 0 || x >= W || y >= W) return; const i = (y * W + x) * 4; d[i] *= f; d[i + 1] *= f; d[i + 2] *= f; };
+  const put = (X, Y, c) => { const i = at(X, Y); if (i < 0 || !d[i + 3]) return; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; };
+  const shade = (X, Y, f) => { const i = at(X, Y); if (i < 0 || !d[i + 3]) return; d[i] *= f; d[i + 1] *= f; d[i + 2] *= f; };
   for (const k of order) {
-    const X = plants[k * 4], Y = plants[k * 4 + 1], season = plants[k * 4 + 2], hv = plants[k * 4 + 3];
-    const C = CROP[season], h = season === 0 ? 1 + (hv < 0.4 ? 1 : 0) : season === 1 ? 3 + (hv < 0.5 ? 1 : 0) : 4 + (hv < 0.5 ? 1 : 0);
-    shade(X + 1, Y, 0.8); shade(X, Y + 1, 0.85);                     // its foot's shadow, down and right
-    for (let t = 0; t < h; t++) {
-      const x = X - t, y = Y - t, top = t === h - 1;
-      put(x, y, top ? C[3] : t === 0 ? C[0] : C[1]);
-      if (season > 0 && t > 0 && !top) { put(x - 1, y, C[2]); if (hv > 0.3) put(x, y - 1, C[0]); }   // leaves: lit left, dark right
+    const FX = plants[k * 4], FY = plants[k * 4 + 1], season = plants[k * 4 + 2], hv = plants[k * 4 + 3];
+    const X = FX - FY, Y = (FX + FY) >> 1, C = CROP[season];
+    const h = season === 0 ? 2 + (hv < 0.4 ? 1 : 0) : season === 1 ? 6 + ((hv * 3) | 0) : 8 + ((hv * 3) | 0);
+    // its shadow on the earth, down and to the right
+    shade(X, Y + 1, 0.72); shade(X + 1, Y + 1, 0.72); shade(X + 2, Y + 1, 0.8); shade(X + 1, Y, 0.8);
+    if (season === 0) {
+      // a sprout: two leaves in a V
+      put(X, Y, C[1]); put(X - 1, Y - 1, C[2]); put(X + 1, Y - 1, C[1]); if (h > 2) { put(X - 1, Y - 2, C[3]); put(X + 1, Y - 2, C[2]); }
+      continue;
     }
-    if (season === 2) { put(X - h, Y - h + 1, C[3]); put(X - h + 1, Y - h, C[2]); }   // the ear, bending a little
+    const lean = hv < 0.3 ? -1 : hv > 0.75 ? 1 : 0;       // a stalk bends a little near the top
+    for (let t = 0; t < h; t++) {
+      const x = X + (t > h * 0.6 ? lean : 0), y = Y - t;
+      put(x, y, t === 0 ? C[0] : C[1]);
+      put(x - 1, y, t < h - 2 ? C[2] : C[1]);             // a second stalk beside it, lit (the light is from the west)
+      // leaves, left lit and right dark, by turns up the stalk
+      if (t > 0 && t < h - 3 && (t + ((hv * 4) | 0)) % 3 === 0) { if (t & 1) { put(x - 2, y - 1, C[2]); put(x - 3, y - 2, C[3]); } else { put(x + 1, y - 1, C[0]); put(x + 2, y - 2, C[1]); } }
+    }
+    const tx = X + lean, ty = Y - h + 1;
+    if (season === 2) {
+      // the ear: a plump head of grain, lit on the left, bending
+      for (let e = 0; e < 4; e++) { put(tx - 1, ty - e, C[3]); put(tx, ty - e, C[2]); put(tx + 1, ty - e + 1, e < 2 ? C[1] : C[2]); }
+      put(tx - 1 + lean, ty - 4, C[3]);
+    } else { put(tx, ty, C[3]); put(tx - 1, ty, C[3]); }
   }
 }
 

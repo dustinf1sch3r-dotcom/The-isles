@@ -770,9 +770,9 @@ const folk = makeFolk(THREE, scene, world, { dockZ: ISO ? DOCK_Z : 0, homes: () 
 const living = ISO && region && world.site != null ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view }) : null;
 const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
 let W = 1, H = 1;
-const ISO_A = 2;                                  // screen px per art px along the ground's x at zoom 1
+const ISO_A = 4;                                  // screen px per art px along the ground's x at zoom 1
 const isoFit = () => Math.min(W / (2 * SIZE), H / SIZE) / ISO_A;
-const ISO_STEPS = [0.5, 1, 2, 3, 4];
+const ISO_STEPS = [0.25, 0.5, 1, 2, 3];
 // the living map's steps below the whole home map: out to the whole of the land
 const regionFit = () => { if (!living) return isoFit(); const b = living.bounds, L = Math.max(b.x1 - b.x0, b.y1 - b.y0); return Math.min(W / (2 * L), H / L) / ISO_A; };
 const regionSteps = () => living ? [regionFit(), isoFit() / 6, isoFit() / 2.5].filter((s, i) => i === 0 || (s > regionFit() * 1.3 && s < isoFit())) : [];

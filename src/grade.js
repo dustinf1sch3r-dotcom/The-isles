@@ -28,9 +28,9 @@ export function makeGrade(THREE, renderer) {
         // greens, and the olive grass between yellow and green: toward a full leaf green, richer and a little deeper.
         // Wheat gold and thatch (under ~52 degrees) are left alone.
         float g = band(H, 60.0, 160.0, 12.0) * smoothstep(0.08, 0.22, S);
-        H = mix(H, H + (100.0 - H) * 0.4, g);
-        S = mix(S, min(1.0, S * 1.25 + 0.03), g);
-        V = mix(V, V * (0.86 - 0.12 * smoothstep(0.45, 0.75, V)), g);
+        H = mix(H, H + (100.0 - H) * 0.25, g);
+        S = mix(S, min(1.0, S * 1.08), g);
+        V = mix(V, V * (0.94 - 0.1 * smoothstep(0.45, 0.75, V)), g);
         // blues: deeper and fuller, the light shallows toward teal, the deeps toward a sea blue
         float b = band(H, 175.0, 250.0, 15.0) * smoothstep(0.08, 0.2, S);
         H = mix(H, mix(200.0, 186.0, smoothstep(0.45, 0.75, V)), b * 0.55);
