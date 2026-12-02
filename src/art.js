@@ -22,7 +22,17 @@ function canvas(w, h, res = RES) {
 // size in world pixels of a canvas from canvas() (or a plain canvas, taken at 1:1)
 export const sizeOf = c => [c.w ?? c.width, c.h ?? c.height];
 
+// the largest texture the GPU takes (main.js sets it from the renderer; many laptops and phones stop at 4096 or 8192):
+// a bigger canvas is shrunk to fit before it goes up, else the GPU drops it and the map shows nothing there
+let MAX_TEX = 16384;
+export function setMaxTexture(n) { MAX_TEX = n; }
 export function toTexture(c) {
+  if (c.width > MAX_TEX || c.height > MAX_TEX) {
+    const k = MAX_TEX / Math.max(c.width, c.height), s = document.createElement('canvas');
+    s.width = Math.floor(c.width * k); s.height = Math.floor(c.height * k); s.w = c.w; s.h = c.h; s.footY = c.footY;
+    const g = s.getContext('2d'); g.imageSmoothingEnabled = true; g.drawImage(c, 0, 0, s.width, s.height);
+    c.width = c.height = 0; c = s;
+  }
   const t = new THREE.CanvasTexture(c);
   t.magFilter = THREE.NearestFilter;
   // drawn at 64 px a tile: further out than one art px a screen px, a box-filtered level is sampled (still nearest),
