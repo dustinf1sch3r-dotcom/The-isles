@@ -1067,7 +1067,7 @@ function setMenu(open) {
 }
 // settings, kept apart from the game
 const SETTINGS = 'isles2.settings';
-let settings = { autoPause: true, yearPause: false };
+let settings = { autoPause: false, yearPause: false }; // both off unless chosen (Dustin 2026-12-02)
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS) || '{}')); } catch (e) { /* none */ }
 function setSetting(k, v) { settings[k] = v; try { localStorage.setItem(SETTINGS, JSON.stringify(settings)); } catch (e) { /* storage off */ } }
 // three kept games, beside the running one
