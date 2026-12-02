@@ -94,6 +94,10 @@ function bogPixel(gx, gy, n, i) {
 }
 
 
+// Where landArt draws a river tile's bend, in region tile units (its line runs from here to its parent's). The living map
+// keeps village homes off the drawn rivers with it.
+export function riverPt(k, W0 = W) { const x = k % W0, y = (k / W0) | 0; return [x + 0.5 + (hash(x, y, 31) - 0.5) * 0.7, y + 0.5 + (hash(x, y, 32) - 0.5) * 0.7]; }
+
 // The drawn land of a region, P art pixels a tile, with its rivers. Cached on the region.
 // part: { p, x0, y0, w, h } draws only that box of tiles at p art pixels a tile (the living map's finer land near
 // home); the speckle keeps the same grain as the whole map (hash on P0 pixels) so the two meet without a seam.

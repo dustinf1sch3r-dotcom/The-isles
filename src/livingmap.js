@@ -8,7 +8,7 @@ import { W as RW, H as RH, T } from './region/gen.js';
 import { REACH } from './region/sites.js';
 import { wayBetween, spareWays, STEEP } from './region/ways.js';
 import { SCALE } from './homeland.js';
-import { landArt } from './regionmap.js';
+import { landArt, riverPt } from './regionmap.js';
 import { HOUSE_SIZES } from './world.js';
 import { THATCHED, drawSmoke, drawBoat, toTexture, FIELD_PAL } from './art.js';
 import { makeBlocks, cottageKind, hutKind } from './blocks.js';
@@ -129,11 +129,24 @@ export function makeLivingMap(THREE, scene, o) {
     const folk = Math.max(0, kn.folk || 0), n = kn.dead ? Math.max(3, Math.round((kn.houses || folk / 6 || 6))) : Math.max(2, Math.min(34, Math.round(kn.houses || folk / 5)));
     const items = [], fields = [], pastures = [];
     const spot = (r, a) => [Math.cos(a) * r, Math.sin(a) * r];
-    // homes about the green, nearest first
-    for (let i = 0; i < n; i++) {
+    // the drawn rivers near the village, as segments in region tile units (homes keep off them and off the shore)
+    const segs = [];
+    for (let y = v.y - 5; y <= v.y + 5; y++) for (let x = v.x - 5; x <= v.x + 5; x++) {
+      if (x < 0 || y < 0 || x >= RW || y >= RH) continue;
+      const i = y * RW + x; if (!g.river[i] || g.parent[i] < 0) continue;
+      const f = g.flow[i]; segs.push([...riverPt(i, RW), ...riverPt(g.parent[i], RW), (f < 160 ? 1.2 : f < 300 ? 1.7 : f < 550 ? 2.3 : f < 1000 ? 2.9 : 3.6) / 6]);   // half the drawn width, in tiles (P0 3 px a tile)
+    }
+    const nearRiver = (px, py, m) => segs.some(([ax, ay, bx, by, hw]) => {
+      const ux = bx - ax, uy = by - ay, L2 = ux * ux + uy * uy || 1, t = Math.max(0, Math.min(1, ((px - ax) * ux + (py - ay) * uy) / L2));
+      return Math.hypot(ax + ux * t - px, ay + uy * t - py) < m + hw; });
+    // homes about the green, nearest first; the homes are drawn scaled up by ring, so each is checked where it will stand
+    const dryAt = (dx, dy) => { const px = v.x + 0.5 + dx * ring / k, py = v.y + 0.5 + dy * ring / k;
+      return ![[0, 0], [0.12, 0], [-0.12, 0], [0, 0.12], [0, -0.12]].some(([a, b]) => isWet(px + a * ring, py + b * ring)) && !nearRiver(px, py, 0.16 + 0.07 * ring); };
+    for (let i = 0, put = 0; i < n * 4 && put < n; i++) {
       const a = i * 2.39996 + hash(salt, i) * 0.6, r = i ? 9 + 11 * Math.sqrt(i) : 0;
       let [dx, dy] = spot(r, a);
-      if (isWet(v.x + 0.5 + dx / k, v.y + 0.5 + dy / k)) continue;
+      if (!dryAt(dx, dy)) continue;
+      put++;
       const rot = hash(salt, i, 2) > 0.5 ? 0 : Math.PI / 2;
       if (kn.dead) { items.push({ shape: 'box', x: dx, y: N * TILE + dy, rot, L: 9, D: 7, H: 1.6 + hash(salt, i, 5) * 2, mat: '#8d877a' }); continue; }
       const vi = kn.kind === 'farm' ? (i < 3 ? 3 + (i % 2) : (hash(salt, i, 3) * 3) | 0) : (hash(salt, i, 3) * 2) | 0;
