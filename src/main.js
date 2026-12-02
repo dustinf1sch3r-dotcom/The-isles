@@ -749,12 +749,12 @@ function makeSails(cx, cy) {
   if (ISO) {
     // iso: the sails turn in an upright wheel on the south face of the tower's cap (the tower is a block)
     const wheel = new THREE.Group();
-    wheel.position.set(cx, wy(cy + 6.2), WINDMILL_TOP - 1);
+    wheel.position.set(cx, wy(cy + 7.8), WINDMILL_TOP - 1);
     wheel.rotation.x = Math.PI / 2;          // the wheel's plane stands upright, facing south
     scene.add(wheel);
     const spin = new THREE.Group(); wheel.add(spin);
     const sailMat = material(sailTex.blade);
-    for (let k = 0; k < 4; k++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(20, 5).translate(10, 0, 0), sailMat); m.rotation.z = k * Math.PI / 2; m.renderOrder = 6; spin.add(m); }
+    for (let k = 0; k < 4; k++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(24, 6).translate(12, 0, 0), sailMat); m.rotation.z = k * Math.PI / 2; m.renderOrder = 6; spin.add(m); }
     const hubM = new THREE.Mesh(new THREE.CircleGeometry(1.6, 8), new THREE.MeshBasicMaterial({ color: 0x3e2a1a })); hubM.position.z = 0.1; spin.add(hubM);
     return {
       a: 0,
@@ -770,7 +770,7 @@ function makeSails(cx, cy) {
   shadow.matrixAutoUpdate = false; shadow.renderOrder = 4.9;
   parts.push(shadow);
   const blades = [0, 1, 2, 3].map(() => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(20, 5).translate(10, 0, 0), material(sailTex.blade));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(24, 6).translate(12, 0, 0), material(sailTex.blade));
     m.position.set(hubX, wy(hubY), 0); m.renderOrder = 6; parts.push(m); return m;
   });
   const hub = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ color: 0x3e2a1a, depthTest: false }));

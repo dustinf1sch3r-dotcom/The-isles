@@ -380,7 +380,10 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   pouch, shoes; the folk sheet has no mipmaps, folk show only close up). The works' walls (stone in courses, boards, planks, clay,
   timber, barrels in blocks.js) paint at full RES; tannery and weaving shed are half-timbered like the cottages, smithy and
   granary stone, mills keep the tower and red cap. Snow (seasons.js) on the 64 px grain in soft drifts; block faces carry
-  `aUp` so snow lies on roofs and lids, not down walls. Falling snow in winter (ambient.js flakes, iso), Settings 'Falling
+  `aUp` so roofs and lids take an even blanket, not walls. Ground drifts (Dustin 2026-12-02 'make the snow look better'): broad
+  noise lit from the west with cool blue shaded slopes, a two-step edge, glints; ways (tan earth) turn to slush; snow caps on lit leaves.
+  Bigger buildings, same folk (Dustin 2026-12-02): HOUSE_SIZES a quarter larger, cottage walls 0.9 D, works' bodies taller
+  (bodiesOf S), the mill tower WINDMILL_TOP 27 with longer sails, so folk stand about two thirds of a wall. Falling snow in winter (ambient.js flakes, iso), Settings 'Falling
   snow' (`settings.flakes`). Smoke puffs drawn at full RES.
 
 ## Art and text

@@ -7,7 +7,8 @@ export const N = 96;
 export const SIZE = N * TILE;
 export const GRASS = 0, WATER = 1, FOREST = 2;
 
-export const HOUSE_SIZES = [[10, 8], [12, 8], [12, 10], [14, 9], [16, 10], [20, 10], [26, 11]];
+// a quarter larger than first drawn, so the folk stand about two thirds of a wall (Dustin 2026-12-02: 'bigger buildings, same folk')
+export const HOUSE_SIZES = [[12, 10], [15, 10], [15, 12], [18, 11], [20, 12], [25, 12], [32, 14]];
 
 function distToSeg(px, py, ax, ay, bx, by) {
   const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;

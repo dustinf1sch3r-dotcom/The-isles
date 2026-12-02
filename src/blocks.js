@@ -566,11 +566,11 @@ export const snapTurn = r => Math.round(r / (Math.PI / 2)) * (Math.PI / 2);
 export function cottageKind(L, D, tint, thatch) {
   // a third of the tiled roofs are slate; the walls take one of four washes
   const pal = thatch ? ROOF_THATCH[tint % 3] : tint % 3 === 1 ? ROOF_SLATE : ROOF_TILE[tint % 3];
-  return { L, D, wall: Math.round(D * 0.75), rise: Math.round(D * 0.5), pal, thatch, chimney: D >= 8 && !thatch, wash: (tint + L + (thatch ? 1 : 0)) % 4 };
+  return { L, D, wall: Math.round(D * 0.9), rise: Math.round(D * 0.5), pal, thatch, chimney: D >= 8 && !thatch, wash: (tint + L + (thatch ? 1 : 0)) % 4 };
 }
 export function hutKind(v) {
-  const L = v === 2 ? 13 : 11, D = v === 2 ? 9 : 8;
-  return { L, D, wall: 3, rise: Math.round(D * 0.6), pal: v === 1 ? ROOF_TURF : ROOF_THATCH[0], thatch: true, chimney: false };
+  const L = v === 2 ? 16 : 14, D = v === 2 ? 11 : 10;
+  return { L, D, wall: 5, rise: Math.round(D * 0.6), pal: v === 1 ? ROOF_TURF : ROOF_THATCH[0], thatch: true, chimney: false };
 }
 
 // The bodies of the works' buildings as blocks, standing where drawWorks (art.js) paints them flat: each body's
@@ -792,8 +792,9 @@ export function bodiesOf(b, world) {
     const [x, y] = at(dx, dy); out.push({ shape: 'frame', x, y, rot: a, L, D, H, rise, progress: b.progress > 0 ? b.progress : 0.15 });
   };
   const S = { // per type: the body's centre (about ox, oy), size, wall and roof rise
-    granary: [0.5, -0.5, 13, 9, 4, 5], longhouse: [0, -0.5, 38, 11, 4, 7], mill: [0, 0, 10, 8, 9, 3], bakehouse: [-2.5, -0.5, 9, 7, 4, 4],
-    tannery: [-5.5, -4.5, 11, 7, 4, 4], weaver: [-2.5, -4.5, 13, 7, 4, 4], smithy: [-2, -4.5, 12, 7, 4, 4],
+    // walls tall enough that the folk stand about two thirds of them (Dustin 2026-12-02: bigger buildings, same folk)
+    granary: [0.5, -0.5, 15, 11, 7, 6], longhouse: [0, -0.5, 38, 13, 9, 8], mill: [0, 0, 12, 10, 11, 4], bakehouse: [-2.5, -0.5, 11, 9, 8, 5],
+    tannery: [-5.5, -5, 13, 9, 8, 5], weaver: [-2.5, -5, 15, 9, 8, 5], smithy: [-2, -5, 14, 9, 9, 5],
   }[b.type];
   if (!S) return out;
   const [dx, dy, L, D, wall, rise] = S;
@@ -837,7 +838,7 @@ export function bodiesOf(b, world) {
   } else if (b.type === 'longhouse') house(dx, dy, { L, D, wall, rise });
   else if (b.type === 'mill') { // the farm village's own windmill: tower and red cap (sails turn in main.js; the ghost's stand still)
     const [x, y] = at(0, 0); out.push(...windmillTower(x, y));
-    if (b.still) out.push({ shape: 'card', x, y: y + 6.2, rot: 0, W: 30, H: 30, z0: WINDMILL_TOP - 1 - 15, key: 'millsails', paint: paintSails });
+    if (b.still) out.push({ shape: 'card', x, y: y + 7.8, rot: 0, W: 36, H: 36, z0: WINDMILL_TOP - 1 - 18, key: 'millsails', paint: paintSails });
   } else if (b.type === 'bakehouse') {
     house(dx, dy, { L, D, wall, rise });
     box(dx + 2, dy, { L: 1.8, D: 1.8, H: wall + rise + 2.5, mat: 'stone' });
@@ -858,11 +859,11 @@ export function bodiesOf(b, world) {
 
 // The windmill (the farm village's own, and every mill raised): a round whitewashed tower and a boarded red cap.
 // Its sails turn on the south face (main.js makeSails), at WINDMILL_TOP - 1.
-export const WINDMILL_TOP = 22;
+export const WINDMILL_TOP = 27;
 export function windmillTower(x, y) {
   const TOP = WINDMILL_TOP;
-  return [{ shape: 'cone', x, y, r0: 7, r1: 5, H: TOP - 4, mat: 'tower', n: 12, capH: 0 },
-    { shape: 'cone', x, y, r0: 6, r1: 5.4, H: 4, z0: TOP - 4, mat: '#8c4a30', n: 12, capH: 5, capMat: '#6e3a24' }];
+  return [{ shape: 'cone', x, y, r0: 8.75, r1: 6.25, H: TOP - 5, mat: 'tower', n: 12, capH: 0 },
+    { shape: 'cone', x, y, r0: 7.5, r1: 6.75, H: 5, z0: TOP - 5, mat: '#8c4a30', n: 12, capH: 6, capMat: '#6e3a24' }];
 }
 
 // ---- The boats and the dock (iso) ----

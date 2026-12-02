@@ -162,7 +162,7 @@ export function makeAmbient(THREE, scene, world, wy, material, opts = {}) {
           // from the chimney of the house as it stands (blocks.js: tiled roofs have one; thatch smokes through its ridge)
           const [L, D] = HOUSE_SIZES[h.variant] || HOUSE_SIZES[0], r = Math.round(h.rot / (Math.PI / 2)) * (Math.PI / 2);
           const c = Math.cos(r), s = Math.sin(r), lx = L / 2 * 0.4, ly = h.variant <= 1 ? 0 : -D / 2 * 0.35;
-          const sx = h.x + lx * c - ly * s, sy = h.y + lx * s + ly * c, z0 = Math.round(D * 0.75) + Math.round(D * 0.5) + (h.variant <= 1 ? 0.5 : 2.5);
+          const sx = h.x + lx * c - ly * s, sy = h.y + lx * s + ly * c, z0 = Math.round(D * 0.9) + Math.round(D * 0.5) + (h.variant <= 1 ? 0.5 : 2.5);
           for (let p = 0; p < 4; p++) {
             const f = (t / 3.2 + p / 4 + i * 0.137) % 1;
             const x = sx + f * 7 + Math.sin(t * 1.1 + p * 1.7 + i) * 1.2 * f, y = sy - f * 3;

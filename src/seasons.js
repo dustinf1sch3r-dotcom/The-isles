@@ -71,28 +71,52 @@ export function makeSeasons(THREE) {
             ${kind === 'ground' ? `
             bool water = c.b > c.r + 0.06 && c.b > c.g;
             if (!water) {
+              // ways (roads, tracks, the green) are bare tan earth: trodden to slush and wheel marks, not drifted over
+              float way = smoothstep(0.02, 0.08, c.r - c.g) * smoothstep(0.08, 0.16, c.r - c.b);
               c *= uGround;
               c = mix(c, vec3(grey), uSnow * 0.25);                       // the colours wash out under the cold
-              // how much lies: from a few drifts to near all; dark grass tufts still show through thin snow
-              float lie = smoothstep(drift - 0.05, drift + 0.05, uSnow * 1.05 - 0.08);
-              lie *= 1.0 - step(lum, 0.12) * (1.0 - uSnow) * 0.45;
-              c = mix(c, snowy, lie * 0.92);
+              // drifts: a broad noise for where the snow lies, its slope lit from the west (the map's light)
+              vec2 q = vWp / 10.0;
+              float d0 = vnoise(q) * 0.7 + vnoise(q * 2.7) * 0.3;
+              float dW = vnoise(q - vec2(0.09, 0.0)) * 0.7 + vnoise((q - vec2(0.09, 0.0)) * 2.7) * 0.3;
+              float slope = clamp((dW - d0) * 40.0, -1.0, 1.0);           // > 0: the drift falls away to the east, in shade
+              // a drift's edge in two steps, as pixel art draws it: the drift, then a thin band of thinner snow round it
+              float lvl = uSnow * 1.05 - 0.08;
+              float lie = step(d0, lvl) + step(d0 - 0.05, lvl) * (1.0 - step(d0, lvl)) * 0.55;
+              float deep = smoothstep(d0 - 0.02, d0 + 0.25, uSnow * 1.05 - 0.08);   // well inside a drift
+              vec3 lit = vec3(0.96, 0.95, 0.9), shade = vec3(0.70, 0.76, 0.86);
+              vec3 sn = mix(lit, shade, clamp(0.35 + slope * 0.9, 0.0, 1.0) * (0.6 + 0.4 * deep));
+              sn = mix(sn, shade * 0.9, (1.0 - deep) * 0.45);              // the thin rim of a drift, cool and grey
+              sn *= 0.97 + 0.06 * (lum - 0.3);                              // the ground's own shapes faintly under it
+              if (grain > 0.992 && slope < 0.0) sn = vec3(1.0);             // a glint
+              // on the ways: slush, the earth showing through in ruts
+              float rut = vnoise(px * 0.9) * 0.6 + grain * 0.4;
+              vec3 slush = mix(c * 0.78, vec3(0.74, 0.75, 0.76), rut > 0.55 ? 0.6 : 0.25);
+              c = mix(c, sn, lie * (1.0 - way * 0.75));
+              c = mix(c, slush, way * smoothstep(0.15, 0.6, uSnow));
             } else c *= mix(vec3(1.0), vec3(0.86, 0.9, 0.96), uSnow);` : ''}
             ${kind === 'tree' ? `
             float leaf = clamp((c.g - max(c.r, c.b)) * 8.0, 0.0, 1.0);
             c = mix(c, c * uLeaf, leaf);
             c = mix(c, vec3(grey), uSnow * 0.22);
-            // snow caps on the lit tops of the crowns and boughs
-            if (diffuseColor.a > 0.7 && lum > 0.12) c = mix(c, snowy, smoothstep(drift - 0.04, drift + 0.04, uSnow * 0.75 - 0.05) * 0.85);` : ''}
+            // snow caps on the lit tops of the crowns and boughs: white where the leaves catch the light, blue-grey a step in
+            if (diffuseColor.a > 0.7) {
+              float capT = smoothstep(drift - 0.06, drift + 0.06, uSnow * 0.95 - 0.05);
+              c = mix(c, vec3(0.95, 0.95, 0.9), capT * smoothstep(0.11, 0.18, lum) * 0.9);
+              c = mix(c, vec3(0.72, 0.77, 0.85), capT * smoothstep(0.07, 0.11, lum) * (1.0 - smoothstep(0.11, 0.18, lum)) * 0.6);
+            }` : ''}
             ${kind === 'thing' ? (up ? `
-            // roofs and lids take the snow whole, thinning down the slope's foot; walls only a little on their sills
-            float lieT = smoothstep(drift - 0.12, drift + 0.06, uSnow * 1.35 - 0.12);
-            if (diffuseColor.a > 0.7) c = mix(c, snowy, lieT * (smoothstep(0.35, 0.7, vUp) * 0.9 + (1.0 - step(0.35, vUp)) * step(0.9, grain) * 0.3));` : `
+            // roofs and lids: an even blanket once the snow comes, the courses of tile or thatch faintly under it,
+            // a few bare patches early and late; walls only a little on their sills
+            float cover = smoothstep(0.12, 0.45, uSnow) * (1.0 - step(drift, 0.42 - uSnow) * 0.8);
+            vec3 roofSnow = mix(vec3(0.72, 0.77, 0.86), vec3(0.96, 0.95, 0.9), clamp(lum * 2.2, 0.0, 1.0)) * (0.94 + 0.12 * lum);
+            float upF = smoothstep(0.35, 0.7, vUp);
+            if (diffuseColor.a > 0.7) c = mix(c, roofSnow, cover * upF * 0.95 + (1.0 - step(0.35, vUp)) * step(0.93, grain) * uSnow * 0.3);` : `
             if (diffuseColor.a > 0.7 && lum > 0.07) c = mix(c, snowy, smoothstep(drift - 0.05, drift + 0.05, uSnow * 0.9 - 0.08) * 0.8);`) : ''}
             diffuseColor.rgb = c;
           }`);
     };
-    mat.customProgramCacheKey = () => 'season2-' + kind + (up ? '-up' : '');
+    mat.customProgramCacheKey = () => 'season3-' + kind + (up ? '-up' : '');
     mat.needsUpdate = true;
     return mat;
   }
