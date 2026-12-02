@@ -108,6 +108,11 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   Works tab: a line under each work (ABOUT) and a hover box with cost and rough yearly yield (`yieldWords`, from `yearYield(st, type)` in sim.js,
   which reads the sim's own rates). Ledger: Stores and Goods show 'Last year', the change over the last full year, from `lastYear.change`
   (sim notes `lastYear.stores` each winter).
+- `src/woodui.js` the wooden look of the UI (`woodUI()`, called once in main.js): planks, iron bands, bolts and brass studs drawn in code
+  as pixel art (2 css px an art px) into data URLs, and one style sheet whose rules win by a `html body` prefix (index.html,
+  ui.js TRADE_CSS and regionmap.js keep their own rules underneath). A plank is `P` 22 css px: every line of text is P high and
+  every gap, heading and button a whole number of planks, so text and breaks sit on the seams. Panels scroll their planks
+  with the text (`background-attachment: local`).
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
   Isometric (the default; `?view=flat` for the old view): the camera looks from the south-east, 30 degrees up, so a tile is a 2:1 diamond with the map's
   north-west corner at the top. `cam.scale` is then a zoom step (`isoSteps()`: whole map, 0.25, 0.5, 1, 2, 3); at zoom 1 a world px across
@@ -379,6 +384,11 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 
 ## Art and text
 
+- Wooden UI (Dustin 2026-12-02): wood all through (no parchment), cream letters with a dark edge, gold for headings and
+  chosen buttons; boards held in dark iron bands with round bolts and brass studs (a thinner strap on the top bar and hover
+  boxes); buttons are lighter boards, a chosen one pressed in, dark, gold letters. Each line of text sits on one plank and
+  breaks fall on the seams (P = 22 px; keep any new UI to whole planks). Georgia kept; square-cut boards. Drawn in code, never
+  copied from his reference picture (a stock image).
 - Original top-down pixel art, drawn in code, muted and organic; no icons, do not copy any game's art.
 - Player text: plain, short, in period, no modern words.
 - Desktop first (since 2026-11-30): played on a laptop, target 1440x900, must work 1280x720 to 1920x1080.
