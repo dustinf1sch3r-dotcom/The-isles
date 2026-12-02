@@ -747,7 +747,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       const still = f.pose === 'idle' || f.pose === 'child' || f.pose === 'walk' || f.pose === 'carry';
       // four frames to a stroke of work; a sheep grazes, head down and up, slowly
       let col = POSE[f.pose] + (still ? 0 : f.pose === 'sheep' ? (Math.floor((t + f.ph) * 0.5) & 1) : (Math.floor((t + f.ph) * f.rate * 2) & 3));
-      if (moving) col = f.pose === 'sheep' ? POSE.sheep + 2 + (Math.floor((t + f.ph) * 4) & 1) : (f.pose === 'child' ? POSE.child : f.pose === 'carry' ? POSE.carry : POSE.walk) + STEP[Math.floor((t + f.ph) * 8) & 3];
+      if (moving) col = f.pose === 'sheep' ? POSE.sheepWalk + (Math.floor((t + f.ph) * 7) & 3) : (f.pose === 'child' ? POSE.child : f.pose === 'carry' ? POSE.carry : POSE.walk) + STEP[Math.floor((t + f.ph) * 8) & 3];
       else if (f.pose === 'walk') col = POSE.idle;
       if (f.boat) { y -= Math.sin(t * 1.3) * 0.6; }
       posX[i] = x; posY[i] = y;

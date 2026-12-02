@@ -2947,7 +2947,7 @@ export const FOLK_FOOT = 2.5;     // world px from the cell's foot up to where t
 export const FOLK_FRAMES = 4;
 // hammer, scrape and loom bring their own block, hide or loom; the bare forms are for a workshop, where the anvil,
 // the drying frames and the loom are drawn already
-export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep', 'hammerBare', 'scrapeBare', 'loomBare', 'carry'];
+export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep', 'hammerBare', 'scrapeBare', 'loomBare', 'carry', 'sheepWalk'];
 export const FOLK_LOOKS = 8;      // 0-4 grown folk in dyed wool, 5 an elder, 6-7 the band in hides
 export const FOLK_OUTFITS = ['plain', 'hat', 'apron', 'cap', 'spear'];
 export const FOLK_COLS = FOLK_POSES.length * FOLK_FRAMES, FOLK_ROWS = 2 * 2 * FOLK_OUTFITS.length * FOLK_LOOKS;
@@ -3280,18 +3280,31 @@ function drawSheepFigure(fr, coat) {
   const face = coat === 2 ? '#1c1814' : '#2c241c', faceL = coat === 2 ? '#3a332c' : '#54463a', faceD = coat === 2 ? '#121010' : '#1e1812';
   const leg = coat === 2 ? '#1e1a16' : '#3a3026', legL = coat === 2 ? '#3a332c' : '#5a4a3a', hoof = '#161210';
   const foot = 35;                                       // the hooves' last row
-  const walk = fr >= 2, down = fr === 1;
+  // frames 0 standing, 1 grazing, 2-3 the old two-step walk; 4-7 a smoother walk (Dustin 2026-12-02): the legs move
+  // in diagonal pairs through four steps, each foot swinging from the knee and lifting as it comes forward,
+  // the body rising a px as the legs pass under it
+  const step = fr >= 4 ? fr - 4 : -1, down = fr === 1;
+  const bob = step === 1 || step === 3 ? -1 : 0;
   // the body: an oval of fleece, ~18 x 10 fine px
-  const x0 = 6, x1 = 25, top = 17, bot = 28;
+  const x0 = 6, x1 = 25, top = 17 + bob, bot = 28 + bob;
   const cx = (x0 + x1) / 2, cy = (top + bot) / 2, rx = (x1 - x0) / 2, ry = (bot - top) / 2;
   // legs first, so the fleece hangs over them; the far pair darker
   const sw = fr === 2 ? 1 : fr === 3 ? -1 : 0;
-  const legs = [[10, -sw, false], [14, sw, true], [20, sw, false], [23, -sw, true]];
-  for (const [x, o, near] of legs) {
-    for (let y = bot - 2; y <= foot; y++) {
-      const xx = x + (y > foot - 4 ? o : 0);
-      set(xx, y, y >= foot - 1 ? hoof : near ? legL : leg); set(xx + 1, y, y >= foot - 1 ? hoof : leg);
-      if (y === foot - 5 && near) set(xx, y, leg);       // the knee
+  // [x, near, phase]: near hind with far fore, far hind with near fore
+  const legs = [[10, false, 0.5], [14, true, 0], [20, false, 0], [23, true, 0.5]];
+  for (const [x, near, ph] of legs) {
+    let o = sw * (near === (x < 16) ? 1 : -1), lift = 0;
+    if (step >= 0) {
+      const a = (step / 4 + ph) * Math.PI * 2;
+      o = Math.round(Math.cos(a) * 2);                    // the foot ahead (+) or behind (-)
+      lift = Math.sin(a) > 0.5 ? 1 : 0;                   // lifted as it swings forward
+    }
+    const knee = foot - 5, end = foot - lift;
+    for (let y = bot - 2; y <= end; y++) {
+      const xx = x + (y > knee ? Math.round(o * (y - knee) / (end - knee)) : 0);
+      const hoofRow = y >= end - 1;
+      set(xx, y, hoofRow ? hoof : near ? legL : leg); set(xx + 1, y, hoofRow ? hoof : leg);
+      if (y === knee && near) set(xx, y, leg);            // the knee
     }
   }
   // the fleece: curls of a few px each, lit from the top left, in five tones
@@ -3345,7 +3358,7 @@ export function drawFolkSheet() {
     FOLK_POSES.forEach((pose, p) => {
       for (let fr = 0; fr < FOLK_FRAMES; fr++) {
         const ox = (p * FOLK_FRAMES + fr) * cwF, oy = row * chF;
-        if (pose === 'sheep') { blit(drawSheepFigure(fr, look % SHEEP_COATS), ox, oy); continue; }
+        if (pose === 'sheep' || pose === 'sheepWalk') { blit(drawSheepFigure(fr + (pose === 'sheepWalk' ? 4 : 0), look % SHEEP_COATS), ox, oy); continue; }
         blit(drawFolkFigure(pose, fr, look, outfit, winter, ragged), ox, oy);
       }
     });
