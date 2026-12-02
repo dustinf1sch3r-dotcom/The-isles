@@ -5,6 +5,7 @@ import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, drawGhost, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
 import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX } from './sim.js';
 import { makeUI } from './ui.js';
+import { woodUI } from './woodui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
@@ -1418,6 +1419,7 @@ function begin(start) {
   sim = newSim(seed, homeWorld, start); sim.site = site; choosing = false; ui.speed = 1; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
 }
+woodUI();
 const bars = makeUI(view, {
   visit: id => goVisit(id),
   climate: () => world.climate || null,
