@@ -12,8 +12,9 @@ the player picks a village site and a start, and the 96x96 home map is that site
 region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no site: that start's marked site).
 Saves made before the region map (no `site`) load on the old seeded map; `?map=old` forces it (tools/shot.js uses it).
 
-Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1), ways between villages (fords, passes, travel days), climate (wet windy west, dry east, cold north).
-Next on the roadmap: living neighbours that grow and shrink; the world plan is in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: draft PR #64, a side branch not to merge yet (Dustin 2026-12-01): the region map prototype and the trade build plan in `docs/phase1-trade-plan.md` keep growing there. Isometric view (Dustin 2026-12-01, full isometric, all picks as suggested): built in 4 PRs stacked on the home map work, behind `?view=iso` until the last flips it on. A: camera, ground, input (done). B: buildings as 3D blocks with painted pixel walls and roofs, snapped to the two grid facings (done, src/blocks.js). C: trees, folk, sheep, smoke, birds as upright cutouts (mostly done; snow on blocks and trees left). D: make it the default, drop the flat view.
+Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1), ways between villages (fords, passes, travel days), climate (wet windy west, dry east, cold north), the isometric view (on main, merged back here with the ghost preview, windmill mills and the dock on posts).
+Next on the roadmap: living neighbours that grow and shrink; the world plan is in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: see the in-flight memory note; draft PR #64 is a side branch not to merge yet.
+Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more"); `?view=flat` keeps the old top-down view until it is dropped. Built on this branch (#73, fords #78), ported to main (#79) with ghost preview, windmill mills and the dock (#80), then main was merged back here: the dock and boats are mirrored for a west dock (`dockItems(d, shore, dir)` in blocks.js, folk `liftAt`), none inland. Left: snow on blocks and trees, dropping the flat view.
 
 ## Tech
 
@@ -63,12 +64,15 @@ Next on the roadmap: living neighbours that grow and shrink; the world plan is i
   context, so drawing code works in world pixels: `put(x, y, c)` fills a world pixel, `put(x, y, c, 0.5)` one fine pixel;
   in drawWorks `put.fine(fx, fy)` takes fine coordinates. Size meshes with `sizeOf(canvas)`, never `canvas.width`, and
   copy a scaled canvas with `drawImage(c, 0, 0, w, h)`.
+- `src/place.js` placing (no DOM): `placeOn` is the one path a click takes for fields, coppice, pasture, works and buildings;
+  `preview` runs it on a copy and returns what would be laid (`add`, buildings with `rot`, new tracks), taken away (`drop`),
+  refused (`why`) and the cottages pulled down (`gone`). The flat and iso ghosts both draw from it.
 - `src/ui.js` start screen, top bar (speeds, Menu), the side panel (Works and Ledger tabs), the Esc menu, banners, player wording.
   Works tab: a line under each work (ABOUT) and a hover box with cost and rough yearly yield (`yieldWords`, from `yearYield(st, type)` in sim.js,
   which reads the sim's own rates). Ledger: Stores and Goods show 'Last year', the change over the last full year, from `lastYear.change`
   (sim notes `lastYear.stores` each winter).
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
-  Isometric (`?view=iso`): the camera looks from the south-east, 30 degrees up, so a tile is a 2:1 diamond with the map's
+  Isometric (the default; `?view=flat` for the old view): the camera looks from the south-east, 30 degrees up, so a tile is a 2:1 diamond with the map's
   north-west corner at the top. `cam.scale` is then a zoom step (`isoSteps()`: whole map, 0.5, 1-4); at zoom 1 an art px across
   the ground is 2 screen px wide. From zoom 1 up the canvas draws at 1/zoom size and is shown blown up with whole pixels
   (image-rendering: pixelated), and the centre snaps to whole canvas px, so pixels stay crisp and still while panning.
@@ -86,6 +90,11 @@ Next on the roadmap: living neighbours that grow and shrink; the world plan is i
   ragged tiers. Upright cutouts (trees, folk) take their foot's depth (`footDepth`), so walls hide them whole, and stay in three's
   transparent list so they draw after the ground layers. drawFields and drawGround take `{ iso }`: crop rows along a grid axis
   shaded as ridges; water sits lower with an earth bank on its N and W shores. The flat view stays pixel-identical.
+  Iso mills: every mill (the starting windmill and each raised) is `windmillTower` in blocks.js (round tower, red cap,
+  `WINDMILL_TOP`), its sails an upright wheel on the south face from `makeSails` (main.js). Iso ghost: drawGhost(..., { iso })
+  paints only the yards and track; the buildings stand as see-through blocks (`ghostBlocks`, makeBlocks `{ ghost: true }`:
+  a depth-only pass first, so only the nearest faces show). `tileUnder` goes through `dataAt`.
+  shot.js asks for `view=flat` on every page that names no view (its checks were written for flat); the z-* checks are iso.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
   standalone region-map page (layers, hover), drawing from src/region; `node proto/region/check.mjs` checks the generator. `docs/phase1-trade-plan.md` the build plan for trade. `old/` the previous game: never touch it.
 
@@ -155,8 +164,12 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   and Bakers (food, as needed, sized to the grain to be eaten). A mill holds 6 millers (45 grain a season each), a bakehouse
   4 bakers (27 each); several of each may be built (Works tab; mill 35 wood, bakehouse 25 wood). Without a mill 2 grind
   at hand querns at half pace; without a bakehouse 1 bakes at a hearth oven. The farm village's windmill and old oven stand
-  from the start. Ovens burn 0.025 wood per grain baked, only from wood above two seasons of firewood. No building is
+  from the start. Ovens burn 0.025 wood per grain baked, only from wood beyond this season's and the next season's firewood
+  (in the harvest season, where a mill stands, the crews also count the grain being reaped). No building is
   paid for with a winter's firewood. simcheck's players build a bakehouse per ~100 folk and a mill per ~250 (`BREAD=0` off).
+- Bread in the Ledger (2026-12-01): a 'Bread and pottage, last year' section (bar, folk fed on each, food lost to the pot,
+  mill and oven capacity, wood to the ovens, what held bread back) and a line under Millers/Bakers on the Jobs tab. The sim
+  notes it each season in `noteBread` (lastYear.millCap, bakeCap, breadFolk, potFolk, breadWhy: mills/ovens/hands/wood/grain).
 - More workshops (2026-12-01): weaving sheds, tanneries and smithies may be built as many times as wanted (only the granary
   stands alone). Several of a kind share the work: each in turn takes up to its usual crew, the last whatever is left, so a
   second only takes hands once the first is overworked. The Jobs crew is per building. One bloomery serves every smithy.
@@ -176,6 +189,13 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Buildings (Dustin 2026-12-01): a building goes on the tapped tile when that tile is free, turned to its nearest way; else the
   nearest free tile. Room is checked for the building as turned (`buildingBox`/`boxesMeet` in tracks.js, `roomFor` in sim.js):
   3 px clear of other buildings, clear of planted ground, roads, tracks and paths.
+- Ghost preview (Dustin 2026-12-01): while placing, the cursor shows what a click would lay, where the village would put it
+  (nudged, turned to its way) and its new track: the real art, paled, with a soft glow (`drawGhost` in art.js). Refused:
+  a red crossed mark on the tile and the reason by the cursor. Cottages a click would pull down get the red marks
+  ('Pulls down a cottage.'); over a work a click would take away, red marks and 'A click takes it away.'
+- Mills (Dustin 2026-12-01): every mill raised is the farm village's windmill (round red cap, `windmillCap` in art.js), never a
+  post mill. Sails face south on every mill (one wind) and turn only while worked: the starting windmill takes the first crew of
+  6, then built mills in turn (`makeSails`/`millsTurning` in main.js). Timber frame while raised; the ghost draws still sails.
 - Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in. Tool poses only at the workplace
   (sown tiles, on/next to the deposit, the wood edge, workshop stations); about the houses folk stand, talk and play. Folk never
   stand or walk on a house or building (turned boxes block the walk grid). Pastured sheep keep a fixed spot a step inside the wall
