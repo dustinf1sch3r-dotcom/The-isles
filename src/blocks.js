@@ -348,7 +348,8 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
   const MATS = {};
   const matRect = m => MATS[m] || (MATS[m] = atlas.rect(48, 48, m === 'stone' ? paintStone(31) : m === 'board' ? paintBoards(32) : m === 'plank' ? paintPlanks(33)
     : m === 'tower' ? paintStone(35, ['#c9b48e', '#bfa983', '#d3bf98', '#b8a27c'].map(hex), hex('#a08a66'))
-    : m === 'barrel' ? paintBarrel : m === 'clay' ? paintClay(34) : m === 'timber' ? paintTimber : m === 'soot' ? paintFlat('#2e241c') : m === 'cloth' ? paintFlat('#ddd3bb') : paintFlat(m)));
+    : m === 'barrel' ? paintBarrel : m === 'clay' ? paintClay(34) : m === 'timber' ? paintTimber : m === 'soot' ? paintFlat('#2e241c') : m === 'cloth' ? paintFlat('#ddd3bb') : m === 'clamp' ? paintClamp : m === 'iron' ? paintIron : m === 'ironTop' ? paintIronTop
+    : m === 'staves' ? paintStaves : m === 'tubWater' ? paintTubWater : m === 'slag' ? paintSlag : m === 'wool' ? paintWool : m === 'bellows' ? paintBellows : paintFlat(m)));
   const quadUV = (w, h) => [[0, 0], [Math.min(1, w / 48), 0], [Math.min(1, w / 48), Math.min(1, h / 48)], [0, Math.min(1, h / 48)]];
   // a box: centre (x, y) turned by rot, L x D, from z0 up H; sides in mat, top in top (or mat)
   function addBox(b, it, shadows) {
@@ -550,52 +551,186 @@ function paintSails(f, W, H) {
 }
 // ---- Yard props standing up: drying racks, the wool line, the loom (cards painted a fine pixel at a time) ----
 const CLEAR = 'rgba(0,0,0,0)';
-// a hide laced into a frame: the top pole, then the hide's rows [start, width] in world px from the left post
+// smooth value noise for the yard props' paintings (cell in fine px)
+function vnoise(x, y, cell, salt) {
+  const fx = x / cell, fy = y / cell, i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
+  const s = t => t * t * (3 - 2 * t), a = hash(i, j, salt), b = hash(i + 1, j, salt), c = hash(i, j + 1, salt), d = hash(i + 1, j + 1, salt);
+  return (a + (b - a) * s(u)) * (1 - s(v)) + (c + (d - c) * s(u)) * s(v);
+}
+// a pole seen side on, H fine px thick: lit along its top, dark beneath, an adze mark now and then
+function poleRow(fy, H, fx, salt) {
+  const t = fy / Math.max(1, H - 1);
+  let c = hex(t < 0.25 ? '#a07a4c' : t < 0.6 ? '#7e5c36' : t < 0.85 ? '#664828' : '#4a321c');
+  if (hash(fx >> 3, 0, salt) < 0.25 && t > 0.2 && t < 0.7) c = sh(c, -10);
+  return c;
+}
+// a hide laced into a frame: the top pole, then the hide's rows [start, width] in world px from the left post.
+// At full detail: the hide's outline smoothed from its rows, the hair side pale and lit to the left, the rim curling
+// darker, cords lacing it to the pole and the posts, the spine a faint line down the middle.
 function paintRack(rows, salt) {
-  const HAIR = hex('#dcc8a0'), HAIR2 = hex('#cbb085'), RAG = hex('#a88a5c'), LACE = hex('#4a3620');
-  return (f, W, H) => {
+  const HAIR = hex('#dcc8a0'), HAIR2 = hex('#cbb085'), HAIRD = hex('#b39568'), RAG = hex('#9c7e52'), LACE = hex('#4a3620');
+  const edgeAt = y => {
+    const k = y - 0.5, i = Math.max(0, Math.min(rows.length - 1, Math.floor(k))), j = Math.min(rows.length - 1, i + 1), u = Math.max(0, Math.min(1, k - i));
+    const A = rows[i], B = rows[j];
+    return [A[0] + (B[0] - A[0]) * u, A[0] + A[1] + (B[0] + B[1] - A[0] - A[1]) * u];
+  };
+  const out = (f, W, H, R = RES) => {
+    const Wd = W / R, mid = rows.reduce((m, r) => m + r[0] + r[1] / 2, 0) / rows.length;
     for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
-      const x = fx / 2 - 0.5, y = fy / 2 - 1, r = rows[Math.floor(y)];
-      if (fy < 2) { f(fx, fy, fy === 0 ? hex('#8a6a46') : hex(fx % 6 ? '#6b4a2b' : '#5b3e24')); continue; }
-      if (!r || x < r[0] || x >= r[0] + r[1]) { f(fx, fy, CLEAR); continue; }
-      const edge = x < r[0] + 0.5 || x >= r[0] + r[1] - 0.5 || y >= rows.length - 0.5;
-      let col = edge ? ((fx + fy) % 3 === 0 ? LACE : RAG) : x + y * 2 < W / 2 ? HAIR : HAIR2;
-      if (!edge && hash(fx, fy, salt) < 0.12) col = sh(col, -12);
+      if (fy < R) { f(fx, fy, poleRow(fy, R, fx, salt)); continue; }          // the top pole
+      const x = (fx + 0.5) / R - 0.5, y = (fy + 0.5) / R - 1;
+      if (y >= rows.length) { f(fx, fy, CLEAR); continue; }
+      let [l, r] = edgeAt(Math.max(0.5, y));
+      const wob = (vnoise(fx, fy, R * 1.5, salt) - 0.5) * 0.5;
+      l += wob; r -= wob * 0.7;
+      const bot = rows.length - 0.2 + (vnoise(fx, 0, R * 1.2, salt + 3) - 0.5) * 0.6;
+      if (x < l || x >= r || y >= bot) {
+        // cords from the hide out to the posts, one every two world px
+        if (y > 0.5 && y < bot - 0.5 && fy % (R * 2) === R && (x < l && x > -0.5 || x >= r && x < Wd)) { f(fx, fy, LACE); continue; }
+        f(fx, fy, CLEAR); continue;
+      }
+      const dl = x - l, dr = r - x, db = bot - y, e = Math.min(dl, dr, db);
+      let col;
+      if (e < 0.3) col = dl <= dr && dl < db ? RAG : sh(RAG, -14);                 // the curled rim, darker on the shade side
+      else if (e < 0.55) col = dl <= dr && dl < db ? HAIR : HAIRD;
+      else {
+        const lit = (x - l) / Math.max(1, r - l) + y / rows.length * 0.5;
+        col = lit < 0.45 ? HAIR : lit < 0.85 ? HAIR2 : HAIRD;
+        if (Math.abs(x - mid) < 0.3 && y > 1 && y < rows.length - 1.5) col = sh(col, -12); // the spine
+        else if (vnoise(fx, fy, R * 1.2, salt + 7) > 0.72) col = sh(col, -8);
+      }
+      if (y < 0.3 && (fx % (R * 2)) < 2) col = LACE;                                // laced to the pole
       f(fx, fy, col);
     }
   };
+  out.hi = true;
+  return out;
 }
-// fleeces and a skein of yarn hung over a line between two posts (posts drawn as boxes)
-function paintWoolLine(f, W, H) {
-  const FL = hex('#e9e1c8'), FL2 = hex('#cbbf9e'), FL3 = hex('#f4eedc');
+// fleeces and a skein of yarn hung over a line between two posts (posts drawn as boxes). At full detail: the line
+// a twisted rope, each fleece folded over it, curly and lit to the left, rounded at the foot; the skein twisted.
+function paintWoolLine(f, W, H, R = RES) {
+  const FL = hex('#e9e1c8'), FL2 = hex('#d6cbad'), FL3 = hex('#f4eedc'), FLD = hex('#b9ac8c'), ROPE = hex('#7a5a36'), ROPEL = hex('#9a7a50');
+  const YARN = hex('#b89a6a'), YARND = hex('#8a6c44'), YARNL = hex('#d0b482');
   for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    const x = (fx + 0.5) / R, y = (fy + 0.5) / R;
     let col = CLEAR;
-    if (fy === 0) col = hex('#7a5a36');
-    else if (fy < 6) {
-      for (const dx of [2, 10]) if (fx >= dx && fx < dx + 5 && !(fy === 5 && (fx === dx || fx === dx + 4))) {
-        const h = hash(fx, fy, 84); col = fy === 5 || fx === dx + 4 ? FL2 : h < 0.25 ? FL3 : h > 0.8 ? FL2 : FL;
+    if (fy < Math.max(2, R / 2)) col = (fx + fy) % 4 === 0 ? ROPEL : ROPE;
+    else for (const dx of [1, 5]) {
+      const u = (x - dx) / 2.5, foot = 2.7 + 0.25 * Math.sin(u * 7 + dx);
+      if (u > 0 && u < 1 && y < foot) {
+        const curl = vnoise(fx, fy, R * 0.45, 85 + dx);
+        let c = u < 0.35 ? FL3 : u < 0.7 ? FL : FL2;
+        if (curl > 0.64) c = sh(c, -14); else if (curl < 0.24) c = sh(c, 6);
+        if (y > foot - 0.35 || u > 0.92) c = FLD;
+        col = c;
       }
-      if (fx >= 7 && fx < 10) col = (fx + fy) % 3 === 0 ? hex('#9a7d50') : hex('#b89a6a');
+    }
+    if (x >= 3.6 && x < 4.6 && y < 2.8 && fy >= R / 2) {
+      const t = ((fx + fy) % (R + 1)) / (R + 1);
+      col = y > 2.5 ? YARND : t < 0.3 ? YARNL : t < 0.75 ? YARN : YARND;
     }
     f(fx, fy, col);
   }
 }
-// the loom: two uprights, a beam, the warp, and a band of checked cloth woven so far
-function paintLoom(f, W, H) {
-  const UPR = hex('#8b6a42'), UPRL = hex('#a8865a'), WARP = hex('#e6dcc0'), WARPD = hex('#bfb396');
-  const C1 = hex('#a0704c'), C2 = hex('#946446'), C3 = hex('#7e5438');
+paintWoolLine.hi = true;
+// the loom: two uprights, a beam, the warp, a band of checked cloth woven so far, the warp weights below
+function paintLoom(f, W, H, R = RES) {
+  const UPR = hex('#7e5c36'), UPRL = hex('#a8865a'), UPRD = hex('#5e4226'), WARP = hex('#e6dcc0'), WARPD = hex('#bfb396');
+  const C1 = hex('#a0704c'), C2 = hex('#8a5c3e'), C3 = hex('#6e4630'), WEFT = hex('#c8b48c'), WEIGHT = hex('#8f8b80');
+  const post = Math.max(2, Math.round(R * 0.9)), beam = Math.max(2, Math.round(R * 0.9));
   for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    const y = fy / R;
     let col = CLEAR;
-    if (fx < 2 || fx >= W - 2) col = fx % 2 ? UPR : UPRL;
-    else if (fy < 2) col = fy ? hex('#7a5a36') : UPRL;
-    else if (fy < 4) col = fx % 2 ? WARP : WARPD;
-    else if (fy === 4) col = hex('#c8b48c');
-    else if (fy < 7) col = ((fx >> 1) + (fy >> 1)) % 2 ? C1 : C2;
-    else if (fy === 7) col = C3;
-    else if (fy < H - 1 && fx % 2) col = WARPD;
+    if (fx < post || fx >= W - post) { const k = fx < post ? fx : fx - (W - post); col = k === 0 ? UPRL : k === post - 1 ? UPRD : UPR; }
+    else if (fy < beam) col = fy === 0 ? UPRL : fy === beam - 1 ? UPRD : UPR;
+    else if (y < 1.6) col = fx % 2 ? WARP : WARPD;
+    else if (y < 1.8) col = WEFT;
+    else if (y < 3) {
+      const cx = Math.floor(fx / Math.max(2, R * 0.75)), cy = Math.floor(fy / Math.max(1, R * 0.4));
+      col = (cx + cy) % 2 ? C1 : C2;
+      if (fx % 2 === 0) col = sh(col, -6);
+      if (y > 2.8) col = C3;
+    }
+    else if (fx % 3 === 1) col = WARPD;
+    if (y > H / R - 0.6 && fx >= post && fx < W - post && fx % 6 >= 1 && fx % 6 <= 3) col = fy === H - 1 ? sh(WEIGHT, -20) : WEIGHT;
     f(fx, fy, col);
   }
 }
+paintLoom.hi = true;
+// The yard props' own materials, at full detail.
+// a charcoal clamp: earthed over with turf, the charcoal dark where it shows through, the turf lit along its upper edge
+function paintClamp(f, W, H, R = RES) {
+  const CH = ['#221f1b', '#2c2824', '#38332c', '#4a443a'].map(hex), TURF = ['#46522c', '#566436', '#687642'].map(hex), EARTH = hex('#5a4a36');
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    // slow patches only: the cone's cap stretches its corner of the painting, so fine marks would streak
+    const n = vnoise(x, y, R * 4, 61), m = vnoise(x + 31, y, R * 5, 62);
+    let col = CH[n > 0.66 ? 3 : n > 0.48 ? 2 : n > 0.3 ? 1 : 0];
+    if (m > 0.68) { col = TURF[m > 0.8 ? 2 : m > 0.73 ? 1 : 0]; if (vnoise(x + 31, y - 2, R * 5, 62) <= 0.68) col = sh(col, 14); }
+    else if (m < 0.14) col = EARTH;
+    f(x, y, col);
+  }
+}
+paintClamp.hi = true;
+// worked iron: dark, a cold sheen along the lit edge
+function paintIron(f, W, H, R = RES) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let col = hex(y < 2 ? '#b4b2ac' : y < R * 0.5 ? '#8a8882' : '#64625c');
+    if (vnoise(x, y, R, 71) > 0.72) col = sh(col, -10);
+    f(x, y, col);
+  }
+}
+paintIron.hi = true;
+const paintIronTop = Object.assign((f, W, H, R = RES) => {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) f(x, y, hex(y < 2 || x < 2 ? '#cecbc4' : vnoise(x, y, R, 72) > 0.62 ? '#a09e98' : '#aeaca5'));
+}, { hi: true });
+// a tub of staves: each stave lit on its left, dark joints, two iron hoops
+function paintStaves(f, W, H, R = RES) {
+  const ST = ['#8a5a34', '#7e5230', '#946240'].map(hex), J = hex('#4a3220'), HOOP = hex('#3a3634'), HOOPL = hex('#5e5a54');
+  const sw = Math.max(3, Math.round(R * 1.25)), hw = Math.max(2, R / 2);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const k = Math.floor(x / sw), i = x % sw;
+    let col = i === sw - 1 ? J : i === 0 ? sh(ST[k % 3], 14) : ST[k % 3];
+    if (i > 0 && i < sw - 1 && vnoise(x * 4, y, R * 2, 73 + k) > 0.74) col = sh(col, -10);
+    for (const h of [Math.round(R * 0.4), Math.round(R * 1.3)]) if (y >= h && y < h + hw) col = y === h ? HOOPL : HOOP;
+    f(x, y, col);
+  }
+}
+paintStaves.hi = true;
+// water in the tub: dark, the sky in it toward the far rim, a lit rim of staves
+const paintTubWater = Object.assign((f, W, H, R = RES) => {
+  const w = R * 2.8;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const rim = x < 2 || y < 2 || x >= w - 2 || y >= w - 2;
+    f(x, y, hex(rim ? (x < 2 || y < 2 ? '#a07a4c' : '#5e4228') : y < R * 1.1 ? '#5a7890' : (x + 2 * y) % 11 === 0 ? '#45627c' : '#34506a'));
+  }
+}, { hi: true });
+// slag: glassy black lumps, a grey sheen on their tops, a rust stain or two
+function paintSlag(f, W, H, R = RES) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const n = vnoise(x, y, R * 0.9, 81), up = vnoise(x, y - 2, R * 0.9, 81);
+    let col = hex(n > 0.6 ? (up < n - 0.04 ? '#7e7870' : '#4a4640') : n > 0.35 ? '#34302c' : '#24201e');
+    if (vnoise(x, y, R * 2, 82) > 0.78 && n > 0.3) col = hex('#5e3a24');
+    f(x, y, col);
+  }
+}
+paintSlag.hi = true;
+// washed wool heaped: cream curls lit on their tops
+function paintWool(f, W, H, R = RES) {
+  const C = ['#b5aa8a', '#cdc2a2', '#e2d9bd', '#f2ecd8'].map(hex);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const c = vnoise(x, y, R * 0.6, 86), up = vnoise(x, y - 2, R * 0.6, 86);
+    f(x, y, C[c > 0.55 ? (up < c - 0.04 ? 3 : 2) : c > 0.3 ? 2 : c > 0.18 ? 1 : 0]);
+  }
+}
+paintWool.hi = true;
+// a hide bellows: the leather folded in pleats between two boards
+function paintBellows(f, W, H, R = RES) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const t = y / R, p = Math.floor(y / Math.max(1, R * 0.4)) % 2;
+    f(x, y, hex(t < 0.35 ? '#a8865a' : t > H / R - 0.35 ? '#5e4428' : p ? '#7a5a3a' : '#8e6c46'));
+  }
+}
+paintBellows.hi = true;
 const MILL_ROOF = ['#7a6e60', '#8d8070', '#5e5448', '#4e4438'];
 export function bodiesOf(b, world) {
   const N = world.N, T = world.TILE || 16, cx = (b.tile % N) * T + 8, cy = Math.floor(b.tile / N) * T + 8;
@@ -640,15 +775,15 @@ export function bodiesOf(b, world) {
     for (const px of [6.5, 13.5]) box(px, 7, { L: 0.8, D: 0.8, H: 4.3, mat: 'timber' });
     card(10, 7, { W: 7, H: 4, key: 'woolline', paint: paintWoolLine });
     card(-2.5, -0.4, { W: 7.5, H: 4, key: 'loom', paint: paintLoom });
-    cone(-7, 7, { r0: 3.2, r1: 1.2, H: 2.2, mat: '#ddd3b6' });
+    cone(-7, 7, { r0: 3.2, r1: 1.2, H: 2.2, mat: 'wool', n: 12 });
   } else if (b.type === 'smithy') {
-    cone(8, -5, { r0: 4.2, r1: 1.4, H: 3.4, mat: '#3a3028', n: 12 });               // the charcoal clamp
+    cone(8, -5, { r0: 4.2, r1: 1.4, H: 3.4, mat: 'clamp', n: 14 });               // the charcoal clamp
     box(-3, 7.5, { L: 2, D: 2, H: 2, mat: 'timber', top: '#b39a6c' });               // the anvil's block
-    box(-3.3, 7.2, { L: 4, D: 1.3, H: 1.2, z0: 2, mat: '#7a7872', top: '#a4a29c', shadow: false });
-    box(2.5, 8.5, { L: 2.8, D: 2.8, H: 1.8, mat: '#6b4a2b', top: '#34506a' });          // the quench tub
+    box(-3.3, 7.2, { L: 4, D: 1.3, H: 1.2, z0: 2, mat: 'iron', top: 'ironTop', shadow: false });
+    box(2.5, 8.5, { L: 2.8, D: 2.8, H: 1.8, mat: 'staves', top: 'tubWater' });          // the quench tub
     if (b.bloom && b.bloom.built) {
-      cone(-15, 11, { r0: 3.2, r1: 1, H: 2, mat: '#3e3a34' });                         // the slag heap
-      box(-19.2, 5.2, { L: 3.5, D: 2, H: 1.2, mat: '#8a6a44', top: '#a8865a' });       // the bellows
+      cone(-15, 11, { r0: 3.2, r1: 1, H: 2, mat: 'slag', n: 12 });                         // the slag heap
+      box(-19.2, 5.2, { L: 3.5, D: 2, H: 1.2, mat: 'bellows', top: '#a8865a' });       // the bellows
     }
   } else if (b.type === 'bakehouse') box(-10.5, 1, { L: 3.5, D: 7, H: 2, mat: 'timber', top: '#b39a6c' }); // the oven wood
   if (b.type === 'granary') {
@@ -743,15 +878,21 @@ function paintDeck(len) {
   };
 }
 // a crate's side: a dark frame, boards, a lit top edge
-function paintCrate(f, W, H) {
+function paintCrate(f, W, H, R = RES) {
+  const PL = ['#b08a55', '#a8824e', '#b89260'].map(hex), GAP = hex('#5e4226'), FR = hex('#7a5a36'), FRL = hex('#9a7648'), NAIL = hex('#3a3430');
+  const pw = Math.max(3, Math.round(R * 1.15)), fw = Math.max(2, Math.round(R * 0.5));
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let col = y % 3 === 2 ? '#94703f' : (x + y) % 5 ? '#b08a55' : '#a8824e';
-    if (y === 0) col = '#c49c64';
-    if (x === 0 || x === W - 1) col = '#6d5030';
-    if (y === H - 1) col = '#5a4028';
+    const k = Math.floor(y / pw), i = y % pw;
+    let col = i === pw - 1 ? GAP : i === 0 ? sh(PL[k % 3], 14) : PL[k % 3];
+    if (i > 0 && i < pw - 1 && hash(x >> 3, k, 75 + y % 2) < 0.1) col = sh(col, -12);       // the grain
+    const edge = x < fw || x >= W - fw;
+    if (edge) col = x === 0 ? FRL : x === W - 1 ? sh(FR, -20) : FR;                      // the corner battens
+    if (edge && i === Math.floor(pw / 2) && (x === 1 || x === W - 2)) col = NAIL;
+    if (y === H - 1) col = sh(GAP, -10);
     f(x, y, col);
   }
 }
+paintCrate.hi = true;
 // How high the dock's deck stands over the water, in art px
 export const DOCK_Z = 3;
 // The dock on its posts: d is the world's dock ({ x, y, size }), its deck from x - size/2 to x + size/2, 12 wide;
