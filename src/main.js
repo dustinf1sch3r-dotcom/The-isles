@@ -580,7 +580,8 @@ function coreShown(st, n) {
   const lines = (st.tracks || []).map(t => ({ L: [t], w: t.w }));
   const { blocked } = fixRoads();
   // as many slots as the first village has, a road-blocked slot giving way to the next one out
-  let take = FARM_CORE;
+  // a visited village shows only as many of the old core's slots as it has houses (a young daughter is small)
+  let take = VISIT ? Math.min(FARM_CORE, Math.max(2, st.houses || 0)) : FARM_CORE;
   for (let k = 0; k < take && k < houseRank.length; k++) if (blocked.has(houseRank[k])) take++;
   const rank = houseRank.slice(0, take).filter(o => {
     if (blocked.has(o)) return false; // a road runs where it would stand
@@ -755,7 +756,8 @@ function makeSails(cx, cy) {
     dispose() { for (const m of parts) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } },
   };
 }
-const mill = byType('windmill')[0];
+// a visited village has no old windmill of its own: it raises a mill when big enough (look.js)
+const mill = VISIT ? null : byType('windmill')[0];
 let millMeshes = null, millBlocks = [];
 const mills = []; // every windmill's sails, the farm village's own first, then each mill raised: { sails, tile }
 if (mill) {
