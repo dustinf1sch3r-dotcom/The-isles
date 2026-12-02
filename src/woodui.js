@@ -84,8 +84,8 @@ const sz = c => `${c.width * A}px ${c.height * A}px`;
 export function woodUI() {
   if (typeof document === 'undefined' || document.getElementById('woodui')) return;
   seed = 7;
-  const BOARD = planks(240, PA * 22, PA, [104, 66, 38]);          // panels and cards
-  const BEAM = planks(400, PA * 2, PA * 2, [96, 60, 34], { knots: 1 }); // the top bar: one beam two planks high
+  const BOARD = planks(240, PA * 22, PA, [104, 66, 38], { joints: false }); // panels and cards: each plank runs the width, no joint across a line
+  const BEAM = planks(400, PA * 2, PA * 2, [96, 60, 34], { knots: 0, joints: false }); // the top bar: boards two planks high, joined between the readings
   const BTN = planks(400, 64, 64, [150, 102, 60], { joints: false, seam: 1 });
   const BTN_ON = planks(400, 64, 64, [78, 48, 28], { joints: false, seam: 1 });
   const TAB = planks(200, 32, 32, [132, 88, 50], { joints: false, seam: 1 });
@@ -111,6 +111,12 @@ ${H} #view { box-shadow: 0 0 0 2px ${dark}; border-radius: 0; }
 ${H} .bar.top { ${framed(STRAP, 5, 10)} background: ${url(BEAM)} 0 0 / ${sz(BEAM)}; image-rendering: pixelated;
   padding: 0 4px 0 14px; height: ${2 * P}px; box-sizing: content-box; color: ${cream}; ${shade} font-size: 16px; line-height: ${2 * P}px;
   box-shadow: 0 3px 8px rgba(0,0,0,.5); }
+/* each reading (folk, stores, season, heart) on a board of its own, the joints between them */
+${H} .bar.top .cells { gap: 0; align-self: stretch; }
+${H} .bar.top .cell { padding: 0 14px; border-right: 2px solid ${dark}; box-shadow: 1px 0 0 rgba(255, 214, 150, .18);
+  background: ${url(BEAM)} 0 0 / ${sz(BEAM)}; image-rendering: pixelated; }
+${H} .bar.top .cell:first-child { margin-left: -14px; }
+${pick.slice(0, 8).map((n, i) => `${H} .bar.top .cell${n} { background-position: ${-((i * 151) % 700)}px 0; }`).join('\n')}
 ${H} .bar .group { gap: 3px; align-items: center; }
 ${H} .bar .btn { min-height: 0; height: ${P + 10}px; padding: 0 9px; line-height: ${P + 6}px; }
 ${H} .group .btn { ${wbtn} min-width: 36px; padding: 0 6px; }
