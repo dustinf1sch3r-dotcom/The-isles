@@ -13,7 +13,7 @@ region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no si
 Saves made before the region map (no `site`) load on the old seeded map; `?map=old` forces it (tools/shot.js uses it).
 
 Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1), ways between villages (fords, passes, travel days), climate (wet windy west, dry east, cold north), herding that pays, living villages (every village on the region map lives, trades, sends out daughters), the isometric view (on main, merged back here with the ghost preview, windmill mills and the dock on posts).
-Next on the roadmap (design review, Dustin 2026-12-01; order in `docs/world-design.md` section 9): the living map (zoom out to see the villages, fog), then voices/reeve/happenings, founding daughters, noble houses, allegiance and war, kings. In flight: see the in-flight memory note; draft PR #64 is a side branch not to merge yet.
+Next on the roadmap (design review, Dustin 2026-12-01; order in `docs/world-design.md` section 9): the living map (zoom out to see the villages, fog; PR #86), voices/reeve/happenings (draft PR, this branch claude/project-thread-g3ddeb), founding daughters, noble houses, allegiance and war, kings. In flight: see the in-flight memory note; draft PR #64 is a side branch not to merge yet.
 Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more"); `?view=flat` keeps the old top-down view until it is dropped. Built on this branch (#73, fords #78), ported to main (#79) with ghost preview, windmill mills and the dock (#80), then main was merged back here: the dock and boats are mirrored for a west dock (`dockItems(d, shore, dir)` in blocks.js, folk `liftAt`), none inland. Left: snow on blocks and trees, dropping the flat view.
 
 ## Tech
@@ -65,6 +65,13 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   in sites.js), worth by scarcity (`wantOf`, `scarcity`, `worth`), trade runs (`runTrade`, `carryWant`), keeps, hunger asks
   (`answerAsk`), dying out and settling again (`stepNeighbours`). sim.js and rough.js import each other's files in a circle:
   never use a sim.js import at the top level of trade.js or rough.js (make lists lazily, as `tradeGoods()`, `roughKinds()`).
+- `src/voices.js` the folk's voices, the reeve and the happenings (roadmap phase 3; no DOM, own rng `state.voices.rng`, so the
+  settlement's rolls are unchanged). `state.voices`: moods `m`, what is remembered `mem` (fades 0.9 a season), `why` (top reasons),
+  the open card `ask`, `promises`, `reeve` {on, lean}, `log`. sim.js calls `reeveBoard` before the settlements step, `stepVoices`
+  after the neighbours, and multiplies `workX` into toolX and `birthX` into births. Cards: `openCard`/`answerCard(state, i)`; a card
+  still open when a season steps (headless only) lapses: a petition unanswered (-4), a happening its last answer. Happenings keep
+  their answers as functions in a WeakMap; after a reload `rebuild` makes them again from the saved rng. `FX.on` false (VOICES=0 in
+  simcheck) stops the moods swaying work and births.
 - `src/regionmap.js` the start screen: the region map (drawing taken from proto/region/view.js), sites to pick, the three
   marked starts, what each site has plenty of and lacks, and the start buttons (fishing needs a dock).
 - `src/sim.js` the settlement, one season per `step()`. No DOM; runs under node. All the tuning
@@ -275,6 +282,16 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   site within 5 days; a dead village stays a ruin until a party takes it; the Trade tab lists the villages we know (within 9 days
   or traded with) with folk, trend, plenty and short, runs go to any village within 9 days, and news lines; the clock pauses only
   for news of villages we trade with. Unchecked balance: the world of a left-alone home grows ~2.5x in 50 years, ~5.5x by 200.
+- Voices, reeve and happenings (overnight draft 2026-12-02, picks NOT yet approved by Dustin; see the PR): five voices (elders, young
+  by age; field folk, herders and boatmen, crafts by last season's hands), mood 0-100 from base 55 plus hunger, rations, rags, cold,
+  crowding, graves past the usual, full stores and each voice's own wants, moving a third of the way each season. The heart (moods
+  weighed by size) sways work 0.94-1.06 and births 0.92-1.08. A voice under 20 for a year: 8% of the young and grown leave for the
+  biggest near village (founding comes in phase 4). Petitions in spring, 2+ years apart (land, pasture, second workshop, granary,
+  full rations, smithy, woodcutters, mill or bakehouse): Grant is a promise checked against the map (kept +12, broken -18), Refuse -8.
+  Happenings (pedlar, holy man, wanderers, quarrel, wolves, harvest home, wedding offer, fire), likelier in easy years, a lull of
+  6-12 seasons after each. Every card stops the clock until answered (not a setting) and shows the reeve's advice. The reeve runs
+  the board on new games (keeps stewards at 1 per 40, aim from his leaning: careful, open-handed, builder, crafts; food when stores
+  run under 3 seasons); old saves have none until named on the Folk tab (V). He proposes up to three works with a Set it button.
 
 ## Art and text
 
@@ -285,7 +302,7 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Layout: map on the left, a side panel on the right (Works, Jobs and Ledger tabs) that never covers the map; top bar
   over the map with folk, stores, season, speeds and Menu.
 - Mouse: wheel zooms at the cursor, left-drag pans, left-click places or tells what is there, right-click stops placing.
-  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, T Trade, F field, C coppice, P pasture, R rations, WASD/arrows pan, +/- zoom,
+  Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, T Trade, V Folk, F field, C coppice, P pasture, R rations, WASD/arrows pan, +/- zoom,
   Esc the game menu (Resume, Save to three slots, Load, New game, Settings, Help). Every button's tooltip names its key.
 - Pace (Dustin 2026-12-01): a season lasts 10 s at 1x (`PERIOD` in main.js; was 6).
 - Play is balanced for long sittings: 8x for quiet years, and the clock pauses itself on great events (a building

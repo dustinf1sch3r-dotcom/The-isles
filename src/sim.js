@@ -18,6 +18,7 @@
 // All chance comes from a mulberry32 counter kept in state.rng, so a saved game resumes the same way.
 
 import { layTrack, pruneTracks, trackTiles, wayNear, footprint, dropHiddenJoins, buildingBox, boxOf, boxesMeet, boxPoints, boxTiles, lineNearBox } from './tracks.js';
+import { stepVoices, reeveBoard, workX, birthX, newVoices, ensureVoices } from './voices.js';
 import { HOUSE_SIZES } from './world.js';
 import { carryWant, runTrade, stepNeighbours, ensureNeighbours } from './trade.js';
 import { climateX, northOf } from './region/climate.js';
@@ -1153,6 +1154,7 @@ export function newSim(seed, world, start = 'farm') {
   const state = { v: 1, seed, start, rng: (seed * 2654435761 + 777) >>> 0, year: 1, season: 0, ration: 2, settlements: [st], chronicle: [] };
   if (st.kind !== 'band') placeStartCamp(state, world);
   ensureNeighbours(state, world);
+  state.voices = newVoices(state, true);   // the folk's voices, and a reeve who runs the jobs board (voices.js)
   return state;
 }
 
@@ -1191,6 +1193,8 @@ export function upgrade(state, world) {
   }
   // saves from before trade: the neighbour and the trade (state.v 2)
   ensureNeighbours(state, world);
+  // saves from before the voices: moods begin easy, and no reeve until one is named
+  ensureVoices(state);
   return state;
 }
 
@@ -1238,9 +1242,11 @@ const SHOP_WORDS = { weaver: 'weaving shed' };
 let said = null;
 export function step(state, world) {
   said = [];
+  reeveBoard(state);   // the reeve sets the stewards and their aim (voices.js)
   for (const st of state.settlements) stepSettlement(state, st, world);
   growHomes(state, world);
   stepNeighbours(state, world, text => say(state, text));
+  stepVoices(state, world, say);   // moods, promises, petitions and happenings
   state.season = (state.season + 1) % 4;
   if (state.season === 0) state.year++;
   const out = said; said = null;
@@ -1300,6 +1306,7 @@ function stepSettlement(state, st, world) {
 
   // Hands to work.
   let hands = b.reduce((a, n, i) => a + n * LABOUR[i], 0);
+  if (st.busy) { hands = Math.max(0, hands - st.busy); st.busy = 0; }   // hands sent off by an answer to a happening (wolves)
   const take = want => { const h = Math.min(hands, Math.max(0, want)); hands -= h; return h; };
 
   if (st.kind === 'band') {
@@ -1322,7 +1329,7 @@ function stepSettlement(state, st, world) {
   st.ironShare = toolNeed > 0 ? feUse / toolNeed : 0;
   st.copperShare = toolNeed > 0 ? cuUse / toolNeed : 0;
   st.tooled = toolNeed > 0 ? (feUse + cuUse + plainUse) / toolNeed : 1;
-  const toolX = toolFactor(st);
+  const toolX = toolFactor(st) * workX(s);   // the folk's heart sways all work a little (voices.js)
 
   // Stewards are taken from the work first: elders, then older folk, then grown.
   const board = boardOf(st);
@@ -1805,7 +1812,7 @@ function stepSettlement(state, st, world) {
   // cold hearths and rags through the past year weigh on mothers and babes alike
   st.chill = (st.chill || 0) * 0.75 + cold * 0.25;
   const hardship = (1 - GROWTH.chill * st.chill) * (1 - GROWTH.rags * (1 - clad));
-  const births = binom(s, women, GROWTH.birth * Math.pow(fed, GROWTH.fedPow) * lean * plenty * crowded * hardship * (st.kind === 'band' ? BAND_BIRTHS : 1));
+  const births = binom(s, women, GROWTH.birth * Math.pow(fed, GROWTH.fedPow) * lean * plenty * crowded * hardship * birthX(s) * (st.kind === 'band' ? BAND_BIRTHS : 1));
   const childbirth = binom(s, births, 0.012);
   b[0] += births;
 
@@ -1828,7 +1835,8 @@ function stepSettlement(state, st, world) {
   if (deaths.cold >= 1) say(s, cold > 0 ? `${when}. Firewood ran short; the cold took ${deaths.cold}.` : `${when}. The cold took ${deaths.cold} who had no warm clothes.`);
   // Outbreaks of sickness, likelier when crowded or hungry.
   const crowd = Math.max(0, folk / Math.max(20, st.kind === 'band' ? 180 : room * 2) - 0.6);
-  if (rand(s) < 0.025 + crowd * 0.08 + (1 - fed) * 0.2 + (2 - s.ration) * 0.01 + raw * 0.12) {
+  // wanderers taken in this year may bring a cough; a holy man sitting with the sick keeps some away (voices.js)
+  if (rand(s) < (0.025 + crowd * 0.08 + (1 - fed) * 0.2 + (2 - s.ration) * 0.01 + raw * 0.12 + (st.cough === s.year ? 0.12 : 0)) * (st.blessed >= s.year ? 0.75 : 1)) {
     const k = 0.02 + rand(s) * 0.04;
     let dead = 0;
     for (let i = 0; i < 5; i++) { const d = binom(s, b[i], k * (i === 0 || i === 4 ? 1.8 : 1)); b[i] -= d; dead += d; }
