@@ -6,6 +6,7 @@ import { knownVillages, trendOf, LINK_DAYS } from './villages.js';
 import { knownOf } from './knowledge.js';
 import { GOOD_NAMES as TGOOD, BASE, STEPS, about as aboutRun, addRun, stopRun, setRun, toggleKeep, bearingWord, carriersFor, plentyShort, roughFolk, wayWords, waitWords } from './trade.js';
 import * as rough from './rough.js';
+import { MARK_KINDS, MARK_WORDS, reeveBuilds } from './marks.js';
 import { voicesView, heartOf, moodWord, promisesView, reeveOf, LEAN_WORDS, reeveSays, openCard } from './voices.js';
 
 // How the neighbour fares, in plain words.
@@ -94,6 +95,14 @@ const ABOUT = {
   smithy: 'Tools, charcoal and copper.', bloomery: 'Smelts iron from ore.', bogpit: 'Bog iron from wet ground.', ironmine: 'Iron ore from red rock.',
 };
 const KEYS = { field: 'F', coppice: 'C', pasture: 'P' };
+// Growth marks: where the reeve should lay things as the village grows
+const MARK_ABOUT = {
+  home: 'New cottages and their lanes go here first.',
+  land: 'The reeve lays fields, coppice and pasture here.',
+  craft: 'Workshops, mills, bakehouses, the granary.',
+  clear: 'Nothing laid here; no cottage goes up.',
+  rub: 'Takes the marks off the ground.',
+};
 const about = n => n >= 10 ? Math.round(n / 5) * 5 : Math.max(1, Math.round(n));
 const TOOLED = new Set(['field', 'wood', 'quarry', 'claypit']);
 // Bread against pottage, from last year's reckoning in the sim: how much of the grain eaten was baked, how many it fed,
@@ -155,7 +164,7 @@ const HELP = [
   ['Left drag', 'Move about the land.'],
   ['Wheel', 'Draw near or stand back.'],
   ['Left click', 'Set the chosen work, or ask what lies there.'],
-  ['Right click', 'Stop setting works.'],
+  ['Right click', 'Stop setting works or marking.'],
   ['W A S D, arrows', 'Move about the land.'],
   ['+ and -', 'Draw near or stand back.'],
   ['Space', 'Halt or go on.'],
@@ -167,6 +176,7 @@ const HELP = [
   ['F', 'Break a field.'],
   ['C', 'Plant a coppice.'],
   ['P', 'Hedge a pasture.'],
+  ['G', 'Growth marks: show the reeve where the village should grow.'],
   ['R', 'Change the rations.'],
   ['Esc', 'This menu.'],
 ];
@@ -235,9 +245,26 @@ export function makeUI(view, on) {
     tip.style.top = Math.max(8, Math.min(window.innerHeight - tip.offsetHeight - 8, r.top + r.height / 2 - tip.offsetHeight / 2)) + 'px';
   }
   function hideTip() { tip.style.display = 'none'; }
+  // Growth marks (G): a button that opens the kinds, then the kinds and Rub out
+  const marksBtn = h('button', 'btn pick marksbtn');
+  marksBtn.append(h('span', 'nm', 'Growth marks (G)'), h('small', 'what', 'Show the reeve where the village should grow.'));
+  marksBtn.title = 'Growth marks (G)';
+  marksBtn.addEventListener('click', () => on.marks && on.marks());
+  const marksRow = h('div', 'marksbox marksrow');
+  const markBtns = [...MARK_KINDS, 'rub'].map(k => {
+    const b = h('button', 'btn pick');
+    b.dataset.mark = k;
+    b.append(h('span', 'nm', k === 'rub' ? 'Rub out' : MARK_WORDS[k]), h('small', 'what', MARK_ABOUT[k]));
+    b.title = (k === 'rub' ? 'Rub out' : MARK_WORDS[k]) + '. Drag over the land. Right click to stop. (G)';
+    b.addEventListener('click', () => on.mark && on.mark(k));
+    marksRow.append(b);
+    return [k, b];
+  });
   const bandNote = h('p', 'note', 'The band builds nothing while it wanders. Find good ground and settle.');
   const hint = h('p', 'hint', '');
-  worksPane.append(rationBtn, settleBtn, row, bandNote, hint);
+  const marksBox = h('div', 'marksbox');
+  marksBox.append(marksBtn, marksRow);
+  worksPane.append(rationBtn, settleBtn, marksBox, row, bandNote, hint);
   const ledger = h('div', 'ledger');
   const sheet = h('div', 'sheet');
   ledger.append(sheet);
@@ -736,6 +763,13 @@ export function makeUI(view, on) {
       fsheet.append(h('p', '', `The reeve runs the jobs board. He is ${LEAN_WORDS[r.lean] || 'steady'}.`),
         h('p', 'small it', 'Lock a row on the Jobs tab to keep it as you set it.'),
         btn('Run the board yourself', () => on.setReeve && on.setReeve(false)));
+      const lab = h('label', 'toggle'), cb = h('input');
+      cb.type = 'checkbox'; cb.checked = reeveBuilds(state);
+      cb.addEventListener('change', () => { on.setReeveBuilds && on.setReeveBuilds(cb.checked); render(); });
+      lab.append(cb, h('span', '', 'Reeve builds in marks'));
+      fsheet.append(lab, h('p', 'small it', 'Mark ground on the Works tab (G) and he lays what he would ask for there.'));
+      const last = st.reeveLast;
+      if (last) fsheet.append(h('p', 'small', `Last laid in the marks: ${WORK_NAMES[last.work] || last.work}, ${SEASONS[last.season].toLowerCase()} of year ${last.year}.`));
     } else {
       fsheet.append(h('p', '', 'You run the jobs board yourself.'), btn('Name a reeve', () => on.setReeve && on.setReeve(true)));
     }
@@ -808,8 +842,12 @@ export function makeUI(view, on) {
     folkPane.style.display = tab === 'folk' ? '' : 'none';
     for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = (band || (LATER[k] && !LATER[k](st))) ? 'none' : ''; }
     row.style.display = band ? 'none' : '';
+    marksBox.style.display = band ? 'none' : '';
     bandNote.style.display = band ? '' : 'none';
-    hint.textContent = ui.works && !band ? HINTS[ui.works] : 'Choose a work, then click the land to set it. Right click to stop.';
+    marksBtn.classList.toggle('on', !!ui.marksOpen);
+    marksRow.style.display = ui.marksOpen ? '' : 'none';
+    for (const [k, b] of markBtns) b.classList.toggle('on', ui.marking === k);
+    hint.textContent = ui.marking && !band ? 'Drag over the land to mark it. Right click or Esc to stop.' : ui.works && !band ? HINTS[ui.works] : 'Choose a work, then click the land to set it. Right click to stop.';
     hint.style.display = band ? 'none' : '';
     settleBtn.style.display = ui.canSettle ? '' : 'none';
     rationBtn.textContent = ''; rationBtn.append(h('small', '', 'Rations'), h('span', '', RATIONS[s.ration]));
@@ -851,6 +889,7 @@ export function makeUI(view, on) {
       if (!sticky) banner.t = setTimeout(() => { banner.style.display = 'none'; }, 4500);
     },
     isOpen: () => tab === 'ledger',
+    tabNow: () => tab,
     menuPage: p => { menuPage = p; ask = null; drawMenu(); },
     asking: () => query.style.display === 'flex' || vcard.style.display === 'flex',
     ask(line, yesLabel, noLabel, answer) {

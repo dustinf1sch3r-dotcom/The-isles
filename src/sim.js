@@ -18,6 +18,7 @@
 // All chance comes from a mulberry32 counter kept in state.rng, so a saved game resumes the same way.
 
 import { layTrack, pruneTracks, trackTiles, wayNear, footprint, dropHiddenJoins, buildingBox, boxOf, boxesMeet, boxPoints, boxTiles, lineNearBox } from './tracks.js';
+import { reeveLays } from './marks.js';
 import { stepVoices, reeveBoard, workX, birthX, newVoices, ensureVoices } from './voices.js';
 import { HOUSE_SIZES } from './world.js';
 import { carryWant, runTrade, stepNeighbours, ensureNeighbours } from './trade.js';
@@ -442,13 +443,13 @@ export function pickCoppice(state, world, tile) {
   return best;
 }
 // Plant a coppice at a tile, or grub one up. Returns true if changed.
-export function toggleCoppice(state, world, tile) {
+export function toggleCoppice(state, world, tile, only = null) {
   const st = state.settlements[0];
   if (!st || st.kind === 'band') return false;
   st.coppices = st.coppices || [];
   const c = coppiceAt(st, tile);
   if (c) { st.coppices.splice(st.coppices.indexOf(c), 1); return true; }
-  const q = layPlot(world, tile, j => canCoppice(state, world, j), COPPICE_TILES);
+  const q = layPlot(world, tile, j => canCoppice(state, world, j) && (!only || only(j)), COPPICE_TILES);
   if (!q) return false;
   st.coppices.push({ id: q.id, ang: q.ang, tiles: q.tiles, ages: q.tiles.map(() => 0), cuts: q.tiles.map(() => 0),
     planted: 0, cut: 0, yearCut: 0, tended: 1, hands: 0 });
@@ -487,13 +488,13 @@ export function pickPasture(state, world, tile) {
   return best;
 }
 // Hedge a pasture at a tile, or give one up (its flock goes back to the common herd). Returns true if changed.
-export function togglePasture(state, world, tile) {
+export function togglePasture(state, world, tile, only = null) {
   const st = state.settlements[0];
   if (!st || st.kind === 'band') return false;
   st.pastures = st.pastures || [];
   const c = pastureAt(st, tile);
   if (c) { st.pastures.splice(st.pastures.indexOf(c), 1); st.herd += c.flock; return true; }
-  const q = layPlot(world, tile, j => canPasture(state, world, j), PASTURE_TILES);
+  const q = layPlot(world, tile, j => canPasture(state, world, j) && (!only || only(j)), PASTURE_TILES);
   if (!q || q.tiles.length < PASTURE_MIN) return false;
   st.pastures.push({ id: q.id, ang: q.ang, tiles: q.tiles, hedged: 0, flock: 0, tended: 1, hands: 0 });
   if (st.homes && st.homes.length) { const T = world.TILE, gone = new Set(q.tiles); st.homes = st.homes.filter(h => ![[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]].some(([a, b]) => gone.has(Math.floor((h.y + b) / T) * world.N + Math.floor((h.x + a) / T)))); }
@@ -528,6 +529,11 @@ function campReach(world, tile) {
   return out.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(q => q[1]);
 }
 const standing = (st, j) => !(j in st.felled);
+// trees standing in a camp's reach at a tile (the reeve's choice of camp, marks.js)
+export const campTrees = (state, world, tile) => Math.min(40, campReach(world, tile).filter(j => standing(state.settlements[0], j)).length);
+// The growth mark on a tile (marks.js): 'home', 'land', 'craft', 'clear' or null.
+export const markAt = (st, tile) => (st.marks && st.marks[tile]) || null;
+const markXY = (world, st, x, y) => st.marks ? markAt(st, Math.floor(y / world.TILE) * world.N + Math.floor(x / world.TILE)) : null;
 export const isStanding = standing;
 
 export function canWork(state, world, type, tile) { return !whyNotWork(state, world, type, tile); }
@@ -802,6 +808,7 @@ function homeGround(world, st, taken, x, y) {
   if (tx < 1 || ty < 1 || tx >= N - 1 || ty >= N - 1) return false;
   const j = ty * N + tx;
   if (world.tiles[j] !== 0 || world.depositAt[j] >= 0 || taken.has(j)) return false;
+  if (st.marks && markAt(st, j) === 'clear') return false; // the player keeps this ground clear (growth marks)
   const pz = world.plaza;
   if (Math.hypot(x - pz.x, y - pz.y) < pz.r + 6) return false;
   for (const o of keepClear(world)) if (Math.hypot(x - o.x, y - o.y) < o.r) return false;
@@ -857,10 +864,13 @@ function homeSpots(world, state, st, taken, maxR) {
   });
   return out;
 }
-function pickHome(spots, homes, reachR) {
+// Homes marks (marks.js): a spot in one may stand further out and is taken first.
+const HOME_MARK_REACH = 80, HOME_MARK_PULL = 40;
+function pickHome(spots, homes, reachR, world, st, onlyMarked = false) {
   let best = null, bs = Infinity;
   for (const c of spots) {
-    if (c.dc > reachR) continue;
+    const marked = markXY(world, st, c.x, c.y) === 'home';
+    if (c.dc > reachR + (marked ? HOME_MARK_REACH : 0) || (onlyMarked && !marked)) continue;
     const r = c.size * 0.42 + 3;
     let neighbours = 0, clash = false;
     for (const h of homes) {
@@ -869,13 +879,13 @@ function pickHome(spots, homes, reachR) {
       if (d < 30) neighbours++;
     }
     if (clash) continue;
-    const score = c.dc - Math.min(3, neighbours) * 6 + siteHash(c.salt, 9) * 14;
+    const score = c.dc - Math.min(3, neighbours) * 6 + siteHash(c.salt, 9) * 14 - (marked ? HOME_MARK_PULL : 0);
     if (score < bs) { bs = score; best = c; }
   }
   return best;
 }
 // A new lane: off a way near the edge of the village, straight out into open ground, a little bent.
-function branchLane(world, state, st, taken, homes, reachR) {
+function branchLane(world, state, st, taken, homes, reachR, mustInto = false) {
   const lines = wayLines(world, state), cx = st.x, cy = st.y, T = world.TILE;
   const n = (st.tracks || []).filter(t => t.lane).length;
   let best = null, bs = Infinity;
@@ -921,7 +931,10 @@ function branchLane(world, state, st, taken, homes, reachR) {
             walked += sl;
           }
           if (!ok) continue;
-          const score = dc + siteHash(salt, 29) * 30 - (L.main ? 12 : 0);
+          // a lane into a Homes mark is laid first
+          const into = st.marks ? pts.filter(([x, y]) => markXY(world, st, x, y) === 'home').length : 0;
+          if (mustInto && !into) continue;
+          const score = dc + siteHash(salt, 29) * 30 - (L.main ? 12 : 0) - into * 25;
           if (score < bs) { bs = score; best = pts; }
         }
       }
@@ -943,16 +956,26 @@ export function growHomes(state, world) {
   const taken = takenTiles(world, st);
   const homes = standingHomes(world, state);
   const reach = k => world.village.r + 50 + 13 * Math.sqrt(k);
-  let spots = homeSpots(world, state, st, taken, reach(need));
+  const far = st.marks && Object.values(st.marks).includes('home') ? HOME_MARK_REACH : 0;
+  let spots = homeSpots(world, state, st, taken, reach(need) + far);
+  let laneIn = false;
   for (let guard = 0; st.homes.length < need && guard < 60; guard++) {
     const reachR = reach(st.homes.length);
-    const h = pickHome(spots, homes, reachR);
+    // Homes marks first: a spot in one, else a lane into one, else anywhere as before
+    let h = far ? pickHome(spots, homes, reachR, world, st, true) : null;
+    if (!h && far && !st.markLaneStuck) {
+      // one lane into the marks at a time: if it brings no room there, stop laying them until the marks are painted again
+      if (!laneIn && branchLane(world, state, st, taken, homes, reachR + 60 + far, true)) { laneIn = true; spots = homeSpots(world, state, st, taken, reach(need) + far); continue; }
+      st.markLaneStuck = 1;
+    }
+    if (!h) h = pickHome(spots, homes, reachR, world, st);
     if (h) {
+      if (laneIn && markXY(world, st, h.x, h.y) === 'home') laneIn = false; // the lane gave room: another may follow
       const home = { x: h.x, y: h.y, rot: h.rot, v: h.v, t: h.t };
       st.homes.push(home); homes.push(h); spots = spots.filter(c => c !== h); continue;
     }
-    if (!branchLane(world, state, st, taken, homes, reachR + 60)) { st.homesStuck = state.year; break; }
-    spots = homeSpots(world, state, st, taken, reach(need));
+    if (!branchLane(world, state, st, taken, homes, reachR + 60 + far)) { st.homesStuck = state.year; break; }
+    spots = homeSpots(world, state, st, taken, reach(need) + far);
   }
 }
 // A new track run over a grown home pulls it down (it is raised again elsewhere).
@@ -1245,6 +1268,7 @@ export function step(state, world) {
   reeveBoard(state);   // the reeve sets the stewards and their aim (voices.js)
   for (const st of state.settlements) stepSettlement(state, st, world);
   growHomes(state, world);
+  reeveLays(state, world, say);   // the reeve lays works in the player's growth marks (marks.js)
   stepNeighbours(state, world, text => say(state, text));
   stepVoices(state, world, say);   // moods, promises, petitions and happenings
   state.season = (state.season + 1) % 4;
@@ -1882,7 +1906,8 @@ function stepSettlement(state, st, world) {
 }
 
 // Fields: add or remove one. Returns true if changed.
-export function toggleField(state, world, tile) {
+// `only` (growth marks): a strip laid only on tiles it allows
+export function toggleField(state, world, tile, only = null) {
   const st = state.settlements[0];
   const p = st.plots.find(q => q.tiles.includes(tile));
   if (p) {
@@ -1892,7 +1917,7 @@ export function toggleField(state, world, tile) {
     return true;
   }
   const have = new Set(st.fields);
-  const q = layPlot(world, tile, j => !have.has(j) && canFarm(state, world, j));
+  const q = layPlot(world, tile, j => !have.has(j) && canFarm(state, world, j) && (!only || only(j)));
   if (!q) return false;
   st.plots.push(q); st.fields.push(...q.tiles);
   if (st.homes && st.homes.length) { const T = world.TILE, gone = new Set(q.tiles); st.homes = st.homes.filter(h => ![[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]].some(([a, b]) => gone.has(Math.floor((h.y + b) / T) * world.N + Math.floor((h.x + a) / T)))); }

@@ -939,6 +939,48 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     }
     await wk.ctx.close();
 
+    // (marks) growth marks: G, Farmland, a drag across the map paints tiles; then all four kinds shown in iso and flat
+    for (const vw of ['iso', 'flat']) {
+      const mk = await open(browser, base + `?start=farm&view=${vw}`, desk);
+      const v = await mk.page.evaluate(() => window.__isles.village());
+      await mk.page.evaluate(v => window.__isles.set(v.x, v.y, window.__isles.cam().iso ? 1 : 3), v);   // iso: screenAt is in whole canvas px, one a screen px at zoom 1
+      await mk.page.waitForTimeout(200);
+      await mk.page.keyboard.press('g');
+      await mk.page.click('button[data-mark="land"]');
+      const c0 = await mk.page.evaluate(() => window.__isles.cam());
+      const T = await mk.page.evaluate(() => window.__isles.tile);
+      const p0 = await mk.page.evaluate(([x, y]) => window.__isles.screenAt(x, y), [v.x - 4 * T, v.y + 5 * T]);
+      const p1 = await mk.page.evaluate(([x, y]) => window.__isles.screenAt(x, y), [v.x + 4 * T, v.y + 5 * T]);
+      const box = await mk.page.evaluate(() => { const r = document.getElementById('view').getBoundingClientRect(); return [r.left, r.top]; });
+      await mk.page.mouse.move(box[0] + p0.x, box[1] + p0.y);
+      await mk.page.mouse.down();
+      for (let i = 1; i <= 8; i++) await mk.page.mouse.move(box[0] + p0.x + (p1.x - p0.x) * i / 8, box[1] + p0.y + (p1.y - p0.y) * i / 8);
+      await mk.page.mouse.up();
+      const c1 = await mk.page.evaluate(() => window.__isles.cam());
+      const got = await mk.page.evaluate(() => Object.values(window.__isles.growthMarks()));
+      const saved = await mk.page.evaluate(() => Object.keys((JSON.parse(localStorage.getItem('isles2.sim')).settlements[0].marks) || {}).length);
+      console.log('marks', vw, got.length, 'land', got.filter(k => k === 'land').length, 'saved', saved, 'panned', c1.cx !== c0.cx || c1.cy !== c0.cy);
+      if (got.filter(k => k === 'land').length < 9) fail(`marks (${vw}): the drag painted too few tiles: ${got.length}`);
+      if (!saved) fail(`marks (${vw}): not saved after the stroke`);
+      if (c1.cx !== c0.cx || c1.cy !== c0.cy) fail(`marks (${vw}): the drag panned the map`);
+      // the other kinds, a block each, then the shot
+      await mk.page.evaluate(v => { const I = window.__isles, N = I.n, T = I.tile, tx = Math.floor(v.x / T), ty = Math.floor(v.y / T);
+        const sq = (x0, y0, w, h) => { const o = []; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) o.push(y * N + x); return o; };
+        I.paintMarks(sq(tx - 9, ty - 6, 5, 4), 'home'); I.paintMarks(sq(tx + 4, ty - 6, 4, 5), 'craft'); I.paintMarks(sq(tx - 2, ty + 8, 6, 3), 'clear'); }, v);
+      if (vw === 'iso') await mk.page.evaluate(v => window.__isles.set(v.x, v.y + 24, 2), v);
+      await mk.page.mouse.move(box[0] + p1.x, box[1] + p1.y - 60);
+      await mk.page.waitForTimeout(300);
+      if (!(await mk.page.evaluate(() => window.__isles.marksShown()))) fail(`marks (${vw}): overlay not shown while marking`);
+      await mk.page.screenshot({ path: path.join(out, `marks-${vw}.png`) });
+      // right click leaves marking; on another tab the map is clean
+      await mk.page.mouse.click(box[0] + p1.x, box[1] + p1.y - 60, { button: 'right' });
+      await mk.page.keyboard.press('l');
+      await mk.page.waitForTimeout(100);
+      const after = await mk.page.evaluate(() => [window.__isles.marking(), window.__isles.marksShown()]);
+      if (after[0] || after[1]) fail(`marks (${vw}): still marking or shown on the Ledger: ${after}`);
+      await mk.ctx.close();
+    }
+
     // (y) a phone still loads without errors
     const y = await open(browser, base + '?map=old&start=farm', phone, { hasTouch: true });
     await y.page.waitForTimeout(300);

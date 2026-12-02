@@ -529,3 +529,15 @@ from what the sim already counts; the heart sways work and births a little; the 
 village. Petitions are promises checked against the map. Eight happenings, likelier in easy years, each a card that stops
 the clock with the reeve's advice. The reeve runs the jobs board on new games and proposes works. Growth marks are not in
 this draft; they come next, before founding.
+
+### Growth marks, phase 3 (Dustin 2026-12-02, yes to all eight picks)
+
+The player marks ground where the village should grow, and the reeve fills it. Four kinds of mark: Homes (new
+cottages and their lanes go there first), Farmland (fields, coppice, pasture), Crafts (workshops, mills, bakehouses,
+the granary) and Keep clear (the reeve lays nothing there and no cottage goes up). Marks are painted with a 3x3 brush
+from the Works tab (key G; M is the region map) and show as a faint wash with a dashed edge only while marking or with
+the Works tab open. Inside the marks the reeve lays what he would have proposed, without asking, at most one thing a
+season and only from wood and stone not wanted for firewood, houses or builds already owed; a banner says what he laid
+and the player can take it away. Gathering works go on the nearest deposit anywhere that is not kept clear, once any
+ground is marked. Outside the marks he only proposes. He never pulls down a cottage and never lays great works. A switch
+on the Folk tab stops him building. New games and old saves start with no marks.
