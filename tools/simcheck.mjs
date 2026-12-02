@@ -9,6 +9,9 @@ import { suggestRun, addRun, sendable, spareOf, shareOf } from '../src/trade.js'
 import { roughFolk } from '../src/rough.js';
 import { FX, openCard, answerCard, heartOf, voicesView } from '../src/voices.js';
 import { paintMarks, markAt } from '../src/marks.js';
+import * as Found from '../src/daughters.js';
+import { freePlaces } from '../src/villages.js';
+import { sendScout } from '../src/knowledge.js';
 // VOICES=0: the folk's moods sway neither work nor births
 if (process.env.VOICES === '0') FX.on = false;
 const REEVE = process.env.REEVE === '1';
@@ -253,6 +256,64 @@ const scen = [
   const d1 = go(-1), d2 = go(-1), d3 = go(130);
   console.log(`trade: same seed twice identical: ${d1 === d2}; saved and resumed identical: ${d1 === d3}`);
   if (d1 !== d2 || d1 !== d3) fail('trade not deterministic or resume differs');
+  onRegion = false;
+}
+// Daughter villages (roadmap phase 4): a farm start left to itself sends a party of 25 in year 15 to the best place it can
+// reach (scouting first where none is known), then either neglects the daughter or keeps in touch (a gift of grain a year).
+// Folk are not lost or made on the way; home keeps its 60; the daughter is founded the next season and lives; neglected it
+// breaks away, kept in touch it stays close; the same twice and saved mid-journey give the same world.
+{
+  onRegion = true;
+  const go = (seed, keep, resumeAt = -1) => {
+    const world = regionWorld(seed, 'farm'), g = regionOf(seed);
+    let sim = newSim(seed, world, 'farm'); sim.site = world.site;
+    const say = () => {};
+    let sent = null, before = 0, got = null;
+    for (let s = 0; s < 4 * 45; s++) {
+      if (s === resumeAt) sim = JSON.parse(JSON.stringify(sim));
+      step(sim, world, say);
+      while (openCard(sim)) answerCard(sim, 0);
+      if (!sent && sim.year >= 15) {
+        const places = freePlaces(g, sim).map(c => ({ c, plan: Found.foundPlan(sim, world, c.P) }));
+        const ok = places.filter(q => q.plan.ok).sort((a, b) => b.plan.land.folk - a.plan.land.folk)[0];
+        if (ok) {
+          const st = sim.settlements[0]; before = folkOf(st);
+          const r = Found.sendFounders(sim, world, ok.c.P, 25, {}, 'careful');
+          if (!r.ok) { fail(`daughters seed ${seed}: party refused (${r.why})`); return null; }
+          sent = r.party;
+          if (folkOf(st) + r.party.bands.reduce((a, k) => a + k, 0) + r.party.lost !== before) fail(`daughters seed ${seed}: folk lost or made on the way`);
+          if (folkOf(st) < Found.HOME_KEEPS) fail(`daughters seed ${seed}: home kept ${folkOf(st)} folk`);
+        } else if (sim.season === 0 && !(sim.known && sim.known.scouts && sim.known.scouts.length)) {
+          // nothing known within reach: send a scout toward the nearest likely place
+          const h = g.sites[world.site], c = places.filter(q => q.plan.why && q.plan.why.startsWith('No one knows')).sort((a, b) => Math.hypot(a.c.p.x - h.x, a.c.p.y - h.y) - Math.hypot(b.c.p.x - h.x, b.c.p.y - h.y))[0];
+          if (c) sendScout(sim, world, c.c.p.x, c.c.p.y);
+        }
+      }
+      const d = sent && sim.neighbours.find(n => n.name === sent.name && n.founded && n.founded.from === 0);
+      if (d && !got) got = { year: sim.year };
+      if (d && d.daughter && keep && sim.season === 1) Found.giftTo(sim, d.id, 'grain');
+    }
+    const d = sent && sim.neighbours.find(n => n.name === sent.name && n.founded && n.founded.from === 0);
+    return { sent, d, got, sim };
+  };
+  const rows = [];
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const lone = go(seed, false), kept = go(seed, true);
+    if (!lone || !kept) continue;
+    if (!lone.sent) { console.log(`daughters seed ${seed}: no place within reach by year 45`); continue; }
+    const D1 = lone.d, D2 = kept.d;
+    rows.push(`  seed ${seed}: party to ${lone.sent.name} (${lone.sent.days} days); founded year ${lone.got && lone.got.year}; neglected: ${D1 ? (D1.dead ? 'dead' : roughFolk(D1) + ' folk, ' + (D1.daughter ? 'bond ' + Found.bondWord(D1.daughter.bond) : 'broke away ' + D1.brokeAway.year)) : '?'}; kept in touch: ${D2 ? (D2.dead ? 'dead' : roughFolk(D2) + ' folk, ' + (D2.daughter ? 'bond ' + Found.bondWord(D2.daughter.bond) : 'broke away')) : '?'}`);
+    if (!D1 || !D2 || D1.dead || D2.dead) fail(`daughters seed ${seed}: the daughter died or was never founded`);
+    else {
+      if (D1.daughter) fail(`daughters seed ${seed}: neglected 30 years and still a daughter`);
+      if (!D2.daughter || D2.daughter.bond < 45) fail(`daughters seed ${seed}: kept in touch and still drifted`);
+    }
+  }
+  console.log('\nDaughter villages (a party of 25 in year 15, 30 years on)'); for (const r of rows) console.log(r);
+  if (rows.length < 3) fail('daughters: fewer than three seeds could found a village');
+  const a = JSON.stringify(go(2, true).sim.neighbours), b = JSON.stringify(go(2, true).sim.neighbours), c = JSON.stringify(go(2, true, 61).sim.neighbours);
+  console.log(`daughters: same seed twice identical: ${a === b}; saved on the way and resumed identical: ${a === c}`);
+  if (a !== b || a !== c) fail('daughters not deterministic or resume differs');
   onRegion = false;
 }
 // ONLY=region node tools/simcheck.mjs runs just the region starts

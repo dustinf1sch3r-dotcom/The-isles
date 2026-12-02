@@ -9,6 +9,7 @@ import { GOODS, MATERIALS, NEED, FUEL, CLOTH_WEAR, TOOL_WEAR, SEASONS, folkOf, n
 import { newRough, stepRough, roughFolk, roughKinds } from './rough.js';
 import { settleWorld, stepWorld } from './villages.js';
 import { knowInit, stepKnowledge } from './knowledge.js';
+import { stepDaughters, helpedDaughter } from './daughters.js';
 
 export const TRADE_YEAR = 12;     // trade opens from this year (P3)
 export const FOOT_LOAD = 12;      // measures a carrier takes on foot
@@ -28,7 +29,8 @@ export function daysOf(nb) {
 export const tripsOf = nb => clamp(Math.floor(CARRY_DAYS / (2 * daysOf(nb))), 1, TRIPS_MAX[nb && nb.way === 'sea' ? 'sea' : 'road']);
 export const twoSeasons = nb => 2 * daysOf(nb) > CARRY_DAYS;
 // Perishables spoil by the days on the way: the share that keeps.
-const keepOf = nb => Math.pow(0.95, daysOf(nb));
+// kin (a daughter of ours) take care of the goods on the way: nothing spoils (Dustin 2026-12-02)
+const keepOf = nb => nb && nb.daughter ? 1 : Math.pow(0.95, daysOf(nb));
 // Why the way is shut this season, or null. The climate (Dustin 2026-12-01): snow shuts a pass in winter only where the
 // pass is cold enough, and in autumn too where it is coldest; fords run high every spring but in a dry year, and in an
 // autumn of rains where the ford country is wet; gales keep the boats in. Without st (the Trade tab) the usual seasons.
@@ -394,6 +396,7 @@ export function stepNeighbours(state, world, say) {
     stepRough(state, nb);
   }
   stepWorld(state, world, say);
+  stepDaughters(state, world, say);
   stepKnowledge(state, world, say);
   // Trade opens from year 12 with a way out (Dustin 2026-12-01: no year of food needed, so a place can live by
   // other goods and buy its food in).
@@ -406,8 +409,9 @@ export function stepNeighbours(state, world, say) {
   }
   // Hunger asks (P8): once in a year it goes hungry, if it has something to offer. An ask not answered by the next season lapses.
   if (T.ask && T.ask.year * 4 + T.ask.season < state.year * 4 + state.season - 1) T.ask = null;
-  if (T.open && !T.ask) for (const nb of state.neighbours || []) {
+  if (!T.ask) for (const nb of state.neighbours || []) {
     if (nb.dead || !nb.hungry || nb.askedYear === state.year) continue;
+    if (!T.open && !nb.daughter) continue;   // before trade opens only our own daughters ask
     if (state.living && nb.askHome !== state.year) continue;   // it asks its strongest near neighbour: here, only when that is us
     const food = ['grain', 'fish', 'meat'].filter(g => sendable(state, st, g) >= 10).sort((a, b) => st.store[b] - st.store[a])[0];
     if (!food) continue;
@@ -450,7 +454,8 @@ export function answerAsk(state, give) {
     y.tradeOut[a.give] = (y.tradeOut[a.give] || 0) + n; y.tradeIn[a.get] = (y.tradeIn[a.get] || 0) + m;
     nb.bearing = clamp((nb.bearing || 0) + 0.15, -1, 1);
     if (nb.helped) nb.helped[0] = (nb.helped[0] || 0) + 1;   // remembered: who helped in hard times (id 0 is us)
-  } else { nb.bearing = clamp((nb.bearing || 0) - 0.05, -1, 1); if (nb.refused) nb.refused[0] = (nb.refused[0] || 0) + 1; }
+    helpedDaughter(state, nb, true);
+  } else { nb.bearing = clamp((nb.bearing || 0) - 0.05, -1, 1); if (nb.refused) nb.refused[0] = (nb.refused[0] || 0) + 1; helpedDaughter(state, nb, false); }
   return true;
 }
 // Bearing as a word only (phase 5 uses it).
