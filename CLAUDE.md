@@ -282,7 +282,8 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   site within 5 days; a dead village stays a ruin until a party takes it; the Trade tab lists the villages we know (within 9 days
   or traded with) with folk, trend, plenty and short, runs go to any village within 9 days, and news lines; the clock pauses only
   for news of villages we trade with. Unchecked balance: the world of a left-alone home grows ~2.5x in 50 years, ~5.5x by 200.
-- Voices, reeve and happenings (overnight draft 2026-12-02, picks NOT yet approved by Dustin; see the PR): five voices (elders, young
+- Voices, reeve and happenings (2026-12-02, PR #87; Dustin 'seems fine for now' to the overnight picks; a village with the reeve
+  does not count as left alone, so simcheck's left-alone targets run without him, `REEVE=1` with): five voices (elders, young
   by age; field folk, herders and boatmen, crafts by last season's hands), mood 0-100 from base 55 plus hunger, rations, rags, cold,
   crowding, graves past the usual, full stores and each voice's own wants, moving a third of the way each season. The heart (moods
   weighed by size) sways work 0.94-1.06 and births 0.92-1.08. A voice under 20 for a year: 8% of the young and grown leave for the
