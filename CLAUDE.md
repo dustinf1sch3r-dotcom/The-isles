@@ -72,6 +72,11 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   boats, smoke) scaled up as the view draws back (`scaleUp` = homeFit / scale, max 12), walkers/boats on the ways (villages' deals the season
   after, our runs, daughter parties, scouts; others' only on seen land), HTML labels, `pick` for taps. main.js: `regionSteps()` below
   `isoFit` (whole land, /6, /2.5), `inRegion()`, M (`toggleRegion`), `regionTap` (village or land banner, or a scout ask in fog).
+- `src/look.js` visit view (Dustin 2026-12-02): `syncLook(sim, nb, world)` lays a rough village out as a home-map settlement (newSim on
+  `visitWorld(seed, nb)` = homeLand(g, site or `{ spare: k }`), then fields to acres, pastures flock/8, camp, quarry, shops by folk, homes by
+  houses, all through the click's toggles); what was laid is kept as `nb.look` {ops, homes} so a season only adds or takes up the newest.
+  main.js `?visit=<id>` (Go there on a village's card on the living map, Home button or H back): `world` is the visited land, the home game
+  steps on `homeWorld` and saves as ever; drawing goes through `D()` (the look when visiting); placing, marks and M are off.
 - `src/trade.js` the first neighbour (`firstNeighbour`, from `world.neighbours[start]`, made in homeland.js by `neighbourFor`
   in sites.js), worth by scarcity (`wantOf`, `scarcity`, `worth`), trade runs (`runTrade`, `carryWant`), keeps, hunger asks
   (`answerAsk`), dying out and settling again (`stepNeighbours`). sim.js and rough.js import each other's files in a circle:
