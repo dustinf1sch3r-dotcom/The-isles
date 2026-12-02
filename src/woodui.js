@@ -220,6 +220,7 @@ ${H} .menu .ask { margin-top: ${P}px; padding: 0 10px; border: 2px solid ${dark}
 ${H} .menu .ask p { margin: 0 0 ${P}px; }
 ${H} .menu .askbtns .btn { height: ${2 * P}px; }
 ${H} .menu .toggle { margin-top: ${P}px; height: ${P}px; }
+${H} .menu .toggle + .toggle { margin-top: 0; }
 ${H} input[type=checkbox] { accent-color: #9a6a36; }
 ${H} .menu .help { margin-top: ${P}px; row-gap: 0; }
 ${H} .menu .help .k { color: ${gold}; }

@@ -97,7 +97,7 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   Placement rules live here too (`whyNotFarm`, `whyNotWork`, `groundFree`, `nearestSpot`).
 - `src/tracks.js` dirt tracks from each work or building to the nearest road (route + smoothing, no DOM).
 - `src/art.js` all pixel art, drawn in code (fields by season, tents, works, buildings, workshops).
-  Art is drawn at `RES = 2` canvas pixels per world pixel (32 px of art per 16 px tile). `canvas(w, h)` scales its
+  Art is drawn at `RES = 4` canvas pixels per world pixel (64 px of art per 16 px tile; was 2 before the painterly look). `canvas(w, h)` scales its
   context, so drawing code works in world pixels: `put(x, y, c)` fills a world pixel, `put(x, y, c, 0.5)` one fine pixel;
   in drawWorks `put.fine(fx, fy)` takes fine coordinates. Size meshes with `sizeOf(canvas)`, never `canvas.width`, and
   copy a scaled canvas with `drawImage(c, 0, 0, w, h)`.
@@ -115,8 +115,8 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   with the text (`background-attachment: local`).
 - `src/main.js` scene, orthographic camera, mouse and keyboard input, draw loop, save and load, save slots, pause on great events.
   Isometric (the default; `?view=flat` for the old view): the camera looks from the south-east, 30 degrees up, so a tile is a 2:1 diamond with the map's
-  north-west corner at the top. `cam.scale` is then a zoom step (`isoSteps()`: whole map, 0.5, 1-4); at zoom 1 an art px across
-  the ground is 2 screen px wide. From zoom 1 up the canvas draws at 1/zoom size and is shown blown up with whole pixels
+  north-west corner at the top. `cam.scale` is then a zoom step (`isoSteps()`: whole map, 0.25, 0.5, 1, 2, 3); at zoom 1 a world px across
+  the ground is 4 screen px wide (`ISO_A`), one 64 px art pixel to a screen pixel. From zoom 1 up the canvas draws at 1/zoom size and is shown blown up with whole pixels
   (image-rendering: pixelated), and the centre snaps to whole canvas px, so pixels stay crisp and still while panning.
   All screen <-> ground sums go through `offData`/`offScreen`/`dataAt` (shot.js checks them against the GPU, `screenGL`).
   Homes, the windmill and the works' buildings stand up as blocks (`src/blocks.js`: house/box/cone/frame items in data coords,
@@ -131,12 +131,14 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   out of sight (Dustin's pick). Trees (Dustin: like the mockup) are clumps of leaves with lit caps, shaded rims and seams, pines
   ragged tiers. Upright cutouts (trees, folk) take their foot's depth (`footDepth`), so walls hide them whole, and stay in three's
   transparent list so they draw after the ground layers. drawFields and drawGround take `{ iso }`: crop rows along a grid axis
-  shaded as ridges; water sits lower with an earth bank on its N and W shores. The flat view stays pixel-identical.
+  shaded as ridges; water sits lower with an earth bank on its N and W shores. The flat view draws the same art at 64 px (no longer pixel-identical; it is to be dropped).
   Iso mills: every mill (the starting windmill and each raised) is `windmillTower` in blocks.js (round tower, red cap,
   `WINDMILL_TOP`), its sails an upright wheel on the south face from `makeSails` (main.js). Iso ghost: drawGhost(..., { iso })
   paints only the yards and track; the buildings stand as see-through blocks (`ghostBlocks`, makeBlocks `{ ghost: true }`:
   a depth-only pass first, so only the nearest faces show). `tileUnder` goes through `dataAt`.
   shot.js asks for `view=flat` on every page that names no view (its checks were written for flat); the z-* checks are iso.
+- `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
+  browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
   standalone region-map page (layers, hover), drawing from src/region; `node proto/region/check.mjs` checks the generator. `docs/phase1-trade-plan.md` the build plan for trade. `old/` the previous game: never touch it.
 
@@ -369,6 +371,17 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   grow with the view (`fsOf(ring)`), each cell checked dry and off rivers as drawn. Fog is pale parchment (feathered; sea clears
   7 tiles off shore), borders smooth (ours red, others dashed), labels with a crisp outline.
 
+- Painterly look (Dustin 2026-12-02, after his reference shots; draw in their spirit, never copy): 64 px a tile (RES 4, `ISO_A` 4,
+  textures mipmapped so far zooms do not sparkle). Iso grass is the sward painted dark olive (`GRASS_I`) with soft clumps of
+  blades stamped on the screen's own pixel grid (`isoTufts` in art.js: column fx - fy, row (fx + fy) / 2); Dustin turned down a
+  busy speckle and a bright fur, keep it calm. Water `WATER_I` teal to deep blue with level wavelets (`isoWaves`), beaches of
+  speckled sand with surf and teal shallows off open water. Fields: dark furrowed earth, ridges 3 world px apart, upright wheat
+  plants (`drawPlants`, screen grid) green to gold. Trees (isoart.js): crowns of many small leaf sprays round a ball with a dark
+  inside, holes showing boughs, ragged pines. Cottages: half-timbered with braces, windows, stone plinth, limewash tints,
+  slate/tile/thatch; blocks.js painters marked `.hi` paint at full RES, the rest at 2 a world px laid as squares (same look).
+  Iso cottages are drawn turned square and nudged off any way they would overlap (`spotOf` in main.js, kept once worked out).
+  Folk, sheep and the works' buildings are still the 32 px art (next pass).
+
 ## Art and text
 
 - Wooden UI (Dustin 2026-12-02): wood all through (no parchment), cream letters with a dark edge, gold for headings and
@@ -385,9 +398,15 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Mouse: wheel zooms at the cursor, left-drag pans, left-click places or tells what is there, right-click stops placing.
   Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, T Trade, V Folk, M the land round home, F field, C coppice, P pasture, G growth marks, R rations, WASD/arrows pan, +/- zoom,
   Esc the game menu (Resume, Save to three slots, Load, New game, Settings, Help). Every button's tooltip names its key.
-- Pace (Dustin 2026-12-01): a season lasts 10 s at 1x (`PERIOD` in main.js; was 6).
-- Play is balanced for long sittings: 8x for quiet years, and the clock pauses itself on great events (a building
-  raised, the smith's steps, fever, hunger deaths, rags, no firewood, a work worked out, the end), unless turned off in Settings.
+- Pace (Dustin 2026-12-02): a season lasts 20 s at 1x (`PERIOD` in main.js; was 10, first 6), so a year is 80 s; speeds stay
+  1x/2x/4x/8x of that. Only the clock slowed: the sim's rates are per season as before. A new game starts paused (Space or a
+  speed sets it going). Settings: 'Pause on great events' and 'Pause each new year' (stops each spring), both off by default (Dustin 2026-12-02).
+- Folk across a season's turn (2026-12-02): no one is ever set down out of sight of where they stood. Folk wade rivers where a
+  road fords them; `markReach` floods the walkable ground from the village's heart each rebuild and spots, doors and takeovers
+  keep to it (a yard shut in by houses is out of reach); a walker with no way stays put. The folk keep their own clock
+  (`ft` in folk.js update, at most 0.1 s a frame), so the long frame when a season turns never jumps them ahead.
+- Play is balanced for long sittings: 8x for quiet years, and, when turned on in Settings (off by default), the clock pauses itself on great events (a building
+  raised, the smith's steps, fever, hunger deaths, rags, no firewood, a work worked out, the end).
 - Map size stays 96x96 until the game grows into a full world of many villages with trade.
 - Home map from the region (Dustin 2026-12-01, all as suggested): the home map is the site's reach; rivers and lakes are water,
   roads ford rivers, no bridges yet; soil sets field yields and shows as a soft tint, named on click; moor is rough grass, crags

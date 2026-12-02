@@ -18,6 +18,9 @@ const WALL = hex('#ddcba1'), WALL_L = hex('#e6d6ae'), WALL_D = hex('#b49f74'), P
 const DOOR = hex('#5a3f26'), DOOR_D = hex('#3a2716'), GLASS = hex('#3a3026'), SILL = hex('#8a765a');
 const STONE = ['#6c6a62', '#7c7a71', '#8a877c', '#96928a'].map(hex), MORTAR = hex('#5a574f');
 const MOSS = hex('#6a6a3e');
+// limewash and daub tints for the panels between the timbers: [panel, lit row, shaded row]
+const WASHES = [['#ddcba1', '#e6d6ae', '#b49f74'], ['#d9b97e', '#e4c890', '#b0915a'], ['#e4d6c0', '#efe4d0', '#bba98c'], ['#cfc8b2', '#ddd7c3', '#a9a28c']].map(w => w.map(hex));
+export const ROOF_SLATE = ['#666a70', '#80858b', '#4c5056', '#34373b'];
 
 // The light: from the west, a little from the south, high. In three.js coords (x east, y north, z up).
 const LIGHT = (() => { const v = [-0.75, -0.3, 1], l = Math.hypot(...v); return v.map(a => a / l); })();
@@ -32,9 +35,11 @@ function makeAtlas(THREE, h = 2048) {
   const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
   let sx = 0, sy = 0, rowH = 0;
   const tex = new THREE.CanvasTexture(c);
-  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false;
+  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestMipmapNearestFilter; tex.generateMipmaps = true;   // far out, a box-filtered level: no sparkle
   tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false;
-  // a rect w x h world px; paint(f) fills it a fine pixel at a time with f(fx, fy, col)
+  // a rect w x h world px; paint(f, W, H, R) fills it a pixel at a time with f(fx, fy, col), R pixels a world px.
+  // A painter marked .hi paints at the full RES (64 px a tile); the rest paint at 2 a world px (as drawn for
+  // 32 px a tile), each of their pixels laid as a RES/2 square, so they keep their look and size.
   function rect(w, h, paint) {
     const W = Math.ceil(w * RES), H = Math.ceil(h * RES);
     if (sx + W + 2 > c.width) { sx = 0; sy += rowH + 2; rowH = 0; }
@@ -43,7 +48,9 @@ function makeAtlas(THREE, h = 2048) {
     }
     const x0 = sx, y0 = sy;
     sx += W + 2; rowH = Math.max(rowH, H);
-    paint((fx, fy, col) => { g.fillStyle = Array.isArray(col) ? css(col) : col; g.fillRect(x0 + fx, y0 + fy, 1, 1); }, W, H);
+    const S = paint.hi || RES <= 2 ? 1 : RES / 2;
+    if (S === 1) paint((fx, fy, col) => { g.fillStyle = Array.isArray(col) ? css(col) : col; g.fillRect(x0 + fx, y0 + fy, 1, 1); }, W, H, RES);
+    else paint((fx, fy, col) => { g.fillStyle = Array.isArray(col) ? css(col) : col; g.fillRect(x0 + fx * S, y0 + fy * S, S, S); }, Math.ceil(W / S), Math.ceil(H / S), 2);
     tex.needsUpdate = true;
     // uv corners (u0, v0) top-left, (u1, v1) bottom-right, read once the atlas size is final
     return { x0, y0, W, H, uv: () => [x0 / c.width, y0 / c.height, (x0 + W) / c.width, (y0 + H) / c.height] };
@@ -53,74 +60,114 @@ function makeAtlas(THREE, h = 2048) {
 
 // ---- Painting the faces of a timber-framed cottage ----
 // a long wall: daub between posts, a sill beam, a door (front only) and small windows
-function paintLongWall(L, hW, front, salt, paintDoor = false) {
-  return (f, W, H) => {
+function paintLongWall(L, hW, front, salt, paintDoor = false, wash = 0) {
+  const [WALL, WALL_L, WALL_D] = WASHES[wash % WASHES.length];
+  const out = (f, W, H, R = RES) => {
+    const k = R / 2;                                   // sizes below are as drawn at 2 a world px, times k
+    const rail = Math.round(H * 0.5), plinth = H >= 10 * k ? Math.round(3 * k) : 0, pw = Math.round(2 * k), bayW = Math.round(12 * k);
     // a door on both long walls (the cross passage), so whichever side faces the way has one
-    const door = front ? Math.floor(W * 0.38) : Math.floor(W * 0.62) - 5, dw = 5, dh = Math.min(H - 2, 10);
+    const dw = Math.round(5 * k), dh = Math.min(H - pw, Math.round(10 * k)), door = front ? Math.floor(W * 0.38) : Math.floor(W * 0.62) - dw;
+    const ww = Math.round(4 * k), wh = Math.round(3 * k), wy0 = Math.round(4 * k);
     const wins = front ? [Math.floor(W * 0.16), Math.floor(W * 0.68)] : [Math.floor(W * 0.16), Math.floor(W * 0.74)];
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      let col = y < 2 ? WALL_D : y === 2 ? WALL_L : WALL;
-      if (hash(x, y, salt) < 0.1) col = sh(col, -9);
-      if (hash(x >> 2, y >> 2, salt + 1) < 0.08) col = sh(col, -6);
-      // posts at the corners and every ~6 px, a sill beam along the foot
-      const post = x < 2 || x >= W - 2 || (x % 12 === 0 && x > 4 && x < W - 4);
-      if (post) col = x % 2 ? POST_D : POST;
-      if (y >= H - 2) col = y === H - 1 ? POST_D : POST;
-      if (y === 0) col = sh(WALL_D, -30);                                 // the eave's shadow
-      if (paintDoor && x >= door && x < door + dw && y >= H - dh && y < H - 1) col = (x === door || x === door + dw - 1 || y === H - dh) ? DOOR_D : (x - door) % 2 ? DOOR : sh(DOOR, 8);
-      for (const wx of wins) if (x >= wx && x < wx + 4 && y >= 4 && y < 7) col = y === 6 ? SILL : GLASS;
+      let col = y < pw ? WALL_D : y < pw + Math.max(1, k >> 1) ? WALL_L : WALL;
+      // daub: a soft mottle, a few cracks and stains
+      if (hash(x, y, salt) < 0.1) col = sh(col, -7);
+      if (hash(Math.floor(x / (2 * k)), Math.floor(y / (2 * k)), salt + 1) < 0.1) col = sh(col, -6);
+      // posts at the corners and every bay, a sill beam along the foot; each timber lit on its left edge
+      const bx = x % bayW, corner = x < pw || x >= W - pw;
+      const post = corner || (bx < pw && x > 2 * pw && x < W - 2 * pw);
+      if (post) col = (corner ? x : bx) === 0 ? POST : POST_D;
+      if (H >= 8 * k && !post) {
+        // half-timbering: a rail across the middle, a brace in every other bay
+        if (y >= rail && y < rail + pw) col = y === rail ? POST : POST_D;
+        const bay = Math.floor(x / bayW), t = (bx - pw) / (bayW - pw);
+        if (((bay + salt) & 1) === 0 && y < rail && y >= pw && Math.abs(t * (rail - pw) - (rail - 1 - y)) < pw * 0.6) col = Math.abs(t * (rail - pw) - (rail - 1 - y)) < pw * 0.2 ? POST : POST_D;
+      }
+      if (plinth && y >= H - plinth - pw && y < H - pw) {
+        const c2 = Math.floor((y - (H - plinth - pw)) / Math.max(1, Math.round(1.5 * k))), off = c2 & 1 ? 2 * k : 0;
+        col = STONE[(hash(Math.floor((x + off) / (2 * k)), c2, salt + 9) * 4) | 0];
+        if ((x + off) % (2 * k) === 0) col = MORTAR;
+      }
+      if (y >= H - pw) col = y === H - 1 ? POST_D : POST;
+      if (y < Math.max(1, k >> 1)) col = sh(WALL_D, -30);                // the eave's shadow
+      if (paintDoor && x >= door && x < door + dw && y >= H - dh && y < H - 1) {
+        const dx = x - door, dy = y - (H - dh);
+        col = (dx === 0 || dx === dw - 1 || dy === 0) ? DOOR_D : (dx % k === 0 ? sh(DOOR, -10) : dx % 2 ? DOOR : sh(DOOR, 8));
+        if (k > 1 && (dy === Math.round(dh * 0.25) || dy === Math.round(dh * 0.75)) && dx > 0 && dx < dw - 2) col = hex('#2a2018');   // strap hinges
+      }
+      for (const wx of wins) if (x >= wx - 1 && x < wx + ww + 1 && y >= wy0 - 1 && y < wy0 + wh + 1) {
+        const ix = x - wx, iy = y - wy0;
+        if (ix < 0 || ix >= ww || iy < 0) col = POST_D;                       // the frame
+        else if (iy >= wh) col = SILL;
+        else col = (ix === Math.floor(ww / 2) && k > 1) ? POST_D : (ix === 0 && iy === 0 ? hex('#6e6252') : GLASS);
+      }
       f(x, y, col);
     }
   };
+  out.hi = true;
+  return out;
 }
 // a gable end: the wall, then the daubed triangle up to the ridge (timber edges along the rake)
-function paintGable(D, hW, rise, salt, thatch) {
-  return (f, W, H) => {
-    const wallTop = Math.round(rise * RES);            // rows above this belong to the triangle
+function paintGable(D, hW, rise, salt, thatch, wash = 0) {
+  const [WALL, , WALL_D] = WASHES[wash % WASHES.length];
+  const out = (f, W, H, R = RES) => {
+    const k = R / 2, pw = Math.round(2 * k);
+    const wallTop = Math.round(rise * R);              // rows above this belong to the triangle
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const half = W / 2, up = wallTop - y;          // up > 0: in the triangle
       if (up > 0 && Math.abs(x + 0.5 - half) > half * (1 - up / wallTop)) { f(x, y, 'rgba(0,0,0,0)'); continue; }
       let col = WALL;
-      if (hash(x, y, salt + 7) < 0.1) col = sh(col, -9);
-      if (x < 2 || x >= W - 2) col = x % 2 ? POST_D : POST;
-      if (y >= H - 2) col = y === H - 1 ? POST_D : POST;
-      if (up > 0 && Math.abs(x + 0.5 - half) > half * (1 - up / wallTop) - 1.5) col = thatch ? sh(WALL_D, -10) : POST;   // the rake
-      if (y === wallTop || y === wallTop + 1) col = thatch ? sh(WALL_D, -20) : POST;   // the tie beam
-      if (up > 3 && up < 6 && Math.abs(x + 0.5 - half) < 1.5) col = GLASS;              // a vent under the ridge
+      if (hash(x, y, salt + 7) < 0.1) col = sh(col, -7);
+      if (hash(Math.floor(x / (2 * k)), Math.floor(y / (2 * k)), salt + 8) < 0.1) col = sh(col, -6);
+      if (x < pw || x >= W - pw) col = (x === 0 || x === W - pw) ? POST : POST_D;
+      if (y >= H - pw) col = y === H - 1 ? POST_D : POST;
+      if (up > 0 && Math.abs(x + 0.5 - half) > half * (1 - up / wallTop) - 1.5 * k) col = thatch ? sh(WALL_D, -10) : POST;   // the rake
+      if (y >= wallTop && y < wallTop + pw) col = thatch ? sh(WALL_D, -20) : (y === wallTop ? POST : POST_D);   // the tie beam
+      if (!thatch && up > 0 && up < wallTop * 0.7 && Math.abs(x + 0.5 - half) < k * 0.6) col = POST_D;         // a king post
+      if (up > 3 * k && up < 6 * k && Math.abs(x + 0.5 - half) < 1.5 * k && Math.abs(x + 0.5 - half) > k * 0.6) col = GLASS;   // a vent under the ridge
       f(x, y, col);
     }
   };
+  out.hi = true;
+  return out;
 }
 // a roof slope, ridge at the top row, eave at the bottom: tiles in courses or combed thatch
 function paintRoof(pal, thatch, salt, lit) {
   const [base, light, dark, line] = pal.map(hex);
-  return (f, W, H) => {
+  const out = (f, W, H, R = RES) => {
+    const k = R / 2;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       let col;
       if (thatch) {
+        // straw combed down the slope in streaks a pixel wide, courses lapping every few pixels, moss in patches
         col = mix(base, light, 0.3);
-        col = sh(col, Math.round((hash(x, y >> 3, salt) - 0.5) * 22 + (hash(x, y, salt + 1) - 0.5) * 8));
-        const course = y % 5; if (course === 4) col = sh(col, -9); else if (course === 0) col = sh(col, 4);
-        if (hash(x >> 2, (y >> 2) + 30, salt) < 0.1 && hash(x, y + 60, salt) < 0.6) col = mix(col, MOSS, 0.5);
-        if (y < 3) col = y === 0 ? sh(line, 6) : mix(light, base, 0.3);                  // the bound ridge
-        if (y < 3 && (x + y) % 5 === 0) col = sh(line, 18);
-        if (y >= H - 2) col = y === H - 1 ? mix(dark, line, 0.6) : sh(dark, -4);         // the soft eave
-        if (x < 1 || x >= W - 1) col = sh(col, -16);
+        col = sh(col, Math.round((hash(x, Math.floor(y / (3 * k)), salt) - 0.5) * 22 + (hash(x, y, salt + 1) - 0.5) * 8));
+        const course = Math.floor(y / k) % 5; if (course === 4) col = sh(col, -9); else if (course === 0) col = sh(col, 4);
+        if (hash(Math.floor(x / (2 * k)), Math.floor(y / (2 * k)) + 30, salt) < 0.1 && hash(x, y + 60, salt) < 0.6) col = mix(col, MOSS, 0.5);
+        if (y < 3 * k) col = y < k ? sh(line, 6) : mix(light, base, 0.3);              // the bound ridge
+        if (y < 3 * k && y >= k && (Math.floor(x / k) + Math.floor(y / k)) % 5 === 0) col = sh(line, 18);
+        if (y >= H - 2 * k) col = y >= H - k ? mix(dark, line, 0.6) : sh(dark, -4);     // the soft eave
+        if (x < k || x >= W - k) col = sh(col, -16);
       } else {
+        // tiles in courses, staggered, each lit along its top edge and on its left, a dark gap under it
+        const th = Math.round(2 * k), tw = Math.round(4 * k), row = Math.floor(y / th), sub = y - row * th;
+        const tx = (x + (row % 2) * (tw >> 1)) % tw;
         col = mix(base, light, 0.35);
-        const row = y >> 1, sub = y & 1;
-        col = sh(col, sub ? -20 : 8);
-        if ((x + (row % 2) * 2) % 4 === 3) col = sh(col, sub ? -6 : -18);
-        if (hash(x >> 2, y >> 2, salt) < 0.07 && hash(x, y + 50, salt) < 0.7) col = mix(col, MOSS, 0.7);
-        else if (hash(x >> 1, y, salt + 2) < 0.05) col = sh(col, -14);
-        if (y === 0) col = sh(line, -6); else if (y === 1) col = sh(light, 14);           // the ridge tile
-        if (y === H - 1) col = line;
-        if (x < 1 || x >= W - 1) col = sh(col, -22);
+        const tone = (hash(Math.floor((x + (row % 2) * (tw >> 1)) / tw), row, salt + 3) - 0.5) * 14;
+        col = sh(col, tone + (sub === 0 ? 12 : sub === th - 1 ? -24 : sub === th - 2 && k > 1 ? -10 : 0));
+        if (tx === tw - 1) col = sh(col, -18); else if (tx === 0 && sub < th - 1) col = sh(col, 6);
+        if (hash(Math.floor(x / (2 * k)), Math.floor(y / (2 * k)), salt) < 0.07 && hash(x, y + 50, salt) < 0.7) col = mix(col, MOSS, 0.7);
+        if (y < k) col = sh(line, -6); else if (y < 2 * k) col = sh(light, 14);         // the ridge tile
+        if (y >= H - Math.max(1, k >> 1)) col = line;
+        if (x < Math.max(1, k >> 1) || x >= W - Math.max(1, k >> 1)) col = sh(col, -22);
       }
       if (!lit) col = sh(col, -6);
       f(x, y, col);
     }
   };
+  out.hi = true;
+  return out;
 }
 function paintStone(salt, pal = STONE, mortar = MORTAR) {
   return (f, W, H) => {
@@ -175,10 +222,12 @@ const paintTimber = paintFlat('#7a5a36');
 
 // any wall paint, cut to a gable: clear above the rake
 function gabled(paint, rise) {
-  return (f, W, H) => paint((x, y, col) => {
-    const top = Math.round(rise * RES), up = top - y, half = W / 2;
+  const out = (f, W, H, R = RES) => paint((x, y, col) => {
+    const top = Math.round(rise * R), up = top - y, half = W / 2;
     f(x, y, up > 0 && Math.abs(x + 0.5 - half) > half * (1 - up / top) ? 'rgba(0,0,0,0)' : col);
-  }, W, H);
+  }, W, H, R);
+  out.hi = paint.hi;
+  return out;
 }
 
 // ---- Geometry: faces pushed as quads/triangles with uvs into an atlas rect and a shade from their normal ----
@@ -223,9 +272,9 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
     const walls = wk === 'stone' ? paintStone(salt) : wk === 'board' ? paintBoards(salt) : wk === 'plank' ? paintPlanks(salt) : wk === 'clay' ? paintClay(salt) : null;
     const K = {
       ...k, o, slope,
-      front: atlas.rect(k.L, k.wall, walls || paintLongWall(k.L, k.wall, true, salt)),
-      back: atlas.rect(k.L, k.wall, walls || paintLongWall(k.L, k.wall, false, salt + 3)),
-      gable: atlas.rect(k.D, k.wall + k.rise, wk !== 'daub' ? gabled(walls, k.rise) : paintGable(k.D, k.wall, k.rise, salt, k.thatch)),
+      front: atlas.rect(k.L, k.wall, walls || paintLongWall(k.L, k.wall, true, salt, false, k.wash || 0)),
+      back: atlas.rect(k.L, k.wall, walls || paintLongWall(k.L, k.wall, false, salt + 3, false, k.wash || 0)),
+      gable: atlas.rect(k.D, k.wall + k.rise, wk !== 'daub' ? gabled(walls, k.rise) : paintGable(k.D, k.wall, k.rise, salt, k.thatch, k.wash || 0)),
       roofA: atlas.rect(k.L + 2 * o, slope, paintRoof(k.pal, k.thatch, salt, true)),
       roofB: atlas.rect(k.L + 2 * o, slope, paintRoof(k.pal, k.thatch, salt + 1, false)),
       chim: k.chimney ? atlas.rect(2, 6, paintStone(salt + 4)) : null,
@@ -469,7 +518,9 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
 export const snapTurn = r => Math.round(r / (Math.PI / 2)) * (Math.PI / 2);
 // The block kind for a cottage of HOUSE_SIZES [L, D], tint 0-2, thatched or tiled
 export function cottageKind(L, D, tint, thatch) {
-  return { L, D, wall: Math.round(D * 0.75), rise: Math.round(D * 0.5), pal: (thatch ? ROOF_THATCH : ROOF_TILE)[tint % 3], thatch, chimney: D >= 8 && !thatch };
+  // a third of the tiled roofs are slate; the walls take one of four washes
+  const pal = thatch ? ROOF_THATCH[tint % 3] : tint % 3 === 1 ? ROOF_SLATE : ROOF_TILE[tint % 3];
+  return { L, D, wall: Math.round(D * 0.75), rise: Math.round(D * 0.5), pal, thatch, chimney: D >= 8 && !thatch, wash: (tint + L + (thatch ? 1 : 0)) % 4 };
 }
 export function hutKind(v) {
   const L = v === 2 ? 13 : 11, D = v === 2 ? 9 : 8;
