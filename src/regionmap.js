@@ -66,7 +66,7 @@ function fieldsOf(gg) {
     F.rock[i] = !water && gg.slope[i] > 0.1 ? 1 : 0;
     F.snow[i] = t === T.HIGH || F.rock[i] ? cl((0.34 - gg.warm[i]) * 7 + (h - 0.45) * 2, 0, 1) : 0;
     const d = (hv(x + 1, y - 1) - hv(x - 1, y + 1)) + 0.6 * (hv(x + 1, y + 1) - hv(x - 1, y - 1));
-    F.shd[i] = 1 + cl(d * 4.6, -0.4, 0.3);
+    F.shd[i] = 1 + cl(d * 4, -0.3, 0.28);
     let c;
     if (t === T.SAND) c = C.sand;
     else if (t === T.BOG) c = mix(C.sedge, C.sedge2, 0.4);
@@ -116,7 +116,7 @@ export function landArt(gg, part = null) {
     const th = BAYER[(gy & 3) * 4 + (gx & 3)];
     const ti = (u | 0) + (v | 0) * W;
     if (gg.landD[ti] >= 4 && gg.landD[ti] !== 255 || (gg.landD[ti] === 255 && F.wat[ti])) {   // open sea, well off any shore: no need to wander
-      const dd = F.dep[ti], k = cl(dd * 0.62 + (th - 0.5) * 1.1 + (sm(u, v, 0.8, 45) - 0.5) * 0.8 + 0.6, 0, WATER_T.length - 1) | 0;
+      const dd = Math.max(F.dep[ti], 12 - Math.min(u, v, W - u, H - v) * 2), k = cl(dd * 0.62 + (th - 0.5) * 1.1 + (sm(u, v, 0.8, 45) - 0.5) * 0.8 + 0.6, 0, WATER_T.length - 1) | 0;
       let col = WATER_T[k];
       if (fine && hash((gx / 5) | 0, gy, 60) > 0.997) col = mix(WATER_T[0], FOAM, 0.35);
       d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2];
@@ -131,7 +131,7 @@ export function landArt(gg, part = null) {
     const ww = bl(wat);
     let col;
     if (ww > 0.5) {
-      const sw = bl(sea), dd = bl(dep);
+      const sw = bl(sea), dd = Math.max(bl(dep), 12 - Math.min(u, v, W - u, H - v) * 2);   // deep toward the map's edge, so it meets the open sea
       if (fine && (wetAt(wu - bankW, wv) < 0.5 || wetAt(wu, wv - bankW) < 0.5)) col = th < 0.6 ? BANK : BANK_D;   // the earth bank on the far shores
       else {
         const k = cl(dd * (sw > 0.5 ? 0.62 : 0.9) + (th - 0.5) * 1.1 + (n2 - 0.5) * 0.8 + (sw > 0.5 ? 0.6 : 0.4), 0, WATER_T.length - 1) | 0;

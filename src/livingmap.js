@@ -47,7 +47,7 @@ export function makeLivingMap(THREE, scene, o) {
   // --- the land: drawn once, under the home map (which covers its own patch) ---
   const [cx, cy] = toData(RW / 2, RH / 2);
   const landMat = patch(new THREE.MeshBasicMaterial({ map: tex(landArt(g, { p: 4, x0: 0, y0: 0, w: RW, h: RH })), depthTest: false, depthWrite: false }), 'ground');
-  plane(RW * k * 8, RH * k * 8, cx, cy, null, -11, { mat: new THREE.MeshBasicMaterial({ color: 0x2a415d, depthTest: false, depthWrite: false }) });
+  plane(RW * k * 8, RH * k * 8, cx, cy, null, -11, { mat: new THREE.MeshBasicMaterial({ color: 0x315780, depthTest: false, depthWrite: false }) });
   plane(RW * k, RH * k, cx, cy, null, -10, { mat: landMat });
   // round home the land is drawn finer, its shores and wood edges wandering, where the view stands closest
   // (made the first time the view draws back past home, so a new game does not wait on it)
@@ -98,53 +98,98 @@ export function makeLivingMap(THREE, scene, o) {
   const [bx0, by0] = toData(Math.max(0, x0 - 4), Math.max(0, y0 - 4)), [bx1, by1] = toData(Math.min(RW, x1 + 5), Math.min(RH, y1 + 5));
   const bounds = { x0: bx0, y0: by0, x1: bx1, y1: by1 };
 
-  // --- fog: land not known lies dim (the lay of it still shows); soft at its edge ---
-  const fogC = document.createElement('canvas'); fogC.width = RW; fogC.height = RH;
+  // --- fog: land not known fades to an old map's parchment (the lay of it still shows); feathered at its edge ---
+  const FP = 4, fogC = document.createElement('canvas'); fogC.width = RW * FP; fogC.height = RH * FP;
   const fogT = new THREE.CanvasTexture(fogC); fogT.magFilter = THREE.LinearFilter; fogT.minFilter = THREE.LinearFilter;
   fogT.colorSpace = landMat.map.colorSpace;
   const fog = plane(RW * k, RH * k, cx, cy, fogT, -9, { transparent: true });
   let fogKey = null;
+  const seaF = new Float32Array(RW * RH);   // how much of the fog lies on each tile of sea: all by the shore, none 7 tiles out
+  for (let i = 0; i < RW * RH; i++) seaF[i] = g.land[i] ? 1 : Math.max(0, 1 - (g.landD[i] === 255 ? 99 : g.landD[i]) / 7);
   function drawFog(state) {
     const mask = K.seenMask ? K.seenMask(state) : null;
-    const x2 = fogC.getContext('2d'), img = x2.createImageData(RW, RH), d = img.data;
-    for (let i = 0; i < RW * RH; i++) {
-      if (mask && mask[i]) continue;
-      if (!mask) continue;
-      const sea = !g.land[i];
-      d[i * 4] = sea ? 34 : 52; d[i * 4 + 1] = sea ? 40 : 50; d[i * 4 + 2] = sea ? 52 : 46; d[i * 4 + 3] = sea ? 120 : 150;
+    const FW = RW * FP, FH = RH * FP, x2 = fogC.getContext('2d');
+    if (!mask) { x2.clearRect(0, 0, FW, FH); fogT.needsUpdate = true; return; }
+    // unknown as 0..1 on the fine grid, then a box blur twice each way (about a tile and a half of feather)
+    const a = new Float32Array(FW * FH), t = new Float32Array(FW * FH);
+    for (let y = 0; y < FH; y++) { const r = ((y / FP) | 0) * RW; for (let x = 0; x < FW; x++) a[y * FW + x] = mask[r + ((x / FP) | 0)] ? 0 : 1; }
+    const R = 3, n = 2 * R + 1;
+    const blur = (src, dst, len, lines, step, lstep) => {
+      for (let l = 0; l < lines; l++) {
+        const o = l * lstep; let sum = 0;
+        for (let j = -R; j <= R; j++) sum += src[o + Math.min(len - 1, Math.max(0, j)) * step];
+        for (let j = 0; j < len; j++) {
+          dst[o + j * step] = sum / n;
+          sum += src[o + Math.min(len - 1, j + R + 1) * step] - src[o + Math.max(0, j - R) * step];
+        }
+      }
+    };
+    for (let p = 0; p < 2; p++) { blur(a, t, FW, FH, 1, FW); blur(t, a, FH, FW, FW, 1); }
+    const img = x2.createImageData(FW, FH), d = img.data;
+    for (let y = 0; y < FH; y++) {
+      const r = ((y / FP) | 0) * RW;
+      for (let x = 0; x < FW; x++) {
+        const i = y * FW + x, u = a[i];
+        d[i * 4] = 214; d[i * 4 + 1] = 201; d[i * 4 + 2] = 164;   // colour even where clear, so the soft edge never filters toward black
+        if (u < 0.01) continue;
+        const j = r + ((x / FP) | 0), sea = !g.land[j];
+        // the sea fades out of the fog away from the shore, so open water stays blue to the edge of sight (blended between
+        // tile middles, so it fades smoothly)
+        let sf = 1;
+        if (sea) { const fx = Math.min(RW - 1.001, Math.max(0, (x + 0.5) / FP - 0.5)), fy = Math.min(RH - 1.001, Math.max(0, (y + 0.5) / FP - 0.5)), ix = fx | 0, iy = fy | 0, ax = fx - ix, ay = fy - iy, q = iy * RW + ix;
+          sf = (seaF[q] * (1 - ax) + seaF[q + 1] * ax) * (1 - ay) + (seaF[q + RW] * (1 - ax) + seaF[q + RW + 1] * ax) * ay; }
+        if (sf <= 0.01) continue;
+        d[i * 4] = sea ? 196 : 214; d[i * 4 + 1] = sea ? 200 : 201; d[i * 4 + 2] = sea ? 190 : 164;
+        d[i * 4 + 3] = u * (sea ? 120 * sf : 172);
+      }
     }
     x2.putImageData(img, 0, 0); fogT.needsUpdate = true;
   }
 
-  // --- borders: the land each known village holds (its reach), split where two meet; ours stronger ---
-  const BP = 4, borC = document.createElement('canvas'); borC.width = RW * BP; borC.height = RH * BP;
+  // --- borders: the land each known village holds (its reach), split where two meet; ours solid red, others dashed ---
+  // owned on a fine grid (BP points a tile) by nearest centre, so the lines run smooth: straight where two meet, round at the reach
+  const BP = 8, BW = RW * BP, BH = RH * BP, borC = document.createElement('canvas'); borC.width = BW; borC.height = BH;
   const borT = new THREE.CanvasTexture(borC); borT.magFilter = THREE.LinearFilter; borT.colorSpace = landMat.map.colorSpace;
   plane(RW * k, RH * k, cx, cy, borT, -8, { transparent: true });
   let borKey = null;
   function drawBorders(state, shown) {
-    const own = new Int32Array(RW * RH).fill(-1), best = new Float32Array(RW * RH).fill(1e9);
-    // home holds its square (its home map); every other village a round reach
-    for (let y = s.y - REACH; y <= s.y + REACH; y++) for (let x = s.x - REACH; x <= s.x + REACH; x++) {
-      if (x < 0 || y < 0 || x >= RW || y >= RH) continue; const i = y * RW + x; if (!g.land[i]) continue; own[i] = 0; best[i] = -1;
-    }
-    for (const v of shown) {
-      if (v.k.dead) continue;
-      for (let y = v.y - REACH; y <= v.y + REACH; y++) for (let x = v.x - REACH; x <= v.x + REACH; x++) {
-        if (x < 0 || y < 0 || x >= RW || y >= RH) continue;
-        const i = y * RW + x, d = Math.hypot(x - v.x, y - v.y); if (!g.land[i] || d > REACH || d >= best[i]) continue;
-        best[i] = d; own[i] = v.nb.id;
+    const x2 = borC.getContext('2d'); x2.clearRect(0, 0, BW, BH);
+    const vs = [{ id: 0, x: s.x + 0.5, y: s.y + 0.5, home: true }];
+    for (const v of shown) if (!v.k.dead) vs.push({ id: v.nb.id, x: v.x + 0.5, y: v.y + 0.5 });
+    // the box to work over
+    let X0 = RW, Y0 = RH, X1 = 0, Y1 = 0;
+    for (const v of vs) { X0 = Math.min(X0, v.x - REACH - 1); Y0 = Math.min(Y0, v.y - REACH - 1); X1 = Math.max(X1, v.x + REACH + 1); Y1 = Math.max(Y1, v.y + REACH + 1); }
+    X0 = Math.max(0, Math.floor(X0)); Y0 = Math.max(0, Math.floor(Y0)); X1 = Math.min(RW, Math.ceil(X1)); Y1 = Math.min(RH, Math.ceil(Y1));
+    const px0 = X0 * BP, py0 = Y0 * BP, pw = (X1 - X0) * BP, ph = (Y1 - Y0) * BP;
+    if (pw <= 0 || ph <= 0) { borT.needsUpdate = true; return; }
+    const own = new Int32Array(pw * ph).fill(-1), best = new Float32Array(pw * ph).fill(1e9), land = new Uint8Array(pw * ph);
+    for (let y = 0; y < ph; y++) { const r = ((py0 + y) / BP | 0) * RW; for (let x = 0; x < pw; x++) land[y * pw + x] = g.land[r + ((px0 + x) / BP | 0)] ? 1 : 0; }
+    for (const v of vs) {
+      const ax = Math.max(px0, Math.floor((v.x - REACH - 0.5) * BP)), bx = Math.min(px0 + pw, Math.ceil((v.x + REACH + 0.5) * BP));
+      const ay = Math.max(py0, Math.floor((v.y - REACH - 0.5) * BP)), by = Math.min(py0 + ph, Math.ceil((v.y + REACH + 0.5) * BP));
+      for (let py = ay; py < by; py++) for (let px = ax; px < bx; px++) {
+        const rx = (px + 0.5) / BP - v.x, ry = (py + 0.5) / BP - v.y, i = (py - py0) * pw + (px - px0);
+        if (v.home) { own[i] = 0; best[i] = -1; continue; }   // home holds its square
+        const dd = Math.hypot(rx, ry); if (dd > REACH || dd >= best[i]) continue;
+        best[i] = dd; own[i] = v.id;
       }
     }
-    const x2 = borC.getContext('2d'); x2.clearRect(0, 0, borC.width, borC.height);
-    // our land a faint red wash
-    x2.fillStyle = 'rgba(154,42,34,0.10)';
-    for (let i = 0; i < RW * RH; i++) if (own[i] === 0) x2.fillRect((i % RW) * BP, ((i / RW) | 0) * BP, BP, BP);
-    const line = (a, b) => a === 0 || b === 0 ? 'rgba(122,31,26,0.85)' : 'rgba(59,42,24,0.5)';
-    for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
-      const i = y * RW + x, a = own[i];
-      if (x + 1 < RW) { const b = own[i + 1]; if (a !== b && (a >= 0 || b >= 0)) { x2.fillStyle = line(a, b); x2.fillRect((x + 1) * BP - 1, y * BP, 2, BP); } }
-      if (y + 1 < RH) { const b = own[i + RW]; if (a !== b && (a >= 0 || b >= 0)) { x2.fillStyle = line(a, b); x2.fillRect(x * BP, (y + 1) * BP - 1, BP, 2); } }
+    const img = x2.createImageData(pw, ph), d = img.data;
+    const put = (i, c) => { d[i * 4] = c[0]; d[i * 4 + 1] = c[1]; d[i * 4 + 2] = c[2]; d[i * 4 + 3] = c[3]; };
+    const WASH = [154, 42, 34, 26], RED = [122, 31, 26, 218], BROWN = [59, 42, 24, 118];
+    for (let i = 0; i < pw * ph; i++) if (own[i] === 0 && land[i]) put(i, WASH);
+    // a line where neighbouring land points differ (never along the coast); about 2 px wide
+    for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) {
+      const i = y * pw + x; if (!land[i]) continue; const a = own[i];
+      for (let q = 0; q < 2; q++) {
+        const j = q ? (y + 1 < ph ? i + pw : -1) : (x + 1 < pw ? i + 1 : -1);
+        if (j < 0 || !land[j]) continue; const b = own[j]; if (a === b) continue;
+        const ours = a === 0 || b === 0;
+        if (!ours) { const gx = px0 + x, gy = py0 + y; if ((((gx + gy) >> 3) ^ ((gx - gy + 8192) >> 3)) & 1) continue; }
+        const c = ours ? RED : BROWN; put(i, c); put(j, c);
+      }
     }
+    x2.putImageData(img, px0, py0);
     borT.needsUpdate = true;
   }
 
@@ -345,7 +390,7 @@ export function makeLivingMap(THREE, scene, o) {
     const gc = groundCanvas(L, season);
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(L.R * 2, L.R * 2), new THREE.MeshBasicMaterial({ map: tex(gc), transparent: true, depthTest: false, depthWrite: false }));
     ground.material.map.colorSpace = landMat.map.colorSpace;
-    if (v.dim) ground.material.color.setRGB(0.62, 0.62, 0.6);   // in the fog, as dim as the land under it
+    if (v.dim) ground.material.opacity = 0.5;   // in the fog, faded as the land under it
     ground.renderOrder = -7; ground.frustumCulled = false;
     const land = new THREE.Group(); land.position.copy(group.position); land.add(ground); root.add(land);
     land.scale.set(L.fs, L.fs, 1);   // the fields grow with the view, as the homes do
@@ -375,7 +420,7 @@ export function makeLivingMap(THREE, scene, o) {
   function labelFor(id) {
     if (labelEls.has(id)) return labelEls.get(id);
     const e = document.createElement('div');
-    e.style.cssText = 'position:absolute;transform:translate(-50%,0);text-align:center;white-space:nowrap;color:#3b2a18;text-shadow:0 0 3px #e9ddc1,0 0 3px #e9ddc1,0 0 2px #e9ddc1;font-size:14px;line-height:1.15;';
+    e.style.cssText = 'position:absolute;transform:translate(-50%,0);text-align:center;white-space:nowrap;color:#3b2a18;text-shadow:1px 0 0 #efe5cc,-1px 0 0 #efe5cc,0 1px 0 #efe5cc,0 -1px 0 #efe5cc,1px 1px 0 #efe5cc,-1px -1px 0 #efe5cc,1px -1px 0 #efe5cc,-1px 1px 0 #efe5cc;font-size:14px;line-height:1.15;';
     labels.append(e); labelEls.set(id, e); return e;
   }
 
@@ -517,7 +562,7 @@ export function makeLivingMap(THREE, scene, o) {
         placed.push(box);
         const e = labelFor(v.nb.id); seenIds.add(v.nb.id);
         const old = !far && !v.k.live && HOW[v.k.how] ? HOW[v.k.how](v.k.year) : '';
-        const html = `<b style="font-weight:${v.k.live ? 'bold' : 'normal'}">${v.k.dead ? 'Ruins of ' + v.k.name : v.k.name}</b>${old ? `<br><i style="font-size:12px;color:#5d4630">${old.replace(/\.$/, '')}</i>` : ''}`;
+        const html = `<b style="font-weight:${v.k.live ? 'bold' : 'normal'}">${v.k.dead ? 'Ruins of ' + v.k.name : v.k.name}</b>${old ? `<br><i style="font-size:11px;color:#5d4630;opacity:0.75">${old.replace(/\.$/, '')}</i>` : ''}`;
         if (e.dataset.h !== html) { e.innerHTML = html; e.dataset.h = html; }
         e.style.left = sx + 'px'; e.style.top = ty + 'px'; e.style.display = 'block';
       }
