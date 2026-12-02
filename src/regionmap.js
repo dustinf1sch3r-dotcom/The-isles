@@ -28,110 +28,170 @@ const C = Object.fromEntries(Object.entries({
   lake: '#46739f', river: '#4a79a8', up: '#9a9266', paper: '#e9ddc1', ink: '#3b2a18',
   rich: '#3a2a1a', poor: '#d6caa6', bogsoil: '#6b6b3a',
 }).map(([k, v]) => [k, hex(v)]));
-// ---- per-tile shading -------------------------------------------------------------------
-function shadeOf(i) {
-  const x = i % W, y = (i / W) | 0;
-  const hv = (xx, yy) => Math.max(0, g.h[Math.min(H - 1, Math.max(0, yy)) * W + Math.min(W - 1, Math.max(0, xx))]);
-  const d = (hv(x - 1, y - 1) - hv(x + 1, y + 1)) + 0.5 * (hv(x - 1, y) - hv(x + 1, y)) + 0.5 * (hv(x, y - 1) - hv(x, y + 1));
-  return 1 + Math.max(-0.32, Math.min(0.26, d * 3.2));
+// ---- the land, painted ---------------------------------------------------------------------
+// As the home map's ground: tile values are blended between tile centres, the point each art pixel reads is wandered by
+// smooth noise (so shores, wood edges and bog never step tile by tile), and colours are laid in steps with an ordered
+// dither. Every pattern is in tile units, so the whole map and the finer land round home are one picture at two grains.
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
+const WATER_T = ['#5a8bb0', '#4f80a8', '#46769f', '#3f6c97', '#3a658f', '#355e87', '#315780'].map(hex);
+const LEAF = ['#22361f', '#2c4527', '#36522f', '#405e36', '#4b6a3c', '#587745', '#66854d'].map(hex);
+const ROCK_T = ['#5f5d55', '#706d63', '#827e72', '#949080', '#a7a291', '#b9b4a2'].map(hex);
+const SNOW_T = ['#aeb4bc', '#c4c8cc', '#d8d9d6', '#e8e7e0'].map(hex);
+const FOAM = hex('#b4cad9'), FOAM_D = hex('#8fb0c9'), BANK = hex('#7a6a48'), BANK_D = hex('#62553a'), WET = hex('#77845a');
+const cl = (v, a, b) => (v < a ? a : v > b ? b : v);
+// Smooth noise in tile units (cell: tiles a cell), from one table of lattice values; k shifts it so each use differs.
+const NT = new Float32Array(65536);
+for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) NT[j * 256 + i] = hash(i, j, 99);
+function sm(u, v, cell, k) {
+  const x = u / cell + k * 17.31, y = v / cell + k * 31.73, x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  const a = fx * fx * (3 - 2 * fx), b = fy * fy * (3 - 2 * fy), i = x0 & 255, j = (y0 & 255) << 8, i1 = (x0 + 1) & 255, j1 = ((y0 + 1) & 255) << 8;
+  const p = NT[j + i], q = NT[j + i1], r = NT[j1 + i], t = NT[j1 + i1];
+  return p + (q - p) * a + (r - p) * b + (p - q - r + t) * a * b;
 }
-
-function landPixel(i, px, py, gx, gy) {
-  const t = g.terrain[i], n = hash(gx, gy), h = g.h[i];
-  if (t === T.SEA) {
-    const d = g.landD[i] === 255 ? 15 : g.landD[i];
-    if (d === 1) {
-      // foam on the side facing land
-      const x = i % W, y = (i / W) | 0;
-      const L = (dx, dy) => g.land[(y + dy) * W + x + dx];
-      const edge = (px === 0 && L(-1, 0)) || (px === P - 1 && L(1, 0)) || (py === 0 && L(0, -1)) || (py === P - 1 && L(0, 1));
-      if (edge && n > 0.35) return C.foam;
-      return mix(C.shal, C.sea, n * 0.4);
+// What each tile is, as numbers to blend: water, depth, woods, bog, crag, snow, the hill shading (light from the west and
+// a little from above, as the blocks are lit) and the ground's own colour. Cached on the region.
+function fieldsOf(gg) {
+  if (gg._fields) return gg._fields;
+  const n = W * H, F = { wat: new Float32Array(n), sea: new Float32Array(n), dep: new Float32Array(n), wood: new Float32Array(n),
+    bog: new Float32Array(n), rock: new Float32Array(n), snow: new Float32Array(n), shd: new Float32Array(n),
+    r: new Float32Array(n), gr: new Float32Array(n), b: new Float32Array(n) };
+  const hv = (x, y) => Math.max(0, gg.h[cl(y, 0, H - 1) * W + cl(x, 0, W - 1)]);
+  for (let i = 0; i < n; i++) {
+    const x = i % W, y = (i / W) | 0, t = gg.terrain[i], h = gg.h[i];
+    const water = t === T.SEA || t === T.LAKE;
+    F.wat[i] = water ? 1 : 0; F.sea[i] = t === T.SEA ? 1 : 0;
+    F.dep[i] = t === T.SEA ? (gg.landD[i] === 255 ? 12 : Math.min(12, gg.landD[i])) : t === T.LAKE ? 1.6 : 0;
+    F.wood[i] = water ? 0 : gg.forest[i] === 2 ? 1 : gg.forest[i] ? 0.66 : 0;
+    F.bog[i] = t === T.BOG ? 1 : 0;
+    F.rock[i] = !water && gg.slope[i] > 0.1 ? 1 : 0;
+    F.snow[i] = t === T.HIGH || F.rock[i] ? cl((0.34 - gg.warm[i]) * 7 + (h - 0.45) * 2, 0, 1) : 0;
+    const d = (hv(x + 1, y - 1) - hv(x - 1, y + 1)) + 0.6 * (hv(x + 1, y + 1) - hv(x - 1, y - 1));
+    F.shd[i] = 1 + cl(d * 4.6, -0.4, 0.3);
+    let c;
+    if (t === T.SAND) c = C.sand;
+    else if (t === T.BOG) c = mix(C.sedge, C.sedge2, 0.4);
+    else if (t === T.MOOR) c = mix(mix(C.moor, C.g3, Math.max(0, 0.36 - h) * 2), C.heather, 0.3);
+    else if (t === T.HIGH) c = mix(C.high, C.high2, 0.3);
+    else {
+      c = mix(C.g1, C.g2, 0.3 + (0.5 - gg.rain[i]) * 0.6);
+      c = mix(c, C.g3, Math.max(0, gg.fert[i] - 0.6) * 0.9);
+      c = mix(c, C.up, Math.max(0, Math.min(1, (h - 0.14) / 0.16)) * 0.6);
+      c = mix(c, [146, 134, 78], 0.32);   // the home map's sward is a little warmer than the old map paint
     }
-    return mix(C.sea, C.deep, Math.min(1, (d - 1) / 9) * 0.9 + n * 0.08);
+    c = mix(c, [140, 140, 130], Math.max(0, 0.45 - gg.warm[i]) * 0.5);
+    F.r[i] = c[0]; F.gr[i] = c[1]; F.b[i] = c[2];
   }
-  if (t === T.LAKE) return mix(C.lake, C.deep, 0.12 * n);
-  let c;
-  if (t === T.SAND) c = n > 0.7 ? C.sand2 : C.sand;
-  else if (t === T.BOG) return bogPixel(gx, gy, n, i);
-  else if (t === T.MOOR) c = n > 0.6 ? C.heather : mix(C.moor, C.g3, Math.max(0, 0.36 - h) * 2);
-  else if (t === T.HIGH) c = n > 0.7 ? C.high2 : C.high;
-  else {
-    c = mix(C.g1, C.g2, 0.3 + (n - 0.5) * 0.5 + (0.5 - g.rain[i]) * 0.6);
-    c = mix(c, C.g3, Math.max(0, g.fert[i] - 0.6) * 0.9);
-    c = mix(c, C.up, Math.max(0, Math.min(1, (h - 0.14) / 0.16)) * 0.6);
-  }
-  const f = g.forest[i];
-  if (f) {
-    const m = hash(gx >> 1, gy >> 1, 3), thr = f === 2 ? 0.12 : 0.55;
-    if (m > thr) c = (px + py) % 3 === 2 && hash(gx, gy, 4) > 0.4 ? C.f3 : mix(C.f1, C.f2, hash(gx, gy, 5));
-  }
-  c = mix(c, [140, 140, 130], Math.max(0, 0.45 - g.warm[i]) * 0.5);
-  if (g.river[i]) { /* rivers are drawn as lines afterwards */ }
-  const s = shadeOf(i);
-  return [c[0] * s, c[1] * s, c[2] * s];
+  return (gg._fields = F);
 }
-
-// Smooth noise over art pixels, for pool shapes that are not speckle.
-function smooth(gx, gy, cell, k) {
-  const x = gx / cell, y = gy / cell, x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
-  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
-  const a = hash(x0, y0, k), b = hash(x0 + 1, y0, k), c = hash(x0, y0 + 1, k), d = hash(x0 + 1, y0 + 1, k);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-// Bog: tawny sedge and rushes with open pools, no trees, so it never reads as woods.
-function bogPixel(gx, gy, n, i) {
-  const w = smooth(gx, gy, 7, 21) * 0.65 + smooth(gx, gy, 2, 22) * 0.35;
-  const s = shadeOf(i) * 0.4 + 0.6;
-  let c;
-  if (w > 0.66) c = w > 0.7 && hash(gx, gy, 23) > 0.85 ? C.glint : mix(C.pool, C.poolDeep, Math.min(1, (w - 0.66) * 6));
-  else if (w > 0.62) c = C.poolEdge;                              // a wet margin round each pool
-  else if (hash(gx, gy, 24) > 0.9 && hash(gx, gy - 1, 24) <= 0.9) c = C.rush;   // rush tufts, a pixel tall
-  else if (hash(gx, gy + 1, 24) > 0.9) c = C.rush2;              // their dark foot
-  else c = mix(C.sedge, C.sedge2, hash(gx >> 1, gy, 25) * 0.8 + (n - 0.5) * 0.2);
-  c = mix(c, [140, 140, 130], Math.max(0, 0.45 - g.warm[i]) * 0.5);
-  return [c[0] * s, c[1] * s, c[2] * s];
-}
-
-
 // Where landArt draws a river tile's bend, in region tile units (its line runs from here to its parent's). The living map
 // keeps village homes off the drawn rivers with it.
 export function riverPt(k, W0 = W) { const x = k % W0, y = (k / W0) | 0; return [x + 0.5 + (hash(x, y, 31) - 0.5) * 0.7, y + 0.5 + (hash(x, y, 32) - 0.5) * 0.7]; }
 
 // The drawn land of a region, P art pixels a tile, with its rivers. Cached on the region.
-// part: { p, x0, y0, w, h } draws only that box of tiles at p art pixels a tile (the living map's finer land near
-// home); the speckle keeps the same grain as the whole map (hash on P0 pixels) so the two meet without a seam.
+// part: { p, x0, y0, w, h, fade } draws only that box of tiles at p art pixels a tile (the living map's land, finer round
+// home); fade: tiles over which its edge fades out, so a finer box lies on the coarser land without a seam.
 export function landArt(gg, part = null) {
-  const key = part ? `${part.p},${part.x0},${part.y0},${part.w},${part.h}` : '';
+  const key = part ? `${part.p},${part.x0},${part.y0},${part.w},${part.h},${part.fade || 0}` : '';
   if (!part && gg._art) return gg._art;
   if (part && gg._arts && gg._arts.has(key)) return gg._arts.get(key);
   g = gg;
-  const { p = P0, x0 = 0, y0 = 0, w = W, h = H } = part || {};
+  const { p = P0, x0 = 0, y0 = 0, w = W, h = H, fade = 0 } = part || {};
   P = p;
-  const k3 = P0 / P;
+  const F = fieldsOf(gg), { wat, sea, dep, wood, bog, rock, snow, shd } = F;
   const c = document.createElement('canvas'); c.width = w * P; c.height = h * P;
   const x2 = c.getContext('2d'), img = x2.createImageData(w * P, h * P), d = img.data;
-  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
-    if (x < 0 || y < 0 || x >= W || y >= H) continue;
-    const i = y * W + x;
-    for (let py = 0; py < P; py++) for (let px = 0; px < P; px++) {
-      const gx = Math.floor((x * P + px) * k3), gy = Math.floor((y * P + py) * k3);
-      // finer: each art pixel reads the tile a little off its own, by smooth noise, so shores and wood edges wander
-      // instead of stepping square tile by tile
-      let j = i, ppx = px, ppy = py;
-      if (part) {
-        const fx = x * P + px, fy = y * P + py;
-        const tx = Math.floor(x + (px + 0.5) / P + (smooth(fx, fy, P * 0.9, 41) - 0.5) * 1.1);
-        const ty = Math.floor(y + (py + 0.5) / P + (smooth(fx, fy, P * 0.9, 42) - 0.5) * 1.1);
-        if (tx >= 1 && ty >= 1 && tx < W - 1 && ty < H - 1) { j = ty * W + tx; ppx = ppy = 1; }
-      }
-      const col = landPixel(j, ppx, ppy, gx, gy);
-      const o = (((y - y0) * P + py) * w * P + (x - x0) * P + px) * 4;
-      d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255;
+  const fine = P >= 8, bankW = 1.5 / P, CS = 0.36;   // CS: a tree crown's cell, in tiles
+  let i00 = 0, i10 = 0, i01 = 0, i11 = 0, a00 = 0, a10 = 0, a01 = 0, a11 = 0;
+  const at = (u, v) => {   // set the blend weights for the point (u, v) in tile units
+    const fx = cl(u - 0.5, 0, W - 1.001), fy = cl(v - 0.5, 0, H - 1.001), x = fx | 0, y = fy | 0, a = fx - x, b = fy - y;
+    i00 = y * W + x; i10 = i00 + 1; i01 = i00 + W; i11 = i01 + 1;
+    a00 = (1 - a) * (1 - b); a10 = a * (1 - b); a01 = (1 - a) * b; a11 = a * b;
+  };
+  const bl = A => A[i00] * a00 + A[i10] * a10 + A[i01] * a01 + A[i11] * a11;
+  const wetAt = (u, v) => { at(u, v); return bl(wat); };
+  const S = 7;   // colour step: each channel laid in steps of S, dithered
+  for (let py = 0; py < h * P; py++) for (let px = 0; px < w * P; px++) {
+    const gx = x0 * P + px, gy = y0 * P + py, u = (gx + 0.5) / P, v = (gy + 0.5) / P;
+    const o = (py * w * P + px) * 4;
+    const th = BAYER[(gy & 3) * 4 + (gx & 3)];
+    const ti = (u | 0) + (v | 0) * W;
+    if (gg.landD[ti] >= 4 && gg.landD[ti] !== 255 || (gg.landD[ti] === 255 && F.wat[ti])) {   // open sea, well off any shore: no need to wander
+      const dd = F.dep[ti], k = cl(dd * 0.62 + (th - 0.5) * 1.1 + (sm(u, v, 0.8, 45) - 0.5) * 0.8 + 0.6, 0, WATER_T.length - 1) | 0;
+      let col = WATER_T[k];
+      if (fine && hash((gx / 5) | 0, gy, 60) > 0.997) col = mix(WATER_T[0], FOAM, 0.35);
+      d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2];
+      let al = 255;
+      if (fade) { const e = Math.min(px / P, py / P, w - px / P, h - py / P); if (e < fade) al = Math.round(255 * cl(e / fade - (sm(u, v, 0.6, 61) - 0.5) * 0.6, 0, 1)); }
+      d[o + 3] = al; continue;
     }
+    const wu = u + (sm(u, v, 1.3, 41) - 0.5) * 0.9 + (sm(u, v, 0.35, 43) - 0.5) * 0.22;
+    const wv = v + (sm(u, v, 1.3, 42) - 0.5) * 0.9 + (sm(u, v, 0.35, 44) - 0.5) * 0.22;
+    const n2 = sm(u, v, 0.8, 45);
+    at(wu, wv);
+    const ww = bl(wat);
+    let col;
+    if (ww > 0.5) {
+      const sw = bl(sea), dd = bl(dep);
+      if (fine && (wetAt(wu - bankW, wv) < 0.5 || wetAt(wu, wv - bankW) < 0.5)) col = th < 0.6 ? BANK : BANK_D;   // the earth bank on the far shores
+      else {
+        const k = cl(dd * (sw > 0.5 ? 0.62 : 0.9) + (th - 0.5) * 1.1 + (n2 - 0.5) * 0.8 + (sw > 0.5 ? 0.6 : 0.4), 0, WATER_T.length - 1) | 0;
+        col = WATER_T[k];
+        if (sw > 0.5 && ww < 0.56) col = th < 0.55 ? FOAM : FOAM_D;            // a broken line of foam where it laps
+        else if (sw > 0.5 && ww < 0.62 && th < 0.3) col = FOAM_D;
+        else if (fine && dd > 2.5 && hash((gx / 5) | 0, gy, 60) > 0.997) col = mix(WATER_T[0], FOAM, 0.35);   // a wave catching the light
+      }
+    } else {
+      const shade = bl(shd), bw = bl(bog) + (n2 - 0.5) * 0.35, rk = bl(rock) + (sm(u, v, 0.3, 46) - 0.5) * 0.7;
+      const sn = bl(snow) + (sm(u, v, 0.4, 47) - 0.5) * 0.6, wd = bl(wood) + (sm(u, v, 0.55, 48) - 0.5) * 0.5;
+      const base = [F.r[i00] * a00 + F.r[i10] * a10 + F.r[i01] * a01 + F.r[i11] * a11, F.gr[i00] * a00 + F.gr[i10] * a10 + F.gr[i01] * a01 + F.gr[i11] * a11, F.b[i00] * a00 + F.b[i10] * a10 + F.b[i01] * a01 + F.b[i11] * a11];
+      if (sn > 0.5 && rk > 0.2) {                                              // snow on the cold heights, grey in the shade
+        col = SNOW_T[cl((shade - 0.75) * 7 + th * 1.2, 0, SNOW_T.length - 1) | 0];
+      } else if (rk > 0.55) {                                                  // bare crag: grey stone, cracked
+        let k = (shade - 0.7) * 7 + (sm(u, v, fine ? 0.12 : 0.45, 49) - 0.5) * (fine ? 2.4 : 1.2) + th * (fine ? 1.2 : 0.6) + 0.4;
+        if (fine && hash(gx, gy, 50) > 0.9 && hash(gx, gy - 1, 50) <= 0.9) k -= 2.2;
+        col = ROCK_T[cl(k, 0, ROCK_T.length - 1) | 0];
+      } else if (bw > 0.5) {                                                   // bog: sedge, rush tufts and rounded pools
+        const q = sm(u, v, 0.5, 21) * 0.65 + sm(u, v, 0.17, 22) * 0.35;
+        if (q > 0.68) col = fine && q > 0.72 && hash(gx, gy, 23) > 0.9 ? C.glint : mix(C.pool, C.poolDeep, Math.min(1, (q - 0.68) * 6));
+        else if (q > 0.64) col = C.poolEdge;
+        else if (fine && hash(gx, gy, 24) > 0.92 && hash(gx, gy - 1, 24) <= 0.92) col = C.rush;
+        else if (fine && hash(gx, gy + 1, 24) > 0.92) col = C.rush2;
+        else col = mix(C.sedge, C.sedge2, sm(u, v, 0.2, 25) * 0.8 + (n2 - 0.5) * 0.3);
+        const s2 = 0.6 + shade * 0.4; col = [col[0] * s2, col[1] * s2, col[2] * s2];
+      } else if (wd > 0.5) {                                                   // woods: crowns lit from the west, dark between
+        const cx = u / CS, cy = v / CS, ix = Math.floor(cx), iy = Math.floor(cy);
+        let best = 9, bx = 0, by = 0;
+        for (let yy = iy - 1; yy <= iy + 1; yy++) for (let xx = ix - 1; xx <= ix + 1; xx++) {
+          if (wd < 0.7 && hash(xx, yy, 54) > (wd - 0.5) * 5) continue;           // thin at the wood's edge
+          const r = 0.5 + 0.28 * hash(xx, yy, 53), ox = xx + 0.15 + 0.7 * hash(xx, yy, 51) - cx, oy = yy + 0.15 + 0.7 * hash(xx, yy, 52) - cy;
+          const q = Math.hypot(ox, oy) / r; if (q < best) { best = q; bx = -ox / r; by = -oy / r; }
+        }
+        if (best < 1) {
+          const lit = -bx * 0.95 - by * 0.3;
+          col = LEAF[cl(3.6 + lit * 2.1 - best * best * 2.2 + (th - 0.5) * 1.1 + (shade - 1) * 5, 0, LEAF.length - 1) | 0];
+        } else if (wd > 0.62) col = LEAF[th < 0.5 ? 0 : 1];
+        else { const s2 = shade * 0.8; col = [base[0] * s2, base[1] * s2, base[2] * s2]; }
+      } else {                                                                 // open ground, shaded by the hills, in drifts
+        const s2 = shade * (1 + (n2 - 0.5) * 0.14) * (wd > 0.3 ? 1 - (wd - 0.3) * 0.5 : 1);
+        col = [base[0] * s2, base[1] * s2, base[2] * s2];
+        if (fine) {                                                            // tufts: a dark blade, its tip lit
+          if (hash(gx, gy, 70) > 0.93) col = [col[0] * 0.8, col[1] * 0.8, col[2] * 0.78];
+          else if (hash(gx, gy + 1, 70) > 0.93 && hash(gx, gy, 71) > 0.45) col = [col[0] * 1.13, col[1] * 1.13, col[2] * 1.08];
+          else if (hash(gx, gy, 72) > 0.996) col = hex(['#d8cfa6', '#c9b46a', '#a99ab0'][(hash(gx, gy, 73) * 3) | 0]);
+        }
+        if (ww > 0.44) col = th < 0.7 ? C.sand : C.sand2;                       // a lip of sand and shingle
+        else if (ww > 0.38 && th < 0.5) col = WET;                             // damp ground behind it
+      }
+    }
+    if (ww > 0.5) { d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; }   // water: its own steps already dithered
+    else { d[o] = Math.floor(col[0] / S + th) * S; d[o + 1] = Math.floor(col[1] / S + th) * S; d[o + 2] = Math.floor(col[2] / S + th) * S; }
+    let al = 255;
+    if (fade) { const e = Math.min(px / P, py / P, w - px / P, h - py / P); if (e < fade) al = Math.round(255 * cl(e / fade - (sm(u, v, 0.6, 61) - 0.5) * 0.6, 0, 1)); }
+    d[o + 3] = al;
   }
   x2.putImageData(img, 0, 0);
   x2.lineCap = 'round'; x2.lineJoin = 'round';
+  if (fade) x2.globalCompositeOperation = 'source-atop';   // rivers fade with the box's edge
   x2.translate(-x0 * P, -y0 * P);
   const pt = k => { const x = k % W, y = (k / W) | 0;
     return [(x + 0.5 + (hash(x, y, 31) - 0.5) * 0.7) * P, (y + 0.5 + (hash(x, y, 32) - 0.5) * 0.7) * P]; };
