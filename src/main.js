@@ -1,5 +1,6 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
+import { makeGrade } from './grade.js';
 import { generateWorld, SIZE, N, TILE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, drawGhost, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
@@ -41,6 +42,7 @@ const ISO = params.get('view') !== 'flat';   // the isometric view, the default;
 const view = document.getElementById('view');
 const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const grade = makeGrade(THREE, renderer);
 renderer.setClearColor(0xe9ddc1);
 view.appendChild(renderer.domElement);
 
@@ -1326,6 +1328,8 @@ refresh();
 
 // For the test script: read and set the camera, and drive the settlement.
 window.__isles = {
+  grade: (mix, edge) => { grade.mat.uniforms.uMix.value = mix; if (edge != null) grade.mat.uniforms.uEdge.value = edge; },
+  theWorld: () => world,
   region: () => inRegion(),
   toggleRegion: () => toggleRegion(),
   zoomOut: () => { const st = isoSteps(); cam.scale = st[0]; applyCamera(); },
@@ -1492,7 +1496,7 @@ function frame() {
   ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value);
   if (living) living.update(sim, { t, phase: choosing ? 0 : phasePeek ?? Math.min(1, acc / PERIOD), scale: cam.scale, homeFit: isoFit(), camera, region: inRegion() && !choosing,
     project: (x, y) => { const [a, b] = offScreen(x - snap.cx, y - snap.cy); return [VX + a, VY + b]; } });
-  renderer.render(scene, camera);
+  grade.render(scene, camera, ISO && settings.look !== false);
   requestAnimationFrame(frame);
 }
 frame();

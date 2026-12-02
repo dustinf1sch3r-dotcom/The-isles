@@ -49,6 +49,10 @@ const FOREST_T = ['#34502e', '#3a5631', '#405c35', '#466239', '#4d683d'].map(hex
 const WATER_T = ['#5a8bb0', '#4f80a8', '#46769f', '#3f6c97', '#3a658f', '#355e87', '#315780'].map(hex);
 const FORD_SHALLOW = hex('#6f98ad'), FORD_SHALLOW_L = hex('#83a8b4'), FORD_GRAVEL = hex('#9c9886'), FORD_STONE_L = hex('#bdb5a0'), FORD_STONE_D = hex('#6e6a5c'), FORD_RIPPLE = hex('#dce8ec'), FORD_MUD = hex('#8a7550'), FORD_MUD_D = hex('#6f5d3e');
 const SAND = hex('#b8a874'), SAND_D = hex('#9c9462'), WET = hex('#77845a'), FOAM = hex('#b4cad9'), FOAM_D = hex('#8fb0c9');
+// Iso (the painterly look): golden beaches with a wet band, teal shallows and foam where the sea laps
+const BEACH = ['#dcc28a', '#d2b47a', '#c6a66c', '#b8975f'].map(hex), BEACH_WET = hex('#a68a5a'), BEACH_WET_D = hex('#8f774d');
+const SHALLOW = ['#7fb4b0', '#6aa3a6', '#5a939f'].map(hex), SURF = hex('#e6eee6'), SURF_D = hex('#b9d2d2');
+function hashI(x, y, s) { let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
 function smallNoise(seed) {
   const r = makeRng(seed), T = new Float32Array(256 * 256);
   for (let i = 0; i < T.length; i++) T[i] = r();
@@ -120,21 +124,29 @@ function paintTerrain(g, world, rng, iso = false) {
   // a colour packed as one 32-bit pixel (bytes r, g, b, a in memory), kept on the colour's array
   const LE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
   const pack = col => col.p ?? (col.p = LE ? ((255 << 24) | (col[2] << 16) | (col[1] << 8) | col[0]) >>> 0 : ((col[0] << 24) | (col[1] << 16) | (col[2] << 8) | 255) >>> 0);
-  for (const col of [...WATER_T, ...FOREST_T, ...GRASS_T, FOAM, FOAM_D, SAND, SAND_D, WET]) pack(col);
+  for (const col of [...WATER_T, ...FOREST_T, ...GRASS_T, FOAM, FOAM_D, SAND, SAND_D, WET, ...BEACH, BEACH_WET, BEACH_WET_D, ...SHALLOW, SURF, SURF_D]) pack(col);
   const set = (i, col) => { d32[i >> 2] = col.p; };
+  const px = img.data, shadeSet = (i, r, g2, b, k) => { px[i] = Math.min(255, r * k); px[i + 1] = Math.min(255, g2 * k); px[i + 2] = Math.min(255, b * k); px[i + 3] = 255; };
   // The smooth fields (water, depth, woods, sward, shade) are worked out once per world pixel corner and
   // blended across the fine pixels between; only the dither and the tone steps are done per fine pixel.
   // (Done a column and a row at a time with the noise from noiseRows: the same sums as wAt, bil and nz per
   // point, in the same order, so the picture is unchanged; it is only quicker.)
-  const G = SIZE + 1, Wg = new Float32Array(G * G), Dg = new Float32Array(G * G), Fg = new Float32Array(G * G), Ng = new Float32Array(G * G), Sg = new Float32Array(G * G);
+  const G = SIZE + 1, Bg = new Float32Array(G * G), Wg = new Float32Array(G * G), Dg = new Float32Array(G * G), Fg = new Float32Array(G * G), Ng = new Float32Array(G * G), Sg = new Float32Array(G * G);
   {
     const rows = [[0, 0, 9], [500, 0, 4], [0, 900, 22], [200, 300, 7], [0, 0, 3], [0, 0, 30], [77, 11, 5]].map(([ox, oy, c]) => noiseRows(nz, G, ox, oy, c));
     const [n9, n4, n22, n7, n3, n30, n5] = rows.map(() => new Float64Array(G));
     // per tile, clamped at the map's edge: water, depth, woods and shade
-    const M = N + 2, tW = new Float64Array(M * M), tD = new Float64Array(M * M), tF = new Float64Array(M * M), tS = new Float64Array(M * M);
+    const M = N + 2, tB = new Float64Array(M * M), tW = new Float64Array(M * M), tD = new Float64Array(M * M), tF = new Float64Array(M * M), tS = new Float64Array(M * M);
     for (let y = -1; y <= N; y++) for (let x = -1; x <= N; x++) {
       const k = (y + 1) * M + x + 1;
       tW[k] = tAt(x, y) === WATER ? 1 : 0; tD[k] = dep(x, y); tF[k] = isF(x, y); tS[k] = shd(x, y);
+      // open water (sea or lake, not a river) within a tile: the shore there is a beach
+      let b = 0;
+      if (iso) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const X = cl(x + dx, 0, N - 1), Y = cl(y + dy, 0, N - 1), q = Y * N + X;
+        if (tiles[q] === WATER && (!world.wkind || world.wkind[q] !== 3)) b = 1;
+      }
+      tB[k] = b;
     }
     // where each grid line falls between tile centres (as bil and coastField work it out)
     const cell = new Int32Array(G), frac = new Float64Array(G);
@@ -145,6 +157,7 @@ function paintTerrain(g, world, rng, iso = false) {
       rows[0](gy, n9); rows[1](gy, n4); rows[2](gy, n22); rows[3](gy, n7); rows[4](gy, n3); rows[5](gy, n30); rows[6](gy, n5);
       for (let gx = 0; gx < G; gx++) {
         const j = gy * G + gx, u = frac[gx], k = ky + cell[gx];
+        Bg[j] = lerp2(tB, k, u, v);
         Wg[j] = lerp2(tW, k, u, v) + (n9[gx] - 0.5) * 0.5 + (n4[gx] - 0.5) * 0.22;
         Dg[j] = lerp2(tD, k, u, v) + (n22[gx] - 0.5) * 1.2;
         Fg[j] = lerp2(tF, k, u, v) + (n7[gx] - 0.5) * 0.55 + (n3[gx] - 0.5) * 0.18;
@@ -157,6 +170,7 @@ function paintTerrain(g, world, rng, iso = false) {
   const X0 = new Int32Array(W), XU = new Float64Array(W);
   for (let f = 0; f < W; f++) { const p = Math.max(0, (f + 0.5) / RES - 0.5), p0 = Math.min(G - 2, p | 0); X0[f] = p0; XU[f] = p - p0; }
   const WL = WATER_T.length - 1, FL = FOREST_T.length - 1;
+  const n2w = (fx, fy) => { const x0 = X0[fx], u = XU[fx], y0 = X0[fy], vv = XU[fy], j = y0 * G + x0; return Ng[j] * (1 - u) * (1 - vv) + Ng[j + 1] * u * (1 - vv) + Ng[j + G] * (1 - u) * vv + Ng[j + G + 1] * u * vv; };
   // Iso: the water lies a little below the grass, so where land is to the north or west of it (the far side,
   // seen from the south-east) a thin earthen bank shows: a dark lip at the top, earth, then damp earth at the foot.
   const wFine = (fx, fy) => {
@@ -203,13 +217,23 @@ function paintTerrain(g, world, rng, iso = false) {
     const a00 = (1 - u) * (1 - vv), a10 = u * (1 - vv), a01 = (1 - u) * vv, a11 = u * vv;
     const i = (fy * W + fx) * 4, th = BAYER[b4 + (fx & 3)];
     const w = Wg[j00] * a00 + Wg[j10] * a10 + Wg[j01] * a01 + Wg[j11] * a11;
-    if (w > 0.5 && iso) { const bc = isoBank(fx, fy, th); if (bc) { set(i, bc); continue; } }
+    if (w > 0.5 && iso && Bg[j00] * a00 + Bg[j10] * a10 + Bg[j01] * a01 + Bg[j11] * a11 <= 0.4) { const bc = isoBank(fx, fy, th); if (bc) { set(i, bc); continue; } }
     if (w > 0.5) {
       // water: shallow and lighter near the shore, deeper and darker out to sea, banded with a dither
       const dd = Dg[j00] * a00 + Dg[j10] * a10 + Dg[j01] * a01 + Dg[j11] * a11;
       const k = cl(dd * 1.15 + th * 1.0 - 0.5 + (iso ? 0.9 : 0), 0, WL) | 0;
       let col = WATER_T[k];
-      if (iso) { if (w < 0.6 && th < 0.5) col = FOAM_D; set(i, col); continue; }   // sunk a little: a thin wash where it laps
+      if (iso) {
+        const bb = Bg[j00] * a00 + Bg[j10] * a10 + Bg[j01] * a01 + Bg[j11] * a11;
+        if (bb > 0.4) {
+          // off a beach: surf breaking on the sand, a band of teal shallows, a second line of foam further out
+          const wob = (hashI(fx >> 3, fy >> 3, 3) - 0.5) * 0.02;
+          if (w < 0.525 + wob) { set(i, th < 0.65 ? SURF : SURF_D); continue; }
+          if (w < 0.62) { set(i, SHALLOW[w < 0.565 ? 0 : th < 0.5 ? 0 : 1]); continue; }
+          if (w < 0.74) { const fo = Math.abs(w - 0.67 - (n2w(fx, fy) - 0.5) * 0.05) < 0.006; set(i, fo && th < 0.7 ? SURF_D : SHALLOW[w < 0.68 ? 1 : th < 0.5 ? 2 : 1]); continue; }
+        }
+        if (w < 0.6 && th < 0.5) col = FOAM_D; set(i, col); continue;   // sunk a little: a thin wash where it laps
+      }
       if (w < 0.56) col = th < 0.6 ? FOAM : FOAM_D;            // a broken line of foam where it laps
       else if (w < 0.64 && th < 0.35) col = FOAM_D;
       set(i, col); continue;
@@ -219,10 +243,25 @@ function paintTerrain(g, world, rng, iso = false) {
       const k = cl((f - 0.5) * 3 + n2 * 2.4 + th * 1.2 - 0.6, 0, FL) | 0;
       set(i, FOREST_T[FL - k]); continue;
     }
+    const bb = iso ? Bg[j00] * a00 + Bg[j10] * a10 + Bg[j01] * a01 + Bg[j11] * a11 : 0;
+    if (bb > 0.4) {
+      // a beach: wet sand at the water, dry golden sand above it, and the turf's ragged edge behind
+      const wide = 0.2 * Math.min(1, (bb - 0.4) * 2.5), edge = 0.44 - wide + (n2 - 0.6) * 0.06;
+      if (w > 0.47) { set(i, th < 0.55 ? BEACH_WET : BEACH_WET_D); continue; }
+      if (w > edge) { const k2 = cl((w - edge) / (0.47 - edge) * 2.2 + th * 1.4 - 0.5 + (hashI(fx >> 1, fy, 21) - 0.5) * 0.8, 0, 3) | 0; set(i, BEACH[k2]); continue; }
+      if (w > edge - 0.03 && th < 0.5) { set(i, GRASS_T[0]); continue; }
+    }
     // grass: the old tile shades, blended smooth, with drifts of lighter and darker sward
     const s = Sg[j00] * a00 + Sg[j10] * a10 + Sg[j01] * a01 + Sg[j11] * a11;
-    let v = s * 3.2 + (n2 - 0.6) * 3 + th * 1.1 + 1.6;
+    let v = s * 3.2 + (n2 - 0.6) * 3 + th * 1.1 + 1.6, bl = 1;
     if (f > 0.3) v -= (f - 0.3) * 9;                            // the woods' shade spills onto the grass
+    if (iso) {
+      // blades of grass, standing up on the screen (along the map's diagonal, toward the north-west): short strokes,
+      // each a little lighter or darker than the sward, lit at the tip
+      const dg = fx - fy, al = fx + fy, L = 5, off = (hashI(dg, 0, 11) * L) | 0, sg = Math.floor((al + off) / L), pos = (al + off) - sg * L;
+      const r = hashI(dg, sg, 12);
+      bl = (0.92 + (n2 - 0.6) * 0.3) * (1 + (r - 0.5) * 0.3 + (r > 0.6 && pos < 2 ? 0.14 : 0) - (r < 0.35 && pos > 1 ? 0.12 : 0));
+    }
     let col = GRASS_T[cl(v, 0, GRASS_T.length - 1) | 0];
     if (soilMap && w <= 0.44) {
       const { ch, at } = soilMap, rk = at(ch[4], fx, fy) + (n2 - 0.6) * 0.5;
@@ -230,11 +269,11 @@ function paintTerrain(g, world, rng, iso = false) {
       const gd = at(ch[0], fx, fy), tn = at(ch[1], fx, fy), mo = at(ch[2], fx, fy), wt = at(ch[3], fx, fy);
       if (wt > 0.5 && th < 0.12 + (n2 - 0.6) * 0.4) { set(i, REED); continue; }
       const tint = wt > 0.3 ? [FEN, (wt - 0.3) * 0.8] : mo > 0.3 ? [HEATH, (mo - 0.3) * 0.75] : tn > 0.3 ? [DUN, (tn - 0.3) * 0.6] : gd > 0.3 ? [RICH, (gd - 0.3) * 0.45] : null;
-      if (tint && w <= 0.38) { d32[i >> 2] = blend(col, tint[0], Math.min(0.5, tint[1])); continue; }
+      if (tint && w <= 0.38) { if (bl !== 1) { const t2 = Math.min(0.5, tint[1]), q = tint[0]; shadeSet(i, col[0] + (q[0] - col[0]) * t2, col[1] + (q[1] - col[1]) * t2, col[2] + (q[2] - col[2]) * t2, bl); } else d32[i >> 2] = blend(col, tint[0], Math.min(0.5, tint[1])); continue; }
     }
     if (w > 0.44) col = th < 0.7 ? SAND : SAND_D;               // a lip of sand and shingle
     else if (w > 0.38) col = th < 0.5 ? WET : col;              // damp ground behind it
-    set(i, col);
+    if (bl !== 1) shadeSet(i, col[0], col[1], col[2], bl); else set(i, col);
   }}
   g.putImageData(img, 0, 0);
   // tufts, in fine pixels: a dark blade or two with a sunlit tip, a few low flowers, leaf litter in the woods,
@@ -256,8 +295,8 @@ function paintTerrain(g, world, rng, iso = false) {
     const x = rng.int(0, SIZE - 8), y = rng.int(0, SIZE - 1) + rng.int(0, RES - 1) * h;
     if (tiles[Math.floor(y / T) * N + Math.floor(x / T)] !== WATER || depth[Math.floor(y / T) * N + Math.floor(x / T)] < 2) continue;
     const L = rng.int(3, 7);
-    g.fillStyle = rng.chance(0.5) ? 'rgba(120,160,195,0.5)' : 'rgba(40,75,110,0.45)'; g.fillRect(x, y, L, h);
-    if (rng.chance(0.5)) { g.fillStyle = 'rgba(150,185,215,0.35)'; g.fillRect(x + 1, y - h, L - 2, h); }
+    g.fillStyle = rng.chance(0.5) ? (iso ? 'rgba(120,160,195,0.22)' : 'rgba(120,160,195,0.5)') : 'rgba(40,75,110,0.45)'; g.fillRect(x, y, L, h);
+    if (rng.chance(0.5)) { g.fillStyle = iso ? 'rgba(150,185,215,0.15)' : 'rgba(150,185,215,0.35)'; g.fillRect(x + 1, y - h, L - 2, h); }
   }
 }
 
