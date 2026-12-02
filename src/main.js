@@ -8,6 +8,7 @@ import { makeUI } from './ui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
+import { openCard, answerCard, setReeve } from './voices.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
 import { placeOn, refusal, preview, STRIPS } from './place.js';
@@ -983,6 +984,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'l') bars.tab('ledger');
   else if (k === 'j') bars.tab('jobs');
   else if (k === 't') bars.tab('trade');
+  else if (k === 'v') bars.tab('folk');
   else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; refresh(); } }
   else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; refresh(); } }
   else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; refresh(); } }
@@ -1254,10 +1256,13 @@ function pastureWords(p) {
   if (p.tended < 0.5) return `${of}. ${p.flock} beasts, untended: they stray and sicken.`;
   return `${of}. ${p.flock} beasts${p.flock < bears * 0.75 ? `, filling toward ${bears}` : ''}.`;
 }
+let cardWas = 1;   // the speed to go on at once a card is answered
 function runSeasons(n, onClock = false) {
   const said = [];
   for (let k = 0; k < n; k++) said.push(...(step(sim, world) || []));
   saveSim();
+  // a petition or a happening waits for the player's answer: the clock stops until it is given (voices.js)
+  if (onClock && openCard(sim)) { cardWas = ui.speed || cardWas; ui.speed = 0; acc = 0; refresh(); return; }
   if (onClock && settings.autoPause) {
     for (const line of said) {
       const g = GREAT.find(([re]) => re.test(line));
@@ -1288,6 +1293,10 @@ const bars = makeUI(view, {
   setSetting,
   save: () => saveSim(),
   answerAsk: give => { answerAsk(sim, give); saveSim(); refresh(); },
+  world: () => world,
+  // the answer to a petition or a happening: what came of it in the banner, then the clock goes on as it was
+  answerCard: i => { const c = openCard(sim), t = answerCard(sim, i); saveSim(); if (c && t) bars.banner(c.title, t); setSpeed(cardWas || 1); },
+  setReeve: on => { setReeve(sim, on); saveSim(); refresh(); },
   ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
   reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
   begin,
@@ -1303,6 +1312,8 @@ refresh();
 window.__isles = {
   startMap: () => startScreen(),
   sim: () => sim,
+  card: () => openCard(sim),
+  answerCard: i => { answerCard(sim, i); saveSim(); refresh(); },
   waymark: () => (sim.neighbours && sim.neighbours[0] ? waymarkAt(world, sim.neighbours[0]) : null),
   begin: start => begin(start),
   choosing: () => choosing,
@@ -1387,7 +1398,7 @@ let lastT = 0;
 function frame() {
   const t = clock.getElapsedTime();
   const dt = Math.min(0.5, t - lastT); lastT = t;
-  if (ui.speed && !choosing) {
+  if (ui.speed && !choosing && !openCard(sim)) {
     acc += dt * ui.speed;
     if (acc >= PERIOD) { acc -= PERIOD; runSeasons(1, true); }
   }

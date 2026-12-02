@@ -511,3 +511,12 @@ The old phases from 4 on are replaced by this order (settled 2026-12-01, after t
     with each other (up to 2 runs a year), daughter villages of about 25 folk within 5 days, ruins until
     resettled by a daughter party, hunger asks remembered, the Trade tab lists known villages with runs to
     any within 9 days, and the slower pace.
+
+### Voices, a reeve and happenings, phase 3 (overnight draft, 2026-12-02, awaiting Dustin's OK)
+
+Built while Dustin slept, with the picks made in line with this doc and the design review; each is listed in the draft
+PR so it can be changed. Five voices (the elders, the young, the field folk, herders and boatmen, the crafts) with moods
+from what the sim already counts; the heart sways work and births a little; the very unhappy leave for the biggest near
+village. Petitions are promises checked against the map. Eight happenings, likelier in easy years, each a card that stops
+the clock with the reeve's advice. The reeve runs the jobs board on new games and proposes works. Growth marks are not in
+this draft; they come next, before founding.
