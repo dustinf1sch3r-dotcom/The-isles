@@ -26,16 +26,30 @@ export function regionOf(seed) {
   return regions.get(seed);
 }
 
+// the world's own noise, one set per seed, wide enough not to repeat across the whole region (300 x 4.8 home tiles)
+const noises = new Map();
+function noisesOf(seed) {
+  if (!noises.has(seed)) {
+    const rng = makeRng(seed * 131 + 3), W = c => valueNoise(rng, c, 512);
+    noises.set(seed, { n1: W(3.5), n2: W(9), n3: W(9), n4: W(3.5), nW: W(5), nWy: W(5), nR: W(6), nRy: W(6), nC: W(4), nS: W(5), nH: W(7) });
+  }
+  return noises.get(seed);
+}
 // `which` is a site index, or { spare: k } for a spare site (a living village's daughter ground): no start, no first neighbour.
 export function homeLand(g, which) {
-  const spare = typeof which === 'object' && which ? which.spare : -1;
-  const siteIndex = spare >= 0 ? -1 : which;
-  const s = spare >= 0 ? g.spare[spare] : g.sites[siteIndex];
-  const start = spare >= 0 ? null : (g.starts || []).find(q => q.site === siteIndex);
-  const rng = makeRng(g.seed * 131 + (spare >= 0 ? 100000 + spare : siteIndex) * 7 + 3);
-  const n1 = valueNoise(rng, 3.5), n2 = valueNoise(rng, 9), n3 = valueNoise(rng, 9), n4 = valueNoise(rng, 3.5);
-  const nW = valueNoise(rng, 5), nWy = valueNoise(rng, 5), nR = valueNoise(rng, 6), nRy = valueNoise(rng, 6);
-  const nC = valueNoise(rng, 4), nS = valueNoise(rng, 5), nH = valueNoise(rng, 7);
+  // { at: {x, y} }: wild land round region tile (x, y), no village (a square of the seamless world, patches.js)
+  const wild = typeof which === 'object' && which && which.at ? true : false;
+  const spare = typeof which === 'object' && which && which.spare != null ? which.spare : -1;
+  const siteIndex = spare >= 0 || wild ? -1 : which;
+  const s = wild ? which.at : spare >= 0 ? g.spare[spare] : g.sites[siteIndex];
+  const start = spare >= 0 || wild ? null : (g.starts || []).find(q => q.site === siteIndex);
+  // One pattern for the whole world (Dustin 2026-12-02): the noise is read at the tile's place in the world, not on
+  // this map, so the land of two maps side by side runs on across the join (rivers, shores, woods, soil).
+  const Z = noisesOf(g.seed);
+  const OX = (s.x + 0.5) * SCALE - N / 2, OY = (s.y + 0.5) * SCALE - N / 2;
+  const at = f => (x, y) => f(x + OX, y + OY);
+  const n1 = at(Z.n1), n2 = at(Z.n2), n3 = at(Z.n3), n4 = at(Z.n4), nW = at(Z.nW), nWy = at(Z.nWy), nC = at(Z.nC), nS = at(Z.nS), nH = Z.nH;
+  const nR = (x, y) => Z.nR(x + OX * 1.3, y + OY * 1.3), nRy = (x, y) => Z.nRy(x + OX * 1.3, y + OY * 1.3);
   // region coordinates of a home tile's centre, and back
   const rX = tx => s.x + 0.5 + (tx + 0.5 - N / 2) / SCALE, rY = ty => s.y + 0.5 + (ty + 0.5 - N / 2) / SCALE;
   const hX = rx => (rx - s.x - 0.5) * SCALE + N / 2, hY = ry => (ry - s.y - 0.5) * SCALE + N / 2;
@@ -84,8 +98,8 @@ export function homeLand(g, which) {
 
   // The village stands on the nearest dry ground to the site, five tiles clear of water each way.
   // (A wide dry ring if there is one within a few tiles, for the village's lanes and closes; else a narrower one.)
-  let centre = { tx: N / 2, ty: N / 2 };
-  for (const [R, far] of [[9, 8], [7, 12], [5, 40]]) {
+  let centre = wild ? { tx: -1000, ty: -1000 } : { tx: N / 2, ty: N / 2 };   // wild land: no village, no clearing
+  for (const [R, far] of wild ? [] : [[9, 8], [7, 12], [5, 40]]) {
     let bestD = far + 0.01, got = null;
     for (let ty = 12; ty < N - 12; ty++) for (let tx = 12; tx < N - 12; tx++) {
       const d = Math.hypot(tx - N / 2, ty - N / 2); if (d >= bestD) continue;
@@ -174,13 +188,13 @@ export function homeLand(g, which) {
   // Main roads head for the nearest villages on the same isle; the rest of the four go where the land is.
   const isle = g.isle[s.y * RW + s.x];
   const towards = g.sites.map((o, k) => ({ o, k, d: Math.hypot(o.x - s.x, o.y - s.y) }))
-    .filter(q => q.k !== siteIndex && q.d <= 48 && g.isle[q.o.y * RW + q.o.x] === isle).sort((a, b) => a.d - b.d).slice(0, 3)
+    .filter(q => !wild && q.k !== siteIndex && q.d <= 48 && g.isle[q.o.y * RW + q.o.x] === isle).sort((a, b) => a.d - b.d).slice(0, 3)
     .map(q => ({ ang: Math.atan2(q.o.y - s.y, q.o.x - s.x), to: q.k }));
 
   // A dock where the sea or a lake is in reach, its water to the east or west (the pier runs out east-west).
   // The open sea comes first (boats reach other villages from it); a lake only where no sea is in reach.
   let dock = null;
-  for (const kinds of [[WK.SEA], [WK.LAKE]]) {
+  for (const kinds of wild ? [] : [[WK.SEA], [WK.LAKE]]) {
     let dockD = 41;
     const open = (i) => tiles[i] === 1 && kinds.includes(wkind[i]);
     for (let ty = 6; ty < N - 6; ty++) for (let tx = 2; tx < N - 2; tx++) {
@@ -199,12 +213,12 @@ export function homeLand(g, which) {
   // The first neighbour for each start (trade plan P1): boats reach it only from a dock on the open sea.
   const seaDock = !!dock && wkind[dock.ty * N + dock.tx + dock.dir * 3] === WK.SEA;
   const neighbours = {};
-  for (const k of spare >= 0 ? [] : ['farm', 'fish', 'band']) {
+  for (const k of spare >= 0 || wild ? [] : ['farm', 'fish', 'band']) {
     // a band settles where it will and may have no boats: its neighbour is one it can walk to, where there is one
     const nb = (k === 'band' && neighbourFor(g, siteIndex, k, false)) || neighbourFor(g, siteIndex, k, seaDock);
     if (!nb) continue;
     const o = g.sites[nb.site];
     neighbours[k] = { ...nb, climate: climateOf(g, nb.site), name: o.name, kind: o.kind, folk: o.folk, plenty: o.plenty.slice(), short: o.short.slice(), rough: JSON.parse(JSON.stringify(o.rough)) };
   }
-  return { site: spare >= 0 ? null : siteIndex, spare: spare >= 0 ? spare : undefined, regionSeed: g.seed, climate: spare >= 0 ? climateAt(g, s.x, s.y, 3) : climateOf(g, siteIndex), start: start ? start.start : null, tiles, wkind, soil, rock, moor, high, centre, plan, added, towards, dock, neighbours };
+  return { wild, site: spare >= 0 || wild ? null : siteIndex, spare: spare >= 0 ? spare : undefined, regionSeed: g.seed, climate: spare >= 0 || wild ? climateAt(g, s.x, s.y, 3) : climateOf(g, siteIndex), start: start ? start.start : null, tiles, wkind, soil, rock, moor, high, centre, plan, added, towards, dock, neighbours };
 }

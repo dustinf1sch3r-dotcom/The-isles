@@ -46,6 +46,7 @@ function wobble(rng, ax, ay, bx, by, step, amp) {
 // exactly as before (old saves load on it).
 export function generateWorld(seed, land = null) {
   const rng = makeRng(seed);
+  const wild = !!(land && land.wild);   // a square of wild land for the seamless world: no village, roads, mill or dock
   const tiles = new Uint8Array(N * N);
   const shade = new Uint8Array(N * N);
 
@@ -100,7 +101,7 @@ export function generateWorld(seed, land = null) {
   let mainAngles = [a0, a0 + Math.PI + rng.range(-0.35, 0.35), a0 + Math.PI / 2 + rng.range(-0.3, 0.3), a0 - Math.PI / 2 + rng.range(-0.3, 0.3)];
   let toSite = [];
   if (land) { mainAngles = roadAngles(land, rng, cx, cy, stopsRoad); toSite = roadAngles.to; }
-  for (const [k, a] of mainAngles.entries()) {
+  for (const [k, a] of wild ? [] : mainAngles.entries()) {
     const [ex, ey, sea] = toEdge(a);
     roads.push({ kind: 'road', w: 9, pts: wobble(rng, cx, cy, ex, ey, 90, 22), sea, ang: a, ...(toSite[k] != null ? { to: toSite[k] } : {}) });
   }
@@ -127,7 +128,7 @@ export function generateWorld(seed, land = null) {
 
   // Farmsteads with footpaths to the nearest road.
   const farms = [];
-  for (let k = 0, tries = 0; k < 6 && tries < 200; tries++) {
+  for (let k = 0, tries = 0; k < (wild ? 0 : 6) && tries < 200; tries++) {
     const a = rng.range(0, 6.28), r = rng.range(22, 38) * TILE;
     const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
     if (!onLand(x, y) || (land ? [[-3, 0], [3, 0], [0, -3], [0, 3]].some(([a, b]) => isWaterTile(Math.floor(x / TILE) + a, Math.floor(y / TILE) + b) || rock[Math.floor(y / TILE) * N + Math.floor(x / TILE)])
@@ -169,7 +170,7 @@ export function generateWorld(seed, land = null) {
   };
 
   // Windmill at the village edge, off the roads.
-  for (let tries = 0; tries < 100; tries++) {
+  for (let tries = 0; tries < (wild ? 0 : 100); tries++) {
     const a = rng.range(0, 6.28), r = villageR * rng.range(0.85, 1.1);
     const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
     if (!onLand(x, y) || roadDist(x, y).d < 24) continue;
@@ -180,7 +181,7 @@ export function generateWorld(seed, land = null) {
   }
 
   const want = rng.int(60, 85);
-  for (let tries = 0; tries < 6000 && houses.length < want; tries++) {
+  for (let tries = 0; tries < 6000 && houses.length < (wild ? 0 : want); tries++) {
     const r = roads[rng.int(0, roads.length - 1)];
     if (r.kind === 'track') continue;
     const i = rng.int(0, r.pts.length - 2);
@@ -230,7 +231,7 @@ export function generateWorld(seed, land = null) {
     const r2 = makeRng(seed * 31 + 7);
     const treeNear = (x, y, rad) => objects.some(o => o.type === 'tree' && Math.abs(o.x - x) < rad + 5 && Math.abs(o.y - y) < rad + 5 && Math.hypot(o.x - x, o.y - y) < rad + 4);
     const base = houses.length;
-    for (let tries = 0; tries < 9000 && houses.length < base + 170; tries++) {
+    for (let tries = 0; tries < (wild ? 0 : 9000) && houses.length < base + 170; tries++) {
       const r = roads[r2.int(0, roads.length - 1)];
       const i = r2.int(0, r.pts.length - 2), t = r2();
       const ax = r.pts[i][0], ay = r.pts[i][1], bx = r.pts[i + 1][0], by = r.pts[i + 1][1];

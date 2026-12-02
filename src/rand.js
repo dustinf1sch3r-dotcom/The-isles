@@ -21,8 +21,8 @@ export function makeRng(seed) {
 }
 
 // Smooth value noise on a lattice; returns f(x, y) in [0, 1].
-export function valueNoise(rng, cell) {
-  const size = 64, table = new Float32Array(size * size);
+export function valueNoise(rng, cell, size = 64) {
+  const table = new Float32Array(size * size);
   for (let i = 0; i < table.length; i++) table[i] = rng();
   const at = (i, j) => table[((j % size + size) % size) * size + ((i % size + size) % size)];
   const s = t => t * t * (3 - 2 * t);

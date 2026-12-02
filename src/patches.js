@@ -1,73 +1,71 @@
-// The seamless world (Dustin 2026-12-02): the living villages round home drawn at home-map detail where the view
-// is, so the player can pan from home across the land and watch a daughter or a neighbour live.
-// Each village nearby is a patch: its own land as a home map (look.js visitWorld), laid out from its rough
-// numbers as a visit is (syncLook), drawn with the home map's own art at half the pixels (32 a tile), clipped to
-// the ground nearer it than any other village and off the home map, and placed where it lies on the region.
-// At most MAX patches stand at once (nearest the view first), built one a frame, dropped when far; a patch is
-// laid out again each season (its new fields and cottages), its fields redrawn for the season.
-// Only home runs the full sim; fogged villages (not live) are never drawn this close.
+// The seamless world (Dustin 2026-12-02): all the land round the view drawn as the home map is, so the player can
+// pan from home across the land and watch a daughter or a neighbour live.
+// The world is laid in squares the size of the home map, lined up with it (homeLand's { at } land: the same
+// world-wide noise as every home map, so rivers and shores run on across the joins), each a home map with no
+// village (world.js `wild`). On them each village we see stands as a patch: its own land (look.js visitWorld),
+// laid out from its rough numbers as a visit is (syncLook), cut to a round of RV tiles that fades at its edge.
+// Drawn with the home map's art at PR canvas px a world px; built one a frame, nearest first, dropped when far.
+// Only home runs the full sim; land in the fog is never drawn this close.
 import { visitWorld, syncLook } from './look.js';
 import { drawGround, drawFields, drawWorks, toTexture } from './art.js';
 import { drawTreeIso } from './isoart.js';
 import { makeBlocks, cottageKind, hutKind, bodiesOf, windmillTower, snapTurn } from './blocks.js';
-import { HOUSE_SIZES } from './world.js';
+import { HOUSE_SIZES, generateWorld } from './world.js';
 import { settlementPaths, footprint } from './tracks.js';
 import { plantedTiles, FARM_CORE } from './sim.js';
 import { THATCHED } from './art.js';
-import { SCALE } from './homeland.js';
+import { SCALE, homeLand } from './homeland.js';
 import { W as RW } from './region/gen.js';
 
-export const MAX = 9;           // patches standing at once (Dustin's pick: home plus 8 about it, the home map being one)
-const PR = 1.5;                 // canvas px a world px in a patch (the home map has 4): 24 px a tile, to keep memory down
-const RP = 48;                  // a patch reaches this many home tiles from its village at most
-const LOAD = 1.6, DROP = 2.6;   // in home maps from the view's middle: build within LOAD, drop past DROP
+export const MAX = 8;           // squares of wild land standing at once (the home map is a ninth)
+const MAXV = 6;                 // villages drawn close at once
+const PR = 1.5;                 // canvas px a world px (the home map has 4): 24 px a tile, to keep memory down
+const RV = 30;                  // a village's patch reaches this many home tiles from its middle, fading the last few
+const LOAD = 1.25;              // in home maps from the view's middle: drawn within LOAD, dropped once past it
 
 export function makePatches(THREE, scene, o) {
   const { seed, g, toData, wy, patch, SIZE, N, TILE, home } = o;
-  const patches = new Map();   // id -> patch
-  const worlds = new Map();    // id -> its land (kept while the patch stands)
+  const RS = N / SCALE;            // region tiles a square spans (20)
+  const all = new Map();           // key -> entry (a square 'c:i,j' or a village 'v:id')
   const treeArt = [0, 1, 2, 3].map(v => { const c = drawTreeIso(v, 1); return { c, t: toTexture(c) }; });
-  let seasonWas = -1, lastMs = 0, mesh_bytes = 0;
+  let lastMs = 0, bytes = 0;
 
-  // where village nb's home-map point (x, y) lies in the home's data units
-  const offOf = nb => { const [x, y] = toData(nb.x + 0.5, nb.y + 0.5); return [x - SIZE / 2, y - SIZE / 2]; };
-  // a village we see now: live (near home, traded with, ours), or standing on land we have seen; never in the fog
+  // an entry's middle in region tiles, and where its map's (0, 0) lies in the home's data units
+  const offOf = c => { const [x, y] = toData(c.x + 0.5, c.y + 0.5); return [x - SIZE / 2, y - SIZE / 2]; };
   const usable = (state, nb, mask) => !nb.dead && nb.id !== 0 && (nb.site != null || nb.spare != null)
     && (!state.known || !!(state.known.live && state.known.live[nb.id]) || !!(mask && mask[nb.y * RW + nb.x]));
 
-  // which of the patch's tiles it draws: within RP, nearer it than any other village or home, off the home map
-  function maskOf(state, nb) {
-    const [ox, oy] = offOf(nb), others = [[home.x, home.y], ...(state.neighbours || []).filter(q => q !== nb && !q.dead).map(q => [q.x, q.y])];
-    const keep = new Uint8Array(N * N);
+  // which tiles an entry draws: off the home map, on land we have seen; a village only its round
+  function maskOf(E, mask) {
+    const [ox, oy] = offOf(E.c), keep = new Uint8Array(N * N);
     let x0 = N, y0 = N, x1 = -1, y1 = -1;
     for (let ty = 0; ty < N; ty++) for (let tx = 0; tx < N; tx++) {
-      const d = Math.hypot(tx + 0.5 - N / 2, ty + 0.5 - N / 2);
-      if (d > RP) continue;
+      if (E.nb && Math.hypot(tx + 0.5 - N / 2, ty + 0.5 - N / 2) > RV) continue;
       const hx = (tx + 0.5) * TILE + ox, hy = (ty + 0.5) * TILE + oy;
-      if (hx > -TILE && hx < SIZE + TILE && hy > -TILE && hy < SIZE + TILE) continue;   // the home map draws its own
-      const rx = nb.x + 0.5 + (tx + 0.5 - N / 2) / SCALE, ry = nb.y + 0.5 + (ty + 0.5 - N / 2) / SCALE;
-      const mine = Math.hypot(rx - nb.x - 0.5, ry - nb.y - 0.5);
-      if (others.some(([x, y]) => Math.hypot(rx - x - 0.5, ry - y - 0.5) < mine)) continue;
-      keep[ty * N + tx] = 1;
+      if (hx > 0 && hx < SIZE && hy > 0 && hy < SIZE) continue;   // the home map draws its own
+      const rx = Math.floor(E.c.x + 0.5 + (tx + 0.5 - N / 2) / SCALE), ry = Math.floor(E.c.y + 0.5 + (ty + 0.5 - N / 2) / SCALE);
+      if (rx < 0 || ry < 0 || rx >= RW || ry >= RW) continue;
+      if (mask && !mask[ry * RW + rx]) continue;
+      keep[ty * N + tx] = E.nb ? Math.max(1, Math.min(255, Math.round((RV - Math.hypot(tx + 0.5 - N / 2, ty + 0.5 - N / 2)) / 5 * 255))) : 255;
       if (tx < x0) x0 = tx; if (ty < y0) y0 = ty; if (tx > x1) x1 = tx; if (ty > y1) y1 = ty;
     }
     return x1 < 0 ? null : { keep, x0, y0, x1, y1 };
   }
 
-  // a layer (ground, or fields and works) cut to the mask, at PR a world px
+  // layers cut to the mask, at PR a world px
   function cut(srcs, M) {
     const bw = M.x1 - M.x0 + 1, bh = M.y1 - M.y0 + 1;
-    const c = document.createElement('canvas'); c.width = bw * TILE * PR; c.height = bh * TILE * PR;
+    const c = document.createElement('canvas'); c.width = Math.round(bw * TILE * PR); c.height = Math.round(bh * TILE * PR);
     const x = c.getContext('2d');
     x.imageSmoothingEnabled = true;
     for (const s of srcs) {
       const k = s.width / SIZE;
       x.drawImage(s, M.x0 * TILE * k, M.y0 * TILE * k, bw * TILE * k, bh * TILE * k, 0, 0, c.width, c.height);
     }
-    // the mask, a tile a px, blown up smooth so the edge fades over a tile
+    // the mask, a tile a px, blown up smooth so an edge fades over a tile
     const m = document.createElement('canvas'); m.width = bw + 2; m.height = bh + 2;
     const mx = m.getContext('2d'), id = mx.createImageData(bw + 2, bh + 2);
-    for (let ty = 0; ty < bh; ty++) for (let tx = 0; tx < bw; tx++) if (M.keep[(ty + M.y0) * N + tx + M.x0]) id.data[((ty + 1) * (bw + 2) + tx + 1) * 4 + 3] = 255;
+    for (let ty = 0; ty < bh; ty++) for (let tx = 0; tx < bw; tx++) id.data[((ty + 1) * (bw + 2) + tx + 1) * 4 + 3] = M.keep[(ty + M.y0) * N + tx + M.x0];
     mx.putImageData(id, 0, 0);
     x.globalCompositeOperation = 'destination-in';
     x.drawImage(m, 1, 1, bw, bh, 0, 0, c.width, c.height);
@@ -77,20 +75,46 @@ export function makePatches(THREE, scene, o) {
   const free = cv => { cv.width = cv.height = 0; };
   function plane(c, M, order) {
     const bw = (M.x1 - M.x0 + 1) * TILE, bh = (M.y1 - M.y0 + 1) * TILE;
-    const tex = toTexture(c); tex.userData.bytes = c.width * c.height * 4 * 4 / 3; mesh_bytes += tex.userData.bytes;
+    const tex = toTexture(c); tex.userData.bytes = c.width * c.height * 4 * 4 / 3; bytes += tex.userData.bytes;
     tex.onUpdate = () => { tex.onUpdate = null; free(c); };   // once on the GPU the canvas goes
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), patch(new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }), 'ground'));
     mesh.position.set(M.x0 * TILE + bw / 2, wy(M.y0 * TILE + bh / 2), 0);
     mesh.renderOrder = order; mesh.frustumCulled = false;
     return mesh;
   }
-  function dropMesh(P, m) { if (!m) return; const im = m.material.map.userData; mesh_bytes -= im.bytes || 0; P.group.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); }
+  function dropMesh(E, m) { if (!m) return; bytes -= m.material.map.userData.bytes || 0; E.group.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); }
+  // the full-size canvases drawGround keeps on a world: let them go
+  const forget = world => { for (const k of ['_terrain', '_groundBase', '_depBase']) if (world[k]) { if (world[k].width) free(world[k]); delete world[k]; } };
 
-  // what stands: the cottages (the first village's slots nearest the plaza, then the homes grown since), the works'
-  // buildings and a mill, as blocks; trees where nothing is put
-  function standing(P, state, world) {
-    const st = state.settlements[0], T = world.TILE, keep = P.M.keep;
-    const inMask = (x, y) => { const tx = Math.floor(x / T), ty = Math.floor(y / T); return tx >= 0 && ty >= 0 && tx < N && ty < N && keep[ty * N + tx]; };
+  // trees: instanced upright cutouts, as the home map's; `skip` says which not to draw
+  function plantTrees(E, world, skip) {
+    for (const m of E.trees) { E.group.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    E.trees = [];
+    const T = world.TILE, keep = E.M.keep, byKind = [[], [], [], []];
+    for (const t of world.objects) {
+      if (t.type !== 'tree' || t.onDeposit) continue;
+      const tx = Math.floor(t.x / T), ty = Math.floor(t.y / T);
+      if (tx < 0 || ty < 0 || tx >= N || ty >= N || keep[ty * N + tx] < 128 || skip(t)) continue;
+      byKind[t.variant & 3].push(t);
+    }
+    const R = Math.SQRT1_2, UP = 1 / Math.cos(Math.PI / 6), m4 = new THREE.Matrix4();
+    byKind.forEach((list, v) => {
+      if (!list.length) return;
+      list.sort((a, b) => (a.x + a.y) - (b.x + b.y));
+      const c = treeArt[v].c, w = c.w, h = c.h, geo = new THREE.PlaneGeometry(w, h).translate(0, h / 2 - (c.footY || 0), 0);
+      const mat = patch(new THREE.MeshBasicMaterial({ map: treeArt[v].t, transparent: true, alphaTest: 0.5, depthWrite: true }), 'tree');
+      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((t, k) => { m4.set(R, 0, R, t.x, R, 0, -R, wy(t.y), 0, UP, 0, 0, 0, 0, 0, 1); mesh.setMatrixAt(k, m4); });
+      mesh.renderOrder = 4; mesh.frustumCulled = false; E.group.add(mesh); E.trees.push(mesh);
+    });
+  }
+  const near = (world, x, y) => { const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE), wet = (a, b) => world.tiles[b * N + a] === 1; return [[0, 0], [1, 0], [-1, 0], [0, 1]].some(([a, b]) => tx + a >= 0 && ty + b >= 0 && tx + a < N && ty + b < N && wet(tx + a, ty + b)); };
+
+  // what stands in a village: the cottages (the first village's slots nearest the plaza, then the homes grown since),
+  // the works' buildings and a mill, as blocks; trees where nothing is put
+  function standing(E, state, world) {
+    const st = state.settlements[0], T = world.TILE, keep = E.M.keep;
+    const inMask = (x, y) => { const tx = Math.floor(x / T), ty = Math.floor(y / T); return tx >= 0 && ty >= 0 && tx < N && ty < N && keep[ty * N + tx] >= 128; };
     const taken = plantedTiles(st);
     for (const w of [...(st.works || []), ...(st.buildings || [])]) for (const j of footprint(world, w)) taken.add(j);
     const items = [], spots = [];
@@ -105,96 +129,108 @@ export function makePatches(THREE, scene, o) {
       const n = Math.min(24, Math.max(2, st.houses || 2));
       for (let k = 0; k < n; k++) {
         const a = k * 2.4, r = 14 + 5 * Math.sqrt(k), x = st.x + Math.cos(a) * r, y = st.y + Math.sin(a) * r * 0.8;
-        if (taken.has(Math.floor(y / T) * N + Math.floor(x / T))) continue;
+        if (taken.has(Math.floor(y / T) * N + Math.floor(x / T)) || near(world, x, y)) continue;
         items.push({ x, y, rot: 0, kind: hutKind(k % 4) }); spots.push({ x, y });
       }
     }
     for (const b of st.buildings || []) items.push(...bodiesOf(b, world));
     const mill = world.objects.find(q => q.type === 'windmill');
     if (mill && state.start === 'farm') items.push(...windmillTower(mill.x, mill.y));
-    P.blocks.set(items.filter(it => inMask(it.x, it.y)));
-    // trees
-    for (const m of P.trees) { P.group.remove(m); m.geometry.dispose(); m.material.dispose(); }
-    P.trees = [];
-    const felled = st.felled || {}, byKind = [[], [], [], []];
-    for (const t of world.objects) {
-      if (t.type !== 'tree' || t.onDeposit || !inMask(t.x, t.y)) continue;
-      const j = Math.floor(t.y / T) * N + Math.floor(t.x / T);
-      if (j in felled || taken.has(j) || spots.some(h => Math.abs(h.x - t.x) < 12 && Math.abs(h.y - t.y) < 12)) continue;
-      byKind[t.variant & 3].push(t);
-    }
-    const R = Math.SQRT1_2, UP = 1 / Math.cos(Math.PI / 6), m4 = new THREE.Matrix4();
-    byKind.forEach((list, v) => {
-      if (!list.length) return;
-      const c = treeArt[v].c, w = c.w, h = c.h, geo = new THREE.PlaneGeometry(w, h).translate(0, h / 2 - (c.footY || 0), 0);
-      const mat = patch(new THREE.MeshBasicMaterial({ map: treeArt[v].t, transparent: true, alphaTest: 0.5, depthWrite: true }), 'tree');
-      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
-      list.forEach((t, k) => { m4.set(R, 0, R, t.x, R, 0, -R, wy(t.y), 0, UP, 0, 0, 0, 0, 0, 1); mesh.setMatrixAt(k, m4); });
-      mesh.renderOrder = 4; mesh.frustumCulled = false; P.group.add(mesh); P.trees.push(mesh);
-    });
+    E.blocks.set(items.filter(it => inMask(it.x, it.y)));
+    const felled = st.felled || {};
+    plantTrees(E, world, t => { const j = Math.floor(t.y / T) * N + Math.floor(t.x / T); return j in felled || taken.has(j) || near(world, t.x, t.y + 2) || spots.some(h => Math.abs(h.x - t.x) < 12 && Math.abs(h.y - t.y) < 12); });
   }
 
   const keyOf = (state, nb) => [Math.round((nb.acres || 0)), Math.round((nb.flock || 0) / 8), nb.houses || 0, Math.round(nb.bands.reduce((a, b) => a + b, 0) / 20)].join('.');
-  // lay out (again) and draw patch P; `ground` false keeps the ground layer as it was
-  function draw(P, state, groundToo) {
-    const nb = P.nb, world = worlds.get(nb.id);
+  // a village: lay out (again) and draw; the ground only when its ways or homes changed
+  function drawVillage(E, state, groundToo) {
+    const nb = E.nb, world = E.world;
     const look = syncLook(state, nb, world), st = look.settlements[0];
     const farm = look.start === 'farm' && st.kind === 'village';
     const tk = (st.tracks || []).map(t => t.id + ':' + t.pts.length).join(',') + '|' + (st.homes || []).length;
-    if (groundToo || tk !== P.trackKey) {
-      P.trackKey = tk;
+    if (groundToo || tk !== E.trackKey) {
+      E.trackKey = tk;
       const gc = drawGround(world, { iso: true, town: farm, paths: farm ? [] : settlementPaths(world, st), tracks: st.tracks || [], foot: [], bent: new Map() });
-      dropMesh(P, P.ground); P.ground = plane(cut([gc], P.M), P.M, -1); P.group.add(P.ground);
+      dropMesh(E, E.ground); E.ground = plane(cut([gc], E.M), E.M, -0.8); E.group.add(E.ground);
       free(gc);
     }
     const fc = drawFields(world, st.plots, state.season, null, null, st.coppices, st.pastures, { iso: true });
     const wc = drawWorks(world, st, state.year, undefined, { iso: true });
-    dropMesh(P, P.fields); P.fields = plane(cut([fc, wc], P.M), P.M, -0.9); P.group.add(P.fields);
-    free(fc); free(wc);
-    // the land's painted terrain is kept on the world for later draws (a full-size canvas): let it go
-    for (const k of ['_terrain', '_groundBase', '_depBase']) if (world[k]) { if (world[k].width) free(world[k]); delete world[k]; }
-    standing(P, look, world);
-    P.key = keyOf(state, nb); P.season = state.season; P.year = state.year;
+    dropMesh(E, E.fields); E.fields = plane(cut([fc, wc], E.M), E.M, -0.7); E.group.add(E.fields);
+    free(fc); free(wc); forget(world);
+    standing(E, look, world);
+    E.key = keyOf(state, nb); E.season = state.season; E.year = state.year;
   }
-  function build(state, nb) {
-    if (!worlds.has(nb.id)) worlds.set(nb.id, visitWorld(seed, nb));
-    const M = maskOf(state, nb);
-    if (!M) return null;
-    const group = new THREE.Group(), [ox, oy] = offOf(nb);
-    group.position.set(ox, -oy, 0);
-    scene.add(group);
-    const P = { nb, M, group, trees: [], ground: null, fields: null, blocks: makeBlocks(THREE, group, wy, m => patch(m, 'thing'), { group: true }) };
-    draw(P, state, true);
-    return P;
+  // a square of wild land: its ground, deposits and trees, drawn once (again when the fog lifts or a village comes)
+  function drawSquare(E, vills) {
+    const world = E.world;
+    const gc = drawGround(world, { iso: true, town: false, paths: [], tracks: [], foot: [] });
+    const wc = drawWorks(world, null, 1, undefined, { iso: true });
+    dropMesh(E, E.ground); E.ground = plane(cut([gc, wc], E.M), E.M, -1); E.group.add(E.ground);
+    free(gc); free(wc); forget(world);
+    const [ox, oy] = offOf(E.c), R = (RV - 2) * TILE;
+    plantTrees(E, world, t => near(world, t.x, t.y + 2) || vills.some(v => Math.hypot(t.x + ox - v[0], t.y + oy - v[1]) < R));
   }
-  function drop(id) {
-    const P = patches.get(id); if (!P) return;
-    dropMesh(P, P.ground); dropMesh(P, P.fields);
-    for (const m of P.trees) { m.geometry.dispose(); m.material.dispose(); }
-    P.group.traverse(q => { if (q.geometry) q.geometry.dispose(); if (q.material && q.material.map) q.material.map.dispose(); if (q.material) q.material.dispose(); });
-    scene.remove(P.group);
-    patches.delete(id); worlds.delete(id);
+  function make(key, c, nb, mask, build) {
+    const E = { key, c, nb, trees: [], ground: null, fields: null };
+    E.M = maskOf(E, mask);
+    if (!E.M) return null;
+    E.world = nb ? visitWorld(seed, nb) : generateWorld(seed, homeLand(g, { at: c }));
+    E.group = new THREE.Group(); const [ox, oy] = offOf(c); E.group.position.set(ox, -oy, 0); scene.add(E.group);
+    if (nb) E.blocks = makeBlocks(THREE, E.group, wy, m => patch(m, 'thing'), { group: true });
+    build(E);
+    return E;
+  }
+  function drop(key) {
+    const E = all.get(key); if (!E) return;
+    dropMesh(E, E.ground); dropMesh(E, E.fields);
+    E.group.traverse(q => { if (q.geometry) q.geometry.dispose(); if (q.material && q.material.map && !treeArt.some(a => a.t === q.material.map)) q.material.map.dispose(); if (q.material) q.material.dispose(); });
+    scene.remove(E.group);
+    all.delete(key);
   }
 
   // each frame: `on` when the view is close enough for village detail; (cx, cy) the view's middle in data units
   function update(state, f) {
     const { on, cx, cy } = f;
-    for (const P of patches.values()) P.group.visible = on;
+    for (const E of all.values()) E.group.visible = on;
     if (!on) return;
-    const mask = o.seenMask ? o.seenMask(state) : null;
-    const near = (state.neighbours || []).filter(nb => usable(state, nb, mask)).map(nb => { const [ox, oy] = offOf(nb); return { nb, d: Math.hypot(ox + SIZE / 2 - cx, oy + SIZE / 2 - cy) / SIZE }; })
+    const mask = o.seenMask ? o.seenMask(state) : null, rev = o.knownRev ? o.knownRev(state) : 0;
+    // the villages we see, and where they stand in data units
+    const vills = (state.neighbours || []).filter(nb => usable(state, nb, mask)).map(nb => { const [x, y] = toData(nb.x + 0.5, nb.y + 0.5); return { nb, x, y, d: Math.max(Math.abs(x - cx), Math.abs(y - cy)) / SIZE }; })
       .sort((a, b) => a.d - b.d);
-    const want = new Set(near.filter(v => v.d < LOAD).slice(0, MAX).map(v => v.nb.id));
-    for (const id of [...patches.keys()]) {
-      const v = near.find(q => q.nb.id === id);
-      if (!v || (v.d > DROP) || (!want.has(id) && patches.size > MAX)) drop(id);
+    const vk = vills.map(v => v.nb.id).join(',');
+    // the squares round the view (home's is (0, 0) and draws itself)
+    const ci = Math.round((cx - SIZE / 2) / SIZE), cj = Math.round((cy - SIZE / 2) / SIZE), sq = [];
+    for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) {
+      if (!i && !j) continue;
+      const x = (i + 0.5) * SIZE, y = (j + 0.5) * SIZE, d = Math.max(Math.abs(x - cx), Math.abs(y - cy)) / SIZE;
+      if (d < LOAD) sq.push({ key: 'c:' + i + ',' + j, c: { x: home.x + i * RS, y: home.y + j * RS }, d });
     }
-    // one piece of work a frame: a new patch nearest first, else a patch behind the season
-    const todo = near.find(v => want.has(v.nb.id) && !patches.has(v.nb.id));
-    if (todo && patches.size < MAX) { const t0 = performance.now(), P = build(state, todo.nb); lastMs = performance.now() - t0; if (P) patches.set(todo.nb.id, P); else want.delete(todo.nb.id); return; }
-    if (state.season !== seasonWas) seasonWas = state.season;
-    const stale = near.map(v => patches.get(v.nb.id)).find(P => P && (P.season !== state.season || P.year !== state.year));
-    if (stale) { const t0 = performance.now(); draw(stale, state, false); lastMs = performance.now() - t0; }
+    sq.sort((a, b) => a.d - b.d);
+    const wantV = vills.filter(v => v.d < LOAD).slice(0, MAXV);
+    const want = new Map([...sq.slice(0, MAX).map(s => [s.key, s]), ...wantV.map(v => ['v:' + v.nb.id, v])]);
+    for (const key of [...all.keys()]) if (!want.has(key)) drop(key);
+    // one piece of work a frame, nearest first: a new square or village, a square under lifted fog, a village behind the season
+    const t0 = performance.now();
+    const vxy = vills.map(v => [v.x, v.y]);
+    for (const s of sq) {
+      const E = all.get(s.key);
+      if (E && E.rev === rev && E.vk === vk) continue;
+      if (E) drop(s.key);
+      const N2 = make(s.key, s.c, null, mask, Q => drawSquare(Q, vxy));
+      if (N2) { N2.rev = rev; N2.vk = vk; all.set(s.key, N2); } else all.set(s.key, { key: s.key, c: s.c, rev, vk, group: new THREE.Group(), trees: [] });
+      lastMs = performance.now() - t0; return;
+    }
+    for (const v of wantV) {
+      const key = 'v:' + v.nb.id, E = all.get(key);
+      if (E && E.rev === rev) continue;
+      if (E) drop(key);
+      const N2 = make(key, { x: v.nb.x, y: v.nb.y }, v.nb, mask, Q => drawVillage(Q, state, true));
+      if (N2) { N2.rev = rev; all.set(key, N2); }
+      lastMs = performance.now() - t0; return;
+    }
+    const stale = wantV.map(v => all.get('v:' + v.nb.id)).find(E => E && E.world && (E.season !== state.season || E.year !== state.year));
+    if (stale) { drawVillage(stale, state, false); lastMs = performance.now() - t0; }
   }
-  return { update, ids: () => new Set(patches.keys()), count: () => patches.size, ms: () => lastMs, mb: () => Math.round(mesh_bytes / 1e6), drop: () => { for (const id of [...patches.keys()]) drop(id); } };
+  return { update, ids: () => new Set([...all.values()].filter(E => E.nb).map(E => E.nb.id)), count: () => all.size, ms: () => lastMs, mb: () => Math.round(bytes / 1e6), drop: () => { for (const k of [...all.keys()]) drop(k); } };
 }
