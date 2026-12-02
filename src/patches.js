@@ -7,7 +7,7 @@
 // Drawn with the home map's art at PR canvas px a world px; built one a frame, nearest first, dropped when far.
 // Only home runs the full sim; land in the fog is never drawn this close.
 import { visitWorld, syncLook } from './look.js';
-import { drawGround, drawFields, drawWorks, toTexture } from './art.js';
+import { drawGround, drawFields, drawWorks, toTexture, withRes } from './art.js';
 import { drawTreeIso } from './isoart.js';
 import { makeBlocks, cottageKind, hutKind, bodiesOf, windmillTower, snapTurn } from './blocks.js';
 import { HOUSE_SIZES, generateWorld } from './world.js';
@@ -21,6 +21,7 @@ export const MAX = 8;           // squares of wild land standing at once (the ho
 const MAXV = 6;                 // villages drawn close at once
 const PR = 1.5;                 // canvas px a world px (the home map has 4): 24 px a tile, to keep memory down
 const RV = 30;                  // a village's patch reaches this many home tiles from its middle, fading the last few
+const STILL = 350, GAP = 600;   // ms the view stands still before a draw, and between draws
 const LOAD = 1.25;              // in home maps from the view's middle: drawn within LOAD, dropped once past it
 
 export function makePatches(THREE, scene, o) {
@@ -28,7 +29,7 @@ export function makePatches(THREE, scene, o) {
   const RS = N / SCALE;            // region tiles a square spans (20)
   const all = new Map();           // key -> entry (a square 'c:i,j' or a village 'v:id')
   const treeArt = [0, 1, 2, 3].map(v => { const c = drawTreeIso(v, 1); return { c, t: toTexture(c) }; });
-  let lastMs = 0, bytes = 0;
+  let lastMs = 0, bytes = 0, lastCx = 0, lastCy = 0, stillSince = 0, lastWork = 0;
 
   // an entry's middle in region tiles, and where its map's (0, 0) lies in the home's data units
   const offOf = c => { const [x, y] = toData(c.x + 0.5, c.y + 0.5); return [x - SIZE / 2, y - SIZE / 2]; };
@@ -150,12 +151,11 @@ export function makePatches(THREE, scene, o) {
     const tk = (st.tracks || []).map(t => t.id + ':' + t.pts.length).join(',') + '|' + (st.homes || []).length;
     if (groundToo || tk !== E.trackKey) {
       E.trackKey = tk;
-      const gc = drawGround(world, { iso: true, town: farm, paths: farm ? [] : settlementPaths(world, st), tracks: st.tracks || [], foot: [], bent: new Map() });
+      const gc = withRes(2, () => drawGround(world, { iso: true, town: farm, paths: farm ? [] : settlementPaths(world, st), tracks: st.tracks || [], foot: [], bent: new Map() }));
       dropMesh(E, E.ground); E.ground = plane(cut([gc], E.M), E.M, -0.8); E.group.add(E.ground);
       free(gc);
     }
-    const fc = drawFields(world, st.plots, state.season, null, null, st.coppices, st.pastures, { iso: true });
-    const wc = drawWorks(world, st, state.year, undefined, { iso: true });
+    const [fc, wc] = withRes(2, () => [drawFields(world, st.plots, state.season, null, null, st.coppices, st.pastures, { iso: true }), drawWorks(world, st, state.year, undefined, { iso: true })]);
     dropMesh(E, E.fields); E.fields = plane(cut([fc, wc], E.M), E.M, -0.7); E.group.add(E.fields);
     free(fc); free(wc); forget(world);
     standing(E, look, world);
@@ -164,8 +164,7 @@ export function makePatches(THREE, scene, o) {
   // a square of wild land: its ground, deposits and trees, drawn once (again when the fog lifts or a village comes)
   function drawSquare(E, vills) {
     const world = E.world;
-    const gc = drawGround(world, { iso: true, town: false, paths: [], tracks: [], foot: [] });
-    const wc = drawWorks(world, null, 1, undefined, { iso: true });
+    const [gc, wc] = withRes(2, () => [drawGround(world, { iso: true, town: false, paths: [], tracks: [], foot: [] }), drawWorks(world, null, 1, undefined, { iso: true })]);
     dropMesh(E, E.ground); E.ground = plane(cut([gc, wc], E.M), E.M, -1); E.group.add(E.ground);
     free(gc); free(wc); forget(world);
     const [ox, oy] = offOf(E.c), R = (RV - 2) * TILE;
@@ -210,6 +209,12 @@ export function makePatches(THREE, scene, o) {
     const wantV = vills.filter(v => v.d < LOAD).slice(0, MAXV);
     const want = new Map([...sq.slice(0, MAX).map(s => [s.key, s]), ...wantV.map(v => ['v:' + v.nb.id, v])]);
     for (const key of [...all.keys()]) if (!want.has(key)) drop(key);
+    // a big draw holds the page up a moment, so they wait until the view has stood still a little, and come
+    // no closer together than GAP ms
+    const now = performance.now();
+    if (cx !== lastCx || cy !== lastCy) { lastCx = cx; lastCy = cy; stillSince = now; }
+    if (now - stillSince < STILL || now - lastWork < GAP) return;
+    lastWork = now;
     // one piece of work a frame, nearest first: a new square or village, a square under lifted fog, a village behind the season
     const t0 = performance.now();
     const vxy = vills.map(v => [v.x, v.y]);
@@ -229,7 +234,7 @@ export function makePatches(THREE, scene, o) {
       if (N2) { N2.rev = rev; all.set(key, N2); }
       lastMs = performance.now() - t0; return;
     }
-    const stale = wantV.map(v => all.get('v:' + v.nb.id)).find(E => E && E.world && (E.season !== state.season || E.year !== state.year));
+    const stale = wantV.map(v => all.get('v:' + v.nb.id)).find(E => E && E.world && E.key !== keyOf(state, E.nb));
     if (stale) { drawVillage(stale, state, false); lastMs = performance.now() - t0; }
   }
   return { update, ids: () => new Set([...all.values()].filter(E => E.nb).map(E => E.nb.id)), count: () => all.size, ms: () => lastMs, mb: () => Math.round(bytes / 1e6), drop: () => { for (const k of [...all.keys()]) drop(k); } };

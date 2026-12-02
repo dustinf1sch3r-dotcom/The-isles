@@ -1314,7 +1314,7 @@ markLay.mesh.position.set(SIZE / 2, wy(SIZE / 2), 0);
 markLay.mesh.material.depthTest = false;
 markLay.mesh.renderOrder = 2.8;   // on the ground: over the fields and ways, under homes, works and their shadows   // on the ground: over the fields and ways, under homes, works and their shadows
 markLay.mesh.visible = false; scene.add(markLay.mesh);
-function marksShown() { return !choosing && !VISIT && sim.settlements[0].kind !== 'band' && (!!ui.marking || bars.tabNow() === 'works'); }
+function marksShown() { return !choosing && !VISIT && sim.settlements[0].kind !== 'band' && !!ui.marking; }   // the growth marks show only while marking (Dustin 2026-12-02)
 function refreshMarks() {
   const m = sim.settlements[0].marks || {};
   const key = Object.entries(m).map(e => e.join(':')).join(',');

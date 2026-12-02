@@ -9,8 +9,10 @@ const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 // Art is drawn at RES canvas pixels per world pixel (a 16 px tile is 32 px of art). Drawing code works in
 // world pixels: the context is scaled, so put(x, y) fills a RES x RES block and put(x + 0.5, y, c, 0.5)
 // one fine pixel. c.w and c.h give the size in world pixels, which is what meshes are sized by.
-export const RES = 4;
-const K2 = RES / 2;   // fine px now to one as drawn at 32 px a tile
+export let RES = 4;
+let K2 = RES / 2;   // fine px now to one as drawn at 32 px a tile
+// draw with fewer pixels for a while (the seamless world's squares far from home: a quarter of the work)
+export function withRes(r, fn) { const o = RES; RES = r; K2 = r / 2; try { return fn(); } finally { RES = o; K2 = o / 2; } }
 function canvas(w, h, res = RES) {
   const c = document.createElement('canvas');
   c.width = Math.round(w * res); c.height = Math.round(h * res); c.w = w; c.h = h;
