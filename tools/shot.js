@@ -44,7 +44,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     const phone = { width: 390, height: 844 };
     const desk = { width: 1440, height: 900 };
     // (a) start view, (b) close on the village, (c) whole map
-    const { ctx, page } = await open(browser, base + '?start=farm', desk);
+    const { ctx, page } = await open(browser, base + '?map=old&start=farm', desk);
     const info = await page.evaluate(() => window.__isles.world);
     console.log('world', JSON.stringify(info));
     await page.screenshot({ path: path.join(out, 'a-start.png') });
@@ -86,16 +86,16 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await ctx.close();
 
     // (d) a smaller laptop
-    const d = await open(browser, base + '?start=farm', { width: 1280, height: 720 });
+    const d = await open(browser, base + '?map=old&start=farm', { width: 1280, height: 720 });
     await d.page.screenshot({ path: path.join(out, 'd-desktop.png') });
     await d.ctx.close();
     // (e) seed 2
-    const e = await open(browser, base + '?seed=2&start=farm', desk);
+    const e = await open(browser, base + '?map=old&seed=2&start=farm', desk);
     await e.page.screenshot({ path: path.join(out, 'e-seed2.png') });
     await e.ctx.close();
 
     // (f-i) the settlement at 390 px; each context starts with empty storage.
-    const f = await open(browser, base + '?start=farm', desk);
+    const f = await open(browser, base + '?map=old&start=farm', desk);
     await f.page.evaluate(() => { localStorage.clear(); });
     await f.page.reload();
     await f.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -165,7 +165,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await f.ctx.close();
 
     // (o-t) Works: the row of choices, deposits close up, works after twenty years, felled woods, the ledger's goods.
-    const w = await open(browser, base + '?start=farm', desk);
+    const w = await open(browser, base + '?map=old&start=farm', desk);
     await w.page.evaluate(() => localStorage.clear());
     await w.page.reload();
     await w.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -179,7 +179,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       return { n: bs.length, fits: bs.every(r => r.left >= bar.left && r.right <= bar.right && r.top >= bar.top && r.bottom <= bar.bottom), hint: document.querySelector('.workspane .hint').textContent, on: document.querySelector('.worksrow .btn.on')?.dataset.work };
     });
     console.log('works row', JSON.stringify(rowFit));
-    if (rowFit.n !== 14 || !rowFit.fits) fail('work buttons not all inside the panel');
+    if (rowFit.n !== 15 || !rowFit.fits) fail('work buttons not all inside the panel');
     if (rowFit.on !== 'wood' || !/woodcutters/.test(rowFit.hint)) fail('works choice not shown');
     await w.page.screenshot({ path: path.join(out, 'o-works-row.png') });
     await w.page.click('.worksrow .btn[data-work="tannery"]');
@@ -309,7 +309,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await w.ctx.close();
 
     // A grown village: plots added as stores run low, for a hundred years.
-    const g = await open(browser, base + '?start=farm', desk);
+    const g = await open(browser, base + '?map=old&start=farm', desk);
     await g.page.evaluate(() => localStorage.clear());
     await g.page.reload();
     await g.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -342,27 +342,40 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     const j = await open(browser, base, desk);
     const choosing = await j.page.evaluate(() => window.__isles.choosing());
     if (!choosing) fail('start screen not shown on a new game');
-    const startFits = await j.page.evaluate(() => { const r = document.querySelector('.start .startcard').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; });
+    const startFits = await j.page.evaluate(() => { const r = document.querySelector('.rstart .rside').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; });
     if (!startFits) fail('start screen does not fit');
     await j.page.screenshot({ path: path.join(out, 'j-start-screen.png') });
 
-    // (k) the fishing hamlet, chosen by tapping
-    await j.page.click('.choice[data-start="fish"]');
+    // (k) the farm start picked on the region map, then begun there (the site already loaded, so no reload)
+    await j.page.click('.rstart .mark >> nth=0');
     await j.page.waitForTimeout(200);
-    const ks = await j.page.evaluate(() => { const I = window.__isles; I.setSpeed(0); I.step(8); const st = I.sim().settlements[0]; return { start: I.sim().start, kind: st.kind, fields: st.fields.length, choosing: I.choosing() }; });
-    console.log('hamlet', JSON.stringify(ks));
-    if (ks.kind !== 'hamlet' || ks.fields !== 0 || ks.choosing) fail('hamlet start wrong');
+    await j.page.screenshot({ path: path.join(out, 'j2-site-picked.png') });
+    await j.page.click('.rstart .choice[data-start="farm"]');
+    await j.page.waitForTimeout(200);
+    const ks = await j.page.evaluate(() => { const I = window.__isles; I.setSpeed(0); I.step(8); const st = I.sim().settlements[0]; return { start: I.sim().start, kind: st.kind, fields: st.fields.length, choosing: I.choosing(), shown: I.startMap().shown() }; });
+    console.log('chosen', JSON.stringify(ks));
+    if (ks.kind !== 'village' || !ks.fields || ks.choosing || ks.shown) fail('start chosen on the region map wrong');
     await j.page.waitForTimeout(200);
     await j.page.screenshot({ path: path.join(out, 'k-hamlet.png') });
     // Begin anew brings the start screen back
     await j.page.evaluate(() => window.__isles.menu(true));
     await j.page.click('.menu .mitem[data-item="new"]');
     await j.page.click('.menu .btn.yes');
-    if (!(await j.page.evaluate(() => window.__isles.choosing()))) fail('Begin anew did not show the start screen');
+    if (!(await j.page.evaluate(() => window.__isles.choosing() && window.__isles.startMap().shown()))) fail('Begin anew did not show the start screen');
     await j.ctx.close();
 
+    // (j3) each start's home map read off the region map: loads clean, drawn
+    for (const k of ['farm', 'fish', 'band']) for (const sd of [1, 2]) {
+      const r = await open(browser, base + `?seed=${sd}&start=${k}`, desk);
+      await r.page.waitForTimeout(1500);
+      const info = await r.page.evaluate(() => { const I = window.__isles, st = I.sim().settlements[0]; I.setSpeed(0); I.step(8); return { kind: st.kind, folk: st.bands.reduce((a, b) => a + b, 0), site: I.sim().site }; });
+      if (info.site == null || !(info.folk > 0)) fail(`region ${k} seed ${sd} did not start: ${JSON.stringify(info)}`);
+      await r.page.screenshot({ path: path.join(out, `j3-region-${k}-${sd}.png`) });
+      await r.ctx.close();
+    }
+
     // (l) the wandering band and its grounds
-    const l = await open(browser, base + '?start=band', desk);
+    const l = await open(browser, base + '?map=old&start=band', desk);
     await l.page.evaluate(() => localStorage.clear());
     await l.page.reload();
     await l.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -407,7 +420,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await l.ctx.close();
     // (u) tracks: a camp set far out gets a way trodden to the roads; thirty years of works later, tracks branch;
     // a fishing hamlet after forty years, its huts along its path and tracks.
-    const u = await open(browser, base + '?start=farm', desk);
+    const u = await open(browser, base + '?map=old&start=farm', desk);
     await u.page.evaluate(() => localStorage.clear());
     await u.page.reload();
     await u.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -474,7 +487,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await u.page.screenshot({ path: path.join(out, 'u2-tracks-30y.png') });
     await u.ctx.close();
     // (v) iron: bog iron and iron rock close up, the later choices in the Works row, the bloomery, a bog pit and an iron mine at work
-    const fe = await open(browser, base + '?start=farm', desk);
+    const fe = await open(browser, base + '?map=old&start=farm', desk);
     await fe.page.evaluate(() => localStorage.clear());
     await fe.page.reload();
     await fe.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -520,7 +533,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       return { n: bs.length, fits: bs.every(r => r.left >= bar.left && r.right <= bar.right && r.top >= bar.top && r.bottom <= bar.bottom), names: [...row.querySelectorAll('.btn')].filter(b => b.offsetParent).map(b => (b.querySelector('.nm') || b).textContent).slice(-3), hint: document.querySelector('.workspane .hint').textContent };
     });
     console.log('iron works row', JSON.stringify(ironRow));
-    if (ironRow.n !== 17 || !ironRow.fits || ironRow.names.join() !== 'Bloomery,Bog pit,Iron mine') fail('iron choices missing or not inside the panel');
+    if (ironRow.n !== 18 || !ironRow.fits || ironRow.names.join() !== 'Bloomery,Bog pit,Iron mine') fail('iron choices missing or not inside the panel');
     await fe.page.screenshot({ path: path.join(out, 'v3-works-row-iron.png') });
     // the bloomery, ordered by tapping the smithy, then a bog pit and an iron mine; ten years
     const ironSet = await fe.page.evaluate(s => {
@@ -561,7 +574,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await fe.page.screenshot({ path: path.join(out, 'v8-ledger-iron-works.png') });
     await fe.ctx.close();
 
-    const h = await open(browser, base + '?start=fish', desk);
+    const h = await open(browser, base + '?map=old&start=fish', desk);
     await h.page.evaluate(() => localStorage.clear());
     await h.page.reload();
     await h.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -595,7 +608,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
 
     // (w) the village picks the spot: a rough tap sets a workshop near it, fronting a way, turned to it;
     // and a growing farm village raises cottages along its ways and branches new lanes
-    const gv = await open(browser, base + '?start=farm', desk);
+    const gv = await open(browser, base + '?map=old&start=farm', desk);
     await gv.page.evaluate(() => localStorage.clear());
     await gv.page.reload();
     await gv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -624,15 +637,23 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await gv.ctx.close();
     // (x) a field that would pull cottages down asks first; "Leave them" keeps every cottage
     for (const answer of ['no', 'yes']) {
-      const xv = await open(browser, base + '?start=farm', desk);
+      const xv = await open(browser, base + '?map=old&start=farm', desk);
       await xv.page.evaluate(() => localStorage.clear());
       await xv.page.reload();
       await xv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
       const asked = await xv.page.evaluate(() => {
         const I = window.__isles, st = I.sim().settlements[0];
-        I.setSpeed(0); st.houses = 60; I.step(8); I.set(65 * 16, 57 * 16, 3);
+        I.setSpeed(0); st.houses = 60; I.step(8);
+        // a tile whose field would pull cottages down, nearest (65, 57) (cottages moved when they grew a quarter larger)
+        let at = [65, 57];
+        search: for (let r = 0; r <= 12; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const p = I.previewAt('field', 65 + dx, 57 + dy);
+          if (p.ok && p.gone > 0) { at = [65 + dx, 57 + dy]; break search; }
+        }
+        I.set(at[0] * 16, at[1] * 16, 3);
         const before = I.cottages(), fields = st.fields.length;
-        I.tapAsk('field', 65, 57);
+        I.tapAsk('field', at[0], at[1]);
         return { before, fields, asking: I.asking(), marks: I.marks(), fieldsNow: st.fields.length };
       });
       if (!asked.asking || !asked.marks) fail('a field over cottages did not ask first');
@@ -660,7 +681,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       await xv.ctx.close();
     }
     // (v) the folk at work, close up on a phone
-    const fv = await open(browser, base + '?start=farm', desk, { deviceScaleFactor: 2 });
+    const fv = await open(browser, base + '?map=old&start=farm', desk, { deviceScaleFactor: 2 });
     await fv.page.evaluate(() => localStorage.clear());
     await fv.page.reload();
     await fv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -709,11 +730,11 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     console.log('folk winter', JSON.stringify(f2));
     if (!f2.shown || f2.byJob.field) fail('winter folk wrong: ' + JSON.stringify(f2));
     const dk = await fv.page.evaluate(() => window.__isles.dock());
-    await folkAt('v5-folk-dock', dk.x + 10, dk.y, 3);
+    if (dk) await folkAt('v5-folk-dock', dk.x + 10 * (dk.dir || 1), dk.y, 3);
     const f4 = await folkAt('v4-folk-zoomed-out', vv.x, vv.y, 1);
     if (f4.shown) fail('folk shown zoomed out');
     await fv.ctx.close();
-    const fb = await open(browser, base + '?start=band', desk, { deviceScaleFactor: 2 });
+    const fb = await open(browser, base + '?map=old&start=band', desk, { deviceScaleFactor: 2 });
     await fb.page.evaluate(() => localStorage.clear());
     await fb.page.reload();
     await fb.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -726,7 +747,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await fb.ctx.close();
 
     // (x) the desk: keys, the menu, saves, right click
-    const x = await open(browser, base + '?start=farm', desk);
+    const x = await open(browser, base + '?map=old&start=farm', desk);
     await x.page.evaluate(() => localStorage.clear());
     await x.page.reload();
     await x.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
@@ -737,7 +758,8 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await x.page.keyboard.press('Space'); const s1 = await sp();
     await x.page.keyboard.press('Space'); const s2 = await sp();
     console.log('space', s0, '->', s1, '->', s2);
-    if (s0 !== 1 || s1 !== 0 || s2 !== 1) fail('Space did not pause and resume');
+    // (a new game starts paused: Space sets it going, and again halts it)
+    if (s0 !== 0 || s1 !== 1 || s2 !== 0) fail('a new game did not start paused, or Space did not go on and halt');
     await x.page.keyboard.press('4'); const s4 = await sp();
     console.log('key 4 speed', s4);
     if (s4 !== 8) fail('key 4 did not set speed 8');
@@ -805,7 +827,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     }
     console.log('iso steps', zsteps.map(s => +s.toFixed(3)).join(' '));
     // whole map, then close up
-    await z.page.evaluate(() => window.__isles.set(0, 0, 0.01));
+    await z.page.evaluate(() => window.__isles.set(0, 0, 0.001));   // well below the furthest step
     if ((await cam(z.page)).scale !== zsteps[0]) fail('iso: zoom-out did not stop at the whole map');
     await z.page.waitForTimeout(150);
     await z.page.screenshot({ path: path.join(out, 'z2-iso-whole.png') });
@@ -849,9 +871,168 @@ const cam = page => page.evaluate(() => window.__isles.cam());
       await z.page.screenshot({ path: path.join(out, 'z4-iso-field.png') });
     }
     await z.ctx.close();
+    // (t) the Trade tab: T opens it once trade is open, New run adds a row, x stops it
+    const t = await open(browser, base + '?map=old&start=farm', desk);
+    await t.page.evaluate(() => localStorage.clear());
+    await t.page.reload();
+    await t.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    await t.page.evaluate(() => window.__isles.setSpeed(0));
+    await t.page.keyboard.press('t');
+    const shutT = await t.page.evaluate(() => getComputedStyle(document.querySelector('.trade')).display === 'none');
+    if (!shutT) fail('T opened the Trade tab before trade was open');
+    await t.page.evaluate(() => { const I = window.__isles; I.sim().trade.open = true; I.sim().trade.openedYear = I.sim().year; I.tab('works'); });
+    await t.page.keyboard.press('t');
+    const tabT = await t.page.evaluate(() => getComputedStyle(document.querySelector('.trade')).display !== 'none');
+    if (!tabT) fail('T did not show the Trade tab');
+    const runs = () => t.page.evaluate(() => document.querySelectorAll('.trade .trow').length);
+    const r0 = await runs();
+    await t.page.click('.trade .newrun');
+    const r1 = await runs();
+    await t.page.click('.trade .trow .stop');
+    const r2 = await runs();
+    console.log('trade runs', r0, '->', r1, '->', r2);
+    if (r1 !== r0 + 1 || r2 !== r0) fail('New run or x did not add and stop a trade run');
+    for (let i = 0; i < 3; i++) await t.page.click('.trade .newrun');
+    await t.page.click('.trade .trow .btn');   // step the first run's amount up
+    await t.page.screenshot({ path: path.join(out, 'trade-tab.png') });
+    await t.ctx.close();
+
+    // (tv) villages we know on a region game: entries after 40 years, and a village's Trade button sets a run to it
+    const tv = await open(browser, base + '?seed=1&start=farm&view=iso', desk);
+    await tv.page.evaluate(() => localStorage.clear());
+    await tv.page.reload();
+    await tv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    await tv.page.evaluate(() => { const I = window.__isles; I.setSpeed(0); I.step(160); const s = I.sim(); s.trade.open = true; s.trade.openedYear = s.trade.openedYear ?? s.year; I.tab('trade'); });
+    await tv.page.waitForTimeout(300);
+    const vn = await tv.page.evaluate(() => document.querySelectorAll('.trade .vil').length);
+    const pick = await tv.page.evaluate(() => { const b = [...document.querySelectorAll('.trade .vil .vrun')]; const x = b[b.length - 1]; return x ? +x.dataset.to : null; });
+    if (pick != null) await tv.page.click(`.trade .vil .vrun[data-to="${pick}"]`);
+    const runTo = await tv.page.evaluate(() => { const r = window.__isles.sim().trade.runs; return r.length ? r[r.length - 1].to : null; });
+    console.log('trade villages', vn, 'trade to', pick, '->', runTo);
+    if (vn < 3) fail('Trade tab lists fewer than 3 villages on a region game');
+    if (pick == null || runTo !== pick) fail("A village's Trade button did not set a run to it");
+    await tv.page.screenshot({ path: path.join(out, 'trade-villages.png') });
+    await tv.ctx.close();
+
+    // (w) the waymark where the way to the neighbour leaves the map: a tap names the neighbour; carriers on the road
+    const wk = await open(browser, base + '?map=old&start=farm', desk);
+    await wk.page.evaluate(() => { localStorage.clear(); });
+    await wk.page.reload();
+    await wk.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+    await wk.page.evaluate(() => window.__isles.setSpeed(0));
+    const wm = await wk.page.evaluate(() => window.__isles.waymark());
+    const nbName = await wk.page.evaluate(() => window.__isles.sim().neighbours[0].name);
+    if (!wm) fail('no waymark for the neighbour');
+    else {
+      const T = await wk.page.evaluate(() => window.__isles.tile);
+      const said = await wk.page.evaluate(([x, y, T]) => window.__isles.tellAbout(Math.floor(x / T), Math.floor((y - 6) / T)), [wm[0], wm[1], T]);
+      const title = await wk.page.evaluate(() => (document.querySelector('.banner') || {}).textContent || '');
+      console.log('waymark', wm, nbName, '|', said);
+      if (!title.includes(nbName) || !/runs on to|Boats can cross|stands empty/.test(said || '')) fail('tapping the waymark did not name the neighbour: ' + title);
+      await wk.page.evaluate(wm => window.__isles.set(wm[0], wm[1] - 8, 6), wm);
+      await wk.page.waitForTimeout(200);
+      await wk.page.screenshot({ path: path.join(out, 'waymark.png') });
+      // a season with carriers: trade open, a run due every season, one season on
+      await wk.page.evaluate(() => { const I = window.__isles, s = I.sim(); s.trade.open = true; s.trade.openedYear = s.year; s.trade.keep.food = false;
+        s.trade.runs.push({ id: 99, to: s.neighbours[0].id, give: 'grain', n: 48, get: 'stone', when: [0, 1, 2, 3], last: null }); I.step(1); });
+      const carry = await wk.page.evaluate(() => (window.__isles.sim().settlements[0].jobsLast.hands || {}).carry || 0);
+      const v2 = await wk.page.evaluate(() => window.__isles.village());
+      await wk.page.evaluate(v => window.__isles.set(v.x, v.y, 3), v2);
+      await wk.page.waitForTimeout(2500);
+      const c0 = await wk.page.evaluate(() => window.__isles.folk(1).pos.find(q => q[5] === 'carry'));
+      if (c0) { await wk.page.evaluate(q => window.__isles.set(q[0], q[1], 4), c0); await wk.page.waitForTimeout(100); }
+      const shownCarry = await wk.page.evaluate(() => (window.__isles.folk().byJob || {}).carry || 0);
+      console.log('carriers', carry, 'figures', shownCarry);
+      if (carry > 0 && !shownCarry) fail('carriers went out but none are drawn');
+      await wk.page.screenshot({ path: path.join(out, 'carriers.png') });
+    }
+    await wk.ctx.close();
+
+    // (marks) growth marks: G, Farmland, a drag across the map paints tiles; then all four kinds shown in iso and flat
+    for (const vw of ['iso', 'flat']) {
+      const mk = await open(browser, base + `?start=farm&view=${vw}`, desk);
+      const v = await mk.page.evaluate(() => window.__isles.village());
+      await mk.page.evaluate(v => window.__isles.set(v.x, v.y, window.__isles.cam().iso ? 0.5 : 3), v);   // iso: screenAt is in whole canvas px, one a screen px up to zoom 1; at 0.5 the stroke stays in view (64 px art)
+      await mk.page.waitForTimeout(200);
+      await mk.page.keyboard.press('g');
+      await mk.page.click('button[data-mark="land"]');
+      const c0 = await mk.page.evaluate(() => window.__isles.cam());
+      const T = await mk.page.evaluate(() => window.__isles.tile);
+      const p0 = await mk.page.evaluate(([x, y]) => window.__isles.screenAt(x, y), [v.x - 4 * T, v.y + 5 * T]);
+      const p1 = await mk.page.evaluate(([x, y]) => window.__isles.screenAt(x, y), [v.x + 4 * T, v.y + 5 * T]);
+      const box = await mk.page.evaluate(() => { const r = document.getElementById('view').getBoundingClientRect(); return [r.left, r.top]; });
+      await mk.page.mouse.move(box[0] + p0.x, box[1] + p0.y);
+      await mk.page.mouse.down();
+      for (let i = 1; i <= 8; i++) await mk.page.mouse.move(box[0] + p0.x + (p1.x - p0.x) * i / 8, box[1] + p0.y + (p1.y - p0.y) * i / 8);
+      await mk.page.mouse.up();
+      const c1 = await mk.page.evaluate(() => window.__isles.cam());
+      const got = await mk.page.evaluate(() => Object.values(window.__isles.growthMarks()));
+      const saved = await mk.page.evaluate(() => Object.keys((JSON.parse(localStorage.getItem('isles2.sim')).settlements[0].marks) || {}).length);
+      console.log('marks', vw, got.length, 'land', got.filter(k => k === 'land').length, 'saved', saved, 'panned', c1.cx !== c0.cx || c1.cy !== c0.cy);
+      if (got.filter(k => k === 'land').length < 9) fail(`marks (${vw}): the drag painted too few tiles: ${got.length}`);
+      if (!saved) fail(`marks (${vw}): not saved after the stroke`);
+      if (c1.cx !== c0.cx || c1.cy !== c0.cy) fail(`marks (${vw}): the drag panned the map`);
+      // the other kinds, a block each, then the shot
+      await mk.page.evaluate(v => { const I = window.__isles, N = I.n, T = I.tile, tx = Math.floor(v.x / T), ty = Math.floor(v.y / T);
+        const sq = (x0, y0, w, h) => { const o = []; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) o.push(y * N + x); return o; };
+        I.paintMarks(sq(tx - 9, ty - 6, 5, 4), 'home'); I.paintMarks(sq(tx + 4, ty - 6, 4, 5), 'craft'); I.paintMarks(sq(tx - 2, ty + 8, 6, 3), 'clear'); }, v);
+      if (vw === 'iso') await mk.page.evaluate(v => window.__isles.set(v.x, v.y + 24, 2), v);
+      await mk.page.mouse.move(box[0] + p1.x, box[1] + p1.y - 60);
+      await mk.page.waitForTimeout(300);
+      if (!(await mk.page.evaluate(() => window.__isles.marksShown()))) fail(`marks (${vw}): overlay not shown while marking`);
+      await mk.page.screenshot({ path: path.join(out, `marks-${vw}.png`) });
+      // right click leaves marking; on another tab the map is clean
+      await mk.page.mouse.click(box[0] + p1.x, box[1] + p1.y - 60, { button: 'right' });
+      await mk.page.keyboard.press('l');
+      await mk.page.waitForTimeout(100);
+      const after = await mk.page.evaluate(() => [window.__isles.marking(), window.__isles.marksShown()]);
+      if (after[0] || after[1]) fail(`marks (${vw}): still marking or shown on the Ledger: ${after}`);
+      await mk.ctx.close();
+    }
+
+    // (visit) another living village drawn at home-map detail while the home game runs on; nothing laid reshuffles
+    {
+      const vs = await open(browser, base + '?seed=1&start=farm&view=iso', desk);
+      await vs.page.evaluate(() => localStorage.clear());
+      await vs.page.reload();
+      await vs.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
+      await vs.page.evaluate(() => { window.__isles.setSpeed(0); window.__isles.step(4 * 30); });
+      const pickId = await vs.page.evaluate(() => { const s = window.__isles.sim(), live = s.neighbours.filter(n => !n.dead && (n.site != null || n.spare != null));
+        live.sort((a, b) => b.bands.reduce((x, y) => x + y, 0) - a.bands.reduce((x, y) => x + y, 0)); return live.length ? live[0].id : null; });
+      if (pickId == null) fail('visit: no live neighbour to visit');
+      else {
+        const yearWas = await vs.page.evaluate(() => window.__isles.sim().year);
+        await vs.page.goto(base + `?seed=1&view=iso&visit=${pickId}`);
+        await vs.page.waitForFunction(() => window.__isles, null, { timeout: 30000 });
+        await vs.page.evaluate(() => window.__isles.setSpeed(0));
+        const at = await vs.page.evaluate(() => ({ id: window.__isles.visiting(), st: window.__isles.visitLook(), year: window.__isles.sim().year, v: window.__isles.village() }));
+        const st = at.st;
+        console.log('visit', at.id, st && st.name, 'fields', st && st.plots.length, 'pastures', st && (st.pastures || []).length, 'buildings', st && st.buildings.length, 'homes', st && (st.homes || []).length, 'year', at.year);
+        if (at.id !== pickId || !st) fail('visit: did not open the visited village');
+        if (at.year !== yearWas) fail('visit: the home game did not carry on (year ' + at.year + ' vs ' + yearWas + ')');
+        if (st && st.plots.length + (st.pastures || []).length < 1) fail('visit: the visited village has nothing laid out');
+        for (const z of [1, 2]) {
+          await vs.page.evaluate(([v, z]) => window.__isles.set(v.x, v.y, z), [at.v, z]);
+          await vs.page.waitForTimeout(500);
+          await vs.page.screenshot({ path: path.join(out, `v-visit-z${z}.png`) });
+        }
+        const ops0 = await vs.page.evaluate(() => window.__isles.lookOps());
+        await vs.page.evaluate(() => window.__isles.step(4));
+        const after = await vs.page.evaluate(() => ({ ops: window.__isles.lookOps(), year: window.__isles.sim().year, saved: JSON.parse(localStorage.getItem('isles2.sim')).year }));
+        const kept = ops0.every((o, i) => after.ops[i] && after.ops[i].k === o.k && after.ops[i].t === o.t);
+        console.log('visit after a year: ops', ops0.length, '->', after.ops.length, 'kept', kept, 'year', after.year, 'saved', after.saved);
+        if (!kept) fail('visit: what was laid reshuffled after a year');
+        if (after.year !== at.year + 1 || after.saved !== after.year) fail('visit: the home game did not step and save while visiting');
+        await vs.page.keyboard.press('h');
+        await vs.page.waitForFunction(() => window.__isles && !location.search.includes('visit'), null, { timeout: 30000 });
+        await vs.page.waitForFunction(() => window.__isles && window.__isles.visiting, null, { timeout: 30000 });
+        if (await vs.page.evaluate(() => window.__isles.visiting())) fail('visit: H did not go home');
+      }
+      await vs.ctx.close();
+    }
 
     // (y) a phone still loads without errors
-    const y = await open(browser, base + '?start=farm', phone, { hasTouch: true });
+    const y = await open(browser, base + '?map=old&start=farm', phone, { hasTouch: true });
     await y.page.waitForTimeout(300);
     await y.page.screenshot({ path: path.join(out, 'y-phone.png') });
     await y.ctx.close();

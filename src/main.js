@@ -1,25 +1,58 @@
 // Scene, camera, input and the draw loop.
 import * as THREE from 'three';
+import { makeGrade } from './grade.js';
 import { generateWorld, SIZE, N, TILE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
-import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, drawGhost, toTexture, sizeOf, TREE_SUBS } from './art.js';
-import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears } from './sim.js';
+import { regionOf, homeLand } from './homeland.js';
+import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, drawGhost, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
+import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX } from './sim.js';
 import { makeUI } from './ui.js';
+import { woodUI } from './woodui.js';
+import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
+import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
+import { makeLivingMap } from './livingmap.js';
+import * as Know from './knowledge.js';
+import * as Found from './daughters.js';
+import { openCard, answerCard, setReeve } from './voices.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
+import { paintMarks, brushTiles, setReeveBuilds } from './marks.js';
 import { placeOn, refusal, preview, STRIPS } from './place.js';
 import { drawTreeIso, drawTreeShadow } from './isoart.js';
 import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf, windmillTower, WINDMILL_TOP, dockItems, DOCK_Z } from './blocks.js';
+import { syncLook, visitWorld } from './look.js';
 import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
 const seed = Math.max(0, parseInt(params.get('seed') || '1', 10) || 1);
-const world = generateWorld(seed);
+const SAVE = 'isles2.sim';
+const STARTS = ['farm', 'fish', 'band'];
+const urlStart = STARTS.includes(params.get('start')) ? params.get('start') : null;
+// Which map: a site on the region map (?site=N, or the running game's), else the old seeded map for saves made
+// before the region map. A new game with no site named starts on the region's farm start (or the start asked for).
+function peekSave() { try { const d = JSON.parse(localStorage.getItem(SAVE) || 'null'); return d && d.v >= 1 && d.seed === seed && d.settlements ? d : null; } catch (e) { return null; } }
+let site = params.has('site') ? Math.max(0, parseInt(params.get('site'), 10) || 0) : null;
+const oldMap = params.get('map') === 'old';   // the old seeded map (tools/shot.js checks placement on it)
+if (!oldMap) {
+  const d = peekSave();
+  if (site == null && d) site = d.site ?? null;
+  else if (site == null) site = (regionOf(seed).starts.find(q => q.start === (urlStart || 'farm')) || { site: 0 }).site;
+}
+const region = site == null ? null : regionOf(seed);
+if (region && site >= region.sites.length) site = 0;
+const homeWorld = region ? generateWorld(seed, homeLand(region, site)) : generateWorld(seed);
+// Visiting (?visit=<id>): another living village drawn at home-map detail, read-only, while the home game runs on.
+// `world` is then the visited village's land; the home game still steps on `homeWorld`.
+const visitId = region && params.has('visit') ? parseInt(params.get('visit'), 10) : null;
+const visitOf = d => d && (d.site ?? null) === site && (d.neighbours || []).find(n => n.id === visitId && n.id !== 0 && !n.dead && (n.site != null || n.spare != null));
+const VISIT = visitId != null && !!visitOf(peekSave());
+const world = VISIT ? visitWorld(seed, visitOf(peekSave())) : homeWorld;
 const ISO = params.get('view') !== 'flat';   // the isometric view, the default; ?view=flat keeps the old top-down one
 
 const view = document.getElementById('view');
 const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const grade = makeGrade(THREE, renderer);
 renderer.setClearColor(0xe9ddc1);
 view.appendChild(renderer.domElement);
 
@@ -38,6 +71,12 @@ const wy = y => SIZE - y;
 
 // the year's colours and snow, shared by the map's materials (kind null: fire and smoke, left alone)
 const seasons = makeSeasons(THREE);
+// A whole-map canvas (64 px a tile) is ~150 MB; once its texture is on the GPU the canvas is never read again,
+// so let it go. The texture is not drawn again: a redraw makes a new canvas and texture.
+function oneShot(tex) {
+  tex.onUpdate = () => { tex.onUpdate = null; tex.image.width = tex.image.height = 0; };
+  return tex;
+}
 function material(tex, kind = 'thing') {
   // iso: things on the ground hide behind the buildings' walls (the ground itself never tests depth)
   const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: ISO && kind !== 'ground', depthWrite: false, side: THREE.DoubleSide });
@@ -50,38 +89,44 @@ ground.renderOrder = 0;
 scene.add(ground);
 
 // --- The settlement: saved after each season under its own key ---
-const SAVE = 'isles2.sim';
 function loadSim() {
-  try {
-    const d = JSON.parse(localStorage.getItem(SAVE) || 'null');
-    if (d && d.v === 1 && d.seed === seed && d.settlements) return upgrade(d, world);
-  } catch (e) { /* no save */ }
-  return null;
+  const d = peekSave();
+  return d && (d.site ?? null) === site ? upgrade(d, homeWorld) : null;
 }
-const STARTS = ['farm', 'fish', 'band'];
-const urlStart = STARTS.includes(params.get('start')) ? params.get('start') : null;
 function saveSim() { try { localStorage.setItem(SAVE, JSON.stringify(sim)); } catch (e) { /* storage off */ } }
 let sim = loadSim();
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
-if (!sim) { sim = newSim(seed, world, urlStart || 'farm'); choosing = !urlStart; }
+const freshGame = !sim; // a new game waits, paused, until the player sets the clock going (Dustin 2026-12-02)
+if (!sim) { sim = newSim(seed, homeWorld, urlStart || 'farm'); sim.site = site; choosing = !urlStart; }
+
+// What the map draws: the home game, or when visiting the visited village's look (look.js) with the home's season.
+let look = null, visitCell = null;
+function resyncLook() {
+  if (!VISIT) return;
+  const nb = (sim.neighbours || []).find(n => n.id === visitId);
+  if (!nb || nb.dead) return;   // a ruin now: the look stays as it was
+  const L = syncLook(sim, nb, world);
+  look = { ...sim, start: L.start, settlements: L.settlements, neighbours: [], visiting: nb };
+}
+resyncLook();
+const D = () => (VISIT && look) || sim;
 
 // Fields overlay, redrawn only when the season or the fields change.
-const fieldCanvas = drawFields(world, sim.settlements[0].plots, sim.season, null, null, sim.settlements[0].coppices, sim.settlements[0].pastures, { iso: ISO });
-const fieldTex = toTexture(fieldCanvas);
+// Each draw is a fresh canvas, let go once it is on the GPU (oneShot), so no whole-map canvas lingers.
+let fieldTex = oneShot(toTexture(drawFields(world, D().settlements[0].plots, sim.season, null, null, D().settlements[0].coppices, D().settlements[0].pastures, { iso: ISO })));
 const fieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldTex, 'ground'));
 fieldMesh.position.set(SIZE / 2, SIZE / 2, 0);
 fieldMesh.renderOrder = 0.5;
 scene.add(fieldMesh);
-// the fields as they were, laid over the new look and fading out, so a change comes on slowly
-const fieldWas = document.createElement('canvas');
-fieldWas.width = fieldCanvas.width; fieldWas.height = fieldCanvas.height;
-const fieldWasTex = toTexture(fieldWas);
-const fieldWasMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldWasTex, 'ground'));
+// the fields as they were, laid over the new look and fading out, so a change comes on slowly:
+// the old texture itself moves over to this mesh (no copy), and is let go once the fade is done
+const fieldWasMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldTex, 'ground'));
 fieldWasMesh.position.set(SIZE / 2, SIZE / 2, 0);
 fieldWasMesh.renderOrder = 0.55;
 fieldWasMesh.visible = false;
 scene.add(fieldWasMesh);
+let fieldWasTex = null;
 const FIELD_FADE = 2.5; // seconds
 let fieldKey = '', fieldFadeAt = -1e9;
 // a coppice redraws as it is planted, grows a year, is cut, or goes untended
@@ -89,39 +134,40 @@ const coppiceKey = st => (st.coppices || []).map(c => c.id + ':' + Math.floor(c.
 // a pasture redraws as it is hedged, stocked, or goes untended
 const pastureKey = st => (st.pastures || []).map(p => p.id + ':' + Math.floor(p.hedged * 10) + ':' + (p.tended < 0.5 ? 'u' : '') + ':' + Math.min(4, Math.floor(p.flock / 2))).join(',');
 function refreshFields() {
+  const sim = D();
   const st = sim.settlements[0], key = sim.season + ':' + st.kind + ':' + st.fields.join(',') + '|' + coppiceKey(st) + '|' + pastureKey(st);
   if (key === fieldKey) return;
-  if (fieldKey) {
-    const g = fieldWas.getContext('2d');
-    g.clearRect(0, 0, fieldWas.width, fieldWas.height); g.drawImage(fieldCanvas, 0, 0);
-    fieldWasTex.needsUpdate = true; fieldFadeAt = performance.now() / 1000;
-  }
-  fieldKey = key;
   const terr = st.kind === 'band' ? { x: world.village.x, y: world.village.y, r: (TERRITORY_R + 1.5) * world.TILE } : null;
-  drawFields(world, st.plots, sim.season, fieldCanvas, terr, st.coppices, st.pastures, { iso: ISO });
-  fieldTex.needsUpdate = true;
+  const tex = oneShot(toTexture(drawFields(world, st.plots, sim.season, null, terr, st.coppices, st.pastures, { iso: ISO })));
+  if (fieldWasTex) fieldWasTex.dispose();
+  if (fieldKey) { fieldWasTex = fieldTex; fieldWasMesh.material.map = fieldTex; fieldFadeAt = performance.now() / 1000; }
+  else fieldTex.dispose();
+  fieldKey = key;
+  fieldTex = tex; fieldMesh.material.map = tex;
 }
 
 // Works overlay: deposits, pits, camps, felled woods, big buildings. Redrawn only when they change.
-const worksCanvas = drawWorks(world, null, 1, undefined, { iso: ISO });
-const worksTex = toTexture(worksCanvas);
+let worksTex = oneShot(toTexture(drawWorks(world, null, 1, undefined, { iso: ISO }))); // a fresh canvas each draw, as the fields
 const worksMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(worksTex));
 worksMesh.position.set(SIZE / 2, SIZE / 2, 0);
 worksMesh.renderOrder = 0.6;
 scene.add(worksMesh);
 let worksKey = '';
 function refreshWorks() {
+  const sim = D();
   const st = sim.settlements[0];
   const stage = a => (a < 6 ? 0 : a < 11 ? 1 : a < 15 ? 2 : 3 + Math.floor((a - 15) / 5));
   const felled = Object.entries(st.felled || {}).map(([k, y]) => k + ':' + stage(sim.year - y)).join(',');
   const key = [st.kind, felled,
     (st.works || []).map(w => w.type + w.tile + ':' + (w.type === 'wood' ? '' : Math.round(Math.sqrt(w.taken) * 2))).join(','),
     (st.buildings || []).map(b => b.type + b.tile + (b.built ? 'B' : b.paid ? 'P' : '') + (b.progress > 0 ? 'r' : '')
-      + (b.bloom ? 'f' + (b.bloom.built ? 'B' : b.bloom.paid ? 'P' : '') + (b.bloom.progress > 0 ? 'r' : '') : '')).join(',')].join('|');
+      + (b.bloom ? 'f' + (b.bloom.built ? 'B' : b.bloom.paid ? 'P' : '') + (b.bloom.progress > 0 ? 'r' : '') : '')).join(','), (sim.neighbours || []).map(n => (n.edge ? n.edge.x + ',' + n.edge.y : '') + (n.dead ? 'd' : '')).join(',')].join('|');
   if (key === worksKey) return;
   worksKey = key;
-  drawWorks(world, st.kind === 'band' ? null : st, sim.year, worksCanvas, { iso: ISO });
-  worksTex.needsUpdate = true;
+  const worksCanvas = drawWorks(world, st.kind === 'band' ? null : st, sim.year, undefined, { iso: ISO });
+  for (const nb of sim.neighbours || []) drawWaymark(worksCanvas, world, nb); // where the way to a neighbour leaves the map
+  worksTex.dispose();
+  worksMesh.material.map = worksTex = oneShot(toTexture(worksCanvas));
   refreshMills(st);
   if (blocks) {
     workBlocks = st.kind === 'band' ? [] : (st.buildings || []).flatMap(b => bodiesOf(b, world));
@@ -153,21 +199,28 @@ function addLayer(canvas, items, order, off = [1, -1]) {
 const objs = world.objects;
 const byType = t => objs.filter(o => o.type === t);
 
-const dock = byType('dock')[0];
-dock.x = Math.round(dock.x); dock.y = Math.round(dock.y);
-const dockMesh = addLayer(drawDock(dock.size), [dock], 1, [1, -0.5]);
+// the dock (none inland); DIR is the side its open water lies on (1 east, -1 west: the art is mirrored)
+const dock = byType('dock')[0] || null;
+const DIR = (dock && dock.dir) || 1;
+if (dock) { dock.x = Math.round(dock.x); dock.y = Math.round(dock.y); }
+const dockMesh = dock ? addLayer(drawDock(dock.size), [dock], 1, [1, -0.5]) : null;
+if (dockMesh && DIR < 0) {
+  const m = new THREE.Matrix4().compose(new THREE.Vector3(dock.x, wy(dock.y), 0), new THREE.Quaternion(), new THREE.Vector3(-1, 1, 1));
+  dockMesh.setMatrixAt(0, m); dock.matrix = m.clone();
+}
 if (ISO && dockMesh) dockMesh.visible = false;   // iso: the dock stands on posts as blocks (dockItems)
-const dockShore = world.coastX[Math.floor(dock.y / TILE)] * TILE;
+const dockShore = world.dock ? world.dock.x : 0;   // where the dock leaves the shore
 
 const boatData = byType('boat')[0];
 const boatTex = toTexture(drawBoat());
 // iso: each boat is a hull of blocks (blocks.js addHull), built once about the origin and copied for every boat
-const hullProto = ISO ? makeBlocks(THREE, scene, wy, m => seasons.patch(m, 'thing'), { group: true, atlasH: 256 }) : null;
+const hullProto = ISO && boatData ? makeBlocks(THREE, scene, wy, m => seasons.patch(m, 'thing'), { group: true, atlasH: 256 }) : null;
 if (hullProto) { hullProto.set([{ shape: 'hull', x: 0, y: SIZE, rot: 0 }]); hullProto.show(false); }
-const boats = [[boatData.x, boatData.y, boatData.rot], [boatData.x + 12, boatData.y + 30, -0.25]].map(([x, y, rot], k) => {
+const boats = !boatData ? [] : [[boatData.x, boatData.y, boatData.rot], [boatData.x + 12 * DIR, boatData.y + 30, -0.25]].map(([x, y, rot], k) => {
   const m = ISO ? hullProto.root.clone() : new THREE.Mesh(new THREE.PlaneGeometry(26, 12).translate(1, -1, 0), material(boatTex));
   if (ISO) m.visible = true; else m.renderOrder = 2;
   scene.add(m);
+  if (DIR < 0) { if (ISO) rot = Math.PI - rot; else { m.scale.x = -1; rot = -rot; } }
   return { m, x, y, rot, k };
 });
 
@@ -178,7 +231,7 @@ HOUSE_SIZES.forEach(([L, D], vi) => {
 const houseRank = byType('house').sort((a, b) => Math.hypot(a.x - world.village.x, a.y - world.village.y) - Math.hypot(b.x - world.village.x, b.y - world.village.y));
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 // (house counts are tracked below)
-const isFarm = () => sim.start === 'farm';
+const isFarm = () => D().start === 'farm';
 
 // --- Everything a hamlet, a camp or a new village puts on the ground, from pools of sprites ---
 const pools = {};
@@ -213,7 +266,7 @@ const smokes = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeo
 const isWater = (x, y) => { const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE); return tx < 0 || ty < 0 || tx >= world.N || ty >= world.N || world.tiles[ty * world.N + tx] === WATER; };
 const isForest = (x, y) => world.tiles[Math.floor(y / world.TILE) * world.N + Math.floor(x / world.TILE)] === 2;
 const dry = (x, y, m) => ![[-m, -m], [m, -m], [-m, m], [m, m], [0, 0]].some(([dx, dy]) => isWater(x + dx, y + dy));
-const nearDock = (x, y) => Math.abs(y - dock.y) < 12 && x > dock.x - dock.size / 2 - 10;
+const nearDock = (x, y) => !!dock && Math.abs(y - dock.y) < 12 && (DIR > 0 ? x > dock.x - dock.size / 2 - 10 : x < dock.x + dock.size / 2 + 10);
 // spots on a tight golden-angle spiral round (cx, cy), spaced `gap` apart, within `maxR`
 function spiral(cx, cy, n, gap, maxR, taken = [], startR = 12) {
   const out = [];
@@ -228,10 +281,10 @@ function spiral(cx, cy, n, gap, maxR, taken = [], startR = 12) {
   return out;
 }
 // the shore nearest a point: a land spot with water just east of it
-// A moored boat: the first spot east of x, at y + dy, where the whole hull (with a margin) is on water.
+// A moored boat: the first spot from x out toward the water (east, or west for a west-facing dock), at y + dy, where the whole hull (with a margin) is on water.
 function shoreNear(x, y, dy) {
   const yy = y + dy, clear = xx => [-17, -8, 0, 8, 17].every(ox => [-8, 0, 8].every(oy => isWater(xx + ox, yy + oy)));
-  for (let k = 0; k < 60; k++) { const xx = x + k * 4; if (clear(xx)) return { x: xx + 4, y: yy }; }
+  for (let k = 0; k < 60; k++) { const xx = x + k * 4 * DIR; if (clear(xx)) return { x: xx + 4 * DIR, y: yy }; }
   return { x, y: yy };
 }
 
@@ -292,7 +345,7 @@ function layout(st) {
   if (fishers) {
     const yard = spiral(st.x, st.y, 5, 14, (YARD + 1) * world.TILE, ring.concat(huts), 30).filter(p => clear(p.x, p.y));
     yard.forEach((p, i) => add(i < 3 ? 'rack' : 'net', p.x, p.y, i < 3 ? 0 : p.k * 0.5));
-    for (const dy of [-26, 30]) { const b = shoreNear(dock.x - 40, dock.y, dy); add('boat', b.x, b.y, dy < 0 ? -0.12 : 0.15); }
+    if (dock) for (const dy of [-26, 30]) { const b = shoreNear(dock.x - 40 * DIR, dock.y, dy); add('boat', b.x, b.y, (dy < 0 ? -0.12 : 0.15) * DIR); if (DIR < 0) out[out.length - 1].flip = true; }
   }
   return { out, huts };
 }
@@ -362,7 +415,35 @@ function roadsOver(cs, bent) {
 // that no road can pass is not raised (the next slot out is used instead).
 let roadFix = null;
 const asCottage = o => ({ o, key: 'c' + houseRank.indexOf(o), x: o.x, y: o.y,
-  w: (HOUSE_SIZES[o.variant] || [o.size])[0], h: (HOUSE_SIZES[o.variant] || [0, o.size * 0.75])[1], rot: o.rot || 0 });
+  w: (HOUSE_SIZES[o.variant] || [o.size])[0], h: (HOUSE_SIZES[o.variant] || [0, o.size * 0.75])[1], rot: ISO ? snapTurn(o.rot || 0) : o.rot || 0 });   // iso: as drawn, turned square
+// iso: a cottage is drawn turned square to the grid, which can swing a corner of it out over a way laid round it as
+// the game turned it. Where it would, the drawing nudges the cottage off the way (a few px at most); worked out
+// once a cottage and kept, so drawn cottages never move.
+const drawnAt = new Map();
+function spotOf(key, x, y, w, h, rot) {
+  if (!ISO) return [x, y];
+  const m = drawnAt.get(key); if (m) return m;
+  const st = sim.settlements[0], b = fixRoads().bent;
+  const lines = world.roads.map(r => ({ pts: resample(b.get(r) || r.shown || r.pts), reach: (r.w - 1) / 2 }))
+    .concat((st.tracks || []).map(t => ({ pts: resample(t.pts), reach: ((t.w || 3) - 1) / 2 })))
+    .filter(L => L.pts.some(p => Math.abs(p[0] - x) < 30 && Math.abs(p[1] - y) < 30));
+  const c = { x, y, w, h, rot: snapTurn(rot || 0) };
+  for (let it = 0; it < 24; it++) {
+    let moved = false;
+    for (const L of lines) for (const p of L.pts) {
+      const d = offCottage(c, p[0], p[1], true), need = L.reach + 0.6;
+      if (d >= need) continue;
+      const [ux, uy] = outOfCottage(c, p[0], p[1]), push = (need - d) * 0.5;
+      c.x -= ux * push; c.y -= uy * push; moved = true;
+    }
+    if (!moved) break;
+  }
+  const out = Math.hypot(c.x - x, c.y - y) <= 7 ? [c.x, c.y] : [x, y];
+  drawnAt.set(key, out);
+  return out;
+}
+const coreSpot = o => spotOf('c' + houseRank.indexOf(o), o.x, o.y, (HOUSE_SIZES[o.variant] || [o.size])[0], (HOUSE_SIZES[o.variant] || [0, o.size * 0.75])[1], o.rot);
+const homeSpot = h => spotOf('g' + h.x + ',' + h.y, h.x, h.y, HOUSE_SIZES[h.v][0], HOUSE_SIZES[h.v][1], h.rot);
 function fixRoads() {
   if (roadFix) return roadFix;
   const all = houseRank.slice(0, FARM_CORE * 2).map(asCottage);
@@ -466,6 +547,7 @@ function footpaths(st, cottages, bent) {
 }
 let groundKey = '';
 function refreshLook() {
+  const sim = D();
   const st = sim.settlements[0], farm = isFarm(), band = st.kind === 'band';
   const where = `${sim.start}:${st.kind}:${Math.round(st.x)}:${Math.round(st.y)}`;
   const cottages = farm ? cottagesOf(sim) : [];
@@ -479,7 +561,7 @@ function refreshLook() {
     const paths = farm ? [] : settlementPaths(world, st);
     const bent = farm ? fixRoads().bent : new Map();
     const old = ground.material.map;
-    ground.material.map = toTexture(drawGround(world, { iso: ISO, town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? (lastFoot = footpaths(st, cottages, bent)).map(f => ISO ? { ...f, w: 5.5 } : f) : [], bent }));
+    ground.material.map = oneShot(toTexture(drawGround(world, { iso: ISO, town: farm, paths, tracks: band ? [] : st.tracks || [], foot: farm ? (lastFoot = footpaths(st, cottages, bent)).map(f => ISO ? { ...f, w: 5.5 } : f) : [], bent })));
     ground.material.needsUpdate = true;
     if (old) old.dispose();
   }
@@ -495,6 +577,7 @@ function refreshLook() {
 
 // Trees are hidden where anything is put, on felled ground and on open rock and clay.
 function refreshTrees() {
+  const sim = D();
   const st = sim.settlements[0], T = world.TILE, N = world.N;
   const things = props ? props.out.map(h => ({ x: h.x, y: h.y, w: 13, h: 13 })) : [];
   if (isFarm()) for (const h of st.homes || []) things.push({ x: h.x, y: h.y, w: 12, h: 12 });
@@ -532,7 +615,8 @@ function coreShown(st, n) {
   const lines = (st.tracks || []).map(t => ({ L: [t], w: t.w }));
   const { blocked } = fixRoads();
   // as many slots as the first village has, a road-blocked slot giving way to the next one out
-  let take = FARM_CORE;
+  // a visited village shows only as many of the old core's slots as it has houses (a young daughter is small)
+  let take = VISIT ? Math.min(FARM_CORE, Math.max(2, st.houses || 0)) : FARM_CORE;
   for (let k = 0; k < take && k < houseRank.length; k++) if (blocked.has(houseRank[k])) take++;
   const rank = houseRank.slice(0, take).filter(o => {
     if (blocked.has(o)) return false; // a road runs where it would stand
@@ -553,12 +637,14 @@ function cottagesOf(s) {
   const st = s.settlements[0];
   if (s.start !== 'farm' || st.kind !== 'village') return [];
   const n = Math.round(st.houses * 3);
-  const out = coreShown(st, n).map(o => ({ key: 'c' + houseRank.indexOf(o), x: o.x, y: o.y, w: (HOUSE_SIZES[o.variant] || [o.size])[0], h: (HOUSE_SIZES[o.variant] || [0, o.size * 0.75])[1], rot: o.rot || 0 }));
-  for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) out.push({ key: 'g' + h.x + ',' + h.y, x: h.x, y: h.y, w: HOUSE_SIZES[h.v][0], h: HOUSE_SIZES[h.v][1], rot: h.rot || 0 });
+  const out = coreShown(st, n).map(o => { const w = (HOUSE_SIZES[o.variant] || [o.size])[0], h = (HOUSE_SIZES[o.variant] || [0, o.size * 0.75])[1], key = 'c' + houseRank.indexOf(o), [x, y] = spotOf(key, o.x, o.y, w, h, o.rot);
+    return { key, x, y, w, h, rot: ISO ? snapTurn(o.rot || 0) : o.rot || 0 }; });
+  for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) { const key = 'g' + h.x + ',' + h.y, [x, y] = spotOf(key, h.x, h.y, HOUSE_SIZES[h.v][0], HOUSE_SIZES[h.v][1], h.rot); out.push({ key, x, y, w: HOUSE_SIZES[h.v][0], h: HOUSE_SIZES[h.v][1], rot: ISO ? snapTurn(h.rot || 0) : h.rot || 0 }); }
   return out;
 }
 
 function refreshHouses() {
+  const sim = D();
   refreshLook();
   const st = sim.settlements[0], farm = isFarm();
   // the map shows the houses the folk have built (a farmstead's barns and byres count in with them)
@@ -574,9 +660,9 @@ function refreshHouses() {
   houseRank.forEach(o => { o.mesh.setMatrixAt(o.index, show.has(o) ? o.matrix : HIDDEN); touched.add(o.mesh); });
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
   ambientHouses.length = 0;
-  for (const o of show) ambientHouses.push({ x: o.x, y: o.y, rot: houseFace.get('c' + houseRank.indexOf(o)) ?? o.rot, variant: o.variant });
+  for (const o of show) { const k = 'c' + houseRank.indexOf(o), [x, y] = coreSpot(o); ambientHouses.push({ x, y, rot: houseFace.get(k) ?? o.rot, variant: o.variant }); }
   const used = {};
-  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1), SF = new THREE.Vector3(-1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
   let homes = 0;
   shownHomes = farm ? houseRank.filter(o => show.has(o)).map(o => ({ x: o.x, y: o.y, size: o.size })) : [];
   // the homes nearest the centre first (in the order laid out), drawn top to bottom
@@ -587,7 +673,7 @@ function refreshHouses() {
     if (used[p.name] >= pl.cap) continue;
     if (/^(hut|house|tent)/.test(p.name)) shownHomes.push({ x: p.x, y: p.y });
     if (/^house\d/.test(p.name)) ambientHouses.push({ x: p.x, y: p.y, rot: p.rot, variant: +p.name.slice(5) });
-    Q.setFromAxisAngle(Z, -p.rot); M.compose(new THREE.Vector3(p.x, wy(p.y), 0), Q, S1);
+    Q.setFromAxisAngle(Z, -p.rot); M.compose(new THREE.Vector3(p.x, wy(p.y), 0), Q, p.flip ? SF : S1);
     pl.mesh.setMatrixAt(used[p.name]++, M);
     if (p.name === 'boat') propBlocks.push({ shape: 'hull', x: p.x, y: p.y, rot: p.rot });
     if (/^(hut|house)\d/.test(p.name)) { const v = +p.name.slice(-1); propBlocks.push({ x: p.x, y: p.y, rot: snapTurn(p.rot), kind: p.name.startsWith('hut') ? hutKind(v) : cottageKind(...HOUSE_SIZES[v], v, THATCHED(v)) }); }
@@ -599,7 +685,7 @@ function refreshHouses() {
     Q.setFromAxisAngle(Z, -h.rot); M.compose(new THREE.Vector3(h.x, wy(h.y), 0), Q, S1);
     pl.mesh.setMatrixAt(used[name]++, M);
     shownHomes.push({ x: h.x, y: h.y, size: HOUSE_SIZES[h.v][0] });
-    ambientHouses.push({ x: h.x, y: h.y, rot: houseFace.get('g' + h.x + ',' + h.y) ?? h.rot, variant: h.v });
+    { const [x, y] = homeSpot(h); ambientHouses.push({ x, y, rot: houseFace.get('g' + h.x + ',' + h.y) ?? h.rot, variant: h.v }); }
   }
   if (farm) refreshTrees();
   if (blocks) {
@@ -607,11 +693,11 @@ function refreshHouses() {
     const list = [];
     // a door where each cottage's footpath leaves it (the first point of the path outside its walls)
     const doorOf = key => { const f = lastFoot.find(p => p.k === key); return f && f.pts.length > 1 ? f.pts[1] : null; };
-    for (const o of show) { const [L, D] = HOUSE_SIZES[o.variant] || [o.size, Math.round(o.size * 0.75)]; list.push({ x: o.x, y: o.y, rot: houseFace.get('c' + houseRank.indexOf(o)) ?? snapTurn(o.rot), door: doorOf('c' + houseRank.indexOf(o)), kind: cottageKind(L, D, o.tint, THATCHED(o.variant)) }); }
+    for (const o of show) { const [L, D] = HOUSE_SIZES[o.variant] || [o.size, Math.round(o.size * 0.75)]; const [dx, dy] = coreSpot(o); list.push({ x: dx, y: dy, rot: houseFace.get('c' + houseRank.indexOf(o)) ?? snapTurn(o.rot), door: doorOf('c' + houseRank.indexOf(o)), kind: cottageKind(L, D, o.tint, THATCHED(o.variant)) }); }
     list.push(...propBlocks);
-    if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) list.push({ x: h.x, y: h.y, rot: houseFace.get('g' + h.x + ',' + h.y) ?? snapTurn(h.rot), door: doorOf('g' + h.x + ',' + h.y), kind: cottageKind(...HOUSE_SIZES[h.v], h.t, THATCHED(h.v)) });
+    if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) list.push({ x: homeSpot(h)[0], y: homeSpot(h)[1], rot: houseFace.get('g' + h.x + ',' + h.y) ?? snapTurn(h.rot), door: doorOf('g' + h.x + ',' + h.y), kind: cottageKind(...HOUSE_SIZES[h.v], h.t, THATCHED(h.v)) });
     if (farm) list.push(...millBlocks);
-    if (st.kind !== 'band') list.push(...dockItems(dock, dockShore));
+    if (dock && st.kind !== 'band') list.push(...dockItems(dock, dockShore, DIR));
     homeBlocks = list;
     blocks.set([...homeBlocks, ...workBlocks]);
   }
@@ -664,12 +750,12 @@ function makeSails(cx, cy) {
   if (ISO) {
     // iso: the sails turn in an upright wheel on the south face of the tower's cap (the tower is a block)
     const wheel = new THREE.Group();
-    wheel.position.set(cx, wy(cy + 6.2), WINDMILL_TOP - 1);
+    wheel.position.set(cx, wy(cy + 7.8), WINDMILL_TOP - 1);
     wheel.rotation.x = Math.PI / 2;          // the wheel's plane stands upright, facing south
     scene.add(wheel);
     const spin = new THREE.Group(); wheel.add(spin);
     const sailMat = material(sailTex.blade);
-    for (let k = 0; k < 4; k++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(20, 5).translate(10, 0, 0), sailMat); m.rotation.z = k * Math.PI / 2; m.renderOrder = 6; spin.add(m); }
+    for (let k = 0; k < 4; k++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(24, 6).translate(12, 0, 0), sailMat); m.rotation.z = k * Math.PI / 2; m.renderOrder = 6; spin.add(m); }
     const hubM = new THREE.Mesh(new THREE.CircleGeometry(1.6, 8), new THREE.MeshBasicMaterial({ color: 0x3e2a1a })); hubM.position.z = 0.1; spin.add(hubM);
     return {
       a: 0,
@@ -685,7 +771,7 @@ function makeSails(cx, cy) {
   shadow.matrixAutoUpdate = false; shadow.renderOrder = 4.9;
   parts.push(shadow);
   const blades = [0, 1, 2, 3].map(() => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(20, 5).translate(10, 0, 0), material(sailTex.blade));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(24, 6).translate(12, 0, 0), material(sailTex.blade));
     m.position.set(hubX, wy(hubY), 0); m.renderOrder = 6; parts.push(m); return m;
   });
   const hub = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ color: 0x3e2a1a, depthTest: false }));
@@ -706,7 +792,8 @@ function makeSails(cx, cy) {
     dispose() { for (const m of parts) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } },
   };
 }
-const mill = byType('windmill')[0];
+// a visited village has no old windmill of its own: it raises a mill when big enough (look.js)
+const mill = VISIT ? null : byType('windmill')[0];
 let millMeshes = null, millBlocks = [];
 const mills = []; // every windmill's sails, the farm village's own first, then each mill raised: { sails, tile }
 if (mill) {
@@ -741,12 +828,18 @@ const folk = makeFolk(THREE, scene, world, { dockZ: ISO ? DOCK_Z : 0, homes: () 
 // Isometric (?view=iso): the ground is a 2:1 diamond, the map's north-west corner at the top; scale is a zoom step,
 // and an art px across the ground is 2 * scale screen px wide. From zoom 1 up the canvas draws at 1/scale and the
 // browser blows it up with whole pixels (canvas image-rendering: pixelated), so the pixels stay crisp squares.
+// the living map: the region round home, its villages and the fog, seen by zooming out past the whole home map (M)
+const living = ISO && region && world.site != null && !VISIT ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view }) : null;
 const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
 let W = 1, H = 1;
-const ISO_A = 2;                                  // screen px per art px along the ground's x at zoom 1
+const ISO_A = 4;                                  // screen px per art px along the ground's x at zoom 1
 const isoFit = () => Math.min(W / (2 * SIZE), H / SIZE) / ISO_A;
-const ISO_STEPS = [0.5, 1, 2, 3, 4];
-const isoSteps = () => [isoFit(), ...ISO_STEPS.filter(s => s > isoFit() * 1.15)];
+const ISO_STEPS = [0.25, 0.5, 1, 2, 3];
+// the living map's steps below the whole home map: out to the whole of the land
+const regionFit = () => { if (!living) return isoFit(); const b = living.bounds, L = Math.max(b.x1 - b.x0, b.y1 - b.y0); return Math.min(W / (2 * L), H / L) / ISO_A; };
+const regionSteps = () => living ? [regionFit(), isoFit() / 6, isoFit() / 2.5].filter((s, i) => i === 0 || (s > regionFit() * 1.3 && s < isoFit())) : [];
+const isoSteps = () => [...regionSteps(), isoFit(), ...ISO_STEPS.filter(s => s > isoFit() * 1.15)];
+const inRegion = () => !!living && cam.scale < isoFit() - 1e-9;
 const minScale = () => (ISO ? isoFit() : Math.min(W / SIZE, H / SIZE));
 const MAX_SCALE = 4;
 // how many screen px the canvas's own px are (whole steps from zoom 1)
@@ -776,7 +869,13 @@ function clamp() {
   if (ISO) {
     const steps = isoSteps();
     cam.scale = steps.reduce((b, s) => (Math.abs(Math.log(s / cam.scale)) < Math.abs(Math.log(b / cam.scale)) ? s : b), steps[0]);
-    if (cam.scale <= steps[0] + 1e-9) { cam.cx = SIZE / 2; cam.cy = SIZE / 2; }
+    if (inRegion()) {
+      const b = living.bounds;
+      if (cam.scale <= steps[0] + 1e-9) { cam.cx = (b.x0 + b.x1) / 2; cam.cy = (b.y0 + b.y1) / 2; }
+      cam.cx = Math.max(b.x0, Math.min(b.x1, cam.cx)); cam.cy = Math.max(b.y0, Math.min(b.y1, cam.cy));
+      return;
+    }
+    if (Math.abs(cam.scale - isoFit()) < 1e-9) { cam.cx = SIZE / 2; cam.cy = SIZE / 2; }
     cam.cx = Math.max(0, Math.min(SIZE, cam.cx)); cam.cy = Math.max(0, Math.min(SIZE, cam.cy));
     return;
   }
@@ -815,7 +914,7 @@ function applyCamera() {
   snap = { cx: qx / (2 * A) + qy / A, cy: qy / A - qx / (2 * A) };
   const u = A * Math.SQRT2;                       // canvas px per world unit, across the view
   camera.left = -bw / 2 / u; camera.right = bw / 2 / u; camera.top = bh / 2 / u; camera.bottom = -bh / 2 / u;
-  camera.near = -4000; camera.far = 4000;
+  camera.near = inRegion() ? -60000 : -4000; camera.far = inRegion() ? 60000 : 4000;
   const at = new THREE.Vector3(snap.cx, wy(snap.cy), 0);
   camera.up.copy(ISO_UP);
   camera.position.copy(at).addScaledVector(ISO_BACK, 1000);
@@ -835,14 +934,18 @@ function resize() {
 
 // Start: the village, wide enough to show the shore too; the hamlet or the camp close up.
 function startView() {
+  const sim = D();
   const r = view.getBoundingClientRect();
   W = Math.max(1, r.width); H = Math.max(1, r.height);
   const st = sim.settlements[0];
   if (ISO) { cam.scale = 1; cam.cx = isFarm() ? world.village.x : st.x; cam.cy = isFarm() ? world.village.y : st.y; return; }
   if (!isFarm()) { cam.scale = st.kind === 'band' ? 2.6 : 2.4; cam.cx = st.x; cam.cy = st.y + 4; return; }
-  const span = world.dock.x + 64 - (world.village.x - world.village.r);
+  if (!world.dock) { cam.scale = 2; cam.cx = world.village.x; cam.cy = world.village.y; return; }
+  // measured out from the village toward the water, east or west
+  const d = world.dock.dir || 1, reach = d * (world.dock.x - world.village.x);
+  const span = reach + 64 + world.village.r;
   cam.scale = Math.min(2.5, Math.max(1, W / span));
-  cam.cx = world.village.x + Math.min(world.dock.x + 64 - world.village.x - W / 2 / cam.scale, (world.dock.x - world.village.x) * 0.5);
+  cam.cx = world.village.x + d * Math.min(reach + 64 - W / 2 / cam.scale, reach * 0.5);
   cam.cy = world.village.y;
 }
 startView();
@@ -889,11 +992,18 @@ el.addEventListener('pointerdown', e => {
   startGesture();
   tap = pointers.size === 1 ? { x: local(e)[0], y: local(e)[1], moved: 0 } : null;
   if (e.button === 2) { tap = null; pointers.delete(e.pointerId); startGesture(); return; }
+  if (ui.marking && !(living && inRegion()) && pointers.size === 1 && !choosing && !bars.asking()) { tap = null; gesture = null; stroke = local(e); paintAt(stroke); }
   e.preventDefault();
 });
 el.addEventListener('pointermove', e => {
   if (!pointers.has(e.pointerId)) return;
   pointers.set(e.pointerId, local(e));
+  if (stroke) {
+    // paint along the way from the last point, a few px at a time, so a quick drag leaves no gaps
+    const [x, y] = local(e), d = Math.hypot(x - stroke[0], y - stroke[1]), n = Math.max(1, Math.ceil(d / 6));
+    for (let i = 1; i <= n; i++) paintAt([stroke[0] + (x - stroke[0]) * i / n, stroke[1] + (y - stroke[1]) * i / n]);
+    stroke = [x, y]; e.preventDefault(); return;
+  }
   if (tap) { const [x, y] = local(e); tap.moved = Math.max(tap.moved, Math.hypot(x - tap.x, y - tap.y)); }
   const p = [...pointers.values()];
   if (gesture?.mode === 'pan' && p.length === 1) {
@@ -914,10 +1024,13 @@ el.addEventListener('pointermove', e => {
 const up = e => {
   const wasTap = tap && pointers.size === 1 && pointers.has(e.pointerId) && tap.moved < 6 && e.type === 'pointerup';
   pointers.delete(e.pointerId); startGesture();
+  if (stroke) { stroke = null; if (!pointers.size) gesture = null; saveSim(); refresh(); return; }
   if (wasTap && !choosing && !bars.asking()) {
     const { x, y } = dataAt(tap.x, tap.y);
     const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
-    if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty, true);
+    if (living && (inRegion() || tx < 0 || ty < 0 || tx >= world.N || ty >= world.N)) regionTap(x, y);
+    else if (VISIT) { const v = visitWords(); bars.banner(v.title, v.text); }
+    else if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty, true);
     else if (ui.worksOpen && ui.works === 'coppice') toggleCoppiceAt(tx, ty, true);
     else if (ui.worksOpen && ui.works === 'pasture') togglePastureAt(tx, ty, true);
     else if (ui.worksOpen && ui.works) toggleWorkAt(ui.works, tx, ty, true);
@@ -939,8 +1052,9 @@ el.addEventListener('wheel', e => {
 }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());
 // a right click puts away the work being set
-el.addEventListener('contextmenu', e => { e.preventDefault(); if (ui.works) { ui.works = null; ui.worksOpen = false; refresh(); } });
-function setCursor() { el.style.cursor = ui.works && !choosing ? 'crosshair' : 'default'; }
+el.addEventListener('contextmenu', e => { e.preventDefault(); if (ui.marking) { stopMarking(); return; } if (ui.works) { ui.works = null; ui.worksOpen = false; refresh(); } });
+function setCursor() { el.style.cursor = (ui.works || ui.marking) && !choosing ? 'crosshair' : 'default'; }
+function stopMarking() { ui.marking = null; stroke = null; refresh(); }
 
 // --- Keys ---
 const held = new Set();
@@ -950,7 +1064,7 @@ window.addEventListener('keydown', e => {
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
   if (e.ctrlKey || e.metaKey || e.altKey || choosing) return;
   const k = e.key.toLowerCase();
-  if (k === 'escape') { e.preventDefault(); setMenu(!ui.menu); return; }
+  if (k === 'escape') { e.preventDefault(); if (ui.marking && !ui.menu) stopMarking(); else setMenu(!ui.menu); return; }
   if (ui.menu) return;
   if (k === 'arrowleft' || k === 'arrowright' || k === 'arrowup' || k === 'arrowdown' || k === 'w' || k === 'a' || k === 'd' || k === 's') { held.add(k); e.preventDefault(); return; }
   if (e.repeat) return;
@@ -959,9 +1073,15 @@ window.addEventListener('keydown', e => {
   else if (k === 'b') bars.tab('works');
   else if (k === 'l') bars.tab('ledger');
   else if (k === 'j') bars.tab('jobs');
-  else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; refresh(); } }
-  else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; refresh(); } }
-  else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; refresh(); } }
+  else if (k === 't') bars.tab('trade');
+  else if (k === 'm') toggleRegion();
+  else if (k === 'v') bars.tab('folk');
+  else if (k === 'h') { if (VISIT) goHome(); }
+  else if (VISIT && 'fcpg'.includes(k)) { /* only looking */ }
+  else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; ui.marking = null; refresh(); } }
+  else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; ui.marking = null; refresh(); } }
+  else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; ui.marking = null; refresh(); } }
+  else if (k === 'g') toggleMarks();
   else if (k === 'r') { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); }
   else if (k === '+' || k === '=') zoomAt(W / 2, H / 2, 1.25);
   else if (k === '-' || k === '_') zoomAt(W / 2, H / 2, 1 / 1.25);
@@ -971,7 +1091,7 @@ window.addEventListener('blur', () => held.clear());
 const SPEED_FOR = { 1: 1, 2: 2, 3: 4, 4: 8 };
 
 // --- Seasons pass on a clock ---
-const ui = { speed: 1, worksOpen: false, works: null, menu: false };
+const ui = { speed: freshGame ? 0 : 1, worksOpen: false, works: null, menu: false, marksOpen: false, marking: null };
 let lastSpeed = 1, menuPrev = 1;
 function setSpeed(v) { ui.speed = v; if (v) lastSpeed = v; acc = 0; refresh(); }
 function setMenu(open) {
@@ -982,7 +1102,7 @@ function setMenu(open) {
 }
 // settings, kept apart from the game
 const SETTINGS = 'isles2.settings';
-let settings = { autoPause: true };
+let settings = { autoPause: false, yearPause: false }; // both off unless chosen (Dustin 2026-12-02)
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS) || '{}')); } catch (e) { /* none */ }
 function setSetting(k, v) { settings[k] = v; try { localStorage.setItem(SETTINGS, JSON.stringify(settings)); } catch (e) { /* storage off */ } }
 // three kept games, beside the running one
@@ -1003,18 +1123,20 @@ function loadSlot(n) {
   const d = readSlot(n);
   if (!d) return false;
   try { localStorage.setItem(SAVE, JSON.stringify(d.sim)); } catch (e) { return false; }
-  location.search = '?seed=' + d.sim.seed;
+  location.search = '?seed=' + d.sim.seed + (d.sim.site != null ? '&site=' + d.sim.site : '');
   return true;
 }
 // great events stop the clock, if the player wishes it
 const GREAT = [[/ is raised\./, 'Raised'], [/first copper|first iron|Copper blades|Iron blades|ready to build a bloomery|break the hard red stone/, 'The smith'],
   [/Fever came/, 'Fever'], [/A hard winter|Lean days/, 'Hunger'], [/go in rags/, 'Cold'], [/not wood enough/, 'Firewood'], [/woods by the camp grow thin/, 'Thin woods'], [/is worked out/, 'Worked out'],
-  [/is no more|stands empty/, 'The end']];
-const PERIOD = 6;
+  [/is no more|stands empty/, 'The end'], [/came (down the road|by boat) with/, 'Trade'], [/ asks for \d+/, 'A neighbour asks'],
+  [/No smoke rises from/, 'A neighbour is gone'], [/has settled at .* again|to found a new village|settled the ruins of/, 'New neighbours'],
+  [/ to hungry /, 'Hard times']];
+const PERIOD = 20;   // seconds a season at 1x (Dustin 2026-12-02: slower again, time to decide; was 10, first 6)
 let acc = 0;
 // A refused tap says why, in the banner.
 const WORK_NAME = { field: 'No field', coppice: 'No coppice', pasture: 'No pasture', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary', mill: 'No mill', bakehouse: 'No bakehouse',
-  longhouse: 'No longhouse', tannery: 'No tannery', weaver: 'No weaving shed', smithy: 'No smithy', bloomery: 'No bloomery', bogpit: 'No bog pit', ironmine: 'No iron mine' };
+  longhouse: 'No longhouse', tannery: 'No tannery', weaver: 'No weaving shed', smithy: 'No smithy', bloomery: 'No bloomery', bogpit: 'No bog pit', ironmine: 'No iron mine', peatbank: 'No peat bank' };
 function refuse(type, why) { bars.banner(WORK_NAME[type] || 'Not here', why); }
 // Setting something that would pull cottages down: first try it on a copy and see which cottages go.
 // If any would, they are marked on the map and the player is asked. "Leave them" tries again with the
@@ -1049,7 +1171,7 @@ function withCottages(apply, what, done, refuseWhy) {
   return true;
 }
 const SAY_WHAT = { field: 'this field', coppice: 'this coppice', pasture: 'this pasture', wood: 'the woodcutters', quarry: 'the quarry', claypit: 'the clay pit', mine: 'the copper mine', granary: 'the granary', mill: 'the mill', bakehouse: 'the bakehouse',
-  longhouse: 'the longhouse', tannery: 'the tannery', weaver: 'the weaving shed', smithy: 'the smithy', bloomery: 'the bloomery', bogpit: 'the bog pit', ironmine: 'the iron mine' };
+  longhouse: 'the longhouse', tannery: 'the tannery', weaver: 'the weaving shed', smithy: 'the smithy', bloomery: 'the bloomery', bogpit: 'the bog pit', ironmine: 'the iron mine', peatbank: 'the peat bank' };
 // Red marks over the cottages that would go.
 const markTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d');
   g.fillStyle = 'rgba(120,20,15,0.45)'; g.fillRect(0, 0, 16, 16); g.fillStyle = 'rgb(230,50,30)';
@@ -1109,7 +1231,7 @@ function tileUnder(sx, sy) {
 // Show the ghost for the cursor, now or soon. Called as the mouse moves, the view moves, or the village changes.
 function updateGhost(soon = true) {
   const mode = ui.worksOpen && ui.works;
-  if (!mode || choosing || ui.menu || !ghost.at || bars.asking() || pointers.size || sim.settlements[0].kind === 'band') { clearGhost(); return; }
+  if (VISIT || !mode || choosing || ui.menu || !ghost.at || bars.asking() || pointers.size || sim.settlements[0].kind === 'band') { clearGhost(); return; }
   const tile = tileUnder(ghost.at[0], ghost.at[1]);
   if (tile < 0) { clearGhost(); return; }
   const key = mode + ':' + tile + ':' + sim.year + ':' + sim.season + ':' + worksKey + ':' + fieldKey;
@@ -1163,30 +1285,128 @@ const refuseTex = (() => { const c = document.createElement('canvas'); c.width =
   g.fillRect(0, 0, 16, 2); g.fillRect(0, 14, 16, 2); g.fillRect(0, 0, 2, 16); g.fillRect(14, 0, 2, 16);
   for (let i = 3; i < 13; i++) { g.fillRect(i, i, 1, 1); g.fillRect(15 - i, i, 1, 1); }
   const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; return t; })();
-el.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.pointerType === 'pen') { ghost.at = local(e); updateGhost(); } });
-el.addEventListener('pointerleave', () => { ghost.at = null; clearGhost(); });
+el.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.pointerType === 'pen') { ghost.at = local(e); updateGhost(); brushAt(); } });
+el.addEventListener('pointerleave', () => { ghost.at = null; clearGhost(); brushAt(); });
 
+// --- Growth marks (G): the player paints ground for the reeve (src/marks.js) ---
+// One canvas over the whole map, 8 px a tile, laid on the ground like the ghost: a faint wash on each marked tile
+// and a dashed edge where a mark meets ground of another kind. Redrawn only when the marks change.
+let stroke = null;   // the last screen point of a marking drag
+const MARK_PX = 8;
+const MARK_COL = { home: [196, 146, 62], land: [184, 164, 64], craft: [160, 78, 52], clear: [104, 102, 96] };
+const markCanvas = document.createElement('canvas');
+markCanvas.width = markCanvas.height = world.N * MARK_PX;
+const markLay = { key: null, any: false, tex: new THREE.CanvasTexture(markCanvas), mesh: null, brush: null };
+markLay.tex.magFilter = THREE.NearestFilter; markLay.tex.minFilter = THREE.NearestFilter; markLay.tex.generateMipmaps = false;
+markLay.mesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(markLay.tex, null));
+markLay.mesh.position.set(SIZE / 2, wy(SIZE / 2), 0);
+markLay.mesh.material.depthTest = false;
+markLay.mesh.renderOrder = 2.8;   // on the ground: over the fields and ways, under homes, works and their shadows   // on the ground: over the fields and ways, under homes, works and their shadows
+markLay.mesh.visible = false; scene.add(markLay.mesh);
+function marksShown() { return !choosing && !VISIT && sim.settlements[0].kind !== 'band' && (!!ui.marking || bars.tabNow() === 'works'); }
+function refreshMarks() {
+  const m = sim.settlements[0].marks || {};
+  const key = Object.entries(m).map(e => e.join(':')).join(',');
+  if (key === markLay.key) return;
+  markLay.key = key; markLay.any = key !== '';
+  const g = markCanvas.getContext('2d'), n = world.N, P = MARK_PX;
+  g.clearRect(0, 0, markCanvas.width, markCanvas.height);
+  const at = (x, y) => (x < 0 || y < 0 || x >= n || y >= n ? null : m[y * n + x] || null);
+  for (const [j, kind] of Object.entries(m)) {
+    const c = MARK_COL[kind]; if (!c) continue;
+    const x = +j % n, y = Math.floor(+j / n), px = x * P, py = y * P;
+    g.fillStyle = `rgba(${c},${kind === 'clear' ? 0.38 : 0.34})`; g.fillRect(px, py, P, P);
+    g.fillStyle = `rgba(${c.map(v => Math.round(v * 0.6))},0.9)`;
+    const w = kind === 'clear' ? 3 : 2;
+    // dashes 2 on, 2 off, counted along the map so they run on from tile to tile
+    for (let i = 0; i < P; i++) {
+      const on = (i >> 1) % 2 === 0;
+      if (!on) continue;
+      if (at(x, y - 1) !== kind) g.fillRect(px + i, py, 1, w);
+      if (at(x, y + 1) !== kind) g.fillRect(px + i, py + P - w, 1, w);
+      if (at(x - 1, y) !== kind) g.fillRect(px, py + i, w, 1);
+      if (at(x + 1, y) !== kind) g.fillRect(px + P - w, py + i, w, 1);
+    }
+  }
+  markLay.tex.needsUpdate = true;
+}
+// the brush under the cursor while marking: the 3 by 3 tiles a press would paint
+const brushCanvas = document.createElement('canvas');
+brushCanvas.width = brushCanvas.height = 3 * MARK_PX;
+markLay.brush = new THREE.Mesh(new THREE.PlaneGeometry(3 * TILE, 3 * TILE), material(new THREE.CanvasTexture(brushCanvas), null));
+markLay.brush.material.map.magFilter = THREE.NearestFilter;
+markLay.brush.material.depthTest = false;
+markLay.brush.renderOrder = ISO ? 0.75 : 29; markLay.brush.visible = false; scene.add(markLay.brush);
+let brushKind = '';
+function brushAt() {
+  const tile = ui.marking && ghost.at && !choosing && !ui.menu ? tileUnder(ghost.at[0], ghost.at[1]) : -1;
+  markLay.brush.visible = tile >= 0;
+  if (tile < 0) return;
+  if (brushKind !== ui.marking) {
+    brushKind = ui.marking;
+    const g = brushCanvas.getContext('2d'), S = brushCanvas.width, c = MARK_COL[ui.marking] || [235, 228, 210];
+    g.clearRect(0, 0, S, S);
+    g.fillStyle = `rgba(${c},0.18)`; g.fillRect(0, 0, S, S);
+    g.fillStyle = ui.marking === 'rub' ? 'rgba(250,244,228,0.95)' : `rgba(${c.map(v => Math.round(v * 0.6))},0.9)`;
+    g.fillRect(0, 0, S, 1); g.fillRect(0, S - 1, S, 1); g.fillRect(0, 0, 1, S); g.fillRect(S - 1, 0, 1, S);
+    markLay.brush.material.map.needsUpdate = true;
+  }
+  const tx = tile % world.N, ty = Math.floor(tile / world.N);
+  markLay.brush.position.set((tx + 0.5) * TILE, wy((ty + 0.5) * TILE), 0);
+}
+function paintAt(pt) {
+  const tile = tileUnder(pt[0], pt[1]);
+  if (tile < 0 || !ui.marking) return;
+  if (paintMarks(sim.settlements[0], world, brushTiles(world, tile, 3), ui.marking === 'rub' ? null : ui.marking)) refreshMarks();
+}
+function toggleMarks() {
+  if (VISIT || sim.settlements[0].kind === 'band' || choosing) return;
+  bars.tab('works');
+  ui.marksOpen = !ui.marksOpen;
+  if (!ui.marksOpen) ui.marking = null;
+  refresh();
+}
+
+// What the waymark says of the neighbour beyond it.
+function waymarkWords(nb) {
+  if (nb.dead) return `${nb.name} stands empty.`;
+  const kind = { farm: 'Farmers', hill: 'Hill folk', wood: 'Woodland folk', fish: 'Fisher folk' }[nb.kind] || 'Folk';
+  const plenty = plentyShort(nb).plenty.map(g => GOOD_NAMES[g] || g);
+  const goods = plenty.length ? 'with ' + (plenty.length > 1 ? plenty.slice(0, -1).join(', ') + ' and ' + plenty[plenty.length - 1] : plenty[0]) + ' to spare' : 'with little to spare';
+  return nb.way === 'sea' ? `Boats can cross to ${nb.name}, ${wayWords(nb)}. ${kind}, ${goods}.` : `The way runs on to ${nb.name}, ${wayWords(nb)}. ${kind}, ${goods}.`;
+}
 // A tap on the land, not setting anything: say what is there.
 function tellAbout(tx, ty) {
   if (tx < 0 || ty < 0 || tx >= world.N || ty >= world.N) return null;
   const st = sim.settlements[0], tile = ty * world.N + tx, dep = world.depositAt[tile];
   let title = null, line = null;
   const w = st.kind === 'band' ? null : siteAt(st, world, tile);
+  const nbHere = (sim.neighbours || []).find(n => { const p = waymarkAt(world, n); return p && Math.abs(tx * world.TILE + world.TILE / 2 - p[0]) < 12 && Math.abs(ty * world.TILE + world.TILE / 2 - (p[1] - 6)) < 12; });
   const SHOP_SAY = { mill: ['Mill', 'The mill. Grain is ground to flour here.'], bakehouse: ['Bakehouse', 'The bakehouse. Flour is baked into bread here; the oven eats wood.'], tannery: ['Tannery', 'The tannery. Hides become leather here.'], weaver: ['Weaving shed', 'The weaving shed. Wool becomes cloth here.'],
     smithy: ['Smithy', 'The smithy. Ore and charcoal become copper here.'] };
-  if (w && w.built && w.type === 'smithy' && w.bloom) [title, line] = w.bloom.built ? ['Smithy and bloomery', 'The smithy and its bloomery. Ore and charcoal become copper and iron here.']
+  if (nbHere) [title, line] = [nbHere.name, waymarkWords(nbHere)];
+  else if (w && w.built && w.type === 'smithy' && w.bloom) [title, line] = w.bloom.built ? ['Smithy and bloomery', 'The smithy and its bloomery. Ore and charcoal become copper and iron here.']
     : ['Smithy', 'The smithy. A bloomery is to be built by it.'];
   else if (w && w.built && SHOP_SAY[w.type]) [title, line] = SHOP_SAY[w.type];
   else if (dep >= 0) {
     const kind = world.deposits[dep].kind;
-    title = { stone: 'Stone', clay: 'Clay', copper: 'Copper', bogiron: 'Bog iron', ironrock: 'Iron' }[kind];
-    line = { stone: 'Good stone here.', clay: 'Clay in the bank.', copper: 'Green-stained rock. Copper, maybe.', bogiron: 'Bog iron in the wet ground.', ironrock: 'Red-streaked stone. Iron, the smith says.' }[kind];
+    title = { stone: 'Stone', clay: 'Clay', copper: 'Copper', bogiron: 'Bog iron', ironrock: 'Iron', peat: 'Peat' }[kind];
+    line = { stone: 'Good stone here.', clay: 'Clay in the bank.', copper: 'Green-stained rock. Copper, maybe.', bogiron: 'Bog iron in the wet ground.', ironrock: 'Red-streaked stone. Iron, the smith says.', peat: 'Peat under the heather. It burns, once dried.' }[kind];
     if (w && w.dep === dep) line += ' ' + leftWords(w) + '.';
     else if (kind === 'ironrock' && st.kind !== 'band' && !ironMineAllowed(st)) line += ' The smith cannot yet work the hard ore.';
   } else if (st.kind !== 'band' && coppiceAt(st, tile)) { title = 'Coppice'; line = coppiceWords(coppiceAt(st, tile)); }
   else if (st.kind !== 'band' && pastureAt(st, tile)) { title = 'Pasture'; line = pastureWords(pastureAt(st, tile)); }
   else if (st.kind !== 'band' && st.felled && tile in st.felled) { title = 'Cut over'; line = 'Cut over. It will grow back in time.'; }
   else if (world.tiles[tile] === 2) { title = 'Woodland'; line = 'Standing timber.'; }
+  else if (world.soil && world.tiles[tile] === WATER) [title, line] = [['Sea', 'The open sea.'], ['Lake', 'Still water.'], ['River', 'Running water. Roads ford it.']][world.wkind[tile] - 1] || [null, null];
+  else if (world.soil && world.rock[tile]) { title = 'Crag'; line = 'Bare rock. Nothing grows or stands here.'; }
+  else if (world.soil) {
+    const so = world.soil[tile], words = [['Fair soil', 'Middling ground. It bears as fields mostly do.'], ['Good deep soil', 'Deep, dark earth. Fields here bear a quarter more.'],
+      [world.moor[tile] ? 'Moor' : 'Thin and stony', world.moor[tile] ? 'Rough moor. Good for sheep; fields here bear a quarter less.' : 'Thin, stony ground. Fields here bear a quarter less.'],
+      ['Wet ground', 'Sodden ground. Fields here bear half, until it is drained.']][so];
+    [title, line] = words;
+    if (st.fields.includes(tile)) title = 'Field, ' + title[0].toLowerCase() + title.slice(1);
+  }
   if (title) bars.banner(title, line);
   else bars.hideBanner(); // a tap on open ground puts away what was said
   return line;
@@ -1204,31 +1424,47 @@ function coppiceWords(c) {
 // What a pasture looks like to the folk: hedged or not, and its flock.
 function pastureWords(p) {
   if (p.hedged < 1) return `A pasture of ${p.tiles.length} acres. Being hedged.`;
-  const of = `A pasture of ${p.tiles.length} acres`, bears = pastureBears(p);
+  const of = `A pasture of ${p.tiles.length} acres`, bears = pastureBears(p, grassX(sim.settlements[0], world));
   if (!p.flock) return `${of}, hedged. It waits for lambs from the herd.`;
   if (p.tended < 0.5) return `${of}. ${p.flock} beasts, untended: they stray and sicken.`;
   return `${of}. ${p.flock} beasts${p.flock < bears * 0.75 ? `, filling toward ${bears}` : ''}.`;
 }
+let cardWas = 1;   // the speed to go on at once a card is answered
 function runSeasons(n, onClock = false) {
   const said = [];
-  for (let k = 0; k < n; k++) said.push(...(step(sim, world) || []));
+  for (let k = 0; k < n; k++) said.push(...(step(sim, homeWorld) || []));
+  resyncLook();
   saveSim();
+  // a petition or a happening waits for the player's answer: the clock stops until it is given (voices.js)
+  if (onClock && openCard(sim)) { cardWas = ui.speed || cardWas; ui.speed = 0; acc = 0; refresh(); return; }
   if (onClock && settings.autoPause) {
     for (const line of said) {
       const g = GREAT.find(([re]) => re.test(line));
       if (g) { ui.speed = 0; acc = 0; refresh(); bars.banner(g[1], line, true); return; }
     }
   }
+  // the clock stops each spring, if the player asks it to in Settings (off unless chosen)
+  if (onClock && settings.yearPause && sim.season === 0) { ui.speed = 0; acc = 0; refresh(); bars.banner('A new year', `Spring of year ${sim.year}. Set the clock going again when ready.`, true); return; }
   refresh();
 }
-function refresh() { refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); setCursor(); updateGhost(); }
+function refresh() { refreshMarks(); refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); if (visitCell) visitCell.textContent = visitWords().short; setCursor(); updateGhost(); startScreen().set(choosing); }
+// The start screen: the region map, where the player picks a village site and how to begin there.
+let startMap = null;
+const startScreen = () => startMap || (startMap = makeStartMap({ seed, site, region: () => region || regionOf(seed), homeLand, begin,
+  clearSave: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } } }));
 function begin(start) {
-  sim = newSim(seed, world, start); choosing = false; ui.speed = 1; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
+  sim = newSim(seed, homeWorld, start); sim.site = site; choosing = false; ui.speed = 0; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
 }
+woodUI();
 const bars = makeUI(view, {
+  visit: id => goVisit(id),
+  climate: () => world.climate || null,
   speed: v => setSpeed(v),
-  pick: k => { if (ui.works === k) { ui.works = null; ui.worksOpen = false; } else { ui.works = k; ui.worksOpen = true; } refresh(); },
+  marks: () => toggleMarks(),
+  mark: k => { if (ui.marking === k) ui.marking = null; else { ui.marking = k; ui.works = null; ui.worksOpen = false; } refresh(); },
+  setReeveBuilds: v => { setReeveBuilds(sim, v); saveSim(); refresh(); },
+  pick: k => { if (VISIT) { bars.banner('Not your land', 'You are only looking. Go home to lay out works.'); return; } ui.marking = null; if (ui.works === k) { ui.works = null; ui.worksOpen = false; } else { ui.works = k; ui.worksOpen = true; } refresh(); },
   menu: v => setMenu(v),
   slots: () => [1, 2, 3].map(readSlot),
   autosave: () => readSlot(0),
@@ -1236,23 +1472,83 @@ const bars = makeUI(view, {
   load: n => loadSlot(n),
   settings: () => settings,
   setSetting,
+  save: () => saveSim(),
+  answerAsk: give => { answerAsk(sim, give); saveSim(); refresh(); },
+  world: () => world,
+  // the answer to a petition or a happening: what came of it in the banner, then the clock goes on as it was
+  answerCard: i => { const c = openCard(sim), t = answerCard(sim, i); saveSim(); if (c && t) bars.banner(c.title, t); setSpeed(cardWas || 1); },
+  setReeve: on => { setReeve(sim, on); saveSim(); refresh(); },
   ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
-  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
+  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } if (VISIT) { location.search = visitUrl(null); return; } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
   begin,
   settle: () => {
     if (!canSettle(sim.settlements[0])) return;
-    settle(sim, world); saveSim(); refresh();
+    settle(sim, homeWorld); saveSim(); refresh();
     bars.banner('A village is founded', 'The wandering is over. Here the folk will stay.');
   },
 });
+// Visiting: the way there and back (the page loads again with or without ?visit=), and what the visited village is.
+function visitUrl(id) {
+  const q = new URLSearchParams(location.search);
+  if (id == null) q.delete('visit'); else q.set('visit', id);
+  if (!q.has('site') && site != null) q.set('site', site);
+  return '?' + q.toString();
+}
+function goVisit(id) { saveSim(); location.search = visitUrl(id); }
+function goHome() { saveSim(); location.search = visitUrl(null); }
+function visitWords() {
+  const nb = look && look.visiting, st = look && look.settlements[0];
+  if (!nb) return { short: '', title: '', text: '' };
+  const folk = nb.bands.reduce((a, b) => a + b, 0), fed = (nb.last && nb.last.fed) ?? 1;
+  const kind = { farm: 'Farmers', hill: 'Hill folk', wood: 'Woodland folk', fish: 'Fisher folk' }[nb.kind] || 'Folk';
+  const food = Math.round(['grain', 'fish', 'meat', 'milk', 'wild'].reduce((a, g) => a + (nb.store[g] || 0), 0));
+  const fedW = nb.dead ? 'It stands empty.' : fed >= 0.97 ? 'They eat well.' : fed >= 0.85 ? 'They eat thin.' : 'They go hungry.';
+  return { short: `At ${nb.name}: ${nb.dead ? 'empty' : folk + ' folk'}`, title: nb.name,
+    text: `${kind}, ${folk} folk. ${fedW} ${food} food in store, ${Math.round(nb.store.wood || 0)} wood. ${st.plots.length} fields, ${Math.round(nb.herd || 0)} beasts, ${Math.round(nb.flock || 0)} sheep. You are only looking: press H to go home.` };
+}
+
+if (VISIT) {
+  const group = document.querySelector('.bar.top .group'), menuB = group && group.querySelector('.menu');
+  if (group) {
+    visitCell = document.createElement('span'); visitCell.className = 'cell when';
+    const home = document.createElement('button'); home.className = 'btn menu'; home.textContent = 'Home'; home.title = 'Go home (H)';
+    home.addEventListener('click', goHome);
+    group.insertBefore(home, menuB || null);
+    const cells = document.querySelector('.bar.top .cells'); if (cells) cells.append(visitCell);
+  }
+}
 refresh();
+if (VISIT) { const v = visitWords(); bars.banner(v.title, v.text); }
 
 // For the test script: read and set the camera, and drive the settlement.
 window.__isles = {
+  grade: (mix, edge) => { grade.mat.uniforms.uMix.value = mix; if (edge != null) grade.mat.uniforms.uEdge.value = edge; },
+  theWorld: () => world,
+  region: () => inRegion(),
+  toggleRegion: () => toggleRegion(),
+  zoomOut: () => { const st = isoSteps(); cam.scale = st[0]; applyCamera(); },
+  regionTap: (x, y) => regionTap(x, y),
+  freeKnown: () => Found.freeKnown(sim, homeWorld, Know.seenMask(sim)).map(c => ({ x: c.p.x, y: c.p.y, name: c.p.name })),
+  regionData: (rx, ry) => living.toData(rx, ry),
+  movers: () => living.movers(),
+  phase: v => { phasePeek = v; },
+  centre: (x, y) => { cam.cx = x; cam.cy = y; applyCamera(); },
+  dataScreen: (x, y) => { const [a, b] = offScreen(x - snap.cx, y - snap.cy); return [VX + a, VY + b]; },
+  regionHome: () => [region.sites[world.site].x, region.sites[world.site].y],
+  regionAt: (rx, ry) => { const [x, y] = living.toData(rx, ry); return offScreen(x - snap.cx, y - snap.cy).map((v, i) => v + (i ? VY : VX)); },
+  startMap: () => startScreen(),
   sim: () => sim,
+  visiting: () => (VISIT ? visitId : null),
+  visitLook: () => (look ? JSON.parse(JSON.stringify(look.settlements[0])) : null),
+  lookOps: () => (look ? look.visiting.look.ops.slice() : null),
+  goHome: () => goHome(),
+  goVisit: id => goVisit(id),
+  card: () => openCard(sim),
+  answerCard: i => { answerCard(sim, i); saveSim(); refresh(); },
+  waymark: () => (sim.neighbours && sim.neighbours[0] ? waymarkAt(world, sim.neighbours[0]) : null),
   begin: start => begin(start),
   choosing: () => choosing,
-  settle: (force) => { if (force || canSettle(sim.settlements[0])) { settle(sim, world); saveSim(); refresh(); bars.banner('A village is founded', 'The wandering is over. Here the folk will stay.'); return true; } return false; },
+  settle: (force) => { if (force || canSettle(sim.settlements[0])) { settle(sim, homeWorld); saveSim(); refresh(); bars.banner('A village is founded', 'The wandering is over. Here the folk will stay.'); return true; } return false; },
   step: n => runSeasons(n),
   setSpeed: v => setSpeed(v),
   speed: () => ui.speed,
@@ -1280,6 +1576,9 @@ window.__isles = {
   previewAt: (mode, tx, ty) => { const p = preview(sim, world, mode, ty * world.N + tx, cottagesOf); return { ok: p.ok, take: p.take, gone: p.gone.length }; },
   tileOnScreen: (tx, ty) => { const r = view.getBoundingClientRect(); return [r.left + W / 2 + ((tx + 0.5) * world.TILE - cam.cx) * cam.scale, r.top + H / 2 + ((ty + 0.5) * world.TILE - cam.cy) * cam.scale]; },
   look: (cx, cy, scale) => { cam.cx = cx; cam.cy = cy; cam.scale = scale; applyCamera(); },
+  waysUnderCottages: () => { const st = sim.settlements[0], cs = cottagesOf(sim), b = fixRoads().bent;
+    const lines = world.roads.map(r => ({ pts: resample(b.get(r) || r.shown || r.pts), reach: (r.w - 1) / 2, k: 'road' })).concat((st.tracks || []).map(t => ({ pts: resample(t.pts), reach: ((t.w || 3) - 1) / 2, k: t.lane ? 'lane' : 'track' })));
+    return cs.flatMap(c => lines.filter(L => L.pts.some(p => offCottage(c, p[0], p[1], true) < L.reach)).map(L => L.k + ':' + c.key)); },
   roadsOverCottages: () => { const cs = cottagesOf(sim); return [roadsOver(cs, new Map()).length, roadsOver(cs, fixRoads().bent).length, fixRoads().blocked.size]; },
   // footpaths that run over a cottage other than their own, and cottages left with no way at all
   footOver: () => {
@@ -1289,6 +1588,10 @@ window.__isles = {
     return { paths: f.length, over, ms, cottages: cs.length, unlinked: footpaths.unlinked };
   },
   marks: () => marks.length,
+  growthMarks: () => ({ ...(sim.settlements[0].marks || {}) }),
+  paintMarks: (tiles, kind) => { paintMarks(sim.settlements[0], world, tiles, kind); saveSim(); refresh(); },
+  marking: () => ui.marking,
+  marksShown: () => markLay.mesh.visible,
   // iso: each cottage's turn as drawn, its door, and whether a footpath leaves it
   faces: () => cottagesOf(sim).map(c => { const r = houseFace.get(c.key), f = lastFoot.find(p => p.k === c.key);
     return { key: c.key, x: Math.round(c.x), y: Math.round(c.y), rot: c.rot, face: r, path: f ? f.pts.map(p => p.map(Math.round)) : null }; }),
@@ -1311,7 +1614,7 @@ window.__isles = {
   screenGL: (x, y) => { const v = new THREE.Vector3(x, wy(y), 0).project(camera); const cw = ISO ? bufW * pxSize() : W, ch = ISO ? bufH * pxSize() : H; return { x: (v.x + 1) / 2 * cw, y: (1 - v.y) / 2 * ch }; },
   set: (cx, cy, scale) => { cam.cx = cx; cam.cy = cy; cam.scale = scale; applyCamera(); },
   village: () => ({ ...world.village }),
-  dock: () => ({ ...world.dock }),
+  dock: () => (world.dock ? { ...world.dock } : null),
   mill: () => (mill ? { x: mill.x, y: mill.y } : null),
   folk: p => folk.stats(p),
   peekYear: p => { yearPeek = p; },
@@ -1325,15 +1628,62 @@ window.__isles = {
   },
 };
 
+// --- The living map: M goes out to the land round home and back; a tap there tells of a village or sends a scout ---
+let homeView = null;
+function toggleRegion() {
+  if (!living) return;
+  if (inRegion()) { const v = homeView || { scale: 1, cx: world.village.x, cy: world.village.y }; Object.assign(cam, v); }
+  else { homeView = { scale: cam.scale, cx: cam.cx, cy: cam.cy }; const rs = regionSteps(); cam.scale = rs[rs.length - 1]; cam.cx = SIZE / 2; cam.cy = SIZE / 2; }
+  applyCamera(); updateGhost();
+}
+function regionTap(x, y) {
+  const r = living.pick(sim, x, y, 1 / (ISO_A * cam.scale));
+  if (!r) { bars.hideBanner(); return; }
+  // an empty place, or a ruin: send a party to found a daughter village there (Dustin 2026-12-02)
+  const P = r.place || (r.village && r.village.dead ? (r.village.site != null ? { site: r.village.site } : { spare: r.village.spare }) : null);
+  if (P && Found.foundPlan) {
+    const plan = Found.foundPlan(sim, homeWorld, P);
+    if (!plan.ok) { bars.banner(r.words ? r.words[0] : 'No one can go', plan.why); return; }
+    bars.found(plan, { start: Found.PARTY_START, min: Found.PARTY_MIN, leans: Found.reeveChoices(sim), leanWords: Found.LEAN_SHORT,
+      pack: (n, extra) => Found.packFor(sim, n, extra),
+      send: (n, extra, lean) => {
+        const sent = Found.sendFounders(sim, homeWorld, P, n, extra, lean);
+        saveSim(); refresh();
+        if (sent.ok) bars.banner('The party sets out', `${sent.party.bands.reduce((a, k) => a + k, 0)} folk set out for ${sent.party.name}. They will found the village as the season turns.`);
+        else bars.banner('No one went', sent.why);
+      } });
+    return;
+  }
+  if (r.village && r.words) {
+    if (r.village.dead) { bars.banner(r.words[0], r.words[1] + ' None live there to visit.'); return; }
+    if (r.village.site == null && r.village.spare == null) { bars.banner(r.words[0], r.words[1]); return; }
+    bars.ask(`${r.words[0]}. ${r.words[1]}`, 'Go there', 'Not now', yes => { if (yes) goVisit(r.id); });
+    return;
+  }
+  if (r.words) { bars.banner(r.words[0], r.words[1]); return; }
+  if (!r.fog || !Know.scoutPlan) return;
+  const plan = Know.scoutPlan(sim, world, r.fog.x, r.fog.y);
+  if (!plan || !plan.ok) { bars.banner('Unknown land', (plan && plan.why) || 'No one knows what lies there.'); return; }
+  const d = plan.days === 1 ? "a day's" : `${plan.days} days'`;
+  bars.ask(`Unknown land, ${d} walk away. Send a scout to look? A grown hand is gone for the season.`, 'Send a scout', 'Not now', yes => {
+    if (!yes) return;
+    const sent = Know.sendScout(sim, world, r.fog.x, r.fog.y);
+    saveSim(); refresh();
+    if (sent && sent.ok) bars.banner('A scout sets out', `Back by the season's end, with word of what lies that way.`);
+    else bars.banner('No scout', (sent && sent.why) || 'No one could be spared.');
+  });
+}
+
 // --- Loop ---
 const clock = new THREE.Clock();
-let yearPeek = null; // for the checks: hold the year at a set point
+let yearPeek = null;
+let phasePeek = null; // for the checks: hold the season's progress (the living map's walkers) // for the checks: hold the year at a set point
 const ambient = makeAmbient(THREE, scene, world, wy, material, { iso: ISO });
 let lastT = 0;
 function frame() {
   const t = clock.getElapsedTime();
   const dt = Math.min(0.5, t - lastT); lastT = t;
-  if (ui.speed && !choosing) {
+  if (ui.speed && !choosing && !openCard(sim)) {
     acc += dt * ui.speed;
     if (acc >= PERIOD) { acc -= PERIOD; runSeasons(1, true); }
   }
@@ -1343,7 +1693,7 @@ function frame() {
     if (vx || vy) panBy(-vx * 600 * dt, -vy * 600 * dt);
   }
   if (mills.length) {
-    const turning = millsTurning(sim.settlements[0]);
+    const turning = millsTurning(D().settlements[0]);
     for (const m of mills) if (turning.has(m.sails)) m.sails.set(m.sails.a - dt * 0.5);
   }
   for (const m of marks) m.material.opacity = 0.6 + 0.4 * Math.sin(t * 5); // the marked cottages pulse
@@ -1353,26 +1703,30 @@ function frame() {
   seasons.set(yearPeek ?? sim.season + (choosing ? 0 : Math.min(1, acc / PERIOD)));
   const fade = (performance.now() / 1000 - fieldFadeAt) / FIELD_FADE;
   fieldWasMesh.visible = fade < 1;
+  if (fade >= 1 && fieldWasTex) { fieldWasTex.dispose(); fieldWasTex = null; } // the old fields are gone from the GPU too
   if (fade < 1) fieldWasMesh.material.opacity = 1 - fade * fade * (3 - 2 * fade);
-  const hamlet = sim.settlements[0].kind === 'hamlet';
+  const hamlet = D().settlements[0].kind === 'hamlet';
   for (const b of boats) {
-    b.m.visible = (b.k === 0 && sim.settlements[0].kind !== 'band') || hamlet;
+    b.m.visible = (b.k === 0 && D().settlements[0].kind !== 'band') || hamlet;
     b.m.position.set(b.x, wy(b.y) + Math.sin(t * 1.3 + b.k * 2) * 0.6, 0);
     b.m.rotation.z = -b.rot + Math.sin(t * 0.9 + b.k) * 0.04;
   }
   if (flame.visible) flame.scale.set(1 + Math.sin(t * 9) * 0.12, 1 + Math.sin(t * 13 + 1) * 0.18, 1);
   if (flame.visible) {
-    const st = sim.settlements[0];
+    const st = D().settlements[0];
     smokes.forEach((m, i) => {
       const f = ((t * 0.35 + i / 3) % 1);
       m.position.set(st.x + Math.sin(t * 0.7 + i * 2) * 2 + f * 8, wy(st.y) + 4 + f * 26, 0);
       m.scale.setScalar(0.6 + f * 1.1); m.material.opacity = 1 - f;
     });
   }
-  folk.update(sim, t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
+  markLay.mesh.visible = marksShown() && markLay.any;
+  folk.update(D(), t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
   const [hw, hh] = halfSeen();
-  ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value);
-  renderer.render(scene, camera);
+  ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value, settings.flakes === false ? 0 : seasons.uniforms.uSnow.value);
+  if (living) living.update(sim, { t, phase: choosing ? 0 : phasePeek ?? Math.min(1, acc / PERIOD), scale: cam.scale, homeFit: isoFit(), camera, region: inRegion() && !choosing,
+    project: (x, y) => { const [a, b] = offScreen(x - snap.cx, y - snap.cy); return [VX + a, VY + b]; } });
+  grade.render(scene, camera, ISO && settings.look !== false);
   requestAnimationFrame(frame);
 }
 frame();
