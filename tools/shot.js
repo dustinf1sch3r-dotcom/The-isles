@@ -889,7 +889,7 @@ const cam = page => page.evaluate(() => window.__isles.cam());
     await t.ctx.close();
 
     // (tv) villages we know on a region game: entries after 40 years, and a village's Trade button sets a run to it
-    const tv = await open(browser, base + '?seed=1&start=farm&view=flat', desk);
+    const tv = await open(browser, base + '?seed=1&start=farm&view=iso', desk);
     await tv.page.evaluate(() => localStorage.clear());
     await tv.page.reload();
     await tv.page.waitForFunction(() => window.__isles, null, { timeout: 15000 });
