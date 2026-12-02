@@ -5,7 +5,8 @@ import { W, H, T } from './region/gen.js';
 import { KIND_WORDS, GOOD_WORDS } from './region/sites.js';
 import { waysOf, wayBetween, wordsFor } from './region/ways.js';
 
-const P = 3; // art pixels per tile in the drawn map
+const P0 = 3; // art pixels per tile in the drawn map
+let P = P0;  // the art pixels a tile of the land being drawn now (landArt; finer for the living map near home)
 let g = null;
 const hex = s => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -93,21 +94,45 @@ function bogPixel(gx, gy, n, i) {
 }
 
 
+// Where landArt draws a river tile's bend, in region tile units (its line runs from here to its parent's). The living map
+// keeps village homes off the drawn rivers with it.
+export function riverPt(k, W0 = W) { const x = k % W0, y = (k / W0) | 0; return [x + 0.5 + (hash(x, y, 31) - 0.5) * 0.7, y + 0.5 + (hash(x, y, 32) - 0.5) * 0.7]; }
+
 // The drawn land of a region, P art pixels a tile, with its rivers. Cached on the region.
-export function landArt(gg) {
-  if (gg._art) return gg._art;
+// part: { p, x0, y0, w, h } draws only that box of tiles at p art pixels a tile (the living map's finer land near
+// home); the speckle keeps the same grain as the whole map (hash on P0 pixels) so the two meet without a seam.
+export function landArt(gg, part = null) {
+  const key = part ? `${part.p},${part.x0},${part.y0},${part.w},${part.h}` : '';
+  if (!part && gg._art) return gg._art;
+  if (part && gg._arts && gg._arts.has(key)) return gg._arts.get(key);
   g = gg;
-  const c = document.createElement('canvas'); c.width = W * P; c.height = H * P;
-  const x2 = c.getContext('2d'), img = x2.createImageData(W * P, H * P), d = img.data;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  const { p = P0, x0 = 0, y0 = 0, w = W, h = H } = part || {};
+  P = p;
+  const k3 = P0 / P;
+  const c = document.createElement('canvas'); c.width = w * P; c.height = h * P;
+  const x2 = c.getContext('2d'), img = x2.createImageData(w * P, h * P), d = img.data;
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
+    if (x < 0 || y < 0 || x >= W || y >= H) continue;
     const i = y * W + x;
     for (let py = 0; py < P; py++) for (let px = 0; px < P; px++) {
-      const gx = x * P + px, gy = y * P + py, col = landPixel(i, px, py, gx, gy), o = (gy * W * P + gx) * 4;
+      const gx = Math.floor((x * P + px) * k3), gy = Math.floor((y * P + py) * k3);
+      // finer: each art pixel reads the tile a little off its own, by smooth noise, so shores and wood edges wander
+      // instead of stepping square tile by tile
+      let j = i, ppx = px, ppy = py;
+      if (part) {
+        const fx = x * P + px, fy = y * P + py;
+        const tx = Math.floor(x + (px + 0.5) / P + (smooth(fx, fy, P * 0.9, 41) - 0.5) * 1.1);
+        const ty = Math.floor(y + (py + 0.5) / P + (smooth(fx, fy, P * 0.9, 42) - 0.5) * 1.1);
+        if (tx >= 1 && ty >= 1 && tx < W - 1 && ty < H - 1) { j = ty * W + tx; ppx = ppy = 1; }
+      }
+      const col = landPixel(j, ppx, ppy, gx, gy);
+      const o = (((y - y0) * P + py) * w * P + (x - x0) * P + px) * 4;
       d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255;
     }
   }
   x2.putImageData(img, 0, 0);
   x2.lineCap = 'round'; x2.lineJoin = 'round';
+  x2.translate(-x0 * P, -y0 * P);
   const pt = k => { const x = k % W, y = (k / W) | 0;
     return [(x + 0.5 + (hash(x, y, 31) - 0.5) * 0.7) * P, (y + 0.5 + (hash(x, y, 32) - 0.5) * 0.7) * P]; };
   const runs = i => g.land[i] && !g.lake[i];
@@ -116,7 +141,7 @@ export function landArt(gg) {
   for (let i = 0; i < W * H; i++) if (g.river[i]) source[i] = 1;
   for (let i = 0; i < W * H; i++) if (g.river[i] && g.parent[i] >= 0) source[g.parent[i]] = 0;
   for (const [lo, hi, wdt] of [[0, 160, 1.2], [160, 300, 1.7], [300, 550, 2.3], [550, 1000, 2.9], [1000, 1e9, 3.6]]) {
-    x2.strokeStyle = '#4a79a8'; x2.lineWidth = wdt; x2.beginPath();
+    x2.strokeStyle = '#4a79a8'; x2.lineWidth = wdt * P / P0; x2.beginPath();
     for (let i = 0; i < W * H; i++) {
       if (!g.river[i] || g.flow[i] < lo || g.flow[i] >= hi) continue;
       const p = g.parent[i]; if (p < 0) continue;
@@ -128,7 +153,8 @@ export function landArt(gg) {
     }
     x2.stroke();
   }
-  gg._art = c;
+  P = P0;
+  if (part) (gg._arts = gg._arts || new Map()).set(key, c); else gg._art = c;
   return c;
 }
 
@@ -173,9 +199,10 @@ export function drawRegion(ctx, gg, view, opts = {}) {
   const S = g.sites, startOf = k => g.starts.find(st => st.site === k);
   // The old tracks and sea lanes between villages: faint for all, bold for the marked starts' first neighbours
   // and for every way out of the picked or hovered village; stepping stones at fords, a notch at passes.
+  const fog = !!opts.fog;   // the start screen: only the lay of the land and unnamed places
   const lit = new Set(), focus = opts.picked >= 0 ? opts.picked : opts.hover;
   for (const st of g.starts) if (st.neighbour >= 0) lit.add(Math.min(st.site, st.neighbour) + ',' + Math.max(st.site, st.neighbour));
-  const ways = waysOf(g).list, strong = w => lit.has(Math.min(w.a, w.b) + ',' + Math.max(w.a, w.b)) || w.a === focus || w.b === focus;
+  const ways = fog ? [] : waysOf(g).list, strong = w => lit.has(Math.min(w.a, w.b) + ',' + Math.max(w.a, w.b)) || w.a === focus || w.b === focus;
   for (const pass of [0, 1]) for (const w of ways) {
     const bold = strong(w); if (bold !== !!pass) continue;
     ctx.setLineDash(w.by === 'sea' ? [5, 4] : bold ? [] : [3, 3]);
@@ -203,6 +230,20 @@ export function drawRegion(ctx, gg, view, opts = {}) {
   const width = (t, size, bold) => { ctx.font = `${bold ? 'bold ' : ''}${size}px Georgia, serif`; return ctx.measureText(t).width; };
   for (const st of S) { const x = sx(st.x), y = sy(st.y), u = Math.max(2.5, view.s * 1.1) * 2.2;
     taken.push({ x0: x - u, x1: x + u, y0: y - u, y1: y + u * 0.7 }); }
+  if (fog) {   // a quiet ink mark for each place, a banner and start word on the three marked
+    for (const [k, st] of S.entries()) {
+      const x = sx(st.x), y = sy(st.y), start = startOf(k), u = Math.max(2.5, view.s * 0.9);
+      ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(233,221,193,0.8)';
+      ctx.beginPath(); ctx.arc(x, y, u + 1, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#3b2a18'; ctx.beginPath(); ctx.arc(x, y, u * 0.55, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = 1.2; ctx.strokeStyle = '#3b2a18'; ctx.beginPath(); ctx.arc(x, y, u, 0, Math.PI * 2); ctx.stroke();
+      if (start) {
+        const r = drawBanner(ctx, x, y, view.s);
+        label(ctx, START_WORDS[start.start], x + r + 4, y + 2, 13, { bold: true, color: '#7a1f1a', align: 'left' });
+      }
+    }
+    return;
+  }
   for (const [k, st] of S.entries()) {
     const x = sx(st.x), y = sy(st.y), start = startOf(k), lit = k === opts.hover || k === opts.picked;
     drawVillage(ctx, x, y, view.s, k + 1, 2 + Math.round(st.folk / 20));
@@ -226,6 +267,7 @@ const WAYS = [
   ['fish', 'Fishing hamlet', 'Fifty souls in huts by the shore, living by their boats.'],
   ['band', 'Wandering band', 'Thirty-five souls who follow the game, and no roof but hides.'],
 ];
+const SEEN = new Set(['grain', 'fish', 'wood', 'wool', 'hides']);
 const FITS = { farm: 'farm', fish: 'fish', hill: 'band', wood: 'band' };
 const CSS = `
 .rstart { display: none; position: fixed; inset: 0; z-index: 7; background: #325880; color: #3b2a18; font-family: Georgia, serif; }
@@ -284,7 +326,7 @@ export function makeStartMap(opts) {
     const s = Math.min(cv.width / (x1 - x0), cv.height / (y1 - y0));
     view = { s, ox: (cv.width - (x1 - x0) * s) / 2 - x0 * s, oy: (cv.height - (y1 - y0) * s) / 2 - y0 * s };
   }
-  const draw = () => { if (shown && g) drawRegion(ctx, g, view, { hover, picked }); };
+  const draw = () => { if (shown && g) drawRegion(ctx, g, view, { hover, picked, fog: true }); };
   function siteAt(mx, my) {
     let best = -1, bd = Math.max(14, view.s * 3.6) ** 2;
     g.sites.forEach((s, k) => { const dx = view.ox + (s.x + 0.5) * view.s - mx, dy = view.oy + (s.y + 0.5) * view.s - my, d = dx * dx + dy * dy;
@@ -302,31 +344,30 @@ export function makeStartMap(opts) {
     side.textContent = '';
     if (picked < 0) {
       side.append(h('h2', '', 'The Isles'), h('p', 'sub', 'Where will your folk begin?'));
-      side.append(h('p', '', 'Two isles, and many places where folk might make a home. Three are marked, each with a near neighbour. Choose any village on the land to look at it.'));
+      side.append(h('p', '', 'Two isles, and many places where folk might make a home. The land is known only by its lay; other folk live out there unseen. Three places are marked, each with a near neighbour. Choose a place to look at it.'));
       for (const st of g.starts) {
         const b = h('button', 'mark'); b.dataset.site = st.site;
-        b.append(h('b', '', START_WORDS[st.start]), document.createTextNode(`: ${g.sites[st.site].name}`));
+        b.append(h('b', '', START_WORDS[st.start]));
         b.addEventListener('click', () => pick(st.site));
         side.append(b);
       }
     } else {
       const s = g.sites[picked], st = g.starts.find(q => q.site === picked);
       const list = a => a.map(k => GOOD_WORDS[k]).join(', ') || 'nothing much';
-      side.append(h('h3', '', s.name));
-      if (st) side.append(h('p', 'sub', `${START_WORDS[st.start]}`));
-      else side.append(h('p', 'sub', `Land for ${KIND_WORDS[s.kind]}`));
+      const LAND = { farm: 'Good farmland', hill: 'Hill country', wood: 'Woodland', fish: 'A fishing shore' };
+      const wet = hasDock(picked) || s.sea, by = s.kind === 'fish' ? '' : wet ? ' by the shore' : s.coast ? ' by the water' : '';
+      side.append(h('h3', '', LAND[s.kind] + by));
+      side.append(h('p', 'sub', st ? START_WORDS[st.start] : `Land for ${KIND_WORDS[s.kind]}`));
       if (st) side.append(h('p', '', `Land for ${KIND_WORDS[s.kind]}.`));
       side.append(h('p', '', `Such land keeps about ${s.folk} folk.`));
       { const c = climateOf(g, picked); side.append(h('p', '', `Weather: ${c.name.toLowerCase()}. ${climateLines(c).join(' ')}`)); }
       // a marked start is sure of wood, stone and clay (and copper when its neighbour has none): not short of them
       const added = st ? homeOf(picked).added : [];
-      side.append(h('p', '', `Plenty: ${list(s.plenty)}.`), h('p', '', `Short: ${list(s.short.filter(k => !added.some(a => a.startsWith(k))))}.`));
-      if (st && st.neighbour >= 0) { const w = wayBetween(g, picked, st.neighbour); side.append(h('p', '', `First neighbour: ${g.sites[st.neighbour].name}, ${w ? wordsFor(w) : st.way === 'road' ? 'by road' : 'by sea'}.`)); }
-      if (!st) {   // the ways out of any other village
-        const out = waysOf(g).list.filter(w => w.a === picked || w.b === picked).map(w => wayBetween(g, picked, w.a === picked ? w.b : w.a))
-          .filter(Boolean).sort((p, q) => p.days - q.days).slice(0, 3);
-        side.append(h('p', '', out.length ? `Ways out: ${out.map(w => `${g.sites[w.b].name}, ${wordsFor(w)}`).join('; ')}.` : 'No way out to any other village.'));
-      }
+      const seen = a => a.filter(k => SEEN.has(k));   // only what the eye sees of the land, no buried ore
+      { const sh = seen(s.short).filter(k => !added.some(a => a.startsWith(k)));
+        side.append(h('p', '', `Plenty: ${list(seen(s.plenty))}.`));
+        if (sh.length) side.append(h('p', '', `Short: ${list(sh)}.`)); }
+      if (st && st.neighbour >= 0) { const w = wayBetween(g, picked, st.neighbour); side.append(h('p', '', `A near neighbour, ${w ? wordsFor(w) : st.way === 'road' ? 'by road' : 'by sea'}.`)); }
       side.append(h('p', 'note', st ? `Wood, stone and clay${added.includes('copper') ? ', and a little copper,' : ''} are sure to be found here.`
         : 'What this land lacks, its folk must do without until trade comes.'));
       const fit = FITS[s.kind], dock = hasDock(picked);

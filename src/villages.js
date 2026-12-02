@@ -4,6 +4,7 @@
 // land sends a party out to found a daughter on an empty site or to take up a ruin. No DOM; runs under node.
 // sim.js imports this file through trade.js: never use a sim.js import at the top level here.
 import { regionOf } from './homeland.js';
+import { isKnown } from './knowledge.js';
 import { wayBetween, spareWays } from './region/ways.js';
 import { climateOf, climateAt, passCold, fordWet } from './region/climate.js';
 import { NEED, SEASONS, SEED_PER_FIELD, PLOT_TILES, folkOf } from './sim.js';
@@ -272,4 +273,5 @@ export function trendOf(nb) {
   return b > a * 1.08 ? 'growing' : b < a * 0.92 ? 'shrinking' : 'holding steady';
 }
 // Villages we know of (pick 7): those within LINK_DAYS of home, and any we trade with.
-export const knownVillages = state => (state.neighbours || []).filter(n => (!n.far && n.days <= LINK_DAYS) || tradedWith(state, n.id));
+// With the fog (knowledge.js), only those the player knows of.
+export const knownVillages = state => (state.neighbours || []).filter(n => state.known ? isKnown(state, n) : (!n.far && n.days <= LINK_DAYS) || tradedWith(state, n.id));

@@ -1,6 +1,6 @@
 # The Isles: world, regions and trade
 
-Design doc for the world phase. Written 2026-12-01, kept up to date as phases land (last: living villages, 2026-12-02).
+Design doc for the world phase. Written 2026-12-01, kept up to date as phases land (last: the living map, 2026-12-02).
 
 ## What Dustin has decided
 
@@ -511,6 +511,15 @@ The old phases from 4 on are replaced by this order (settled 2026-12-01, after t
     with each other (up to 2 runs a year), daughter villages of about 25 folk within 5 days, ruins until
     resettled by a daughter party, hunger asks remembered, the Trade tab lists known villages with runs to
     any within 9 days, and the slower pace.
+
+### The living map, phase 2 (Dustin, 2026-12-02)
+
+17. Yes to all nine picks: zoom out past the whole home map into the region (M), drawn on the iso slant with the existing art;
+    villages sized by folk and fields; carriers, boats, daughter parties and scouts seen on the ways; faint borders of the land each
+    village holds; a tap on a village tells folk, trend, plenty and short, the way and its bearing (no house until phase 5); fog over
+    all but home's reach and the way to the first neighbour; scouts sent by a tap in the fog (one grown hand for a season); word from
+    trade partners each year and from pedlars about one year in three, a quarter of it wrong; what is not seen live shows as it was,
+    with the year; the start screen shows only the lay of the land and unnamed places; the Trade tab lists only villages we know.
 
 ### Voices, a reeve and happenings, phase 3 (overnight draft, 2026-12-02, awaiting Dustin's OK)
 
