@@ -162,6 +162,13 @@ ${H} .marksbox, ${H} .worksrow { gap: 0; margin-top: ${P}px; }
 ${H} .marksbox .btn.pick, ${H} .worksrow .btn.pick { height: ${2 * P}px; min-height: 0; padding: 1px 10px; justify-content: center; }
 ${H} .marksbox .btn.pick, ${H} .worksrow .btn.pick, ${H} .marksbox .btn.pick *, ${H} .worksrow .btn.pick * { line-height: 19px; }
 ${H} .marksbox .btn.pick .what, ${H} .worksrow .btn.pick .what { color: ${dim}; }
+/* the works list is one plank a work, so all eighteen fit at 900 px; the line about each work is in its hover box */
+/* each work is written on a plank of the panel itself; hover lights the plank, the chosen one is pressed in */
+${H} .worksrow .btn.pick { height: ${P}px; padding: 0 10px; background: transparent; border: 0; border-radius: 0; box-shadow: none; filter: none; }
+${H} .worksrow .btn.pick:hover { background: rgba(255, 214, 150, .14); }
+${H} .worksrow .btn.pick.on { ${won} }
+${H} .worksrow .btn.pick .what { display: none; }
+${H} .worksrow .btn.pick .nm { line-height: ${P}px; font-size: 15px; }
 ${H} .marksrow { margin: 0 0 0 12px; }
 
 /* Jobs: rows a plank high, small buttons fit a plank */
@@ -208,7 +215,7 @@ ${H} .start .choice + .choice { margin-top: ${P}px; }
 ${H} .start .choice span { color: ${dim}; }
 ${H} .menu .mitem { height: ${2 * P}px; margin-top: 0; font-size: 17px; }
 ${H} .menu .mitem + .mitem { margin-top: ${P}px; }
-${H} .menu .back { margin-top: ${P}px; }
+${H} .menu .back { margin-top: ${P}px; height: ${2 * P}px; min-height: 0; padding: 0 16px; }
 ${H} .menu .ask { margin-top: ${P}px; padding: 0 10px; border: 2px solid ${dark}; background: rgba(0,0,0,.18); }
 ${H} .menu .ask p { margin: 0 0 ${P}px; }
 ${H} .menu .askbtns .btn { height: ${2 * P}px; }
