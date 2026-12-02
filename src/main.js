@@ -113,7 +113,8 @@ fieldMesh.renderOrder = 0.5;
 scene.add(fieldMesh);
 // the fields as they were, laid over the new look and fading out, so a change comes on slowly
 const fieldWas = document.createElement('canvas');
-fieldWas.width = fieldCanvas.width; fieldWas.height = fieldCanvas.height;
+// kept at half the fields' size: it only fades out, so its finer detail is not missed, and it takes a quarter the memory
+fieldWas.width = fieldCanvas.width >> 1; fieldWas.height = fieldCanvas.height >> 1;
 const fieldWasTex = toTexture(fieldWas);
 const fieldWasMesh = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), material(fieldWasTex, 'ground'));
 fieldWasMesh.position.set(SIZE / 2, SIZE / 2, 0);
@@ -132,7 +133,7 @@ function refreshFields() {
   if (key === fieldKey) return;
   if (fieldKey) {
     const g = fieldWas.getContext('2d');
-    g.clearRect(0, 0, fieldWas.width, fieldWas.height); g.drawImage(fieldCanvas, 0, 0);
+    g.clearRect(0, 0, fieldWas.width, fieldWas.height); g.imageSmoothingEnabled = false; g.drawImage(fieldCanvas, 0, 0, fieldWas.width, fieldWas.height);
     fieldWasTex.needsUpdate = true; fieldFadeAt = performance.now() / 1000;
   }
   fieldKey = key;
