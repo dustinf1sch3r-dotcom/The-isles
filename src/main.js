@@ -601,7 +601,7 @@ function refreshTrees() {
   const touched = new Set();
   for (const o of trees) {
     const tile = Math.floor(o.y / T) * N + Math.floor(o.x / T);
-    const f = o.onDeposit || tile in felled || things.some(h => Math.abs(h.x - o.x) < h.w && Math.abs(h.y - o.y) < h.h) || onTrack(o);
+    const f = o.onDeposit || o.wet || tile in felled || things.some(h => Math.abs(h.x - o.x) < h.w && Math.abs(h.y - o.y) < h.h) || onTrack(o);
     o.mesh.setMatrixAt(o.index, f ? HIDDEN : o.matrix); touched.add(o.mesh);
     if (o.shade) { o.shade.mesh.setMatrixAt(o.shade.index, f ? HIDDEN : o.shade.matrix); touched.add(o.shade.mesh); }
   }
@@ -743,6 +743,8 @@ for (let v = 0; v < 4; v++) for (let sb = 0; sb < TREE_SUBS; sb++) {
   if (m) { seasons.patch(m.material, 'tree'); if (ISO) footDepth(m.material); }
 }
 const trees = byType('tree');
+// a tree whose foot or trunk stands at the water's edge is not drawn (the art's trunk sat in the river)
+for (const o of trees) o.wet = !dry(o.x, o.y + 2, 4);
 
 // The sails of a windmill, turning in an upright wheel on the south side of its cap. From above, each sail shows
 // edge-on, longest when it lies level and gone to nothing when it points straight up or down; its shadow on the

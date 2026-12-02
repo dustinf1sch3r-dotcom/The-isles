@@ -52,12 +52,12 @@ export function makeLivingMap(THREE, scene, o) {
   plane(RW * k, RH * k, cx, cy, null, -10, { mat: landMat });
   // round home the land is drawn finer, its shores and wood edges wandering, where the view stands closest
   // (made the first time the view draws back past home, so a new game does not wait on it)
-  let fineMade = false;
+  let fineMade = false, fineMesh = null;
   const makeFine = () => { const B = 36, bx = Math.max(0, s.x - B), by = Math.max(0, s.y - B), bw = Math.min(RW, s.x + B) - bx, bh = Math.min(RH, s.y + B) - by;
     const fine = tex(landArt(g, { p: 16, x0: bx, y0: by, w: bw, h: bh, fade: 4 }));
     fine.colorSpace = landMat.map.colorSpace;
     const [fx, fy] = toData(bx + bw / 2, by + bh / 2);
-    plane(bw * k, bh * k, fx, fy, null, -9.95, { mat: patch(new THREE.MeshBasicMaterial({ map: fine, transparent: true, depthTest: false, depthWrite: false }), 'ground') }); };
+    fineMesh = plane(bw * k, bh * k, fx, fy, null, -9.95, { mat: patch(new THREE.MeshBasicMaterial({ map: fine, transparent: true, depthTest: false, depthWrite: false }), 'ground') }); };
   // --- woods near home stand up as trees (the home map's own), at the nearest steps of the view only; a tree a little
   // bigger than at home, as the homes are, so the woods read from that far. Only on land we know, off villages.
   const TREE_SC = 1.9, TREE_B = 30;
@@ -499,7 +499,9 @@ export function makeLivingMap(THREE, scene, o) {
   let shown = [], lastKey = '', moverKey = '', scaleUp = 1, ring = 1, seasonWas = -1, freeKey = '', freeShown = [];
   function update(state, f) {
     const { t, phase, scale, homeFit, camera, project, region } = f;
-    if (!fineMade && (region || f.fine)) { fineMade = true; makeFine(); }
+    if (!fineMade && region) { fineMade = true; makeFine(); }
+    // the finer land is see-through (its edge fades), so it would draw over the home map: shown in the region only
+    if (fineMesh) fineMesh.visible = !!region;
     // what is shown: every village we know (and still stands as we know it); rebuilt when that changes
     allPos = (state.neighbours || []).map(nb => ({ id: nb.id, x: nb.x, y: nb.y }));
     const list = [], mask0 = K.seenMask ? K.seenMask(state) : null;
