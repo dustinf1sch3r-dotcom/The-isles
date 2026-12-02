@@ -928,7 +928,7 @@ el.addEventListener('pointerdown', e => {
   startGesture();
   tap = pointers.size === 1 ? { x: local(e)[0], y: local(e)[1], moved: 0 } : null;
   if (e.button === 2) { tap = null; pointers.delete(e.pointerId); startGesture(); return; }
-  if (ui.marking && pointers.size === 1 && !choosing && !bars.asking()) { tap = null; gesture = null; stroke = local(e); paintAt(stroke); }
+  if (ui.marking && !(living && inRegion()) && pointers.size === 1 && !choosing && !bars.asking()) { tap = null; gesture = null; stroke = local(e); paintAt(stroke); }
   e.preventDefault();
 });
 el.addEventListener('pointermove', e => {
