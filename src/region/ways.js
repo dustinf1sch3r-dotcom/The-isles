@@ -63,9 +63,9 @@ function makeHeap(n) {
 }
 
 // Cost of stepping onto each land tile on foot (Infinity: no way).
-function groundCosts(g) {
+function groundCosts(g, more = []) {
   const c = new Float32Array(N), home = new Uint8Array(N);
-  for (const s of g.sites) for (let y = s.y - HOME_REACH; y <= s.y + HOME_REACH; y++) for (let x = s.x - HOME_REACH; x <= s.x + HOME_REACH; x++)
+  for (const s of [...g.sites, ...more]) for (let y = s.y - HOME_REACH; y <= s.y + HOME_REACH; y++) for (let x = s.x - HOME_REACH; x <= s.x + HOME_REACH; x++)
     if (x >= 0 && y >= 0 && x < W && y < H) home[y * W + x] = 1;
   for (let i = 0; i < N; i++) {
     if (!g.land[i] || g.lake[i]) { c[i] = Infinity; continue; }
@@ -117,6 +117,48 @@ function thin(path) {
   return pts;
 }
 
+// Fords where a path enters a river (not at either end), and the pass at its highest point over PASS_H.
+function fordsOn(g, path, nameAt) {
+  const fords = [];
+  for (let k = 0; k < path.length; k++) {
+    if (!g.river[path[k]] || (k > 0 && g.river[path[k - 1]])) continue;
+    let e = k; while (e + 1 < path.length && g.river[path[e + 1]]) e++;
+    if (k === 0 || e === path.length - 1) continue;   // a village by its own river does not ford it
+    const m = path[(k + e) >> 1], x = m % W, y = (m / W) | 0;
+    fords.push({ x, y, name: nameAt(x, y, 'ford') });
+  }
+  return fords;
+}
+function passOn(g, path, nameAt) {
+  let top = -1;
+  for (const i of path) if (top < 0 || g.h[i] > g.h[top]) top = i;
+  return g.h[top] > PASS_H ? { x: top % W, y: (top / W) | 0, name: nameAt(top % W, (top / W) | 0, 'pass') } : null;
+}
+// Days of a path by the ground itself (cost fn per tile, ends cheaper), fords added.
+function pathCost(g, path, land, ends) {
+  let c = 0;
+  for (let k = 1; k < path.length; k++) {
+    const i = path[k], q = path[k - 1], diag = i % W !== q % W && ((i / W) | 0) !== ((q / W) | 0);
+    c += (ends.has(i) ? Math.min(land[i], HIGH) : land[i]) * (diag ? Math.SQRT2 : 1) + (g.river[i] && !g.river[q] ? FORD_COST : 0);
+  }
+  return c;
+}
+const seaCost = (g, j) => g.land[j] ? Infinity : g.landD[j] > OPEN_SEA ? 2 : 1;
+function seaPathCost(g, path) {
+  let c = 0;
+  for (let k = 1; k < path.length; k++) { const i = path[k], q = path[k - 1]; c += seaCost(g, i) * (i % W !== q % W && ((i / W) | 0) !== ((q / W) | 0) ? Math.SQRT2 : 1); }
+  return c;
+}
+function shoreOf(g, s) {   // sea tiles a village's boats may put out from
+  const out = [];
+  for (let y = s.y - SHORE_REACH; y <= s.y + SHORE_REACH; y++) for (let x = s.x - SHORE_REACH; x <= s.x + SHORE_REACH; x++) {
+    if (x < 0 || y < 0 || x >= W || y >= H) continue;
+    const i = y * W + x;
+    if (!g.land[i] && Math.hypot(x - s.x, y - s.y) <= SHORE_REACH + 0.5) out.push(i);
+  }
+  return out;
+}
+
 export function waysOf(g) {
   if (g._ways) return g._ways;
   const S = g.sites, land = groundCosts(g);
@@ -162,41 +204,18 @@ export function waysOf(g) {
     for (const [b, path] of paths) {
       for (const i of path) trod[i] = 1;
       // its days by the ground itself (the shared track only chose the line; wear speeds it later, in trade.js)
-      let c = 0;
-      for (let k = 1; k < path.length; k++) {
-        const i = path[k], q = path[k - 1], diag = i % W !== q % W && ((i / W) | 0) !== ((q / W) | 0);
-        c += (ends.has(i) ? Math.min(land[i], HIGH) : land[i]) * (diag ? Math.SQRT2 : 1) + (g.river[i] && !g.river[q] ? FORD_COST : 0);
-      }
+      const c = pathCost(g, path, land, ends);
       if (c > roadLimit) continue;
-      const fords = [];
-      for (let k = 0; k < path.length; k++) {
-        if (!g.river[path[k]] || (k > 0 && g.river[path[k - 1]])) continue;
-        let e = k; while (e + 1 < path.length && g.river[path[e + 1]]) e++;
-        if (k === 0 || e === path.length - 1) continue;   // a village by its own river does not ford it
-        const m = path[(k + e) >> 1], x = m % W, y = (m / W) | 0;
-        fords.push({ x, y, name: nameAt(x, y, 'ford') });
-      }
-      let top = -1;
-      for (const i of path) if (top < 0 || g.h[i] > g.h[top]) top = i;
-      const pass = g.h[top] > PASS_H ? { x: top % W, y: (top / W) | 0, name: nameAt(top % W, (top / W) | 0, 'pass') } : null;
+      const fords = fordsOn(g, path, nameAt), pass = passOn(g, path, nameAt);
       const w = { a, b, by: 'road', days: Math.max(1, Math.round(c / DAY_TILES)), cost: Math.round(c * 10) / 10, pts: thin(path), fords, pass };
       ways.push(w); byPair.set(key(a, b), w);
     }
   }
 
   // Boats: from the shore near each sea village, over the sea.
-  const sea = j => g.land[j] ? Infinity : g.landD[j] > OPEN_SEA ? 2 : 1;
+  const sea = j => seaCost(g, j);
   const seaLimit = (SEA_DAYS + 0.5 - LOAD_DAYS) * BOAT_TILES;
-  const shoreOf = s => {
-    const out = [];
-    for (let y = s.y - SHORE_REACH; y <= s.y + SHORE_REACH; y++) for (let x = s.x - SHORE_REACH; x <= s.x + SHORE_REACH; x++) {
-      if (x < 0 || y < 0 || x >= W || y >= H) continue;
-      const i = y * W + x;
-      if (!g.land[i] && Math.hypot(x - s.x, y - s.y) <= SHORE_REACH + 0.5) out.push(i);
-    }
-    return out;
-  };
-  const shores = S.map(s => s.sea !== false ? shoreOf(s) : []), lane = new Uint8Array(N);   // lanes boats already keep to
+  const shores = S.map(s => s.sea !== false ? shoreOf(g, s) : []), lane = new Uint8Array(N);   // lanes boats already keep to
   for (let a = 0; a < S.length; a++) {
     if (!shores[a].length) continue;
     search(shores[a], j => sea(j) * (lane[j] ? TRODDEN : 1), seaLimit, dist, prev, heap, ++stamp, mark, null);
@@ -206,8 +225,7 @@ export function waysOf(g) {
       for (const j of shores[b]) if (mark[j] === stamp && (best < 0 || dist[j] < dist[best])) best = j;
       if (best < 0 || dist[best] > seaLimit) continue;
       const path = trace(prev, best);
-      let c = 0;   // days by the sea itself, as for roads
-      for (let k = 1; k < path.length; k++) { const i = path[k], q = path[k - 1]; c += sea(i) * (i % W !== q % W && ((i / W) | 0) !== ((q / W) | 0) ? Math.SQRT2 : 1); }
+      const c = seaPathCost(g, path);   // days by the sea itself, as for roads
       if (c > seaLimit) continue;
       const pts = [[S[a].x, S[a].y], ...thin(path), [S[b].x, S[b].y]];
       const w = { a, b, by: 'sea', days: Math.max(1, Math.round(c / BOAT_TILES + LOAD_DAYS)), cost: Math.round(c * 10) / 10, pts, fords: [], pass: null };
@@ -219,9 +237,66 @@ export function waysOf(g) {
       byPair.set(key(a, b), w);
     }
   }
-  const res = { list: ways, byPair, roadOnly, key };
+  const res = { list: ways, byPair, roadOnly, key, trod, lane, named, taken };
   if (S.every(s => s.sea !== undefined)) g._ways = res;   // boats need profileSites' sea flags: cache only once they are set
   return res;
+}
+
+// The ways from spare site k (g.spare[k]) to every site and every other spare, by the same rules as waysOf over
+// its tracks and lanes (they cost TRODDEN). Nothing of waysOf changes: new crossings are named from an rng of
+// their own seeded by the spot, unless a named one of the kind is within SHARE_NAME.
+export function spareWays(g, k) {
+  g._spare = g._spare || [];
+  if (g._spare[k]) return g._spare[k];
+  const res = waysOf(g), S = g.sites, P = g.spare, me = P[k];
+  if (!g._spareLand) g._spareLand = groundCosts(g, P);   // every spare has its own way out, as a village does
+  const land = g._spareLand, at = s => s.y * W + s.x;
+  const ends = new Set([...S, ...P].map(at));
+  const nameAt = (x, y, kind) => {
+    const old = res.named.find(q => q.kind === kind && Math.abs(q.x - x) <= SHARE_NAME && Math.abs(q.y - y) <= SHARE_NAME);
+    if (old) return old.name;
+    const rng = makeRng(g.seed * 7717 + x * 307 + y * 17 + 3);
+    for (let n = 0; n < 60; n++) {
+      const w = rng.pick(kind === 'ford' ? FORD_WORDS : PASS_WORDS);
+      const c = kind === 'ford' ? w + 'ford' : rng.chance(0.5) ? w + ' Gap' : `the pass at ${w}fell`;
+      if (!res.taken.has(c) && !P.some(p => p.name === c)) return c;
+    }
+    return kind === 'ford' ? 'the ford' : 'the pass';
+  };
+  const targets = [...S.map((s, j) => ({ to: { site: j }, s })), ...P.map((s, j) => ({ to: { spare: j }, s })).filter((t, j) => j !== k)];
+  const dist = new Float64Array(N), prev = new Int32Array(N), mark = new Int32Array(N), heap = makeHeap(N * 8);
+  const out = [];
+  // By road.
+  const roadLimit = (ROAD_DAYS + 0.5) * DAY_TILES;
+  search([at(me)], j => (ends.has(j) ? Math.min(land[j], HIGH) : land[j]) * (res.trod[j] ? TRODDEN : 1), roadLimit, dist, prev, heap, 1, mark, g.river);
+  const roads = new Map();
+  for (const t of targets) {
+    const e = at(t.s);
+    if (mark[e] !== 1 || dist[e] > roadLimit) continue;
+    const path = trace(prev, e), c = pathCost(g, path, land, ends);
+    if (c > roadLimit) continue;
+    const w = { to: t.to, by: 'road', days: Math.max(1, Math.round(c / DAY_TILES)), cost: Math.round(c * 10) / 10, pts: thin(path),
+      fords: fordsOn(g, path, nameAt), pass: passOn(g, path, nameAt), road: null };
+    roads.set(t, w); out.push(w);
+  }
+  // By sea, where quicker than the road.
+  if (me.sea) {
+    const seaLimit = (SEA_DAYS + 0.5 - LOAD_DAYS) * BOAT_TILES;
+    search(shoreOf(g, me), j => seaCost(g, j) * (res.lane[j] ? TRODDEN : 1), seaLimit, dist, prev, heap, 2, mark, null);
+    for (const t of targets) {
+      if (!t.s.sea) continue;
+      let best = -1;
+      for (const j of shoreOf(g, t.s)) if (mark[j] === 2 && (best < 0 || dist[j] < dist[best])) best = j;
+      if (best < 0 || dist[best] > seaLimit) continue;
+      const path = trace(prev, best), c = seaPathCost(g, path);
+      if (c > seaLimit) continue;
+      const days = Math.max(1, Math.round(c / BOAT_TILES + LOAD_DAYS)), road = roads.get(t);
+      if (road && road.days <= days) continue;
+      const w = { to: t.to, by: 'sea', days, cost: Math.round(c * 10) / 10, pts: [[me.x, me.y], ...thin(path), [t.s.x, t.s.y]], fords: [], pass: null, road: road || null };
+      if (road) out[out.indexOf(road)] = w; else out.push(w);
+    }
+  }
+  return g._spare[k] = out;
 }
 
 // The way from site a to site b (pts run from a), or null. sea false: only a road.

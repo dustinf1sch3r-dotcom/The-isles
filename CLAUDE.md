@@ -12,8 +12,8 @@ the player picks a village site and a start, and the 96x96 home map is that site
 region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no site: that start's marked site).
 Saves made before the region map (no `site`) load on the old seeded map; `?map=old` forces it (tools/shot.js uses it).
 
-Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1), ways between villages (fords, passes, travel days), climate (wet windy west, dry east, cold north), the isometric view (on main, merged back here with the ghost preview, windmill mills and the dock on posts).
-Next on the roadmap: living neighbours that grow and shrink; the world plan is in `docs/world-design.md` (two islands, living villages, Local Lord / Petty King / King). In flight: see the in-flight memory note; draft PR #64 is a side branch not to merge yet.
+Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1), ways between villages (fords, passes, travel days), climate (wet windy west, dry east, cold north), herding that pays, living villages (every village on the region map lives, trades, sends out daughters), the isometric view (on main, merged back here with the ghost preview, windmill mills and the dock on posts).
+Next on the roadmap (design review, Dustin 2026-12-01; order in `docs/world-design.md` section 9): the living map (zoom out to see the villages, fog), then voices/reeve/happenings, founding daughters, noble houses, allegiance and war, kings. In flight: see the in-flight memory note; draft PR #64 is a side branch not to merge yet.
 Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more"); `?view=flat` keeps the old top-down view until it is dropped. Built on this branch (#73, fords #78), ported to main (#79) with ghost preview, windmill mills and the dock (#80), then main was merged back here: the dock and boats are mirrored for a west dock (`dockItems(d, shore, dir)` in blocks.js, folk `liftAt`), none inland. Left: snow on blocks and trees, dropping the flat view.
 
 ## Tech
@@ -47,8 +47,20 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   Marked starts are sure of wood (700 tiles, 120 within 20 of home), stone, clay, and copper when the first neighbour has none
   (`land.added`). The village stands on the nearest ground dry for 9 (else 7, 5) tiles; a dock where open sea or lake lies E or W.
   `regionOf(seed)` caches the region (~0.5 s).
+- Spare sites (living villages): gen.js `g.spare` (SPARE_GOOD/GAP/MAX, own namer and rng), profiled like sites after links and starts;
+  ways.js `spareWays(g, k)` (cached, ~20 ms the first time) by the same rules; nothing of the sites or their ways changes.
 - `src/rough.js` the neighbour as a rough village: numbers only (bands, store, acres, herd, flock, woods, deposits), one
-  season per `stepRough` with sim.js's own rates (imported, never copied), its own rng. `roughKinds()` the plan's table (old saves).
+  season per `stepRough` with sim.js's own rates (imported, never copied), its own rng. On the region the land caps it
+  (`acresMax` = plough in reach x LAND_ACRES, new fields FIELD_GAP years apart, `fishMax`, `flockMax`); on the old map ACRES_MAX as before. `roughKinds()` the plan's table (old saves).
+- `src/villages.js` the living villages: every region site is a rough village in `state.neighbours` (`settleWorld`, on new games and old saves;
+  `state.living`), each with `site` or `spare`, x/y, its way from home (`far` when none), `links` to villages within LINK_DAYS 9, `helped`/`refused`
+  (id 0 is us), `dealt`, `fedYears`, `founded`. `stepWorld` (from stepNeighbours, after every village steps): trade between villages in summer
+  (`deal`, up to RUNS 2 for what each lacks most, worth by scarcity via trade.js `offer`, links wear), hunger asks to the strongest near
+  neighbour (`whoIsAsked`: `'home'` sets `askHome`, then trade.js puts the ask to the player), daughters (`outgrown`: 85+ folk, fields at the
+  land's limit, two years in five fed under 0.92, 25 years apart; `sendParty`: 25 folk to the best empty spare or ruin within 5 days),
+  ruins (never resettled on their own on the region), news (`state.news`; banners only for villages we trade with, `tradedWith`).
+  `wayAt(g, A, B)` any two places. `tools/worldcheck.mjs [years]` runs five region worlds 200 years (alive, sizes differ, daughters,
+  trade between villages, growth bounds, determinism, save/resume, old saves, ms a season).
 - `src/trade.js` the first neighbour (`firstNeighbour`, from `world.neighbours[start]`, made in homeland.js by `neighbourFor`
   in sites.js), worth by scarcity (`wantOf`, `scarcity`, `worth`), trade runs (`runTrade`, `carryWant`), keeps, hunger asks
   (`answerAsk`), dying out and settling again (`stepNeighbours`). sim.js and rough.js import each other's files in a circle:
@@ -257,6 +269,13 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   A beast of the herd at its limit feeds ~0.8 folk. Better everywhere, so hand sewing wastes more to keep the tannery and
   weaving shed worth having (HOME_WOOL 5, HOME_HIDES 2.5). No pastoral start of its own: the north is where herding pays.
 
+- Living villages (Dustin 2026-12-02, yes to all 8 picks): every village on the region map runs the rough sim from year 0; the land
+  in its reach sets its size; villages trade with each other (2 runs a year), ask their strongest near neighbour (us or a village)
+  in hunger years and remember who helped; a village that outgrows its land sends ~25 folk to found a daughter on the best empty
+  site within 5 days; a dead village stays a ruin until a party takes it; the Trade tab lists the villages we know (within 9 days
+  or traded with) with folk, trend, plenty and short, runs go to any village within 9 days, and news lines; the clock pauses only
+  for news of villages we trade with. Unchecked balance: the world of a left-alone home grows ~2.5x in 50 years, ~5.5x by 200.
+
 ## Art and text
 
 - Original top-down pixel art, drawn in code, muted and organic; no icons, do not copy any game's art.
@@ -268,6 +287,7 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Mouse: wheel zooms at the cursor, left-drag pans, left-click places or tells what is there, right-click stops placing.
   Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, T Trade, F field, C coppice, P pasture, R rations, WASD/arrows pan, +/- zoom,
   Esc the game menu (Resume, Save to three slots, Load, New game, Settings, Help). Every button's tooltip names its key.
+- Pace (Dustin 2026-12-01): a season lasts 10 s at 1x (`PERIOD` in main.js; was 6).
 - Play is balanced for long sittings: 8x for quiet years, and the clock pauses itself on great events (a building
   raised, the smith's steps, fever, hunger deaths, rags, no firewood, a work worked out, the end), unless turned off in Settings.
 - Map size stays 96x96 until the game grows into a full world of many villages with trade.

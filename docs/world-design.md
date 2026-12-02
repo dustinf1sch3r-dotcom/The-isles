@@ -1,6 +1,6 @@
 # The Isles: world, regions and trade
 
-Design doc for the next big phase. No code yet. Written 2026-12-01.
+Design doc for the world phase. Written 2026-12-01, kept up to date as phases land (last: living villages, 2026-12-02).
 
 ## What Dustin has decided
 
@@ -12,7 +12,8 @@ Design doc for the next big phase. No code yet. Written 2026-12-01.
 3. **Other villages are living villages.** They grow, starve, trade and found new villages on the same
    rules as yours, run in less detail. They trade, and they can also make war.
 4. **The view.** You start zoomed in on your own village, as now, with the wider world dim at the edges.
-   Trade opens around year 20 to 30, once you have a surplus and a dock or a cart track out. Then you can
+   Trade opens around year 20 to 30, once you have a surplus and a dock or a cart track out (as built: from
+   year 12 with a way out, no surplus needed; Dustin 2026-12-01). Then you can
    zoom out to a region map of villages, routes and goods. Your home village stays in full detail; villages
    sworn to you are run through stewards and orders, not tile by tile.
 5. **Geography decides** soil fertility and where deposits lie (section 1).
@@ -156,6 +157,10 @@ holding plenty). Lessons from that round worth keeping:
 
 Coin, markets and towns come in a later phase, once villages trade enough that barter becomes the bottleneck.
 
+**The lord's purse (settled 2026-12-01).** Until a mint makes coin, the lord's wealth is counted in grain:
+a house purse kept apart from the village stores. Coin is struck from copper and iron, later silver and
+gold, which need mines and so new deposit kinds.
+
 ### How goods travel
 
 | Way | Needs | Carries | Speed | Risk |
@@ -195,6 +200,27 @@ herd, wood, crafts) and a **bearing towards you** (from wary to sworn).
 - Set up trade runs with their neighbours to cover what they lack.
 - Send out daughter villages when crowded (this is how the world fills up over centuries).
 - Turn to a stronger neighbour in hard times. That is where allegiance comes from.
+
+### Phase 1 of living villages (settled 2026-12-02)
+
+1. **Every village runs.** Every village on the region map runs the rough sim from year 0, not only the
+   first neighbour.
+2. **Land sets size.** A village's fields and grazing grow up to what the land in its reach bears, so rich
+   valleys grow big and hill and coast hamlets stay small. Before, a rough village's fields were capped at
+   1.2 times its start.
+3. **Villages trade with each other.** Each year a village sets up to 2 runs with near villages for what it
+   lacks most, with the same worth by scarcity, travel days, fords and passes as the player's trade. Used
+   tracks wear into roads. Nothing is drawn moving until the living map.
+4. **Daughter villages.** A village that outgrows its land sends about 25 folk to found a new village on the
+   best empty site within 5 days. New villages get names. This is how the isles fill over centuries.
+5. **Ruins.** A village that dies out stays a ruin until a daughter party from elsewhere takes the site.
+   Before, it was resettled after 10 years.
+6. **Hard times.** In a hunger year a village asks its strongest neighbour in reach, the player or another
+   village, and remembers who helped. That memory is the seed of allegiance; nothing is sworn yet.
+7. **The Trade tab** lists the villages you know of (folk, growing or shrinking, plenty and short) until the
+   living map comes, and runs can be opened with any village within 9 days, not only the first neighbour.
+   Big news gets a line; the clock pauses only for news of villages you trade with.
+8. **Slower pace:** a season at 1x lasts 10 seconds (section 6).
 
 ### How allegiance is won by trade and care
 
@@ -289,6 +315,9 @@ A rough village has no tiles. It has numbers: age bands, store, acres of field, 
 deposits in reach and how worn they are, number of houses, tools. One season of a rough village is a few
 dozen sums, so twenty of them cost almost nothing per tick.
 
+Every village on the region map runs this way from year 0, and its size comes from the land in its reach:
+fields and grazing grow up to what that land bears (settled 2026-12-02).
+
 The rough rules must give the same answers as the full ones on average. Section 7's check holds them
 together: a village run both ways for 50 years must land within about 15% on folk and stores.
 
@@ -327,19 +356,33 @@ Mouse wheel zooms out through all three. A new key (M) jumps to the region map.
   takes a title, you take a title.
 - 8x speed for quiet years stays the main tool for long play.
 
+### A ruler, not a foreman (settled 2026-12-01)
+
+The design review found the foundations right, but play still a foreman's game. The player should be a
+ruler. So a reeve runs the jobs board by default (hand placing is kept), and the reeve, the noble houses and
+the folk voices only propose. The player still makes the big lasting decisions directly: walls, forts, a
+castle as the house seat, manors granted to house members, founding villages, great works (a bridge, a
+harbour, a market, a church, draining) and policy.
+
+### Slower pace (settled 2026-12-01)
+
+The game's pace slows so players have time to decide. A season at 1x lasts 10 seconds instead of 6. The
+1x, 2x, 4x and 8x speeds and the pauses on great events stay.
+
 ### When things open up
 
 | Year (rough) | What opens |
 |---|---|
 | 0 to 20 | Your village only, as now. Neighbours are names at the map edge. |
-| 20 to 30 | First trade run with a neighbour (needs surplus and a dock or cart track). Region view opens. |
+| 12 to 30 | First trade run with a neighbour (as built: from year 12 with a way out). Region view opens. |
 | 40 to 80 | More partners, boats across the sea, first sworn village; war and the levy open. |
 | 60 to 100 | Local Lord. |
 | 150 or so | Petty King. |
 | 250+ | King. |
 
-A full game to King is long. That fits "balanced for long sittings". The pace is kept as it is and looked
-at again once allegiance is playable (settled 2026-12-01).
+A full game to King is long. That fits "balanced for long sittings". The years in the table stand, but each
+season now takes 10 seconds at 1x instead of 6, so each stage takes longer in real time (settled 2026-12-01).
+The pace is looked at again once allegiance is playable.
 
 ---
 
@@ -409,11 +452,28 @@ Each phase is its own thread and PR, with screenshots and Dustin's OK before mer
 3. **The world map.** Generate the two islands at low detail with height, rivers, rain and warmth, region
    view and the M key, your home patch placed inside it, 12 to 20 rough villages, peat, `isles3` saves,
    worldcheck.
-4. **Living villages.** Villages trade with each other, grow, starve, send out daughter villages.
-5. **Allegiance, war and Local Lord.** Bearing, swearing, tribute, orders, breaking away; the levy, arms,
+
+Phases 1 to 3 above are done on the region branch, with trade, ways between villages, climate and herding.
+The old phases from 4 on are replaced by this order (settled 2026-12-01, after the design review):
+
+0. **Finish the work in flight.**
+1. **Many living villages** (this PR). Every village runs the rough sim, land sets its size, villages trade
+   with each other, send out daughter villages and ask for help in hunger years (section 4).
+2. **A living map.** Pan and zoom out from home to see the neighbours and the land you hold, drawn live
+   from their rough sim. Click a village for its folk, stores, noble house and bearing. Land not held lies
+   in fog, revealed by scouts or by news through trade. The start screen then shows only the lay of the
+   land, with villages and deposits hidden.
+3. **Voices, a reeve and happenings.** Folk voices with moods and petitions (still unnamed folk). A reeve
+   runs the jobs board by default, with growth marks; hand placing is kept.
+4. **Founding daughter villages.** The player sends a party out; the new village is then run by the reeve
+   or a house member by orders.
+5. **Noble houses.** A small named cast, one house per village of note, with heads and heirs, marriage,
+   succession and cadet branches.
+6. **Allegiance, war and Local Lord.** Bearing, swearing, tribute, orders, breaking away; the levy, arms,
    palisades, wars with aims and terms, sea raiders; the first title.
-6. **Petty King and King.** Laws, roads between villages, towns, then coin and markets.
-7. **Later.** Standing war bands, stone walls and keeps, crop kinds, draining bogs, more isles.
+7. **Petty King and King.** Laws, roads between villages, towns, then a mint, coin and markets.
+
+**Later.** Standing war bands, stone walls and keeps, crop kinds, more isles.
 
 ---
 
@@ -432,3 +492,22 @@ Each phase is its own thread and PR, with screenshots and Dustin's OK before mer
 8. **Deposits follow geology** (section 1's table).
 9. **One grain stock** for now; crop kinds later.
 10. **Soil and rivers reach today's map in phase 2**, with simcheck targets for good and poor ground.
+
+### From the design review (Dustin, 2026-12-01)
+
+11. **A ruler, not a foreman.** The foundations are right, but play is still a foreman's game.
+12. **Agency.** The player makes the big lasting decisions directly (walls, forts, a castle as the house
+    seat, manors for house members, founding villages, great works, policy). The reeve, the houses and the
+    folk voices only propose.
+13. **The lord's purse** is counted in grain, kept apart from the village stores, until a mint makes coin
+    from copper, iron, later silver and gold (new deposit kinds).
+14. **Pace:** a season at 1x lasts 10 seconds instead of 6; the speeds and the pauses stay. This replaces
+    answer 3 for now.
+15. **The roadmap** after climate is the one in section 9.
+
+### Living villages, phase 1 (Dustin, 2026-12-02)
+
+16. Yes to all eight picks in section 4: every village runs from year 0, land sets size, villages trade
+    with each other (up to 2 runs a year), daughter villages of about 25 folk within 5 days, ruins until
+    resettled by a daughter party, hunger asks remembered, the Trade tab lists known villages with runs to
+    any within 9 days, and the slower pace.

@@ -101,29 +101,32 @@ function rough(kind, folk, c, sup) {
 }
 
 export function profileSites(g) {
-  for (const s of g.sites) {
-    const c = survey(g, s), sup = supply(c);
-    // Food the land can give; folk start from it.
-    const food = Math.min(sup.grain, 1.6) + Math.min(sup.fish, 1.4) * 0.75 + Math.min(sup.wool, 1.5) * 0.3 + Math.min(sup.hides, 1.5) * 0.15;
-    const folk = round5(FOLK_MIN + (FOLK_MAX - FOLK_MIN) * clamp((food - 0.5) / 2.3, 0, 1));
-    // Kind: what the land is best at. Hills need grazing and little plough; woods need woods.
-    const score = {
-      farm: sup.grain * 1.1,
-      fish: sup.fish * (c.fishWater > 25 ? 0.95 : 0),
-      hill: sup.wool * 0.8 + (sup.stone + sup.copper) * 0.1 - sup.grain * 0.3,
-      wood: sup.wood * 0.85 - sup.grain * 0.2,
-    };
-    const kind = Object.keys(score).reduce((a, b) => score[b] > score[a] ? b : a);
-    const plenty = Object.keys(sup).filter(k => sup[k] >= 1.4).sort((a, b) => sup[b] - sup[a]).slice(0, 3);
-    const short = [...NEEDED.filter(k => sup[k] < 0.5 && !(k === 'grain' && sup.fish >= 1)),
-      ...RARE.filter(k => sup[k] === 0 && !(k === 'salt' && sup.fish < 0.5))]
-      .sort((a, b) => sup[a] - sup[b]).slice(0, 3);
-    Object.assign(s, { kind, folk, reach: c, supply: sup, plenty, short, coast: c.fishWater > 8, sea: c.seaWater > 8,
-      rough: rough(kind, folk, c, sup) });
-  }
+  for (const s of g.sites) profileOne(g, s);
   g.links = tradeLinks(g);
   g.starts = pickStarts(g);
+  for (const s of g.spare || []) profileOne(g, s);   // spare sites: profiled the same, never in links or starts
   return g;
+}
+
+function profileOne(g, s) {
+  const c = survey(g, s), sup = supply(c);
+  // Food the land can give; folk start from it.
+  const food = Math.min(sup.grain, 1.6) + Math.min(sup.fish, 1.4) * 0.75 + Math.min(sup.wool, 1.5) * 0.3 + Math.min(sup.hides, 1.5) * 0.15;
+  const folk = round5(FOLK_MIN + (FOLK_MAX - FOLK_MIN) * clamp((food - 0.5) / 2.3, 0, 1));
+  // Kind: what the land is best at. Hills need grazing and little plough; woods need woods.
+  const score = {
+    farm: sup.grain * 1.1,
+    fish: sup.fish * (c.fishWater > 25 ? 0.95 : 0),
+    hill: sup.wool * 0.8 + (sup.stone + sup.copper) * 0.1 - sup.grain * 0.3,
+    wood: sup.wood * 0.85 - sup.grain * 0.2,
+  };
+  const kind = Object.keys(score).reduce((a, b) => score[b] > score[a] ? b : a);
+  const plenty = Object.keys(sup).filter(k => sup[k] >= 1.4).sort((a, b) => sup[b] - sup[a]).slice(0, 3);
+  const short = [...NEEDED.filter(k => sup[k] < 0.5 && !(k === 'grain' && sup.fish >= 1)),
+    ...RARE.filter(k => sup[k] === 0 && !(k === 'salt' && sup.fish < 0.5))]
+    .sort((a, b) => sup[a] - sup[b]).slice(0, 3);
+  Object.assign(s, { kind, folk, reach: c, supply: sup, plenty, short, coast: c.fishWater > 8, sea: c.seaWater > 8,
+    rough: rough(kind, folk, c, sup) });
 }
 
 // Near villages where one has plenty of what the other lacks. Only a hint: no goods move yet.

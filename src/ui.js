@@ -2,6 +2,7 @@
 import { climateLines } from './region/climate.js';
 import { CAMP_THIN, SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed,
   boardOf, yearYield, COPPICE_FIRST, moveJob, setCrew, toggleLock, setStewards, setAim, asNeeded, maxCrew, stewardsNeeded, FOLK_PER_STEWARD } from './sim.js';
+import { knownVillages, trendOf, LINK_DAYS } from './villages.js';
 import { GOOD_NAMES as TGOOD, BASE, STEPS, about as aboutRun, addRun, stopRun, setRun, toggleKeep, bearingWord, carriersFor, plentyShort, roughFolk, wayWords, waitWords } from './trade.js';
 import * as rough from './rough.js';
 
@@ -23,6 +24,13 @@ const TRADE_CSS = `
   .trade .keep { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 14px; }
   .trade .keep label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
   .trade .newrun { margin-top: 8px; }
+  .trade .vil { margin-top: 6px; font-size: 13px; line-height: 1.3; }
+  .trade .vil p { margin: 0; }
+  .trade .vil .vhead { display: flex; gap: 6px; align-items: center; }
+  .trade .vil .vhead b { flex: 1; }
+  .trade .vil .vrun { min-width: 0; padding: 0 6px; }
+  .trade .vil.ruin { color: #7a6a55; }
+  .trade .news p { margin: 2px 0; font-size: 13px; }
   .rows.chg.tr { grid-template-columns: minmax(0, 1fr) auto 3.6em 2.8em 2.8em; column-gap: 6px; font-size: 14px; }
   .rows.chg.tr .hd { white-space: nowrap; }
   .query.tradeask { top: 140px; }
@@ -391,7 +399,11 @@ export function makeUI(view, on) {
       .concat([['Clad', cladWords(st.clad == null ? 1 : st.clad)]], band ? [] : [['Tools', toolWords(st)]]));
     const goods = band ? ['meat', 'wild', 'fish'] : GOODS;
     const nb0 = state.neighbours && state.neighbours[0];
-    if (nb0) sheet.append(h('p', 'sub', nb0.dead ? `Neighbours: ${nb0.name} stands empty.` : `Neighbours: ${nb0.name}, about ${aboutFolk(nb0)} folk, ${KIND_FOLK[nb0.kind] || 'folk'}.`));
+    if (nb0) {
+      const k = knownVillages(state).filter(v => v !== nb0 && !v.dead && !v.far && v.days != null && v.days <= LINK_DAYS).length;
+      const more = k ? `; and ${k === 1 ? 'one other village' : k + ' other villages'} within nine days` : '';
+      sheet.append(h('p', 'sub', nb0.dead ? `Neighbours: ${nb0.name} stands empty${more}.` : `Neighbours: ${nb0.name}, about ${aboutFolk(nb0)} folk, ${KIND_FOLK[nb0.kind] || 'folk'}${more}.`));
+    }
     // the climate (Dustin 2026-12-01): what kind of weather this land has, and this year's
     const cl = on.climate && on.climate();
     if (cl && cl.region) {
@@ -566,16 +578,34 @@ export function makeUI(view, on) {
     const nb = state.neighbours && state.neighbours[0];
     const changed = () => { on.save && on.save(); drawTrade(); };
     const btn = (label, title, f, cls = '') => { const b = h('button', 'btn small ' + cls, label); if (title) b.title = title; b.addEventListener('click', e => { f(e); changed(); }); return b; };
-    if (nb) {
-      tsheet.append(h('h3', '', nb.name));
-      { const w = wayWords(nb); tsheet.append(h('p', 'sub', w[0].toUpperCase() + w.slice(1) + '.')); }
-      { const w = waitWords(nb); if (w) tsheet.append(h('p', 'sub', w)); }
-      if (nb.dead) tsheet.append(h('p', 'sub', `No smoke rises from ${nb.name}. No one is left to trade with.`));
+    const cap = w => w ? w[0].toUpperCase() + w.slice(1) : w;
+    const known = knownVillages(state).slice().sort((a, b) => (a.dead - b.dead) || ((a.days ?? 99) - (b.days ?? 99)) || a.id - b.id);
+    const byId = id => (state.neighbours || []).find(n => n.id === id);
+    const canRun = v => v && !v.dead && !v.far && v.days != null && v.days <= LINK_DAYS;
+    const live = known.filter(canRun);
+    const TIMES = ['', 'once', 'twice', 'three times'];
+    if (known.length) tsheet.append(h('h3', '', 'Villages we know'));
+    for (const v of known) {
+      const box = h('div', 'vil' + (v.dead ? ' ruin' : '')), head = h('div', 'vhead');
+      head.append(h('b', '', v.name));
+      if (canRun(v)) { const b = btn('Trade', `Set a trade run to ${v.name}`, () => addRun(state, st, v.id), 'vrun'); b.dataset.to = v.id; head.append(b); }
+      box.append(head);
+      box.dataset.village = v.id;
+      if (v.dead) box.append(h('p', 'sub', 'A ruin. No smoke rises.'));
       else {
-        const ps = plentyShort(nb), nm = gs => gs.map(g => TGOOD[g]).join(', ') || 'nothing';
-        tsheet.append(h('p', '', `${(KIND_FOLK[nb.kind] || 'folk')[0].toUpperCase() + (KIND_FOLK[nb.kind] || 'folk').slice(1)}, about ${aboutFolk(nb)} folk, ${fareOf(nb)}. ${bearingWord(nb.bearing || 0)[0].toUpperCase() + bearingWord(nb.bearing || 0).slice(1)} to us. ${nb.way === 'sea' ? 'Over the water.' : 'Down the road.'}`));
-        tsheet.append(h('p', 'sub', `Plenty: ${nm(ps.plenty)}. Short: ${nm(ps.short)}.`));
+        const way = v.far || v.days == null ? 'No way we know of.' : cap(wayWords(v)) + '.';
+        box.append(h('p', '', `${cap(KIND_FOLK[v.kind] || 'folk')}, about ${aboutFolk(v)} folk, ${trendOf(v)}, ${fareOf(v)}. ${way} ${cap(bearingWord(v.bearing || 0))} to us.`));
+        const ps = plentyShort(v), nm = gs => gs.map(g => TGOOD[g]).join(', ') || 'nothing';
+        box.append(h('p', 'sub', `Plenty: ${nm(ps.plenty)}. Short: ${nm(ps.short)}.`));
+        const notes = [];
+        if (v.founded) { const f = byId(v.founded.from); notes.push(`Founded${f ? ' from ' + f.name : ''} in year ${v.founded.year}.`); }
+        const hp = (v.helped || {})[0]; if (hp) notes.push(`We helped them ${TIMES[hp] || hp + ' times'} in hard times.`);
+        const ps2 = [...new Set((v.dealt || []).slice().reverse().map(d => d.with))].map(byId).filter(Boolean).slice(0, 2).map(x => x.name);
+        if (ps2.length) notes.push(`Trades with ${ps2.join(' and ')}.`);
+        if (v === nb) { const w = waitWords(v); if (w) notes.push(w); }
+        if (notes.length) box.append(h('p', 'sub', notes.join(' ')));
       }
+      tsheet.append(box);
     }
     tsheet.append(h('h3', '', 'Trade runs'));
     if (!T.runs.length) tsheet.append(h('p', 'sub', 'No trade runs. Set one to send goods out.'));
@@ -596,18 +626,24 @@ export function makeUI(view, on) {
         setRun(state, r.id, { when: w });
       });
       const c = carriersFor(to, r.n, r.when.length >= 4 ? 0 : r.when[0]);
+      const toB = btn(to ? to.name : '?', 'Which village the run goes to. Click for another within nine days.', () => {
+        if (!live.length) return;
+        const i = live.findIndex(v => v.id === r.to);
+        setRun(state, r.id, { to: live[(i + 1) % live.length].id });
+      }, 'tov');
       const x = btn('x', 'Stop this trade run', () => stopRun(state, r.id), 'tiny stop');
       // two lines a run: what goes for what, then when, who carries it, and the stop
       const what = h('div', 'tline'), how = h('div', 'tline');
       what.append(amt, give, h('span', '', 'for'), getB, h('span', 'about', (n => n > 0 ? `about ${n}` : 'none')(aboutRun(state, st, r))));
-      how.append(when, h('span', 'carry', to && to.way === 'sea' ? `${Math.ceil(c / 4)} boat${Math.ceil(c / 4) === 1 ? '' : 's'}, ${c} carriers` : `${c} carrier${c === 1 ? '' : 's'}`), x);
+      how.append(toB, when, h('span', 'carry', to && to.way === 'sea' ? `${Math.ceil(c / 4)} boat${Math.ceil(c / 4) === 1 ? '' : 's'}, ${c} carriers` : `${c} carrier${c === 1 ? '' : 's'}`), x);
       row.append(what, how);
       row.dataset.run = r.id;
       tsheet.append(row);
       if (r.last) tsheet.append(h('p', 'last', r.last));
     }
-    const nr = btn('New run', 'Set a new trade run', () => addRun(state, st, nb ? nb.id : undefined), 'newrun');
-    nr.disabled = !nb || nb.dead;
+    const first = nb && !nb.dead ? nb : live[0];
+    const nr = btn('New run', 'Set a new trade run', () => addRun(state, st, first.id), 'newrun');
+    nr.disabled = !first;
     tsheet.append(nr);
     tsheet.append(h('h3', '', 'Kept'));
     const keep = h('div', 'keep');
@@ -621,6 +657,13 @@ export function makeUI(view, on) {
       keep.append(lab);
     }
     tsheet.append(keep);
+    const nw = (state.news || []).slice(-8).reverse();
+    if (nw.length) {
+      tsheet.append(h('h3', '', 'News'));
+      const box = h('div', 'news');
+      for (const n of nw) box.append(h('p', '', `Year ${n.year}: ${n.text}`));
+      tsheet.append(box);
+    }
   }
   // the neighbour's ask, shown while it stands
   let askShown = null;

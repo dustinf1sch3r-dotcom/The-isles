@@ -1034,8 +1034,9 @@ function loadSlot(n) {
 const GREAT = [[/ is raised\./, 'Raised'], [/first copper|first iron|Copper blades|Iron blades|ready to build a bloomery|break the hard red stone/, 'The smith'],
   [/Fever came/, 'Fever'], [/A hard winter|Lean days/, 'Hunger'], [/go in rags/, 'Cold'], [/not wood enough/, 'Firewood'], [/woods by the camp grow thin/, 'Thin woods'], [/is worked out/, 'Worked out'],
   [/is no more|stands empty/, 'The end'], [/came (down the road|by boat) with/, 'Trade'], [/ asks for \d+/, 'A neighbour asks'],
-  [/No smoke rises from/, 'A neighbour is gone'], [/has settled at .* again/, 'New neighbours']];
-const PERIOD = 6;
+  [/No smoke rises from/, 'A neighbour is gone'], [/has settled at .* again|to found a new village|settled the ruins of/, 'New neighbours'],
+  [/ to hungry /, 'Hard times']];
+const PERIOD = 10;   // seconds a season at 1x (Dustin 2026-12-01: a slower pace, time to decide)
 let acc = 0;
 // A refused tap says why, in the banner.
 const WORK_NAME = { field: 'No field', coppice: 'No coppice', pasture: 'No pasture', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary', mill: 'No mill', bakehouse: 'No bakehouse',
