@@ -48,7 +48,7 @@ const ROAD = hex('#c9b98a'), ROAD_D = hex('#b8a678'), ROAD_L = hex('#d6c89c'), P
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
 const GRASS_T = ['#838d51', '#8a9456', '#909a5b', '#97a05f', '#9ea563', '#a5aa68', '#acb06e'].map(hex);
 // iso grass at 64 px a tile: a deeper, richer sward (dark to light), the tufts stamped over it shade these
-const GRASS_I = ['#3a5524', '#405c27', '#46632a', '#4d6a2e', '#547232', '#5b7936', '#63803a'].map(hex);
+const GRASS_I = ['#36461b', '#3b4c1e', '#405221', '#455824', '#4b5e27', '#51642a', '#576a2d'].map(hex);
 const FOREST_T = ['#34502e', '#3a5631', '#405c35', '#466239', '#4d683d'].map(hex);
 const WATER_T = ['#5a8bb0', '#4f80a8', '#46769f', '#3f6c97', '#3a658f', '#355e87', '#315780'].map(hex);
 const FORD_SHALLOW = hex('#6f98ad'), FORD_SHALLOW_L = hex('#83a8b4'), FORD_GRAVEL = hex('#9c9886'), FORD_STONE_L = hex('#bdb5a0'), FORD_STONE_D = hex('#6e6a5c'), FORD_RIPPLE = hex('#dce8ec'), FORD_MUD = hex('#8a7550'), FORD_MUD_D = hex('#6f5d3e');
@@ -100,36 +100,37 @@ export function coastField(world) {
 }
 // Iso grass at 64 px a tile: tufts stamped over the sward. Worked on the screen's own pixel grid: in iso a fine
 // pixel (fx, fy) lands on screen column X = fx - fy and half-row r = fx + fy (X and r always alike, odd or even),
-// so a run of r steps up one column is a stroke standing straight up the screen. Each tuft is a fan of blades from
-// one foot, lit on the left (the light comes from the west), darker to the right, with a shadow under its foot.
-// Its colours are the sward's own colour there, shaded, so soil tints and drifts carry through. Far tufts first.
+// so a run of r steps up one column stands straight up the screen. Each tuft is a soft clump a step lighter than
+// the sward, with a ragged pointed top (blades), its tips lit on the west side and its east edge a touch darker;
+// the dark sward shows in the gaps between clumps. The clumps go lighter and darker in broad drifts. Colours are
+// the sward's own colour there, shaded, so soil tints carry through. Far tufts first, so near ones overlap them.
 function isoTufts(px, mask, W, Ng, X0, XU, G) {
-  const CW = 5, CH = 3;                                   // one tuft to a cell of 5 x 3 screen px
+  const CW = 8, CH = 4;                                   // one tuft to a cell of 8 x 4 screen px
   const at = (X, Y) => { const r = 2 * Y + (X & 1), fx = (r + X) >> 1, fy = (r - X) >> 1; return fx < 0 || fy < 0 || fx >= W || fy >= W ? -1 : fy * W + fx; };
   const mul = (j, br, bg, bb, k) => { const o = j * 4; px[o] = Math.min(255, br * k); px[o + 1] = Math.min(255, bg * k); px[o + 2] = Math.min(255, bb * k); };
   const swd = (fx, fy) => { const x0 = X0[fx], u = XU[fx], y0 = X0[fy], v = XU[fy], j = y0 * G + x0; return Ng[j] * (1 - u) * (1 - v) + Ng[j + 1] * u * (1 - v) + Ng[j + G] * (1 - u) * v + Ng[j + G + 1] * u * v; };
   const cols = Math.ceil(2 * W / CW);
   for (let cy = 0; cy < W / CH + 2; cy++) for (let cx = -cols / 2 - 1; cx < cols / 2 + 1; cx++) {
     const h1 = hashI(cx, cy, 41), h2 = hashI(cx, cy, 42), h3 = hashI(cx, cy, 43);
-    const X = Math.round(cx * CW + (h1 - 0.5) * CW * 0.8), Y = Math.round(cy * CH + (h2 - 0.5) * CH * 0.8);
+    const X = Math.round(cx * CW + (cy & 1) * CW / 2 + (h1 - 0.5) * CW * 0.7), Y = Math.round(cy * CH + (h2 - 0.5) * CH * 0.8);
     const foot = at(X, Y); if (foot < 0 || mask[foot] !== 1) continue;
     const fx = foot % W, fy = (foot / W) | 0, n = swd(fx, fy);
-    // thicker, taller grass where the sward drifts lush, thinner where it drifts dry
-    if (h3 > 0.5 + n * 0.55) continue;
+    if (h3 < 0.22) continue;                              // a gap here and there
     const o = foot * 4, br = px[o], bg = px[o + 1], bb = px[o + 2];
-    const tall = 4 + ((h3 * 11) | 0) % 3 + (n > 0.75 ? 1 : 0);
-    // a dark hollow under the foot, longer to the right (the light is from the west)
-    for (let dx = -1; dx <= 2; dx++) { const j = at(X + dx, Y + 1); if (j >= 0 && mask[j] === 1) mul(j, br, bg, bb, dx >= 2 ? 0.8 : 0.68); }
-    for (let dx = -2; dx <= 2; dx++) {
-      const hb = hashI(X + dx, Y, 44);
-      if (dx && hb < 0.3) continue;                       // gaps between the blades
-      const len = Math.max(1, tall - Math.abs(dx) * 1.5 + (hb > 0.8 ? 1 : 0) | 0);
-      // blades alternate a lit and a deeper stroke so each stands apart; the left side lit, the right shaded
-      const side = (dx < 0 ? 1.12 : dx > 0 ? 0.9 : 1.04) * ((dx & 1) ? 0.88 : 1.06);
+    // the drift: clumps a little lighter where the sward drifts lush, barely lighter where it drifts dark
+    const lift = 1.1 + Math.max(0, Math.min(1, (n - 0.45) * 1.6)) * 0.16;
+    const half = 3 + ((h3 * 7) | 0) % 2, tall = 4 + ((h3 * 13) | 0) % 3;
+    for (let dx = -half; dx <= half; dx++) {
+      const e = Math.abs(dx) / (half + 0.5), hb = hashI(X + dx, Y, 44);
+      // a ragged top: each column a blade, the middle ones tallest
+      const len = Math.max(1, Math.round(tall * (1 - e * e) + (hb < 0.3 ? -1 : hb > 0.75 ? 1 : 0)));
       for (let k = 0; k < len; k++) {
         const j = at(X + dx, Y - k); if (j < 0 || mask[j] === 0) continue;
-        const tip = k === len - 1;
-        mul(j, br, bg, bb, k === 0 ? 0.82 : side * (tip ? (dx <= 0 ? 1.4 : 1.2) : 0.98 + k * 0.05));
+        const tip = k >= len - 1 - (hb > 0.6 ? 1 : 0);
+        let f = lift;
+        if (tip) f *= dx <= 0 ? 1.14 : 1.05;               // tips catch the light on the west side
+        if (dx === half || (dx > 0 && k === 0)) f *= 0.9;  // the east edge and the foot a touch darker
+        mul(j, br, bg, bb, f);
       }
     }
   }
