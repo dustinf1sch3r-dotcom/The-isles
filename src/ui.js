@@ -3,6 +3,7 @@ import { climateLines } from './region/climate.js';
 import { CAMP_THIN, SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed,
   boardOf, yearYield, COPPICE_FIRST, moveJob, setCrew, toggleLock, setStewards, setAim, asNeeded, maxCrew, stewardsNeeded, FOLK_PER_STEWARD } from './sim.js';
 import { knownVillages, trendOf, LINK_DAYS } from './villages.js';
+import { knownOf } from './knowledge.js';
 import { GOOD_NAMES as TGOOD, BASE, STEPS, about as aboutRun, addRun, stopRun, setRun, toggleKeep, bearingWord, carriersFor, plentyShort, roughFolk, wayWords, waitWords } from './trade.js';
 import * as rough from './rough.js';
 import { MARK_KINDS, MARK_WORDS, reeveBuilds } from './marks.js';
@@ -171,6 +172,7 @@ const HELP = [
   ['B, L, J', 'Works, Ledger or Jobs.'],
   ['V', 'Folk: the voices, the reeve, petitions.'],
   ['T', 'Trade, once neighbours have come to trade.'],
+  ['M', 'Stand back to see the land round home, the villages known and the fog; again to come home. Click the fog to send a scout.'],
   ['F', 'Break a field.'],
   ['C', 'Plant a coppice.'],
   ['P', 'Hedge a pasture.'],
@@ -642,7 +644,16 @@ export function makeUI(view, on) {
       if (canRun(v)) { const b = btn('Trade', `Set a trade run to ${v.name}`, () => addRun(state, st, v.id), 'vrun'); b.dataset.to = v.id; head.append(b); }
       box.append(head);
       box.dataset.village = v.id;
-      if (v.dead) box.append(h('p', 'sub', 'A ruin. No smoke rises.'));
+      const kv = knownOf(state, v);
+      if (kv && !kv.live) {
+        // known only as last seen or heard (the fog): the snapshot, and when and how
+        const HOW = { seen: 'Seen', trade: 'Heard from traders', word: "Pedlar's word" };
+        const nm = gs => gs.map(g => TGOOD[g]).join(', ') || 'nothing';
+        const n = kv.folk >= 20 ? Math.round(kv.folk / 10) * 10 : kv.folk;
+        box.append(h('p', '', kv.dead ? 'A ruin. No smoke rises.' : `${cap(KIND_FOLK[kv.kind] || 'folk')}, about ${n} folk${kv.fishing ? ', with boats' : ''}.`));
+        if (!kv.dead) box.append(h('p', 'sub', `Plenty: ${nm(kv.plenty)}. Short: ${nm(kv.short)}.`));
+        box.append(h('p', 'sub', `${HOW[kv.how] || 'Heard'}, year ${kv.year}.`));
+      } else if (v.dead) box.append(h('p', 'sub', 'A ruin. No smoke rises.'));
       else {
         const way = v.far || v.days == null ? 'No way we know of.' : cap(wayWords(v)) + '.';
         box.append(h('p', '', `${cap(KIND_FOLK[v.kind] || 'folk')}, about ${aboutFolk(v)} folk, ${trendOf(v)}, ${fareOf(v)}. ${way} ${cap(bearingWord(v.bearing || 0))} to us.`));
@@ -708,7 +719,7 @@ export function makeUI(view, on) {
       keep.append(lab);
     }
     tsheet.append(keep);
-    const nw = (state.news || []).slice(-8).reverse();
+    const nw = (state.news || []).filter(n => !state.known || (n.ids || []).every(i => { const v = byId(i); return !v || knownOf(state, v); })).slice(-8).reverse();
     if (nw.length) {
       tsheet.append(h('h3', '', 'News'));
       const box = h('div', 'news');
