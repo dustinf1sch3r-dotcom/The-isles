@@ -1,0 +1,414 @@
+// The living map (roadmap phase 2; Dustin 2026-12-02, yes to all 9 picks). Zoomed out past the whole home map, the
+// region lies round home on the same iso slant: its land (landArt), the fog over land not known, the villages we know
+// (drawn from what we know of them, as blocks and patches of field and pasture, with smoke and boats), the borders of
+// the land each one holds, and folk on the move: carriers on the ways in a season with trade, daughter parties walking
+// to their new site, our scouts. Region tile (rx, ry) <-> home data units: 1 region tile is SCALE home tiles, and the
+// home map is its site's reach, so the two line up. Villages grow in size as the view draws back, so they stay seen.
+import { W as RW, H as RH, T } from './region/gen.js';
+import { REACH } from './region/sites.js';
+import { wayBetween, spareWays } from './region/ways.js';
+import { SCALE } from './homeland.js';
+import { landArt } from './regionmap.js';
+import { HOUSE_SIZES } from './world.js';
+import { THATCHED, drawSmoke, drawBoat, toTexture } from './art.js';
+import { makeBlocks, cottageKind, hutKind } from './blocks.js';
+import { roughFolk, bearingWord, wayWords, plentyShort, GOOD_NAMES } from './trade.js';
+import { trendOf } from './villages.js';
+import * as K from './knowledge.js';
+
+const hash = (x, y, s = 0) => { let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+const KIND_FOLK = { farm: 'Farmers', hill: 'Hill herders', wood: 'Woodland folk', fish: 'Fisher folk' };
+const HOW = { seen: y => `Seen in year ${y}.`, trade: y => `Heard from traders, year ${y}.`, word: y => `A pedlar's word, year ${y}.` };
+const FIELD = [['#8a9a4e', '#7d8c45'], ['#a3a052', '#8f8c48'], ['#c9a64a', '#b89440'], ['#8a7452', '#7a6648']];   // spring, summer, autumn, winter
+const num = n => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][n] || String(n);
+const list = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a[0] || '';
+
+// what we know of a village: the knowledge model's word, else (no model: the old map) all of it, live
+function known(state, nb) {
+  if (K.knownOf) return K.knownOf(state, nb);
+  return { live: true, how: 'live', year: state.year, name: nb.name, kind: nb.kind, dead: !!nb.dead, folk: roughFolk(nb), acres: nb.acres || 0, flock: nb.flock || 0, herd: nb.herd || 0, fishing: nb.kind === 'fish' };
+}
+
+export function makeLivingMap(THREE, scene, o) {
+  const { world, g, wy, patch, view } = o;
+  const s = g.sites[world.site], TILE = world.TILE, N = world.N;
+  const k = SCALE * TILE;                                    // data units a region tile
+  const toData = (rx, ry) => [(rx - s.x - 0.5) * k + N * TILE / 2, (ry - s.y - 0.5) * k + N * TILE / 2];
+  const toRegion = (x, y) => [(x - N * TILE / 2) / k + s.x + 0.5, (y - N * TILE / 2) / k + s.y + 0.5];
+  const root = new THREE.Group(); scene.add(root);
+  const tex = c => { const t = toTexture(c); t.magFilter = THREE.NearestFilter; return t; };
+  const plane = (w, h, x, y, map, order, opts = {}) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), opts.mat || new THREE.MeshBasicMaterial({ map, transparent: !!opts.transparent, depthTest: false, depthWrite: false }));
+    m.position.set(x, wy(y), opts.z || 0); m.renderOrder = order; m.frustumCulled = false; root.add(m); return m;
+  };
+
+  // --- the land: drawn once, under the home map (which covers its own patch) ---
+  const [cx, cy] = toData(RW / 2, RH / 2);
+  const landMat = patch(new THREE.MeshBasicMaterial({ map: tex(landArt(g)), depthTest: false, depthWrite: false }), 'ground');
+  plane(RW * k * 8, RH * k * 8, cx, cy, null, -11, { mat: new THREE.MeshBasicMaterial({ color: 0x2a415d, depthTest: false, depthWrite: false }) });
+  plane(RW * k, RH * k, cx, cy, null, -10, { mat: landMat });
+  // the land's bounds (for the camera): the box round all land, a little sea round it
+  let x0 = RW, y0 = RH, x1 = 0, y1 = 0;
+  for (let i = 0; i < RW * RH; i += 2) if (g.land[i]) { const x = i % RW, y = (i / RW) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const [bx0, by0] = toData(Math.max(0, x0 - 4), Math.max(0, y0 - 4)), [bx1, by1] = toData(Math.min(RW, x1 + 5), Math.min(RH, y1 + 5));
+  const bounds = { x0: bx0, y0: by0, x1: bx1, y1: by1 };
+
+  // --- fog: land not known lies dim (the lay of it still shows); soft at its edge ---
+  const fogC = document.createElement('canvas'); fogC.width = RW; fogC.height = RH;
+  const fogT = new THREE.CanvasTexture(fogC); fogT.magFilter = THREE.LinearFilter; fogT.minFilter = THREE.LinearFilter;
+  fogT.colorSpace = landMat.map.colorSpace;
+  const fog = plane(RW * k, RH * k, cx, cy, fogT, -9, { transparent: true });
+  let fogKey = null;
+  function drawFog(state) {
+    const mask = K.seenMask ? K.seenMask(state) : null;
+    const x2 = fogC.getContext('2d'), img = x2.createImageData(RW, RH), d = img.data;
+    for (let i = 0; i < RW * RH; i++) {
+      if (mask && mask[i]) continue;
+      if (!mask) continue;
+      const sea = !g.land[i];
+      d[i * 4] = sea ? 34 : 52; d[i * 4 + 1] = sea ? 40 : 50; d[i * 4 + 2] = sea ? 52 : 46; d[i * 4 + 3] = sea ? 120 : 150;
+    }
+    x2.putImageData(img, 0, 0); fogT.needsUpdate = true;
+  }
+
+  // --- borders: the land each known village holds (its reach), split where two meet; ours stronger ---
+  const BP = 4, borC = document.createElement('canvas'); borC.width = RW * BP; borC.height = RH * BP;
+  const borT = new THREE.CanvasTexture(borC); borT.magFilter = THREE.LinearFilter; borT.colorSpace = landMat.map.colorSpace;
+  plane(RW * k, RH * k, cx, cy, borT, -8, { transparent: true });
+  let borKey = null;
+  function drawBorders(state, shown) {
+    const own = new Int32Array(RW * RH).fill(-1), best = new Float32Array(RW * RH).fill(1e9);
+    // home holds its square (its home map); every other village a round reach
+    for (let y = s.y - REACH; y <= s.y + REACH; y++) for (let x = s.x - REACH; x <= s.x + REACH; x++) {
+      if (x < 0 || y < 0 || x >= RW || y >= RH) continue; const i = y * RW + x; if (!g.land[i]) continue; own[i] = 0; best[i] = -1;
+    }
+    for (const v of shown) {
+      if (v.k.dead) continue;
+      for (let y = v.y - REACH; y <= v.y + REACH; y++) for (let x = v.x - REACH; x <= v.x + REACH; x++) {
+        if (x < 0 || y < 0 || x >= RW || y >= RH) continue;
+        const i = y * RW + x, d = Math.hypot(x - v.x, y - v.y); if (!g.land[i] || d > REACH || d >= best[i]) continue;
+        best[i] = d; own[i] = v.nb.id;
+      }
+    }
+    const x2 = borC.getContext('2d'); x2.clearRect(0, 0, borC.width, borC.height);
+    // our land a faint red wash
+    x2.fillStyle = 'rgba(154,42,34,0.10)';
+    for (let i = 0; i < RW * RH; i++) if (own[i] === 0) x2.fillRect((i % RW) * BP, ((i / RW) | 0) * BP, BP, BP);
+    const line = (a, b) => a === 0 || b === 0 ? 'rgba(122,31,26,0.85)' : 'rgba(59,42,24,0.5)';
+    for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
+      const i = y * RW + x, a = own[i];
+      if (x + 1 < RW) { const b = own[i + 1]; if (a !== b && (a >= 0 || b >= 0)) { x2.fillStyle = line(a, b); x2.fillRect((x + 1) * BP - 1, y * BP, 2, BP); } }
+      if (y + 1 < RH) { const b = own[i + RW]; if (a !== b && (a >= 0 || b >= 0)) { x2.fillStyle = line(a, b); x2.fillRect(x * BP, (y + 1) * BP - 1, BP, 2); } }
+    }
+    borT.needsUpdate = true;
+  }
+
+  // --- villages: one group each, laid out about its centre at true size and scaled up as the view draws back ---
+  const smokeTex = tex(drawSmoke()), boatTex = tex(drawBoat());
+  const cards = [];   // upright cards (smoke, walkers) turned to face the camera each frame
+  const vills = new Map();   // id -> { key, group, blocks, ground, smokes, boats, x, y }
+  const waterNear = (rx, ry) => {   // the way to the nearest open water from a place, or null
+    let bestD = 1e9, bx = 0, by = 0;
+    for (let y = ry - 4; y <= ry + 4; y++) for (let x = rx - 4; x <= rx + 4; x++) {
+      if (x < 0 || y < 0 || x >= RW || y >= RH) continue;
+      const t = g.terrain[y * RW + x];
+      if (t !== T.SEA && t !== T.LAKE) continue;
+      const d = Math.hypot(x - rx, y - ry); if (d < bestD) { bestD = d; bx = x - rx; by = y - ry; }
+    }
+    return bestD < 1e9 ? [bx, by, bestD] : null;
+  };
+  const isWet = (rx, ry) => { const x = Math.floor(rx), y = Math.floor(ry); if (x < 0 || y < 0 || x >= RW || y >= RH) return true; const t = g.terrain[y * RW + x]; return t === T.SEA || t === T.LAKE; };
+  function layoutOf(v) {
+    const { nb, k: kn } = v, salt = nb.id * 7 + 3;
+    const folk = Math.max(0, kn.folk || 0), n = kn.dead ? Math.max(3, Math.round((kn.houses || folk / 6 || 6))) : Math.max(2, Math.min(34, Math.round(kn.houses || folk / 5)));
+    const items = [], fields = [], pastures = [];
+    const spot = (r, a) => [Math.cos(a) * r, Math.sin(a) * r];
+    // homes about the green, nearest first
+    for (let i = 0; i < n; i++) {
+      const a = i * 2.39996 + hash(salt, i) * 0.6, r = i ? 9 + 11 * Math.sqrt(i) : 0;
+      let [dx, dy] = spot(r, a);
+      if (isWet(v.x + 0.5 + dx / k, v.y + 0.5 + dy / k)) continue;
+      const rot = hash(salt, i, 2) > 0.5 ? 0 : Math.PI / 2;
+      if (kn.dead) { items.push({ shape: 'box', x: dx, y: N * TILE + dy, rot, L: 9, D: 7, H: 1.6 + hash(salt, i, 5) * 2, mat: '#8d877a' }); continue; }
+      const vi = kn.kind === 'farm' ? (i < 3 ? 3 + (i % 2) : (hash(salt, i, 3) * 3) | 0) : (hash(salt, i, 3) * 2) | 0;
+      const kind = kn.kind === 'hill' || kn.kind === 'wood' ? hutKind(i % 2) : cottageKind(...HOUSE_SIZES[vi], (hash(salt, i, 4) * 3) | 0, THATCHED(vi));
+      items.push({ x: dx, y: N * TILE + dy, rot, kind });
+    }
+    const rIn = 20 + 11 * Math.sqrt(n);
+    // fields: a strip an acre, laid side by side in two or three blocks off the homes (dry ground only); then the walled pastures
+    const nf = kn.dead ? 0 : Math.min(28, Math.round(kn.acres || 0)), np = kn.dead ? 0 : Math.min(8, Math.round((kn.flock || 0) / 10));
+    const dirs = [];
+    for (let j = 0; j < 12; j++) { const a = hash(salt, 9) * 6.28 + j * 6.28 / 12, [dx, dy] = spot(rIn + 40, a); if (!isWet(v.x + 0.5 + dx / k, v.y + 0.5 + dy / k)) dirs.push(a); }
+    const pick = [];
+    for (const a of dirs) if (pick.every(b => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) > 1.6) && pick.length < 3) pick.push(a);
+    let far = rIn;
+    if (pick.length) for (let i = 0; i < nf + np; i++) {
+      const a = pick[i % pick.length], j = Math.floor(i / pick.length), row = Math.floor(j / 3), col = (j % 3) - 1;
+      const ux = Math.cos(a), uy = Math.sin(a), r = rIn + 26 + row * 46, w = 26 + hash(salt, i, 6) * 6, h = 40 + hash(salt, i, 7) * 8;
+      const dx = ux * r - uy * col * 32, dy = uy * r + ux * col * 32;
+      if (isWet(v.x + 0.5 + dx / k, v.y + 0.5 + dy / k)) continue;
+      (i < nf ? fields : pastures).push({ x: dx, y: dy, w, h, turn: a + Math.PI / 2 });
+      far = Math.max(far, r + 30);
+    }
+    const R = Math.ceil(far + 40);
+    const boats = !kn.dead && kn.fishing ? waterNear(v.x, v.y) : null;
+    return { items, fields, pastures, R, boats, n };
+  }
+  function groundCanvas(L, season) {
+    const R = L.R, c = document.createElement('canvas'); c.width = c.height = R;   // half a px a data unit
+    const x2 = c.getContext('2d'), q = 0.5;
+    const rect = (f, col) => {
+      x2.save(); x2.translate(R / 2 + f.x * q, R / 2 + f.y * q); x2.rotate(f.turn);
+      x2.fillStyle = col[0]; x2.fillRect(-f.w * q / 2, -f.h * q / 2, f.w * q, f.h * q);
+      x2.fillStyle = col[1]; for (let yy = -f.h * q / 2 + 1; yy < f.h * q / 2; yy += 3) x2.fillRect(-f.w * q / 2, yy, f.w * q, 1);
+      x2.restore();
+    };
+    for (const f of L.fields) rect(f, FIELD[season]);
+    for (const p of L.pastures) {
+      x2.save(); x2.translate(R / 2 + p.x * q, R / 2 + p.y * q); x2.rotate(p.turn);
+      x2.fillStyle = '#9b968a'; x2.fillRect(-p.w * q / 2 - 1, -p.h * q / 2 - 1, p.w * q + 2, p.h * q + 2);
+      x2.fillStyle = season === 3 ? '#7f8a5a' : '#7f9a4c'; x2.fillRect(-p.w * q / 2, -p.h * q / 2, p.w * q, p.h * q);
+      x2.fillStyle = '#e8e2cf'; for (let j = 0; j < 4; j++) x2.fillRect(-p.w * q / 2 + 2 + hash(j, p.w) * (p.w * q - 4), -p.h * q / 2 + 2 + hash(p.h, j) * (p.h * q - 4), 1, 1);
+      x2.restore();
+    }
+    // a worn green in the middle of the homes
+    x2.fillStyle = 'rgba(120,100,60,0.35)'; x2.beginPath(); x2.arc(R / 2, R / 2, 6 + Math.sqrt(L.n) * 3, 0, 6.29); x2.fill();
+    return c;
+  }
+  function dropVillage(id) {
+    const V = vills.get(id); if (!V) return;
+    root.remove(V.group); V.blocks && V.blocks.root.parent && V.blocks.root.parent.remove(V.blocks.root);
+    for (const m of V.smokes) cards.splice(cards.indexOf(m), 1);
+    vills.delete(id);
+  }
+  function buildVillage(v, season) {
+    const L = layoutOf(v);
+    const group = new THREE.Group(); root.add(group);
+    const [dx, dy] = toData(v.x + 0.5, v.y + 0.5);
+    group.position.set(dx, wy(dy), 0);
+    const gc = groundCanvas(L, season);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(L.R * 2, L.R * 2), new THREE.MeshBasicMaterial({ map: tex(gc), transparent: true, depthTest: false, depthWrite: false }));
+    ground.material.map.colorSpace = landMat.map.colorSpace;
+    ground.renderOrder = -7; ground.frustumCulled = false; group.add(ground);
+    const blocks = makeBlocks(THREE, group, wy, m => patch(m, 'thing'), { group: true, atlasH: 512 });
+    const items = L.items.slice();
+    if (L.boats) {
+      const [bx, by, d] = L.boats, u = Math.max(1, d - 0.6) / d;
+      for (let j = 0; j < 2; j++) items.push({ shape: 'hull', x: bx * u * k + j * 10 - 5, y: N * TILE + by * u * k + j * 7, rot: Math.atan2(by, bx) + j * 0.4 });
+    }
+    blocks.set(items);
+    const smokes = [];
+    if (!v.k.dead) for (let j = 0; j < Math.min(3, 1 + (L.n / 8 | 0)); j++) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshBasicMaterial({ map: smokeTex, transparent: true, depthWrite: false }));
+      m.renderOrder = 7; m.frustumCulled = false; group.add(m);
+      const it = L.items[(j * 5) % Math.max(1, L.items.length)];
+      m.userData = { x: it ? it.x : 0, y: it ? it.y - N * TILE : 0, j };
+      smokes.push(m); cards.push(m);
+    }
+    return { group, blocks, smokes, L, x: v.x, y: v.y };
+  }
+
+  // --- labels (HTML over the map): names, and how old our word of each place is ---
+  const labels = document.createElement('div');
+  labels.style.cssText = 'position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;overflow:hidden;font-family:Georgia,serif;';
+  view.append(labels);
+  const labelEls = new Map();
+  function labelFor(id) {
+    if (labelEls.has(id)) return labelEls.get(id);
+    const e = document.createElement('div');
+    e.style.cssText = 'position:absolute;transform:translate(-50%,0);text-align:center;white-space:nowrap;color:#3b2a18;text-shadow:0 0 3px #e9ddc1,0 0 3px #e9ddc1,0 0 2px #e9ddc1;font-size:14px;line-height:1.15;';
+    labels.append(e); labelEls.set(id, e); return e;
+  }
+
+  // --- folk on the move ---
+  const walkerTex = (() => {   // a walker side-on with a pack (the scout carries a staff and a red hood)
+    const mk = scout => {
+      const c = document.createElement('canvas'); c.width = 8; c.height = 12; const x2 = c.getContext('2d');
+      const p = (x, y, w, h, col) => { x2.fillStyle = col; x2.fillRect(x, y, w, h); };
+      p(3, 1, 2, 2, '#c9a07a'); p(2, 0, 4, 1, scout ? '#8e2a20' : '#5a4630'); p(2, 3, 4, 5, scout ? '#8e2a20' : '#6e5a3a');
+      if (!scout) p(5, 3, 2, 4, '#9a7a4a'); p(2, 8, 1, 4, '#3b2a18'); p(5, 8, 1, 4, '#3b2a18');
+      if (scout) p(7, 0, 1, 12, '#5a4026');
+      return tex(c);
+    };
+    return { folk: mk(false), scout: mk(true) };
+  })();
+  const movers = [];
+  const ptsCache = new Map();
+  const placeKey = p => p.site != null ? 's' + p.site : 'p' + p.spare;
+  function ptsBetween(A, B) {   // region points from place A to place B, or null
+    const key = placeKey(A) + '>' + placeKey(B);
+    if (ptsCache.has(key)) return ptsCache.get(key);
+    let pts = null;
+    if (A.site != null && B.site != null) { const w = A.site !== B.site && wayBetween(g, A.site, B.site); pts = w ? w.pts : null; }
+    else {
+      const [S, O, back] = A.spare != null ? [A, B, false] : [B, A, true];
+      const hit = (spareWays(g, S.spare) || []).find(q => (O.site != null && q.to.site === O.site) || (O.spare != null && q.to.spare === O.spare));
+      pts = hit ? (back ? hit.pts.slice().reverse() : hit.pts) : null;
+    }
+    ptsCache.set(key, pts); return pts;
+  }
+  const at = v => v.site != null ? { site: v.site } : { spare: v.spare };
+  function along(pts, f) {   // the point a fraction f along a line of region points
+    let len = 0; const seg = [];
+    for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(d); len += d; }
+    let t = Math.max(0, Math.min(1, f)) * len;
+    for (let i = 0; i < seg.length; i++) { if (t <= seg[i] || i === seg.length - 1) { const u = seg[i] ? Math.min(1, t / seg[i]) : 0; return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * u, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * u, pts[i + 1][0] - pts[i][0]]; } t -= seg[i]; }
+    return [pts[0][0], pts[0][1], 0];
+  }
+  function moversNow(state) {
+    const out = [], byId = new Map((state.neighbours || []).map(n => [n.id, n])), home = { site: world.site };
+    const yS = state.year * 4 + state.season;
+    // carriers between villages, on the road home in the season after the summer they dealt
+    if (state.season === 2) for (const V of state.neighbours || []) for (const d of V.dealt || []) {
+      if (d.year !== state.year) continue; const P = byId.get(d.with); if (!P) continue;
+      const pts = ptsBetween(at(V), at(P)); if (pts) out.push({ pts, sea: !!(V.links || []).find(l => l.id === P.id && l.by === 'sea'), n: 2, key: 'd' + V.id + '-' + P.id });
+    }
+    // our own carriers, to every village a run goes to
+    const T = state.trade;
+    if (T && T.open) for (const r of T.runs || []) { const P = byId.get(r.to); if (!P || P.dead) continue; const pts = ptsBetween(home, at(P)); if (pts) out.push({ pts, sea: P.way === 'sea', n: 2, key: 'r' + r.id }); }
+    // daughter parties walking out the season after they set off
+    for (const V of state.neighbours || []) if (V.founded && yS - (V.founded.year * 4 + 3) <= 1 && yS >= V.founded.year * 4 + 3) {
+      const F = byId.get(V.founded.from); if (!F) continue; const pts = ptsBetween(at(F), at(V)); if (pts) out.push({ pts, sea: false, n: 5, key: 'f' + V.id, oneWay: true });
+    }
+    // our scouts
+    for (const sc of (K.scoutsOut ? K.scoutsOut(state) : [])) if (sc.pts && sc.pts.length > 1) out.push({ pts: sc.pts, sea: false, n: 1, scout: true, key: 'sc' + sc.x + ',' + sc.y });
+    return out;
+  }
+  function setMovers(list) {
+    for (const m of movers) { for (const c of m.meshes) { root.remove(c); const i = cards.indexOf(c); if (i >= 0) cards.splice(i, 1); } }
+    movers.length = 0;
+    for (const mv of list) {
+      const meshes = [];
+      for (let j = 0; j < mv.n; j++) {
+        const sea = mv.sea, geo = sea ? new THREE.PlaneGeometry(52, 24) : new THREE.PlaneGeometry(16, 24).translate(0, 12, 0);
+        const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: sea ? boatTex : mv.scout ? walkerTex.scout : walkerTex.folk, transparent: true, alphaTest: 0.5, depthWrite: false }));
+        m.renderOrder = 8; m.frustumCulled = false; root.add(m); meshes.push(m); if (!sea) cards.push(m);
+      }
+      movers.push({ ...mv, meshes });
+    }
+  }
+
+  // --- each frame ---
+  let shown = [], lastKey = '', moverKey = '', scaleUp = 1, seasonWas = -1;
+  function update(state, f) {
+    const { t, phase, scale, homeFit, camera, project, region } = f;
+    // what is shown: every village we know (and still stands as we know it); rebuilt when that changes
+    const list = [];
+    for (const nb of state.neighbours || []) {
+      const kn = known(state, nb); if (!kn) continue;
+      list.push({ nb, k: kn, x: nb.x, y: nb.y });
+    }
+    const rev = K.knownRev ? K.knownRev(state) : 0;
+    const key = rev + '|' + state.season + '|' + list.map(v => v.nb.id + ':' + (v.k.dead ? 'x' : Math.round((v.k.folk || 0) / 5) + '.' + Math.round(v.k.acres || 0) + '.' + Math.round((v.k.flock || 0) / 10))).join(',');
+    if (key !== lastKey) {
+      lastKey = key;
+      const fk = rev + '|' + (K.seenMask ? 1 : 0);
+      if (fk !== fogKey) { fogKey = fk; drawFog(state); }
+      const bk = rev + '|' + list.filter(v => !v.k.dead).map(v => v.nb.id).join(',');
+      if (bk !== borKey) { borKey = bk; drawBorders(state, list); }
+      const want = new Map(list.map(v => [v.nb.id, v]));
+      for (const id of [...vills.keys()]) { const V = vills.get(id), v = want.get(id); if (!v || V.key !== villKey(v, state.season)) dropVillage(id); }
+      for (const v of list) if (!vills.has(v.nb.id)) { const V = buildVillage(v, state.season); V.key = villKey(v, state.season); V.v = v; vills.set(v.nb.id, V); }
+      shown = list;
+    }
+    const mk = state.year + '|' + state.season + '|' + rev + '|' + ((state.trade && state.trade.runs) || []).map(r => r.id).join(',');
+    if (mk !== moverKey) { moverKey = mk; setMovers(moversNow(state)); }
+    // villages grow as the view draws back, so they stay seen; true size from the whole home map in
+    scaleUp = Math.max(1, Math.min(12, homeFit / scale));
+    for (const V of vills.values()) V.group.scale.set(scaleUp, scaleUp, scaleUp);
+    // smoke rises from the homes; walkers go out along their way and come back
+    for (const V of vills.values()) for (const m of V.smokes) {
+      const fr = (t * 0.3 + m.userData.j / 3) % 1;
+      m.position.set(m.userData.x + fr * 6, wy(N * TILE + m.userData.y) - wy(N * TILE) + 4 + fr * 18, 4 + fr * 18);
+      m.scale.setScalar(0.6 + fr); m.material.opacity = (1 - fr) * 0.9;
+    }
+    const mask = K.seenMask ? K.seenMask(state) : null;
+    for (const mv of movers) mv.meshes.forEach((m, j) => {
+      let fr = mv.oneWay ? phase : phase < 0.5 ? phase * 2 : 2 - phase * 2;
+      fr = Math.max(0, Math.min(1, fr - j * 0.012 * (mv.oneWay ? 1 : 0)));
+      const [rx, ry, dx] = along(mv.pts, fr), [x, y] = toData(rx + 0.5, ry + 0.5);
+      m.position.set(x + j * 6 * scaleUp * (mv.sea ? 0 : 1), wy(y) + (mv.sea ? Math.sin(t * 1.3 + j) * 0.6 : 0), mv.sea ? 0.5 : 0);
+      m.scale.set(scaleUp * ((dx < 0) !== (mv.oneWay ? false : phase >= 0.5) && !mv.sea ? -1 : 1), scaleUp, scaleUp);
+      if (mv.sea) m.rotation.z = -Math.atan2(0, dx || 1);
+      // others' folk on the move are seen only on land we know
+      m.visible = mv.key[0] === 'r' || mv.key[0] === 's' || !mask || !!mask[Math.floor(ry) * RW + Math.floor(rx)];
+    });
+    for (const c of cards) c.quaternion.copy(camera.quaternion);
+    for (const m of movers) for (const c of m.meshes) if (m.sea) c.quaternion.set(0, 0, 0, 1);
+    // labels: in the region view only
+    const on = region;
+    labels.style.display = on ? 'block' : 'none';
+    const seenIds = new Set();
+    if (on) {
+      // names that would run into one already placed are left off (home first, then the live, then the bigger)
+      const placed = [], far = scaleUp >= 8;
+      const [hx0, hy0] = project(N * TILE / 2, N * TILE / 2); placed.push([hx0 - 40, hy0 + 14, hx0 + 40, hy0 + 34]);
+      const order = shown.slice().sort((a, b) => (b.k.live - a.k.live) || ((b.k.folk || 0) - (a.k.folk || 0)));
+      for (const v of order) {
+        const [dx, dy] = toData(v.x + 0.5, v.y + 0.5), [sx, sy] = project(dx, dy);
+        if (sx < -100 || sy < -60 || sx > view.clientWidth + 100 || sy > view.clientHeight + 60) continue;
+        const ty = sy + 10 + 30 * Math.min(1, scaleUp / 3), w = 8 * v.k.name.length + 10, box = [sx - w / 2, ty, sx + w / 2, ty + (far ? 18 : 34)];
+        if (placed.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+        placed.push(box);
+        const e = labelFor(v.nb.id); seenIds.add(v.nb.id);
+        const old = !far && !v.k.live && HOW[v.k.how] ? HOW[v.k.how](v.k.year) : '';
+        const html = `<b style="font-weight:${v.k.live ? 'bold' : 'normal'}">${v.k.dead ? 'Ruins of ' + v.k.name : v.k.name}</b>${old ? `<br><i style="font-size:12px;color:#5d4630">${old.replace(/\.$/, '')}</i>` : ''}`;
+        if (e.dataset.h !== html) { e.innerHTML = html; e.dataset.h = html; }
+        e.style.left = sx + 'px'; e.style.top = ty + 'px'; e.style.display = 'block';
+      }
+      const [hx, hy] = project(N * TILE / 2, N * TILE / 2), e = labelFor('home'); seenIds.add('home');
+      const html = `<b style="color:#7a1f1a;font-size:15px">${s.name}</b>`;
+      if (e.dataset.h !== html) { e.innerHTML = html; e.dataset.h = html; }
+      e.style.left = hx + 'px'; e.style.top = (hy + 20) + 'px'; e.style.display = 'block';
+    }
+    for (const [id, e] of labelEls) if (!seenIds.has(id)) e.style.display = 'none';
+  }
+  const villKey = (v, season) => season + '|' + (v.k.dead ? 'x' : Math.round((v.k.folk || 0) / 5) + '.' + Math.round(v.k.acres || 0) + '.' + Math.round((v.k.flock || 0) / 10) + '.' + v.k.kind + '.' + !!v.k.fishing);
+
+  // --- a tap on the region: a village we know, the fog (send a scout), or the land ---
+  function pick(state, x, y, unitsPerPx) {
+    const [rx, ry] = toRegion(x, y);
+    let best = null, bd = Infinity;
+    for (const v of shown) {
+      const [dx, dy] = toData(v.x + 0.5, v.y + 0.5), d = Math.hypot(dx - x, dy - y);
+      const R = Math.max(70 * scaleUp, 18 * unitsPerPx);
+      if (d < R && d < bd) { bd = d; best = v; }
+    }
+    if (best) return { village: best.nb, words: villageWords(state, best.nb, best.k) };
+    const ix = Math.floor(rx), iy = Math.floor(ry);
+    if (ix < 0 || iy < 0 || ix >= RW || iy >= RH) return null;
+    const mask = K.seenMask ? K.seenMask(state) : null;
+    if (mask && !mask[iy * RW + ix]) return { fog: { x: ix, y: iy } };
+    return { land: { x: ix, y: iy }, words: landWords(state, ix, iy) };
+  }
+  function villageWords(state, nb, kn) {
+    if (kn.dead) return [`Ruins of ${kn.name}`, `No smoke rises here. ${kn.live ? '' : HOW[kn.how] ? HOW[kn.how](kn.year) : ''}`.trim()];
+    const bits = [`${KIND_FOLK[kn.kind] || 'Folk'}, about ${kn.folk >= 20 ? Math.round(kn.folk / 10) * 10 : kn.folk} folk${kn.live ? ', ' + trendOf(nb) : ''}.`];
+    const ps = kn.live ? plentyShort(nb) : kn.plenty && kn.short ? kn : null;
+    if (ps) {
+      const pl = ps.plenty.map(q => GOOD_NAMES[q] || q), sh = ps.short.map(q => GOOD_NAMES[q] || q);
+      if (pl.length) bits.push(`Plenty of ${list(pl)}.`);
+      if (sh.length) bits.push(`Short of ${list(sh)}.`);
+    }
+    if (!nb.far && nb.days != null) bits.push(`${wayWords(nb)[0].toUpperCase()}${wayWords(nb).slice(1)} from us.`);
+    else bits.push('No way from us within two weeks.');
+    if (kn.live) {
+      const fed = (nb.helped && nb.helped[0]) || 0, ref = (nb.refused && nb.refused[0]) || 0;
+      const why = fed ? `: we fed them in ${fed === 1 ? 'a hunger year' : num(fed) + ' hunger years'}` : ref ? `: we turned them away ${ref === 1 ? 'once' : num(ref) + ' times'}` : '';
+      bits.push(`${bearingWord(nb.bearing || 0)[0].toUpperCase()}${bearingWord(nb.bearing || 0).slice(1)} to us${why}.`);
+    } else if (HOW[kn.how]) bits.push(HOW[kn.how](kn.year));
+    return [kn.name, bits.join(' ')];
+  }
+  const TERR = { [T.SEA]: 'The open sea', [T.LAKE]: 'A lake', [T.SAND]: 'Sandy shore', [T.BOG]: 'Bog', [T.MOOR]: 'Moor', [T.HIGH]: 'High hills' };
+  function landWords(state, x, y) {
+    const i = y * RW + x, t = g.terrain[i];
+    let title = TERR[t] || (g.forest[i] ? 'Woodland' : g.fert[i] > 0.7 ? 'Good land' : 'Open land');
+    let line = t === T.SEA ? 'Grey water to the edge of sight.' : t === T.LAKE ? 'Still water.' : t === T.BOG ? 'Wet ground, rushes and pools.' : t === T.MOOR ? 'Rough grazing.' : t === T.HIGH ? 'Bare heights.' : g.forest[i] ? 'Standing timber.' : g.fert[i] > 0.7 ? 'Deep soil. It would bear well.' : 'Grass and scrub.';
+    if (g.river[i]) { title = 'River'; line = 'Running water.'; }
+    const dep = K.depositsSeen ? K.depositsSeen(state, world).find(d => Math.abs(d.x - x) <= 1 && Math.abs(d.y - y) <= 1) : null;
+    if (dep) line += ` ${{ stone: 'Good stone here.', clay: 'Clay in the banks.', copper: 'Green-stained rock: copper, maybe.', bogiron: 'Bog iron in the wet ground.', ironrock: 'Red-streaked stone: iron.', peat: 'Peat under the heather.', salt: 'Salt pans by the shore.' }[dep.kind] || ''}`;
+    return [title, line];
+  }
+
+  return { toData, toRegion, bounds, update, pick, movers: () => movers.map(m => ({ key: m.key, x: m.meshes[0].position.x, y: wy(0) - m.meshes[0].position.y })), show: v => { root.visible = v; }, labels };
+}

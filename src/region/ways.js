@@ -319,3 +319,29 @@ export function wordsFor(way) {
   if (way.pass) bits.push((way.pass.name.startsWith('the pass') ? 'by ' : 'through ') + way.pass.name);
   return `${way.days === 1 ? "a day's" : `${num(way.days)} days'`} walk${bits.length ? ', ' + bits.join(' and ') : ''}`;
 }
+
+// A scout's way on foot from region tile `from` [x, y] to `to` [x, y], by the roads' ground and river rule (no boats).
+// Returns { pts (thinned), cells (every tile walked, as indices), days, end: [x, y] } or { why: 'far' | 'none' }.
+// A target on water ends at the nearest land walked within 3 tiles of it.
+export function footPath(g, from, to) {
+  if (!g._footLand) g._footLand = groundCosts(g);
+  const land = g._footLand, at = (x, y) => y * W + x, home = at(from[0], from[1]);
+  const cost = j => j === home ? Math.min(land[j], HIGH) : land[j];
+  const dist = new Float64Array(N), prev = new Int32Array(N), mark = new Int32Array(N), heap = makeHeap(N * 8);
+  const limit = (ROAD_DAYS + 0.5) * DAY_TILES;
+  const best = stamp => {
+    let b = -1;
+    for (let r = 0; r <= 3 && b < 0; r++) for (let y = to[1] - r; y <= to[1] + r; y++) for (let x = to[0] - r; x <= to[0] + r; x++) {
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const j = at(x, y);
+      if (mark[j] === stamp && (b < 0 || dist[j] < dist[b])) b = j;
+    }
+    return b;
+  };
+  search([home], cost, limit * 2.5, dist, prev, heap, 1, mark, g.river);
+  const e = best(1);
+  if (e < 0) return { why: 'none' };
+  if (dist[e] > limit) return { why: 'far' };
+  const cells = trace(prev, e);
+  return { pts: thin(cells), cells, days: Math.max(1, Math.round(dist[e] / DAY_TILES)), end: [e % W, (e / W) | 0] };
+}

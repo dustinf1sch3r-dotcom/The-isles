@@ -1300,6 +1300,7 @@ function stepSettlement(state, st, world) {
 
   // Hands to work.
   let hands = b.reduce((a, n, i) => a + n * LABOUR[i], 0);
+  if (st.away) hands = Math.max(0, hands - st.away);   // scouts away this season (knowledge.js)
   const take = want => { const h = Math.min(hands, Math.max(0, want)); hands -= h; return h; };
 
   if (st.kind === 'band') {

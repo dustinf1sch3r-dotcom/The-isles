@@ -8,6 +8,7 @@
 import { GOODS, MATERIALS, NEED, FUEL, CLOTH_WEAR, TOOL_WEAR, SEASONS, folkOf, needOf, storeTotal, rand } from './sim.js';
 import { newRough, stepRough, roughFolk, roughKinds } from './rough.js';
 import { settleWorld, stepWorld } from './villages.js';
+import { knowInit, stepKnowledge } from './knowledge.js';
 
 export const TRADE_YEAR = 12;     // trade opens from this year (P3)
 export const FOOT_LOAD = 12;      // measures a carrier takes on foot
@@ -329,7 +330,9 @@ function wayDefaults(nb, o) {
 export function ensureNeighbours(state, world) {
   if (!state.trade) state.trade = newTrade();
   if (!state.neighbours || !state.neighbours.length) state.neighbours = world ? [firstNeighbour(state, world, state.start || 'farm')] : [];
-  settleWorld(state, world);   // every village on the region map lives (Dustin 2026-12-02)
+  settleWorld(state, world);
+  knowInit(state, world);   // what the player knows of the world (fog)
+  // every village on the region map lives (Dustin 2026-12-02)
   for (const nb of state.neighbours || []) {
     if (nb.far) continue;      // no way from home: nothing to default
     // saves from before the climate: the region site's weather, from the world made again
@@ -388,6 +391,7 @@ export function stepNeighbours(state, world, say) {
     stepRough(state, nb);
   }
   stepWorld(state, world, say);
+  stepKnowledge(state, world, say);
   // Trade opens from year 12 with a way out (Dustin 2026-12-01: no year of food needed, so a place can live by
   // other goods and buy its food in).
   if (!T.open && st && st.kind !== 'band' && state.year >= TRADE_YEAR) {

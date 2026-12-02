@@ -6,6 +6,7 @@ import { generateWorld } from '../src/world.js';
 import { regionOf, homeLand } from '../src/homeland.js';
 import { newSim, step, upgrade } from '../src/sim.js';
 import { roughFolk } from '../src/rough.js';
+import { knownOf, seenMask, sendScout, scoutPlan, depositsSeen, NEAR } from '../src/knowledge.js';
 
 const YEARS = +process.argv[2] || 200;
 let bad = 0;
@@ -80,6 +81,43 @@ for (const [seed, start] of [[1, 'farm'], [2, 'fish'], [3, 'farm'], [4, 'band'],
   for (let i = 0; i < 8; i++) step(up, world);
   console.log('determinism, save and resume, old save:', bad ? 'see above' : 'ok');
   console.log('save size of the world at 80 years:', Math.round(JSON.stringify(a.neighbours).length / 1024), 'KB');
+}
+
+// the fog: what the player knows of the world
+{
+  const world = worldFor(1, 'farm'), g = regionOf(1), h = g.sites[world.site];
+  const s = newSim(1, world, 'farm');
+  const n0 = s.neighbours.filter(n => knownOf(s, n)).length, seen0 = seenMask(s).reduce((a, b) => a + b, 0);
+  if (!knownOf(s, s.neighbours.find(n => n.id === 1))) fail('fog: the first neighbour is not known at the start');
+  if (!seenMask(s)[h.y * 300 + h.x]) fail('fog: home is not seen');
+  if (n0 > s.neighbours.length / 2) fail(`fog: ${n0} of ${s.neighbours.length} villages known at the start`);
+  // a scout: away a season, then the land and villages it saw are known
+  let plan = null;
+  for (const [dx, dy] of [[0, 40], [40, 0], [-40, 0], [0, -40], [30, 30]]) { plan = scoutPlan(s, world, h.x + dx, h.y + dy); if (plan.ok) { sendScout(s, world, h.x + dx, h.y + dy); break; } }
+  if (!plan || !plan.ok) fail('fog: no scout could be sent');
+  if (s.settlements[0].away !== 1) fail('fog: the scout takes no hand');
+  if (scoutPlan(s, world, h.x, h.y).ok) fail('fog: a scout sent to seen land');
+  step(s, world);
+  const seen1 = seenMask(s).reduce((a, b) => a + b, 0);
+  if (seen1 <= seen0) fail('fog: the scout saw nothing');
+  if (s.settlements[0].away) fail('fog: the scout did not come home');
+  // over 50 years, trade news and pedlars make villages known
+  const how = {};
+  for (let i = 0; i < 200; i++) step(s, world);
+  for (const n of s.neighbours) { const k = knownOf(s, n); if (k) how[k.how] = (how[k.how] || 0) + 1; }
+  const n50 = s.neighbours.filter(n => knownOf(s, n)).length;
+  if (!how.word) fail('fog: no pedlar in 50 years');
+  if (n50 <= n0 + 2) fail(`fog: only ${n50} villages known after 50 years`);
+  // determinism and save/resume with the knowledge model
+  const a = newSim(1, world, 'farm'), b = newSim(1, world, 'farm');
+  sendScout(a, world, h.x + 0, h.y + 40); sendScout(b, world, h.x + 0, h.y + 40);
+  for (let i = 0; i < 100; i++) { step(a, world); step(b, world); }
+  if (JSON.stringify(a.known) !== JSON.stringify(b.known)) fail('fog: two runs know differently');
+  const c = upgrade(JSON.parse(JSON.stringify(a)), world);
+  for (let i = 0; i < 100; i++) { step(a, world); step(c, world); }
+  if (JSON.stringify(a.known) !== JSON.stringify(c.known) || sig(a) !== sig(c)) fail('fog: save and resume differ');
+  console.log(`fog: ${n0} villages and ${seen0} tiles known at the start, ${seen1} after a scout; after 50 years ${n50} of ${s.neighbours.length} known`, JSON.stringify(how),
+    `deposits seen ${depositsSeen(s, world).length}, knowledge ${Math.round(JSON.stringify(s.known).length / 1024)} KB`);
 }
 if (bad) { console.log(`worldcheck: ${bad} failed`); process.exit(1); }
 console.log('worldcheck ok');

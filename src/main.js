@@ -8,6 +8,8 @@ import { makeUI } from './ui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { makeFolk } from './folk.js';
+import { makeLivingMap } from './livingmap.js';
+import * as Know from './knowledge.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
 import { placeOn, refusal, preview, STRIPS } from './place.js';
@@ -761,12 +763,18 @@ const folk = makeFolk(THREE, scene, world, { dockZ: ISO ? DOCK_Z : 0, homes: () 
 // Isometric (?view=iso): the ground is a 2:1 diamond, the map's north-west corner at the top; scale is a zoom step,
 // and an art px across the ground is 2 * scale screen px wide. From zoom 1 up the canvas draws at 1/scale and the
 // browser blows it up with whole pixels (canvas image-rendering: pixelated), so the pixels stay crisp squares.
+// the living map: the region round home, its villages and the fog, seen by zooming out past the whole home map (M)
+const living = ISO && region && world.site != null ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view }) : null;
 const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
 let W = 1, H = 1;
 const ISO_A = 2;                                  // screen px per art px along the ground's x at zoom 1
 const isoFit = () => Math.min(W / (2 * SIZE), H / SIZE) / ISO_A;
 const ISO_STEPS = [0.5, 1, 2, 3, 4];
-const isoSteps = () => [isoFit(), ...ISO_STEPS.filter(s => s > isoFit() * 1.15)];
+// the living map's steps below the whole home map: out to the whole of the land
+const regionFit = () => { if (!living) return isoFit(); const b = living.bounds, L = Math.max(b.x1 - b.x0, b.y1 - b.y0); return Math.min(W / (2 * L), H / L) / ISO_A; };
+const regionSteps = () => living ? [regionFit(), isoFit() / 6, isoFit() / 2.5].filter((s, i) => i === 0 || (s > regionFit() * 1.3 && s < isoFit())) : [];
+const isoSteps = () => [...regionSteps(), isoFit(), ...ISO_STEPS.filter(s => s > isoFit() * 1.15)];
+const inRegion = () => !!living && cam.scale < isoFit() - 1e-9;
 const minScale = () => (ISO ? isoFit() : Math.min(W / SIZE, H / SIZE));
 const MAX_SCALE = 4;
 // how many screen px the canvas's own px are (whole steps from zoom 1)
@@ -796,7 +804,13 @@ function clamp() {
   if (ISO) {
     const steps = isoSteps();
     cam.scale = steps.reduce((b, s) => (Math.abs(Math.log(s / cam.scale)) < Math.abs(Math.log(b / cam.scale)) ? s : b), steps[0]);
-    if (cam.scale <= steps[0] + 1e-9) { cam.cx = SIZE / 2; cam.cy = SIZE / 2; }
+    if (inRegion()) {
+      const b = living.bounds;
+      if (cam.scale <= steps[0] + 1e-9) { cam.cx = (b.x0 + b.x1) / 2; cam.cy = (b.y0 + b.y1) / 2; }
+      cam.cx = Math.max(b.x0, Math.min(b.x1, cam.cx)); cam.cy = Math.max(b.y0, Math.min(b.y1, cam.cy));
+      return;
+    }
+    if (Math.abs(cam.scale - isoFit()) < 1e-9) { cam.cx = SIZE / 2; cam.cy = SIZE / 2; }
     cam.cx = Math.max(0, Math.min(SIZE, cam.cx)); cam.cy = Math.max(0, Math.min(SIZE, cam.cy));
     return;
   }
@@ -835,7 +849,7 @@ function applyCamera() {
   snap = { cx: qx / (2 * A) + qy / A, cy: qy / A - qx / (2 * A) };
   const u = A * Math.SQRT2;                       // canvas px per world unit, across the view
   camera.left = -bw / 2 / u; camera.right = bw / 2 / u; camera.top = bh / 2 / u; camera.bottom = -bh / 2 / u;
-  camera.near = -4000; camera.far = 4000;
+  camera.near = inRegion() ? -60000 : -4000; camera.far = inRegion() ? 60000 : 4000;
   const at = new THREE.Vector3(snap.cx, wy(snap.cy), 0);
   camera.up.copy(ISO_UP);
   camera.position.copy(at).addScaledVector(ISO_BACK, 1000);
@@ -940,7 +954,8 @@ const up = e => {
   if (wasTap && !choosing && !bars.asking()) {
     const { x, y } = dataAt(tap.x, tap.y);
     const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
-    if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty, true);
+    if (living && (inRegion() || tx < 0 || ty < 0 || tx >= world.N || ty >= world.N)) regionTap(x, y);
+    else if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty, true);
     else if (ui.worksOpen && ui.works === 'coppice') toggleCoppiceAt(tx, ty, true);
     else if (ui.worksOpen && ui.works === 'pasture') togglePastureAt(tx, ty, true);
     else if (ui.worksOpen && ui.works) toggleWorkAt(ui.works, tx, ty, true);
@@ -983,6 +998,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'l') bars.tab('ledger');
   else if (k === 'j') bars.tab('jobs');
   else if (k === 't') bars.tab('trade');
+  else if (k === 'm') toggleRegion();
   else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; refresh(); } }
   else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; refresh(); } }
   else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; refresh(); } }
@@ -1301,6 +1317,17 @@ refresh();
 
 // For the test script: read and set the camera, and drive the settlement.
 window.__isles = {
+  region: () => inRegion(),
+  toggleRegion: () => toggleRegion(),
+  zoomOut: () => { const st = isoSteps(); cam.scale = st[0]; applyCamera(); },
+  regionTap: (x, y) => regionTap(x, y),
+  regionData: (rx, ry) => living.toData(rx, ry),
+  movers: () => living.movers(),
+  phase: v => { phasePeek = v; },
+  centre: (x, y) => { cam.cx = x; cam.cy = y; applyCamera(); },
+  dataScreen: (x, y) => { const [a, b] = offScreen(x - snap.cx, y - snap.cy); return [VX + a, VY + b]; },
+  regionHome: () => [region.sites[world.site].x, region.sites[world.site].y],
+  regionAt: (rx, ry) => { const [x, y] = living.toData(rx, ry); return offScreen(x - snap.cx, y - snap.cy).map((v, i) => v + (i ? VY : VX)); },
   startMap: () => startScreen(),
   sim: () => sim,
   waymark: () => (sim.neighbours && sim.neighbours[0] ? waymarkAt(world, sim.neighbours[0]) : null),
@@ -1379,9 +1406,35 @@ window.__isles = {
   },
 };
 
+// --- The living map: M goes out to the land round home and back; a tap there tells of a village or sends a scout ---
+let homeView = null;
+function toggleRegion() {
+  if (!living) return;
+  if (inRegion()) { const v = homeView || { scale: 1, cx: world.village.x, cy: world.village.y }; Object.assign(cam, v); }
+  else { homeView = { scale: cam.scale, cx: cam.cx, cy: cam.cy }; const rs = regionSteps(); cam.scale = rs[rs.length - 1]; cam.cx = SIZE / 2; cam.cy = SIZE / 2; }
+  applyCamera(); updateGhost();
+}
+function regionTap(x, y) {
+  const r = living.pick(sim, x, y, 1 / (ISO_A * cam.scale));
+  if (!r) { bars.hideBanner(); return; }
+  if (r.words) { bars.banner(r.words[0], r.words[1]); return; }
+  if (!r.fog || !Know.scoutPlan) return;
+  const plan = Know.scoutPlan(sim, world, r.fog.x, r.fog.y);
+  if (!plan || !plan.ok) { bars.banner('Unknown land', (plan && plan.why) || 'No one knows what lies there.'); return; }
+  const d = plan.days === 1 ? "a day's" : `${plan.days} days'`;
+  bars.ask(`Unknown land, ${d} walk away. Send a scout to look? A grown hand is gone for the season.`, 'Send a scout', 'Not now', yes => {
+    if (!yes) return;
+    const sent = Know.sendScout(sim, world, r.fog.x, r.fog.y);
+    saveSim(); refresh();
+    if (sent && sent.ok) bars.banner('A scout sets out', `Back by the season's end, with word of what lies that way.`);
+    else bars.banner('No scout', (sent && sent.why) || 'No one could be spared.');
+  });
+}
+
 // --- Loop ---
 const clock = new THREE.Clock();
-let yearPeek = null; // for the checks: hold the year at a set point
+let yearPeek = null;
+let phasePeek = null; // for the checks: hold the season's progress (the living map's walkers) // for the checks: hold the year at a set point
 const ambient = makeAmbient(THREE, scene, world, wy, material, { iso: ISO });
 let lastT = 0;
 function frame() {
@@ -1426,6 +1479,8 @@ function frame() {
   folk.update(sim, t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
   const [hw, hh] = halfSeen();
   ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value);
+  if (living) living.update(sim, { t, phase: choosing ? 0 : phasePeek ?? Math.min(1, acc / PERIOD), scale: cam.scale, homeFit: isoFit(), camera, region: inRegion() && !choosing,
+    project: (x, y) => { const [a, b] = offScreen(x - snap.cx, y - snap.cy); return [VX + a, VY + b]; } });
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
