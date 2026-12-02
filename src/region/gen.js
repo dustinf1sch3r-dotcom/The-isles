@@ -20,6 +20,7 @@ export const RIVER_FLOW = 110;      // rain-tiles drained before a stream is dra
 export const SITES_MIN = 12, SITES_MAX = 20;
 export const REGION_PER_VILLAGE = 4500;   // land tiles: every region has a village, and one more for each of these
 export const SITE_GOOD = 0.74, SITE_GAP = 32, SITE_GAP_RICH = 15;   // how good ground must be for a village; how far apart on poor and on rich land
+export const SPARE_GOOD = 0.6, SPARE_GAP = 14, SPARE_MAX = 30;   // empty sites where daughter villages may be founded later
 export const ERODE = 0.16;    // how deep the biggest rivers have cut their valleys
 export const MEANDER = 0.08;   // how far small dips in the ground bend the rivers
 
@@ -132,8 +133,8 @@ const BLOCK = new Set(['Ashby', 'Ashford', 'Ashton', 'Ashwell', 'Longford', 'Lon
   'Elmton', 'Otterburn', 'Stonedale', 'Blackden', 'Thornhope', 'Brackenden', 'Ravensthwaite', 'Hareby',
   'Elmdale', 'Rookby', 'Gorseby', 'Redwick', 'Hounddale', 'Hareshaw', 'Wrenby', 'Hazelby']);
 
-function namer(rng) {
-  const used = new Set();
+function namer(rng, taken) {
+  const used = new Set(taken);
   return () => {
     for (let n = 0; n < 200; n++) {
       const p = rng.pick(PRE), s = rng.pick(SUF);
@@ -563,8 +564,19 @@ export function generateRegion(seed) {
     s.name = nextName();
   }
 
+  // Spare sites: good empty ground away from every village, for daughter villages later.
+  // Named by a namer of their own, so nothing above draws differently.
+  const spare = [], spareName = namer(makeRng(seed * 7919 + 101), [...regions.map(r => r.name), ...sites.map(s => s.name)]);
+  for (const i of cand) {
+    if (spare.length >= SPARE_MAX) break;
+    if (score[i] < SPARE_GOOD || !farFrom(i, SPARE_GAP)) continue;
+    const x = i % W, y = (i / W) | 0;
+    if (spare.some(s => Math.hypot(s.x - x, s.y - y) < SPARE_GAP)) continue;
+    spare.push({ x, y, region: region[i], score: Math.round(score[i] * 1000) / 1000, name: spareName() });
+  }
+
   return {
     W, H, seed, h, land, lake, isle, rain, warm, slope, flow, parent, river, fert, wet, terrain, forest,
-    deposit, clusters, region, regions, sites, seaD, landD, waterD, lochs: lochs.length,
+    deposit, clusters, region, regions, sites, spare, seaD, landD, waterD, lochs: lochs.length,
   };
 }
