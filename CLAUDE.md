@@ -227,9 +227,15 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   ('Weather: ...') and in the Ledger ('Weather' section, this year's, the neighbour's).
   The band's game grazes too (band food x graze). The far north (Dustin 2026-12-01: lives by herds and boats, not grain):
   `northOf(c)` 0 below cold 0.5 to 1 at 0.9; grain x(1 - 0.6 north), food other than grain and wild keeps `keepCold` (half
-  the spoiling) in sim.js and rough.js; a band settling where cold > 0.5 brings two beasts per folk (Dustin: a bigger herd;
-  the first autumn culls past what the grass bears). Moor already grazes as open grass. simcheck's region player in the far
-  north (cold > 0.75) hedges pastures instead of fields; seed 3's far-north band then holds at ~38 (a beast feeds ~0.4 folk).
+  the spoiling) in sim.js and rough.js; a village starting or a band settling where cold > 0.5 has three beasts per folk
+  (`NORTH_HERD`; the first autumn culls past what the grass bears). Moor already grazes as open grass; the far north's herd
+  also ranges the rough ground, so its common grass bears COMMON_BEASTS x (1 + north). simcheck's region player in the far
+  north (cold > 0.75) hedges pastures instead of fields; seed 3's far-north band grows to ~125 by year 40.
+- Herding pays (Dustin 2026-12-01, all picks as suggested): constants at the top of sim.js, shared with rough.js. Herd grows
+  40% a year (HERD_GROW), flocks 45% (FLOCK_GROW); milk a season per tended beast HERD_MILK [0.6, 0.6, 0.3, 0], per ewe
+  FLOCK_MILK [0.4, 0.4, 0.2, 0]; a culled beast gives 4 meat (HERD_MEAT), a sheep 2; 1 herder per 15 beasts (HERD_CARE).
+  A beast of the herd at its limit feeds ~0.8 folk. Better everywhere, so hand sewing wastes more to keep the tannery and
+  weaving shed worth having (HOME_WOOL 5, HOME_HIDES 2.5). No pastoral start of its own: the north is where herding pays.
 
 ## Art and text
 
