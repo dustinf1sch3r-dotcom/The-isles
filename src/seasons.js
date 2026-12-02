@@ -4,6 +4,8 @@
 //
 // The year runs p = 0..4: 0 spring, 1 summer, 2 autumn, 3 winter (p = season + share of the season gone).
 
+import { RES } from './art.js';
+
 export function makeSeasons(THREE) {
   const U = {
     uSnow: { value: 0 },
@@ -31,21 +33,23 @@ export function makeSeasons(THREE) {
 
   // kind: 'ground' (grass takes the tint; snow everywhere but the water), 'tree' (leaves take the tint),
   // 'thing' (roofs, tents and the like: snow on their lit faces only)
+  // blocks (mat.userData.up) carry aUp, how much each face looks up: snow lies on roofs and lids, not down the walls
   function patch(mat, kind) {
+    const up = kind === 'thing' && !!mat.userData.up;
     mat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, U);
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vWp;')
+        .replace('#include <common>', '#include <common>\nvarying vec2 vWp;' + (up ? '\nattribute float aUp; varying float vUp;' : ''))
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vec4 sp_ = vec4(transformed, 1.0);
           #ifdef USE_INSTANCING
             sp_ = instanceMatrix * sp_;
           #endif
           vec4 wp_ = modelMatrix * sp_;
-          vWp = wp_.xy + vec2(0.0, wp_.z);  // upright things (iso) take their grain up the face, not in streaks down it`);
+          vWp = wp_.xy + vec2(0.0, wp_.z);${up ? '\n          vUp = aUp;' : ''}  // upright things (iso) take their grain up the face, not in streaks down it`);
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec2 vWp;
+          varying vec2 vWp;${up ? ' varying float vUp;' : ''}
           uniform float uSnow; uniform vec3 uGround; uniform vec3 uLeaf;
           float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
           float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -54,31 +58,41 @@ export function makeSeasons(THREE) {
           {
             vec3 c = diffuseColor.rgb;
             float lum = dot(c, vec3(0.3, 0.55, 0.15));
-            vec2 px = (floor(vWp * 2.0) + 0.5) / 2.0;  // snow grain at the art's fine pixels (RES 2)
-            float grain = h21(px), patchy = vnoise(px / 16.0) * 0.55 + vnoise(px / 6.0) * 0.3 + grain * 0.15;
-            // snow takes its tone from what it lies on: that colour drained and lifted toward the map's warm
-            // parchment white, lighter where the art is lighter, so it reads as part of the ground, not a sheet over it
+            // the snow's grain is the art's own pixel (RES a world px), its drifts a few world px across:
+            // lying snow in soft-edged sheets with the ground showing between, not a speckle
+            vec2 px = (floor(vWp * ${RES.toFixed(1)}) + 0.5) / ${RES.toFixed(1)};
+            float grain = h21(px * 7.13);
+            float drift = vnoise(px / 9.0) * 0.62 + vnoise(px / 3.2) * 0.28 + grain * 0.1;
+            // snow takes a little of the tone of what it lies on, lighter where the art is lighter, cool blue in the
+            // shade, so it reads as part of the ground and not a white sheet over it
             float grey = dot(c, vec3(0.33, 0.45, 0.22));
-            vec3 snowy = mix(vec3(grey), vec3(0.8, 0.78, 0.7), 0.62) * (0.92 + 0.35 * clamp(lum * 2.0, 0.0, 1.0));
+            vec3 snowy = mix(vec3(0.74, 0.78, 0.84), vec3(0.95, 0.94, 0.89), clamp(lum * 1.8 + 0.15, 0.0, 1.0));
+            snowy = mix(snowy, vec3(grey) * 1.6, 0.08);
             ${kind === 'ground' ? `
             bool water = c.b > c.r + 0.06 && c.b > c.g;
             if (!water) {
               c *= uGround;
-              // a dusting: the colours wash out a little, and drifts gather in soft patches that still let the ground show
-              c = mix(c, mix(vec3(grey), snowy, 0.4), uSnow * 0.3);
-              if (patchy < uSnow * 0.55 - 0.02) c = mix(c, snowy, 0.55);
+              c = mix(c, vec3(grey), uSnow * 0.25);                       // the colours wash out under the cold
+              // how much lies: from a few drifts to near all; dark grass tufts still show through thin snow
+              float lie = smoothstep(drift - 0.05, drift + 0.05, uSnow * 1.05 - 0.08);
+              lie *= 1.0 - step(lum, 0.12) * (1.0 - uSnow) * 0.45;
+              c = mix(c, snowy, lie * 0.92);
             } else c *= mix(vec3(1.0), vec3(0.86, 0.9, 0.96), uSnow);` : ''}
             ${kind === 'tree' ? `
             float leaf = clamp((c.g - max(c.r, c.b)) * 8.0, 0.0, 1.0);
             c = mix(c, c * uLeaf, leaf);
-            c = mix(c, vec3(grey), uSnow * 0.25);
-            if (diffuseColor.a > 0.7 && lum > 0.05 && patchy < uSnow * 0.5 - 0.03) c = mix(c, snowy, 0.45);` : ''}
-            ${kind === 'thing' ? `
-            if (diffuseColor.a > 0.7 && lum > 0.07 && patchy < uSnow * 0.55 - 0.03) c = mix(c, snowy, 0.5);` : ''}
+            c = mix(c, vec3(grey), uSnow * 0.22);
+            // snow caps on the lit tops of the crowns and boughs
+            if (diffuseColor.a > 0.7 && lum > 0.12) c = mix(c, snowy, smoothstep(drift - 0.04, drift + 0.04, uSnow * 0.75 - 0.05) * 0.85);` : ''}
+            ${kind === 'thing' ? (up ? `
+            // roofs and lids take the snow whole, thinning down the slope's foot; walls only a little on their sills
+            float lieT = smoothstep(drift - 0.12, drift + 0.06, uSnow * 1.35 - 0.12);
+            if (diffuseColor.a > 0.7) c = mix(c, snowy, lieT * (smoothstep(0.35, 0.7, vUp) * 0.9 + (1.0 - step(0.35, vUp)) * step(0.9, grain) * 0.3));` : `
+            if (diffuseColor.a > 0.7 && lum > 0.07) c = mix(c, snowy, smoothstep(drift - 0.05, drift + 0.05, uSnow * 0.9 - 0.08) * 0.8);`) : ''}
             diffuseColor.rgb = c;
           }`);
     };
-    mat.customProgramCacheKey = () => 'season-' + kind;
+    mat.customProgramCacheKey = () => 'season2-' + kind + (up ? '-up' : '');
     mat.needsUpdate = true;
     return mat;
   }

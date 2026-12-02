@@ -169,56 +169,98 @@ function paintRoof(pal, thatch, salt, lit) {
   out.hi = true;
   return out;
 }
+// Wall and stuff painters, at the full 64 px a tile (R art px a world px): structure from shapes and edges, each
+// stone, board or plank lit on its top and left and shaded on its lower right, no busy speckle (Dustin 2026-12-02).
+const hiP = fn => { fn.hi = true; return fn; };
+// dressed stone in courses of uneven height, stones of uneven length, each with its own tone and edges
 function paintStone(salt, pal = STONE, mortar = MORTAR) {
-  return (f, W, H) => {
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const course = Math.floor(y / 3), off = course % 2 ? 2 : 0;
-      let col = pal[Math.floor(hash((x + off) >> 2, course, salt) * pal.length)];
-      if (y % 3 === 2 || (x + off) % 4 === 3) col = mortar;
-      f(x, y, col);
+  return hiP((f, W, H, R = RES) => {
+    const k = R / 2, courses = [];
+    for (let y = 0, i = 0; y < H; i++) { const h = Math.round((hash(i, 3, salt) < 0.5 ? 2.5 : 3.5) * k); courses.push([y, h, i]); y += h; }
+    for (const [cy, ch, ci] of courses) {
+      // the stones of this course: lengths 3-6 world px, each course starting at its own offset
+      const cuts = []; for (let x = -Math.round(hash(ci, 5, salt) * 4 * k), j = 0; x < W; j++) { const w = Math.round((3 + hash(ci, j, salt + 2) * 3) * k); cuts.push([x, w, j]); x += w; }
+      for (const [sx, sw, sj] of cuts) {
+        const tone = pal[Math.floor(hash(sj, ci, salt + 4) * pal.length)], bump = (hash(sj, ci, salt + 6) - 0.5) * 10;
+        for (let y = cy; y < Math.min(H, cy + ch); y++) for (let x = Math.max(0, sx); x < Math.min(W, sx + sw); x++) {
+          const u = x - sx, v = y - cy;
+          let col;
+          if (v === ch - 1 || u === sw - 1) col = mortar;                                    // the mortar joints
+          else if (v === 0 || u === 0) col = sh(tone, 14 + bump);                            // lit edge
+          else if (v === ch - 2 || u === sw - 2) col = sh(tone, -14 + bump);                 // shaded edge
+          else col = sh(tone, bump + ((u + v * 2) % 7 === 0 && hash(x, y, salt) < 0.5 ? -6 : 0));
+          f(x, y, col);
+        }
+      }
     }
-  };
+  });
 }
 
-// horizontal boards (weatherboard on the post mill, plank sheds): boards 3 fine px deep, a dark gap under each
+// horizontal boards (sheds, the post mill): 1.5 world px deep, lit along the top, a dark lap under each,
+// butt joints staggered, a nail head at each
 function paintBoards(salt, pal = ['#a68c68', '#9a8060', '#b09670', '#a08664']) {
-  const BD = pal.map(hex), GAP = hex('#6e5a42');
-  return (f, W, H) => {
+  const BD = pal.map(hex), GAP = hex('#5e4a34');
+  return hiP((f, W, H, R = RES) => {
+    const bh = Math.round(1.5 * R), seg = 16 * R;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      let col = y % 3 === 2 ? GAP : BD[Math.floor(hash(y / 3 | 0, x >> 3, salt) * BD.length)];
-      if (y % 3 === 0) col = sh(col, 10);
-      if (x % 16 === 15 && y % 3 !== 2) col = sh(col, -14);
+      const row = Math.floor(y / bh), v = y % bh, xs = x + (row % 3) * Math.round(seg / 3), j = Math.floor(xs / seg), u = xs % seg;
+      let col = BD[Math.floor(hash(row, j, salt) * BD.length)];
+      col = sh(col, (hash(row * 7 + (u >> 4), v, salt + 1) - 0.5) * 6);                 // long grain
+      if (v === 0) col = sh(col, 12); else if (v === bh - 1) col = GAP; else if (v === bh - 2) col = sh(col, -10);
+      if (u === 0 && v < bh - 1) col = sh(GAP, 8);
+      if ((u === 2 || u === seg - 3) && v === 2) col = hex('#3a3026');                   // nails
       f(x, y, col);
     }
-  };
+  });
 }
-// upright planks with dark joints (tannery and weaving sheds)
+// upright planks with dark joints (sheds): 2.5 world px wide, grain up the plank, a knot here and there, the foot weathered
 function paintPlanks(salt) {
-  const PL = ['#8a6a46', '#7d5f3e', '#94744e'].map(hex), JOINT = hex('#4a3620');
-  return (f, W, H) => {
+  const PL = ['#8a6a46', '#7d5f3e', '#94744e'].map(hex), JOINT = hex('#45321e');
+  return hiP((f, W, H, R = RES) => {
+    const pw = Math.round(2.5 * R);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      let col = x % 4 === 3 ? JOINT : PL[Math.floor(hash(x >> 2, y >> 4, salt) * 3)];
-      if (hash(x, y, salt + 1) < 0.08) col = sh(col, -10);
-      if (y >= H - 2) col = sh(JOINT, 10);
+      const p = Math.floor(x / pw), u = x % pw;
+      let col = PL[Math.floor(hash(p, 1, salt) * 3)];
+      col = sh(col, (hash(p * 13 + u, y >> 3, salt + 1) - 0.5) * 7);
+      const kx = Math.round(pw * (0.3 + hash(p, 2, salt) * 0.4)), ky = Math.round(H * hash(p, 3, salt));
+      if (Math.hypot(u - kx, (y - ky) * 0.7) < R * 0.45) col = sh(col, -26);              // a knot
+      if (u === 0) col = sh(col, 12); else if (u === pw - 1) col = JOINT; else if (u === pw - 2) col = sh(col, -12);
+      if (y >= H - R) col = mix(col, JOINT, 0.35 + 0.3 * (y - (H - R)) / R);             // damp at the foot
       f(x, y, col);
     }
-  };
+  });
 }
-// daubed clay (ovens, furnaces): warm, mottled, a little soot toward the top
+// daubed clay (ovens, furnaces): warm and smooth, smoothed by hand in broad patches, a crack or two, soot at the top
 function paintClay(salt, pal = ['#c98f52', '#b97d45', '#a66a38', '#8a5530']) {
   const CL = pal.map(hex), SOOT = hex('#4a3a2e');
-  return (f, W, H) => {
+  return hiP((f, W, H, R = RES) => {
+    const P = 3 * R;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      let col = CL[Math.floor(hash(x >> 1, y >> 1, salt) * 2 + (y > H * 0.6 ? 1 : 0))];
-      if (hash(x, y, salt + 3) < 0.12) col = sh(col, -12);
-      if (y < H * 0.18 && hash(x, y, salt + 5) < 0.6) col = mix(col, SOOT, 0.5);
+      const px = Math.floor((x + (Math.floor(y / P) % 2) * (P >> 1)) / P), py = Math.floor(y / P);
+      let col = CL[Math.floor(hash(px, py, salt) * 2 + (y > H * 0.6 ? 1 : 0))];
+      const u = (x + (Math.floor(y / P) % 2) * (P >> 1)) % P, v = y % P;
+      if (v === 0 && u < P - 2) col = sh(col, 8); else if (u === P - 1 && hash(px, py, salt + 2) < 0.5) col = sh(col, -10);
+      if (hash(px, py, salt + 4) < 0.15 && Math.abs((u - v * 0.6) - P * 0.3) < 0.6) col = sh(col, -28);   // a crack
+      if (y < H * 0.22) col = mix(col, SOOT, 0.55 * (1 - y / (H * 0.22)) + (hash(x >> 1, y >> 1, salt + 5) - 0.5) * 0.2);
       f(x, y, col);
     }
-  };
+  });
 }
-function paintFlat(c) { const col = hex(c); return (f, W, H) => { for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) f(x, y, sh(col, (hash(x, y, 9) - 0.5) * 10)); }; }
-// timber for frames and beams
-const paintTimber = paintFlat('#7a5a36');
+// a plain stuff, gently mottled in soft patches
+function paintFlat(c) {
+  const col = hex(c);
+  return hiP((f, W, H, R = RES) => { for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) f(x, y, sh(col, (hash(Math.floor(x / R), Math.floor(y / R), 9) - 0.5) * 8)); });
+}
+// timber for frames and beams: grain along it, an edge lit and an edge shaded every beam's width
+const paintTimber = hiP((f, W, H, R = RES) => {
+  const T = hex('#7a5a36');
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const v = y % (2 * R);
+    let col = sh(T, (hash(y, x >> 4, 21) - 0.5) * 12);
+    if (v === 0) col = sh(T, 14); else if (v === 2 * R - 1) col = sh(T, -22);
+    f(x, y, col);
+  }
+});
 
 // any wall paint, cut to a gable: clear above the rake
 function gabled(paint, rise) {
@@ -232,7 +274,7 @@ function gabled(paint, rise) {
 
 // ---- Geometry: faces pushed as quads/triangles with uvs into an atlas rect and a shade from their normal ----
 function builder() {
-  const pos = [], uv = [], col = [];
+  const pos = [], uv = [], col = [], up = [];
   // pts: [x, y, z] in three coords; tuv: matching [u, v] in 0..1 of the rect
   function face(pts, tuv, r, normal, tint = 1) {
     const [u0, v0, u1, v1] = r.uv(), s = shadeOf(normal) * tint;
@@ -241,9 +283,10 @@ function builder() {
       pos.push(...pts[k]);
       uv.push(u0 + (u1 - u0) * tuv[k][0], v0 + (v1 - v0) * tuv[k][1]);
       col.push(s, s, s);
+      up.push(normal[2] / (Math.hypot(normal[0], normal[1], normal[2]) || 1));   // how much the face looks up (snow)
     }
   }
-  return { face, pos, uv, col };
+  return { face, pos, uv, col, up };
 }
 
 // A kind of building: its size and its painted faces. kind: { L, D, wall, rise, roof pal, thatch, stone }
@@ -284,6 +327,7 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
   }
 
   const mat = new THREE.MeshBasicMaterial({ map: atlas.tex, vertexColors: true, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide });
+  mat.userData.up = true;   // faces carry aUp, so the snow lies on roofs and not down the walls
   patch(mat);
   if (opts.ghost) { mat.opacity = 0.72; mat.depthWrite = false; mat.depthFunc = THREE.LessEqualDepth; }
   const depthMat = opts.ghost ? new THREE.MeshBasicMaterial({ map: atlas.tex, alphaTest: 0.5, colorWrite: false, side: THREE.DoubleSide }) : null;
@@ -449,6 +493,7 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+    g.setAttribute('aUp', new THREE.Float32BufferAttribute(b.up, 1));
     mesh = new THREE.Mesh(g, mat); mesh.renderOrder = opts.ghost ? 29.5 : 3; mesh.frustumCulled = false; root.add(mesh);
     // the ghost: a pass that only marks depth first, so only its nearest faces show through (none of its insides)
     if (opts.ghost) { depthMesh = new THREE.Mesh(g, depthMat); depthMesh.renderOrder = 29.4; depthMesh.frustumCulled = false; root.add(depthMesh); }
@@ -663,7 +708,7 @@ export function bodiesOf(b, world) {
     box(dx + 2, dy, { L: 1.8, D: 1.8, H: wall + rise + 2.5, mat: 'stone' });
     const [x, y] = at(5, 1);
     out.push({ shape: 'cone', x, y, r0: 3.4, r1: 0.8, H: 5, mat: 'clay', n: 10 });
-  } else if (b.type === 'tannery' || b.type === 'weaver') house(dx, dy, { L, D, wall, rise, walls: 'plank' });
+  } else if (b.type === 'tannery' || b.type === 'weaver') house(dx, dy, { L, D, wall, rise, wash: b.type === 'weaver' ? 2 : 1 });   // half-timbered, as the cottages
   else if (b.type === 'smithy') {
     house(dx, dy, { L, D, wall, rise, walls: 'stone' });
     box(2, -7.5, { L: 2.6, D: 2.6, H: wall + rise + 3, mat: 'stone', top: 'soot' });
@@ -717,13 +762,18 @@ function paintHullFloor(f, W, H) {
   }
 }
 // staves with dark joins, two iron hoops
-function paintBarrel(f, W, H) {
+function paintBarrel(f, W, H, R = RES) {
+  const sw = Math.round(1.5 * R);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let col = x % 3 === 2 ? hex('#5a3a20') : x % 3 ? hex('#8a5a34') : hex('#a06a40');
-    if (y === 1 || y === 5) col = hex('#3a2a1e');
+    const u = x % sw;
+    let col = u === sw - 1 ? hex('#4a301a') : u === 0 ? hex('#a87244') : hex('#8a5a34');
+    col = sh(col, (hash(Math.floor(x / sw), y >> 2, 44) - 0.5) * 8);
+    const hy = Math.floor(y / R);
+    if (hy === 1 || hy === 5) col = y % R === 0 ? hex('#5a5048') : hex('#2e2620');   // iron hoops
     f(x, y, col);
   }
 }
+paintBarrel.hi = true;
 // the dock's deck: boards laid across, lit on one edge, dark gaps, grain, knots and nail heads (as drawDock)
 function paintDeck(len) {
   return (f, W, H) => {

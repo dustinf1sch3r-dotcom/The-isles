@@ -1,6 +1,6 @@
 // Ambient life, visual only: chimney smoke, birds overhead, glints and swell on the water.
 import { HOUSE_SIZES, SIZE } from './world.js';
-import { toTexture, coastField } from './art.js';
+import { RES, toTexture, coastField } from './art.js';
 import { makeRng } from './rand.js';
 
 function cv(w, h, draw) {
@@ -14,7 +14,7 @@ export function makeAmbient(THREE, scene, world, wy, material, opts = {}) {
   const ISO = !!opts.iso, IR = Math.SQRT1_2, IUP = 1 / Math.cos(Math.PI / 6);
   // one instanced sprite batch with a per-instance opacity (kept in the matrix's z scale: the planes are flat, z is unused)
   function batch(canvas, cap, order) {
-    const geo = new THREE.PlaneGeometry(canvas.width, canvas.height);
+    const geo = new THREE.PlaneGeometry(canvas.w ?? canvas.width, canvas.h ?? canvas.height);   // w/h: world size of a finer canvas
     const mat = material(toTexture(canvas), null);
     mat.onBeforeCompile = s => {
       s.vertexShader = 'varying float vAlpha;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlpha = instanceMatrix[2][2];');
@@ -53,15 +53,27 @@ export function makeAmbient(THREE, scene, world, wy, material, opts = {}) {
 
   // --- smoke ---
   // soft round puffs: pale buff on top, a greyer underside so they read on snow as on grass
-  const puffBig = batch(cv(5, 5, g => {
-    px(g, 'rgba(160,153,138,0.75)', 1, 1, 3, 4); px(g, 'rgba(160,153,138,0.75)', 0, 2, 5, 2);
-    px(g, 'rgba(217,210,194,0.95)', 1, 0, 3, 3); px(g, 'rgba(217,210,194,0.95)', 0, 1, 4, 2);
-    px(g, 'rgba(236,231,219,1)', 1, 1, 2, 1);
-  }), 200, 7);
-  const puffSmall = batch(cv(3, 3, g => {
-    px(g, 'rgba(150,143,129,0.7)', 0, 1, 3, 2); px(g, 'rgba(150,143,129,0.7)', 1, 2);
-    px(g, 'rgba(189,181,165,0.95)', 1, 0, 1, 2); px(g, 'rgba(189,181,165,0.95)', 0, 1, 2, 1);
-  }), 200, 7);
+  // drawn at the art's 64 px a tile (R fine px a world px): a puff of three lumps, lit from the upper left,
+  // a soft edge of fainter px
+  const puff = (w, dark, mid, light) => {
+    const R = RES, W = w * R, c = cv(W, W, g => {
+      const lumps = [[0.42, 0.58, 0.34], [0.62, 0.45, 0.3], [0.38, 0.36, 0.26]];
+      for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+        let best = -1, lit = 0;
+        for (const [lx, ly, r] of lumps) {
+          const dx = (x + 0.5) / W - lx, dy = (y + 0.5) / W - ly, d = Math.hypot(dx, dy) / r;
+          if (1 - d > best) { best = 1 - d; lit = -(dx + dy * 1.3) / r; }
+        }
+        if (best < 0) continue;
+        const col = lit > 0.35 ? light : lit > -0.35 ? mid : dark;
+        px(g, best < 0.12 ? col.replace(/[\d.]+\)$/, '0.45)') : col, x, y);
+      }
+    });
+    c.w = w; c.h = w;
+    return c;
+  };
+  const puffBig = batch(puff(5, 'rgba(160,153,138,0.8)', 'rgba(217,210,194,0.95)', 'rgba(238,234,224,1)'), 200, 7);
+  const puffSmall = batch(puff(3, 'rgba(150,143,129,0.75)', 'rgba(189,181,165,0.95)', 'rgba(212,206,192,1)'), 200, 7);
   const chim = HOUSE_SIZES.map(([L, D]) => {
     const W = L + 3, H = D + 5, cx = Math.round(L * 0.68), cy = Math.floor(D / 2) - 3;
     return [cx + 0.5 - W / 2 + 1, cy + 0.5 - H / 2 + 1];
