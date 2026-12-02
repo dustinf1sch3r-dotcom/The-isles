@@ -1616,10 +1616,14 @@ export function drawWorks(world, st, year, c0, opts = {}) {
   const meets = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
   if (!world._depBase) {
     const boxes = deposits.map((dep, n) => boxed(() => drawDeposit(dep, n, 100 + n * 17)));
-    world._depBase = { px: d.slice(), boxes };
+    // only the boxes' pixels are kept (the rest is empty), not a whole-map copy (~150 MB at 64 px a tile)
+    const rows = boxes.map(r => r[0] > r[2] ? [] : Array.from({ length: r[3] - r[1] + 1 }, (_, j) => d.slice(((r[1] + j) * W + r[0]) * 4, ((r[1] + j) * W + r[2] + 1) * 4)));
+    world._depBase = { rows, boxes };
+  } else {
+    const base = world._depBase;
+    base.boxes.forEach((r, n) => base.rows[n].forEach((row, j) => d.set(row, ((r[1] + j) * W + r[0]) * 4)));
   }
   const base = world._depBase;
-  d.set(base.px);
   const wb = deposits.map((dep, n) => boxed(() => workAt(n, 100 + n * 17)));
   if (wb.some((r, n) => base.boxes.some((b, m) => m > n && meets(r, b)))) {
     d.fill(0);
