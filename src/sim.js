@@ -5,7 +5,7 @@
 //   grain - from the fields, reaped in autumn; keeps well
 //   fish  - from the dock; spoils fast
 //   meat  - beasts slaughtered in autumn; spoils fast
-//   milk  - from the herd in spring and summer; spoils fast
+//   milk  - from the herd and flocks, spring to autumn; spoils fast
 //   wild  - foraged in the woods; spoils fast
 // Materials sit in the same store but are not eaten: wood, stone, clay, copper (ore), hides, wool,
 // and the goods made from them: leather, cloth, clothing, tools, copper tools, charcoal, copperbar (smelted copper);
@@ -20,7 +20,7 @@
 import { layTrack, pruneTracks, trackTiles, wayNear, footprint, dropHiddenJoins, buildingBox, boxOf, boxesMeet, boxPoints, boxTiles, lineNearBox } from './tracks.js';
 import { HOUSE_SIZES } from './world.js';
 import { carryWant, runTrade, stepNeighbours, ensureNeighbours } from './trade.js';
-import { climateX } from './region/climate.js';
+import { climateX, northOf } from './region/climate.js';
 
 export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
 export const RATIONS = ['Lean', 'Careful', 'Full'];
@@ -55,7 +55,8 @@ export const TANNERY_WATER = 3; // tiles
 export const CLOTH_WEAR = 0.025, TOOL_WEAR = 0.1;
 // Home-made goods: wool and hides per garment sewn by hand, garments per head a season at most; share of tool wear whittled at home.
 export const FORAGE_HIDES = 0.05;
-export const HOME_WOOL = 4, HOME_HIDES = 2, HOME_RATE = 0.03, HOME_TOOLS = 0.55;
+// hand sewing at home wastes much (Dustin 2026-12-01: the herds breed faster, so homespun takes more raw stuff)
+export const HOME_WOOL = 5, HOME_HIDES = 2.5, HOME_RATE = 0.03, HOME_TOOLS = 0.55;
 export const CREW = 6;
 // Mines are narrow: a few hands dig all the ore the smith can use.
 export const MINE_CREW = { mine: 3, bogpit: 3, ironmine: 3, peatbank: 3 };
@@ -92,7 +93,15 @@ const PASTURE_HEDGE = 0.3;    // hand-seasons to hedge one tile
 const PASTURE_WOOD = 1;       // wood for stakes and wattle, one a tile
 const PASTURE_STOCK = 3;      // beasts brought over from the herd each spring while a pasture is filling
 const FLOCK_CARE = 6;         // beasts one shepherd keeps
-const COMMON_BEASTS = 0.05;   // beasts a tile of open grass bears // years of growth a fully tended season brings (none in winter)
+const COMMON_BEASTS = 0.05;   // beasts a tile of open grass bears; the far north's herds range the moor and rough ground too, twice that
+// Herding (Dustin 2026-12-01: living by the herd should pay). The common herd is mostly cattle, the flocks mostly sheep.
+export const HERD_GROW = 0.4;        // calves a year, a share of the herd (spring)
+export const FLOCK_GROW = 0.45;      // lambs a year, a share of the flock (twins in good years)
+export const HERD_MILK = [0.6, 0.6, 0.3, 0];  // milk a tended beast of the herd gives each season
+export const FLOCK_MILK = [0.4, 0.4, 0.2, 0]; // milk a kept ewe gives each season
+export const HERD_MEAT = 4, FLOCK_MEAT = 2;   // meat a culled beast gives
+export const HERD_CARE = 15;         // beasts one herder keeps
+const NORTH_HERD = 3;         // beasts a head a village in the far north starts or settles with // years of growth a fully tended season brings (none in winter)
 // Wood burned per head each season: cooking fires all year, and warmth in the cold months.
 export const COOK = 0.03;
 export const HEAT = [0.015, 0, 0.015, 0.11];
@@ -136,7 +145,7 @@ export function yearYield(st, type) {
     case 'coppice': return { crew: COPPICE_CREW, good: 'wood', n: COPPICE_TILES / COPPICE_ROT * COPPICE_WOOD };
     case 'pasture': {
       const flock = Math.round(PASTURE_TILES * PASTURE_BEASTS * 1.2), kept = Math.round(PASTURE_TILES * PASTURE_BEASTS * 0.8);
-      return { crew: PASTURE_CREW, good: 'wool', n: flock * 0.5, milk: flock * 0.2 * 2, cull: flock - kept };
+      return { crew: PASTURE_CREW, good: 'wool', n: flock * 0.5, milk: flock * FLOCK_MILK.reduce((a, b) => a + b, 0), cull: flock - kept };
     }
     case 'tannery': return { crew: SHOP_CREW.tannery, good: 'leather', n: SHOP_CREW.tannery * 2 * seasonSum(SHOP_SEASON.tannery), takes: 1 };
     case 'weaver': return { crew: SHOP_CREW.weaver, good: 'cloth', n: SHOP_CREW.weaver * 1.5 * seasonSum(SHOP_SEASON.weaver), takes: 2 };
@@ -1139,6 +1148,8 @@ export function newSim(seed, world, start = 'farm') {
     st.plots = startFields(world); st.fields = st.plots.flatMap(p => p.tiles);
     placeAt(st, world, world.village.x, world.village.y);
   }
+  // a village in the far north lives by its beasts: about three for every one of its folk (Dustin 2026-12-01)
+  if (st.kind !== 'band' && world && world.climate && world.climate.cold > 0.5) st.herd = Math.max(st.herd, Math.round(folkOf(st) * NORTH_HERD));
   const state = { v: 1, seed, start, rng: (seed * 2654435761 + 777) >>> 0, year: 1, season: 0, ration: 2, settlements: [st], chronicle: [] };
   if (st.kind !== 'band') placeStartCamp(state, world);
   ensureNeighbours(state, world);
@@ -1197,9 +1208,9 @@ export function settle(state, world) {
   st.kind = 'village'; st.name = 'The new village';
   st.dockHands = q.coast ? 6 : 0;
   st.houses = Math.ceil(folkOf(st) / HOUSE_ROOM) + 1;
-  // a band settling in cold country brings the beasts it followed: about two for every one of its folk (Dustin 2026-12-01);
+  // a band settling in cold country brings the beasts it followed: about three for every one of its folk (Dustin 2026-12-01);
   // past what the grass bears, the first autumn's cull puts them by as meat
-  st.herd = world && world.climate && world.climate.cold > 0.5 ? Math.max(8, Math.round(folkOf(st) * 2)) : 8;
+  st.herd = world && world.climate && world.climate.cold > 0.5 ? Math.max(8, Math.round(folkOf(st) * NORTH_HERD)) : 8;
   st.store.grain += 40; st.store.wood = 20;
   st.fields = []; st.plots = [];
   st.settled = { year: state.year, season: state.season };
@@ -1346,9 +1357,9 @@ function stepSettlement(state, st, world) {
   bakeSite = site('bake', null, Math.min(ovens ? ovens * BAKE_CREW : 1, Math.ceil(breadWant / BAKE_RATE * 2) / 2));
   // Herd: grows in spring toward what the pasture bears.
   const gx = grassX(st, world);
-  const cap = Math.max(4, (st.pasture - st.fields.length - coppiceTiles(st).length - pastureTiles(st).length) * COMMON_BEASTS * gx);
-  if (season === 0) st.herd = Math.min(cap * 1.15, st.herd + binom(s, Math.round(st.herd), 0.3));
-  const herdSite = site('herd', null, st.herd / 12);
+  const cap = Math.max(4, (st.pasture - st.fields.length - coppiceTiles(st).length - pastureTiles(st).length) * COMMON_BEASTS * (1 + northOf(world && world.climate)) * gx);
+  if (season === 0) st.herd = Math.min(cap * 1.15, st.herd + binom(s, Math.round(st.herd), HERD_GROW));
+  const herdSite = site('herd', null, st.herd / HERD_CARE);
   // Pastures: hedging first (not in winter), then the flock is stocked from the herd and lambs in spring.
   const flockSites = [];
   for (const p of st.pastures || []) {
@@ -1356,7 +1367,7 @@ function stepSettlement(state, st, world) {
     if (p.hedged >= 1 && season === 0) {
       const take = Math.min(PASTURE_STOCK, Math.max(0, bears - p.flock), Math.max(0, Math.floor(st.herd - 4)));
       st.herd -= take; p.flock += take;
-      p.flock = Math.min(Math.round(bears * 1.2), p.flock + binom(s, Math.round(p.flock), 0.35));
+      p.flock = Math.min(Math.round(bears * 1.2), p.flock + binom(s, Math.round(p.flock), FLOCK_GROW));
     }
     const hedge = p.hedged < 1 && season < 3 ? (1 - p.hedged) * n * PASTURE_HEDGE : 0;
     const keep = p.hedged >= 1 ? Math.max(0.5, p.flock / FLOCK_CARE) : 0;
@@ -1502,20 +1513,20 @@ function stepSettlement(state, st, world) {
   } else if (season === 2) reapCover = fieldWant ? fieldSite.h / fieldWant : 0;
 
   // Herd.
-  const herdCare = st.herd ? Math.min(1, herdSite.h / (st.herd / 12)) : 0;
-  if (season <= 1) st.store.milk += st.herd * 0.3 * herdCare;
+  const herdCare = st.herd ? Math.min(1, herdSite.h / (st.herd / HERD_CARE)) : 0;
+  st.store.milk += st.herd * HERD_MILK[season] * herdCare;
   if (season === 2) {
     const keep = Math.min(st.herd, Math.round(cap * 0.8));
     const kill = Math.max(0, Math.round(st.herd - keep));
     st.herd -= kill;
-    st.store.meat += kill * 3;
+    st.store.meat += kill * HERD_MEAT;
     st.store.hides += kill;
     st.year.hidesBeasts = (st.year.hidesBeasts || 0) + kill;
   }
   if (season === 1) { st.store.wool += st.herd * 0.5 * herdCare; st.year.wool = (st.year.wool || 0) + st.herd * 0.5 * herdCare; }
   if (season === 3 && herdCare < 1) st.herd = Math.max(0, st.herd - binom(s, Math.round(st.herd), 0.1));
 
-  // Flocks: hedging, then keeping. Milk in spring and summer, wool in summer, the cull in autumn:
+  // Flocks: hedging, then keeping. Milk spring to autumn, wool in summer, the cull in autumn:
   // beasts past what a pasture bears go first to pastures still filling, the rest to the knife.
   const filling = season === 2 ? flockSites.map(x => x.ref).filter(p => p.hedged >= 1 && p.flock < Math.round(pastureBears(p, gx) * 0.8)) : [];
   for (const x of flockSites) {
@@ -1532,12 +1543,12 @@ function stepSettlement(state, st, world) {
     if (p.hedged < 1) continue;
     const care = p.need.keep > 0 ? Math.min(1, h / p.need.keep) : 1;
     p.tended = care;
-    if (season <= 1) st.store.milk += p.flock * 0.2 * care;
+    st.store.milk += p.flock * FLOCK_MILK[season] * care;
     if (season === 1) { const w = p.flock * 0.5 * care; st.store.wool += w; st.year.wool = (st.year.wool || 0) + w; }
     if (season === 2) {
       let kill = Math.max(0, p.flock - Math.round(pastureBears(p, gx) * 0.8));
       p.flock -= kill;
-      for (const q of filling) { const m = Math.min(kill, Math.round(pastureBears(q, gx) * 0.8) - q.flock); if (m > 0) { q.flock += m; kill -= m; } } st.store.meat += kill * 2; st.store.hides += kill;
+      for (const q of filling) { const m = Math.min(kill, Math.round(pastureBears(q, gx) * 0.8) - q.flock); if (m > 0) { q.flock += m; kill -= m; } } st.store.meat += kill * FLOCK_MEAT; st.store.hides += kill;
       st.year.hidesBeasts = (st.year.hidesBeasts || 0) + kill;
     }
     if (season === 3 && care < 1) {

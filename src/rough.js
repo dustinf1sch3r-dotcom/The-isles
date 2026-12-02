@@ -1,18 +1,18 @@
 // The rough village: a neighbour with no tiles, numbers only (phase 1 plan, section 2).
 // Run once a season after the home village, with the home village's rates, so the two agree.
 // No DOM; runs under node. Chance only from the neighbour's own rng (rand/binom on nb), never ours.
-import { climateX } from './region/climate.js';
+import { climateX, northOf } from './region/climate.js';
 import { NEED, LABOUR, BAND_YEARS, DEATH_YEAR, FIELD_YIELD, SEED_PER_FIELD, SOW_HANDS, TEND_HANDS, REAP_HANDS,
   FUEL, COOK, HEAT, CLOTH_WEAR, TOOL_WEAR, COLD_DEATH, HOUSE_ROOM, HOUSE_WOOD, WORK_RATE, WORK_SEASON, SHOP_CREW,
   SHOP_SEASON, FISH, FORAGE, KEEP, GROWTH, RATION_SHARE, GOODS, MATERIALS, POTTAGE, FORAGE_HIDES, HOME_WOOL,
-  HOME_HIDES, HOME_RATE, HOME_TOOLS, WOOD_PER_TILE, PLOT_TILES, toolFactor, rand, binom, perSeason } from './sim.js';
+  HOME_HIDES, HOME_RATE, HOME_TOOLS, WOOD_PER_TILE, PLOT_TILES, toolFactor, rand, binom, perSeason,
+  HERD_GROW, FLOCK_GROW as LAMBS, HERD_MILK, FLOCK_MILK, HERD_MEAT, FLOCK_MEAT, HERD_CARE } from './sim.js';
 
 // --- the rough village's own numbers (only what the home sim has no match for) ---
 const RATION = 1;              // a rough village eats at Careful, Full with a year of food in store
 // one acre is one of our plots: PLOT_TILES (~12) tiles of field. (Read from sim.js when used: sim.js imports this file.)
 const COMMON_BEASTS = 0.05;    // beasts a tile of open grass bears (as sim.js)
 const FISH_RATE = 2.6;         // fish a boat hand brings in (as the hamlet's fishRate)
-const HERD_CARE = 12;          // beasts one herder keeps (as sim.js), herd and flock alike on the common
 const FLOCK_GROW = 0.004;      // the flock's bearing grows this share a year, slowly, as the grazing is learned
 const SHOPS_AT = 60, SMITHY_AT = 120, BREAD_AT = 100;  // folk for a tannery and weaving shed, a smithy, a mill and bakehouse
 const REGROW = 40;             // years for a felled tile to stand again
@@ -100,10 +100,10 @@ export function stepRough(state, nb) {
   const take = w => { const h = Math.min(hands, Math.max(0, w)); hands -= h; return h; };
   const fieldH = take(fieldWant);
   const grassX = climateX(nb.climate).graze * (nb.dry ? 0.7 : 1);
-  const herdCap = Math.max(nb.herd0, nb.pasture * COMMON_BEASTS + 4) * grassX;
-  if (season === 0) nb.herd = Math.min(herdCap * 1.15, nb.herd + binom(nb, Math.round(nb.herd), 0.3));
+  const herdCap = Math.max(nb.herd0, nb.pasture * COMMON_BEASTS * (1 + northOf(nb.climate)) + 4) * grassX;
+  if (season === 0) nb.herd = Math.min(herdCap * 1.15, nb.herd + binom(nb, Math.round(nb.herd), HERD_GROW));
   const flockCap = nb.flock0 * (1 + FLOCK_GROW * Math.max(0, year)) * grassX;
-  if (season === 0) nb.flock = Math.min(flockCap * 1.2, nb.flock + binom(nb, Math.round(nb.flock), 0.35));
+  if (season === 0) nb.flock = Math.min(flockCap * 1.2, nb.flock + binom(nb, Math.round(nb.flock), LAMBS));
   const herdWant = (nb.herd + nb.flock) / HERD_CARE;
   const herdH = take(herdWant);
   // fishing goes with food, before the works
@@ -128,15 +128,15 @@ export function stepRough(state, nb) {
     S.grain -= nb.sown * SEED_PER_FIELD;
   } else if (season === 2) reapCover = fieldWant ? fieldH / fieldWant : 0;
 
-  // Herd and flock: milk in spring and summer, wool in summer, the cull in autumn, strays in an untended winter.
+  // Herd and flock: milk spring to autumn, wool in summer, the cull in autumn, strays in an untended winter.
   const care = herdWant > 0 ? Math.min(1, herdH / herdWant) : 0;
-  if (season <= 1) S.milk += nb.herd * 0.3 * care + nb.flock * 0.2 * care;
+  S.milk += (nb.herd * HERD_MILK[season] + nb.flock * FLOCK_MILK[season]) * care;
   if (season === 1) { const w = (nb.herd + nb.flock) * 0.5 * care; S.wool += w; nb.yr.wool += w; }
   if (season === 2) {
     const kh = Math.max(0, Math.round(nb.herd - Math.min(nb.herd, Math.round(herdCap * 0.8))));
     const kf = Math.max(0, Math.round(nb.flock - Math.min(nb.flock, Math.round(flockCap * 0.8))));
     nb.herd -= kh; nb.flock -= kf;
-    S.meat += kh * 3 + kf * 2; S.hides += kh + kf; nb.yr.hides += kh + kf;
+    S.meat += kh * HERD_MEAT + kf * FLOCK_MEAT; S.hides += kh + kf; nb.yr.hides += kh + kf;
   }
   if (season === 3 && care < 1) {
     nb.herd = Math.max(0, nb.herd - binom(nb, Math.round(nb.herd), 0.1));

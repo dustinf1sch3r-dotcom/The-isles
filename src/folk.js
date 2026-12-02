@@ -433,7 +433,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
           const s = Math.abs(Math.hypot(tx - cx, ty - cy) - 11) + hash(tx, ty, world.seed) * 3;
           if (s < bs) { bs = s; best = [tx * T + 8, ty * T + 8]; }
         }
-        if (best) add('herd', st.herd / 12, i => { const s = spotNear(best[0], best[1], 10, 30, i, offFields) || best; return { pose: 'idle', x: s[0], y: s[1], wander: { cx: s[0], cy: s[1], r: 16, ok: offFields }, sheep: 3 }; });
+        if (best) add('herd', st.herd / 15, i => { const s = spotNear(best[0], best[1], 10, 30, i, offFields) || best; return { pose: 'idle', x: s[0], y: s[1], wander: { cx: s[0], cy: s[1], r: 16, ok: offFields }, sheep: 3 }; });
       }
       // a shepherd with the flock inside each hedged pasture
       flocked = (st.pastures || []).filter(p => p.hedged >= 1 && p.flock > 0 && p.tiles.length);
