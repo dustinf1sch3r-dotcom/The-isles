@@ -26,9 +26,9 @@ const shadeOf = n => 0.66 + 0.4 * Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] 
 
 // ---- The atlas: each kind of building paints its faces into one big canvas, packed in shelves ----
 const ATLAS_W = 512;   // world px (x RES canvas px)
-function makeAtlas(THREE) {
+function makeAtlas(THREE, h = 2048) {
   const c = document.createElement('canvas');
-  c.width = ATLAS_W * RES; c.height = 2048;
+  c.width = ATLAS_W * RES; c.height = h;
   const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
   let sx = 0, sy = 0, rowH = 0;
   const tex = new THREE.CanvasTexture(c);
@@ -206,9 +206,13 @@ function paintDoorCard(f, W, H) {
     f(x, y, col);
   }
 }
-export function makeBlocks(THREE, scene, wy, patch) {
+// opts.ghost: the placing ghost's blocks, see-through and drawn over the rest
+export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
   const wyInv = Y => wy(0) - Y;   // three y back to data y (wy is SIZE - y)
-  const atlas = makeAtlas(THREE);
+  const atlas = makeAtlas(THREE, opts.atlasH);
+  // opts.group: the meshes go into a group of their own (moved as one, cloned), not straight into the scene
+  const root = opts.group ? new THREE.Group() : scene;
+  if (opts.group) scene.add(root);
   const kinds = new Map();
   function kindOf(k) {
     const key = JSON.stringify(k);
@@ -232,8 +236,10 @@ export function makeBlocks(THREE, scene, wy, patch) {
 
   const mat = new THREE.MeshBasicMaterial({ map: atlas.tex, vertexColors: true, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide });
   patch(mat);
-  let mesh = null;
-  const shadowMat = new THREE.MeshBasicMaterial({ color: 0x1e190f, transparent: true, opacity: 0.22, depthWrite: false });
+  if (opts.ghost) { mat.opacity = 0.72; mat.depthWrite = false; mat.depthFunc = THREE.LessEqualDepth; }
+  const depthMat = opts.ghost ? new THREE.MeshBasicMaterial({ map: atlas.tex, alphaTest: 0.5, colorWrite: false, side: THREE.DoubleSide }) : null;
+  let mesh = null, depthMesh = null;
+  const shadowMat = new THREE.MeshBasicMaterial({ color: 0x1e190f, transparent: true, opacity: opts.ghost ? 0.12 : 0.22, depthWrite: false });
   let shadow = null;
 
   // one building: data centre (x, y), turned by rot (radians, as the sprites are), kind K
@@ -293,19 +299,23 @@ export function makeBlocks(THREE, scene, wy, patch) {
   const MATS = {};
   const matRect = m => MATS[m] || (MATS[m] = atlas.rect(48, 48, m === 'stone' ? paintStone(31) : m === 'board' ? paintBoards(32) : m === 'plank' ? paintPlanks(33)
     : m === 'tower' ? paintStone(35, ['#c9b48e', '#bfa983', '#d3bf98', '#b8a27c'].map(hex), hex('#a08a66'))
-    : m === 'clay' ? paintClay(34) : m === 'timber' ? paintTimber : m === 'soot' ? paintFlat('#2e241c') : m === 'cloth' ? paintFlat('#ddd3bb') : paintFlat(m)));
+    : m === 'barrel' ? paintBarrel : m === 'clay' ? paintClay(34) : m === 'timber' ? paintTimber : m === 'soot' ? paintFlat('#2e241c') : m === 'cloth' ? paintFlat('#ddd3bb') : paintFlat(m)));
   const quadUV = (w, h) => [[0, 0], [Math.min(1, w / 48), 0], [Math.min(1, w / 48), Math.min(1, h / 48)], [0, Math.min(1, h / 48)]];
   // a box: centre (x, y) turned by rot, L x D, from z0 up H; sides in mat, top in top (or mat)
   function addBox(b, it, shadows) {
     const { x, y, rot = 0, L, D, H, z0 = 0, mat = 'timber', top } = it, c = Math.cos(rot), s = Math.sin(rot);
     const P = (lx, ly, z) => [x + c * lx - s * ly, wy(y + s * lx + c * ly), z];
     const N3 = (lx, ly) => [c * lx - s * ly, -(s * lx + c * ly), 0];
-    const hL = L / 2, hD = D / 2, z1 = z0 + H, R = matRect(mat);
-    b.face([P(-hL, hD, z1), P(hL, hD, z1), P(hL, hD, z0), P(-hL, hD, z0)], quadUV(L, H), R, N3(0, 1));
-    b.face([P(hL, -hD, z1), P(-hL, -hD, z1), P(-hL, -hD, z0), P(hL, -hD, z0)], quadUV(L, H), R, N3(0, -1));
-    b.face([P(hL, hD, z1), P(hL, -hD, z1), P(hL, -hD, z0), P(hL, hD, z0)], quadUV(D, H), R, N3(1, 0));
-    b.face([P(-hL, -hD, z1), P(-hL, hD, z1), P(-hL, hD, z0), P(-hL, -hD, z0)], quadUV(D, H), R, N3(-1, 0));
-    b.face([P(-hL, -hD, z1), P(hL, -hD, z1), P(hL, hD, z1), P(-hL, hD, z1)], quadUV(L, D), matRect(top || mat), [0, 0, 1]);
+    const hL = L / 2, hD = D / 2, z1 = z0 + H;
+    // it.side / it.lid: a painting of its own ({ key, w, h, paint }) stretched over each side / the top
+    const own = p => p && (CARDS[p.key] || (CARDS[p.key] = atlas.rect(p.w, p.h, p.paint)));
+    const R = own(it.side) || matRect(mat), Rt = own(it.lid) || matRect(top || mat), FULL = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    const uvS = (w, h) => it.side ? FULL : quadUV(w, h);
+    b.face([P(-hL, hD, z1), P(hL, hD, z1), P(hL, hD, z0), P(-hL, hD, z0)], uvS(L, H), R, N3(0, 1));
+    b.face([P(hL, -hD, z1), P(-hL, -hD, z1), P(-hL, -hD, z0), P(hL, -hD, z0)], uvS(L, H), R, N3(0, -1));
+    b.face([P(hL, hD, z1), P(hL, -hD, z1), P(hL, -hD, z0), P(hL, hD, z0)], uvS(D, H), R, N3(1, 0));
+    b.face([P(-hL, -hD, z1), P(-hL, hD, z1), P(-hL, hD, z0), P(-hL, -hD, z0)], uvS(D, H), R, N3(-1, 0));
+    b.face([P(-hL, -hD, z1), P(hL, -hD, z1), P(hL, hD, z1), P(-hL, hD, z1)], it.lid ? FULL : quadUV(L, D), Rt, [0, 0, 1]);
     if (shadows && it.shadow !== false) shadows.push(throwShadow([[-hL, -hD], [hL, -hD], [hL, hD], [-hL, hD]].map(([a, d]) => P(a, d, 0)), z1));
   }
   // a round tower or dome: n sides, radius r0 at z0 narrowing to r1 at z0 + H, optionally a cone cap (capH, capMat)
@@ -380,21 +390,79 @@ export function makeBlocks(THREE, scene, wy, patch) {
       else if (it.shape === 'cone') addCone(b, it, shadows);
       else if (it.shape === 'frame') addFrame(b, it);
       else if (it.shape === 'card') addCard(b, it, shadows);
+      else if (it.shape === 'hull') addHull(b, it, shadows);
       else addHouse(b, it.x, it.y, it.rot, kindOf(it.kind), shadows, it.door);
     }
-    if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); }
-    if (shadow) { scene.remove(shadow); shadow.geometry.dispose(); }
+    if (mesh) { root.remove(mesh); mesh.geometry.dispose(); }
+    if (depthMesh) { root.remove(depthMesh); depthMesh = null; }
+    if (shadow) { root.remove(shadow); shadow.geometry.dispose(); }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
-    mesh = new THREE.Mesh(g, mat); mesh.renderOrder = 3; mesh.frustumCulled = false; scene.add(mesh);
+    mesh = new THREE.Mesh(g, mat); mesh.renderOrder = opts.ghost ? 29.5 : 3; mesh.frustumCulled = false; root.add(mesh);
+    // the ghost: a pass that only marks depth first, so only its nearest faces show through (none of its insides)
+    if (opts.ghost) { depthMesh = new THREE.Mesh(g, depthMat); depthMesh.renderOrder = 29.4; depthMesh.frustumCulled = false; root.add(depthMesh); }
     const sp = [];
     for (const hl of shadows) for (let i = 1; i < hl.length - 1; i++) sp.push(hl[0][0], hl[0][1], 0.02, hl[i][0], hl[i][1], 0.02, hl[i + 1][0], hl[i + 1][1], 0.02);
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
-    shadow = new THREE.Mesh(sg, shadowMat); shadow.renderOrder = 2.9; shadow.frustumCulled = false; scene.add(shadow);
+    shadow = new THREE.Mesh(sg, shadowMat); shadow.renderOrder = opts.ghost ? 28.9 : 2.9; shadow.frustumCulled = false; root.add(shadow);
   }
-  return { set, kindOf };
+
+  // An open rowing boat, clinker-built: centre (x, y), bow toward its turned +x, L long, B in the beam. Its planked
+  // sides stand from the water up to the gunwale, which sweeps up to the bow and a little to the square stern;
+  // inside, the floor, the inner planking and two thwarts are seen from above.
+  function addHull(b, it, shadows) {
+    const { x, y, rot = 0, L = 22, B = 8.5, F = 2 } = it, c = Math.cos(rot), s = Math.sin(rot);
+    const P = (lx, ly, z) => [x + c * lx - s * ly, wy(y + s * lx + c * ly), z];
+    const n = 14, FLOOR = 0.6, RIM = 0.55;
+    const half = t => B / 2 * (t < 0.55 ? 0.74 + 0.26 * Math.sin(t / 0.55 * Math.PI / 2) : Math.cos((t - 0.55) / 0.45 * Math.PI / 2) * 0.98 + 0.02);
+    const gun = t => F + 1.4 * Math.max(0, (t - 0.6) / 0.4) ** 2 + 0.7 * Math.max(0, (0.22 - t) / 0.22) ** 2;
+    const st = []; for (let i = 0; i <= n; i++) { const t = i / n; st.push({ t, lx: -L / 2 + t * L, w: half(t), g: gun(t) }); }
+    const outer = HULL.outer || (HULL.outer = atlas.rect(L + 2, F + 1.6, paintHullSide)), inner = HULL.inner || (HULL.inner = atlas.rect(L + 2, F + 1, paintHullInner));
+    const floor = HULL.floor || (HULL.floor = atlas.rect(L, B, paintHullFloor)), rim = matRect('#4f3720'), lip = matRect('#a47a4e');
+    const nrm = (a, b2, c2) => { const u = a.map((v, k) => b2[k] - v), v = a.map((q, k) => c2[k] - q); return norm3([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]); };
+    const H0 = F + 1.6;
+    for (let i = 0; i < n; i++) {
+      const A = st[i], Bn = st[i + 1], u0 = A.t, u1 = Bn.t;
+      for (const sg of [1, -1]) {
+        // the outside: gunwale down to the water, drawn in towards the keel
+        const q = sg > 0 ? [P(A.lx, A.w, A.g), P(Bn.lx, Bn.w, Bn.g), P(Bn.lx, Bn.w * 0.78, 0), P(A.lx, A.w * 0.78, 0)]
+          : [P(Bn.lx, -Bn.w, Bn.g), P(A.lx, -A.w, A.g), P(A.lx, -A.w * 0.78, 0), P(Bn.lx, -Bn.w * 0.78, 0)];
+        const uv = sg > 0 ? [[u0, 1 - A.g / H0], [u1, 1 - Bn.g / H0], [u1, 1], [u0, 1]] : [[u1, 1 - Bn.g / H0], [u0, 1 - A.g / H0], [u0, 1], [u1, 1]];
+        b.face(q, uv, outer, nrm(q[0], q[1], q[3]));
+        // the inside: from under the rim down to the floor
+        const iw = w => Math.max(0, w - RIM);
+        const qi = sg > 0 ? [P(Bn.lx, iw(Bn.w), Bn.g), P(A.lx, iw(A.w), A.g), P(A.lx, iw(A.w) * 0.8, FLOOR), P(Bn.lx, iw(Bn.w) * 0.8, FLOOR)]
+          : [P(A.lx, -iw(A.w), A.g), P(Bn.lx, -iw(Bn.w), Bn.g), P(Bn.lx, -iw(Bn.w) * 0.8, FLOOR), P(A.lx, -iw(A.w) * 0.8, FLOOR)];
+        b.face(qi, [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, v]) => [(sg > 0 ? (a ? u0 : u1) : (a ? u1 : u0)), v]), inner, nrm(qi[0], qi[1], qi[3]), 0.85);
+        // the rim along the top of the side
+        const qr = sg > 0 ? [P(A.lx, iw(A.w), A.g), P(Bn.lx, iw(Bn.w), Bn.g), P(Bn.lx, Bn.w, Bn.g), P(A.lx, A.w, A.g)]
+          : [P(Bn.lx, -iw(Bn.w), Bn.g), P(A.lx, -iw(A.w), A.g), P(A.lx, -A.w, A.g), P(Bn.lx, -Bn.w, Bn.g)];
+        b.face(qr, [[0, 0], [0.4, 0], [0.4, 0.05], [0, 0.05]], sg > 0 ? rim : lip, [0, 0, 1]);
+      }
+      // the floor boards
+      const fw = w => Math.max(0, w - RIM) * 0.8;
+      b.face([P(A.lx, -fw(A.w), FLOOR), P(Bn.lx, -fw(Bn.w), FLOOR), P(Bn.lx, fw(Bn.w), FLOOR), P(A.lx, fw(A.w), FLOOR)],
+        [[u0, 0.5 - fw(A.w) / B], [u1, 0.5 - fw(Bn.w) / B], [u1, 0.5 + fw(Bn.w) / B], [u0, 0.5 + fw(A.w) / B]], floor, [0, 0, 1]);
+    }
+    // the square stern (transom), outside and in
+    const S0 = st[0];
+    const qt = [P(S0.lx, -S0.w, S0.g), P(S0.lx, S0.w, S0.g), P(S0.lx, S0.w * 0.78, 0), P(S0.lx, -S0.w * 0.78, 0)];
+    b.face(qt, [[0, 1 - S0.g / H0], [0.35, 1 - S0.g / H0], [0.35, 1], [0, 1]], outer, nrm(qt[0], qt[1], qt[3]));
+    const qti = [P(S0.lx + 0.3, S0.w - RIM, S0.g), P(S0.lx + 0.3, -S0.w + RIM, S0.g), P(S0.lx + 0.3, -(S0.w - RIM) * 0.8, FLOOR), P(S0.lx + 0.3, (S0.w - RIM) * 0.8, FLOOR)];
+    b.face(qti, [[0, 0], [0.35, 0], [0.35, 1], [0, 1]], inner, nrm(qti[0], qti[1], qti[3]), 0.85);
+    // two thwarts across, and a stem post standing proud at the bow
+    for (const t of [0.3, 0.6]) {
+      const lx = -L / 2 + t * L, w = half(t) - RIM;
+      addBox(b, { x: x + c * lx, y: y + s * lx, rot, L: 1.3, D: w * 2, H: 0.45, z0: gun(t) - 0.85, mat: '#a47a4e', shadow: false });
+    }
+    addBox(b, { x: x + c * (L / 2 - 0.3), y: y + s * (L / 2 - 0.3), rot, L: 0.9, D: 0.9, H: gun(1) + 0.6, mat: '#4f3720', shadow: false });
+    if (shadows) shadows.push(throwShadow(st.flatMap(p => [P(p.lx, p.w * 0.78, 0), P(p.lx, -p.w * 0.78, 0)]), F * 0.8));
+  }
+  const HULL = {};
+
+  return { set, kindOf, root, show: v => { root.visible = v; } };
 }
 
 // A turn snapped to the grid's two directions (and their reverses), as the isometric view shows buildings.
@@ -536,14 +604,9 @@ export function bodiesOf(b, world) {
     house(dx, dy, { L, D, wall, rise, walls: 'stone', lift: 2 });
     for (const [sx, sy] of [[-5, -3], [5, -3], [-5, 3], [5, 3], [0, 0]]) box(dx + sx, dy + sy, { L: 1.6, D: 1.6, H: 2, mat: 'stone', shadow: false });
   } else if (b.type === 'longhouse') house(dx, dy, { L, D, wall, rise });
-  else if (b.type === 'mill') {
-    // the post and its trestle, the weatherboarded body high on it with a small gable roof, the sails on its front
-    box(dx, dy, { L: 2, D: 2, H: 6, mat: 'timber' });
-    box(dx, dy, { L: 7, D: 1, H: 1.2, mat: 'timber', shadow: false }); box(dx, dy, { L: 1, D: 7, H: 1.2, mat: 'timber', shadow: false });
-    house(dx, dy, { L, D, wall, rise, walls: 'board', pal: ROOF_TILE[1], lift: 6 });
-    box(dx, dy - D / 2 - 3, { L: 1.2, D: 6, H: 1, z0: 3, mat: 'timber', shadow: false });       // the tail pole behind
-    const [x, y] = at(dx, dy + D / 2 + 0.9);
-    out.push({ shape: 'card', x, y, rot: a, W: 30, H: 30, z0: 6 + wall - 1 - 15, key: 'millsails', paint: paintSails });
+  else if (b.type === 'mill') { // the farm village's own windmill: tower and red cap (sails turn in main.js; the ghost's stand still)
+    const [x, y] = at(0, 0); out.push(...windmillTower(x, y));
+    if (b.still) out.push({ shape: 'card', x, y: y + 6.2, rot: 0, W: 30, H: 30, z0: WINDMILL_TOP - 1 - 15, key: 'millsails', paint: paintSails });
   } else if (b.type === 'bakehouse') {
     house(dx, dy, { L, D, wall, rise });
     box(dx + 2, dy, { L: 1.8, D: 1.8, H: wall + rise + 2.5, mat: 'stone' });
@@ -559,5 +622,111 @@ export function bodiesOf(b, world) {
       out.push({ shape: 'cone', x, y, r0: 4, r1: 2.5, H: fb.built ? 9 : 9 * Math.min(1, fb.progress), mat: 'clay', n: 10 });
     }
   }
+  return out;
+}
+
+// The windmill (the farm village's own, and every mill raised): a round whitewashed tower and a boarded red cap.
+// Its sails turn on the south face (main.js makeSails), at WINDMILL_TOP - 1.
+export const WINDMILL_TOP = 22;
+export function windmillTower(x, y) {
+  const TOP = WINDMILL_TOP;
+  return [{ shape: 'cone', x, y, r0: 7, r1: 5, H: TOP - 4, mat: 'tower', n: 12, capH: 0 },
+    { shape: 'cone', x, y, r0: 6, r1: 5.4, H: 4, z0: TOP - 4, mat: '#8c4a30', n: 12, capH: 5, capMat: '#6e3a24' }];
+}
+
+// ---- The boats and the dock (iso) ----
+// clinker strakes along the outside: each plank lit along its top, its lower edge lapped dark over the next,
+// tarred black at the waterline; v runs from the gunwale's highest sweep (top) to the water (bottom)
+function paintHullSide(f, W, H) {
+  const STR = ['#7a5534', '#6e4c2c', '#76522f'].map(hex), LAP = hex('#3f2b18'), TOP = hex('#93683f'), TAR = hex('#2e2418');
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const band = Math.floor(y / 3), k = y % 3;
+    let col = STR[band % 3];
+    if (k === 0) col = TOP; if (k === 2) col = LAP;
+    if (hash(x >> 2, band, 41) < 0.12 && k === 1) col = sh(col, -10);
+    if (y >= H - 2) col = TAR;
+    f(x, y, col);
+  }
+}
+function paintHullInner(f, W, H) {
+  const IN = ['#9a7048', '#8a6440'].map(hex), RIB = hex('#5e4024');
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let col = IN[Math.floor(y / 3) % 2];
+    if (y % 3 === 2) col = sh(col, -16);
+    if (x % 7 === 0) col = RIB;               // the ribs
+    f(x, y, col);
+  }
+}
+function paintHullFloor(f, W, H) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let col = (y >> 1) % 2 ? hex('#6e4c2c') : hex('#76522f');
+    if (y % 4 === 3) col = hex('#5e4024');
+    if (x % 14 === 0) col = hex('#5e4024');
+    f(x, y, col);
+  }
+}
+// staves with dark joins, two iron hoops
+function paintBarrel(f, W, H) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let col = x % 3 === 2 ? hex('#5a3a20') : x % 3 ? hex('#8a5a34') : hex('#a06a40');
+    if (y === 1 || y === 5) col = hex('#3a2a1e');
+    f(x, y, col);
+  }
+}
+// the dock's deck: boards laid across, lit on one edge, dark gaps, grain, knots and nail heads (as drawDock)
+function paintDeck(len) {
+  return (f, W, H) => {
+    for (let x = 0; x < W; x++) {
+      const plank = Math.floor(x / 6), px = x % 6;
+      for (let y = 0; y < H; y++) {
+        let col = (plank % 2) ? '#8d6a43' : '#9a7549';
+        if (px === 0) col = (plank % 2) ? '#9a7752' : '#a6825a';
+        if (px === 4) col = '#6e5032';
+        if (px === 5) col = '#5e4429';
+        else if (hash(plank, y >> 2, len) < 0.12 && px > 0 && px < 4) col = '#7d5d3a';
+        if (px === 2 && ((y + plank * 5) % 11 === 0)) col = '#3b2a18';
+        if (y < 2 || y >= H - 2) col = y === 0 || y === H - 1 ? '#4f3822' : '#5e4429';
+        f(x, y, col);
+      }
+    }
+  };
+}
+// a crate's side: a dark frame, boards, a lit top edge
+function paintCrate(f, W, H) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let col = y % 3 === 2 ? '#94703f' : (x + y) % 5 ? '#b08a55' : '#a8824e';
+    if (y === 0) col = '#c49c64';
+    if (x === 0 || x === W - 1) col = '#6d5030';
+    if (y === H - 1) col = '#5a4028';
+    f(x, y, col);
+  }
+}
+// How high the dock's deck stands over the water, in art px
+export const DOCK_Z = 3;
+// The dock on its posts: d is the world's dock ({ x, y, size }), its deck from x - size/2 to x + size/2, 12 wide;
+// shore: where the water begins (the land end stands on a stone footing). Crates and barrels stand on the deck.
+// dir: 1 the open water lies east (the dock runs out east from its foot on the shore), -1 west (mirrored)
+export function dockItems(d, shore, dir = 1) {
+  const len = d.size, Z = DOCK_Z, out = [];
+  // lx runs along the dock from its land end (0) out to its far end (len); X turns it into a map x either way
+  const X = lx => d.x + dir * (lx - len / 2);
+  out.push({ shape: 'box', x: d.x, y: d.y, L: len, D: 12, H: 0.9, z0: Z - 0.9, mat: '#5e4429', lid: { key: 'deck' + len, w: len, h: 12, paint: paintDeck(len) } });
+  // stringers under the deck's long edges, and a cross beam at its end
+  for (const sy of [-5.4, 5.4]) out.push({ shape: 'box', x: d.x, y: d.y + sy, L: len - 1, D: 0.8, H: 0.8, z0: Z - 1.7, mat: '#4f3822', shadow: false });
+  // posts: two rows from the shore out to the end, every ~7 px; each with a pale ring where it meets the water
+  const land = Math.max(0, Math.min(len - 8, (shore - d.x) * dir + len / 2));
+  for (let lx = land + 3; lx <= len - 1; lx += Math.max(6, (len - land - 4) / Math.max(1, Math.round((len - land - 4) / 7)))) {
+    for (const sy of [-5.5, 5.5]) {
+      const px = X(Math.min(lx, len - 0.8));
+      out.push({ shape: 'box', x: px, y: d.y + sy, L: 1.3, D: 1.3, H: Z + 0.3, mat: '#4a3420', shadow: false });
+      out.push({ shape: 'box', x: px, y: d.y + sy, L: 2.2, D: 2.2, H: 0.15, mat: '#a9bfc8', shadow: false });
+    }
+  }
+  // the land end: a footing of laid stone under the deck
+  if (land > 0) out.push({ shape: 'box', x: X(land / 2 + 0.5), y: d.y, L: land + 1, D: 11, H: Z - 0.9, mat: 'stone', shadow: false });
+  // crates and barrels where drawDock paints them (the flat art is mirrored with the dock)
+  const crate = (cx, cy) => out.push({ shape: 'box', x: X(cx + 2.5), y: d.y - 7 + cy + 2.5, L: 4.5, D: 4.5, H: 3.5, z0: Z, side: { key: 'crate', w: 4.5, h: 3.5, paint: paintCrate }, lid: { key: 'crateTop', w: 4.5, h: 4.5, paint: paintCrate } });
+  const barrel = (cx, cy) => out.push({ shape: 'cone', x: X(cx + 2.5), y: d.y - 7 + cy + 2.5, r0: 2, r1: 1.8, H: 3.2, z0: Z, n: 8, mat: 'barrel' });
+  crate(6, 3); crate(11, 5); barrel(18, 3); barrel(len - 10, 6);
   return out;
 }

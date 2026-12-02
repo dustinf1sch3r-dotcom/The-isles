@@ -59,6 +59,9 @@
   .worksrow .btn.pick { min-height: 30px; padding: 3px 10px 3px; font-size: 15px; box-shadow: none; display: flex; flex-direction: column; align-items: flex-start; line-height: 1.12; }
   .worksrow .btn.pick .what { font-size: 12px; font-style: italic; color: #6b5236; }
   .worksrow .btn.pick.on .what { color: #e0d2b0; }
+  .ghosttip { position: absolute; display: none; z-index: 3; max-width: 220px; padding: 4px 8px; pointer-events: none; background: rgba(239, 229, 204, .94); border: 1px solid #a8956a; border-radius: 3px;
+    font: 14px/1.25 Georgia, "Times New Roman", serif; color: #3b2a18; box-shadow: 0 1px 4px rgba(40, 25, 10, .3); }
+  .ghosttip.no { border-color: #b0442a; color: #7a2412; }
   .worktip { position: fixed; display: none; z-index: 4; width: 250px; box-sizing: border-box; padding: 8px 11px 4px; pointer-events: none;
     background: #f6eedb; border: 1px solid #b9a77c; border-radius: 3px; box-shadow: 0 2px 8px rgba(40, 25, 10, .25);
     font: 14px/1.35 Georgia, "Times New Roman", serif; color: #3b2a18; }
@@ -77,6 +80,12 @@
   .rows .d { font-size: 14px; color: #8a7a5c; }
   .rows .d.up { color: #3d6b28; }
   .rows .d.down { color: #a3341f; }
+  .breadbar { display: flex; height: 14px; margin: 4px 0 2px; border: 1px solid #8a7a5c; background: #e8dcc0; }
+  .breadbar .bb { background: #b8863b; } .breadbar .pp { background: #a69d86; }
+  .breadkey { display: flex; justify-content: space-between; font-size: 13px; color: #5d4630; margin-bottom: 4px; }
+  .breadkey .kb::before, .breadkey .kp::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 4px; background: #b8863b; }
+  .breadkey .kp::before { background: #a69d86; }
+  .jobgrid .jnote { grid-column: 2 / -1; font-size: 12px; font-style: italic; color: #5d4630; margin: -2px 0 2px; }
   .ledger canvas.spark { width: 100%; height: 60px; image-rendering: pixelated; display: block; }
   .ledger .chron p { margin: 0 0 5px; }
   .jobs .btn.small { min-height: 26px; padding: 3px 8px; box-shadow: none; }
