@@ -317,10 +317,17 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   tiles, 1 in 4 wrong (ruin, or folk x0.5/x1.5); villages not live show as last seen/heard with the year; live = within NEAR of home or traded with; the start screen shows
   only the lay of the land and unnamed places; the Trade tab and news lines show only known villages.
   With that, about a third of the villages are known by year 50 on seed 1 (levers PEDLAR_ODDS, PEDLAR_REACH). Fields round region
-  villages (Dustin 2026-12-02: none in water) lie on the village's own region tiles at true size: dry tiles a tile clear of sea and lake
+  villages (Dustin 2026-12-02: none in water) lie on cells round the village (a region tile near, larger as the view draws back): dry cells a tile clear of sea and lake
   (the finer land's shores wander), off rivers and crags, nearest this village, off the home map, grown in one piece; 2-3 strips a tile
   (FIELD_PAL colours, hedges, some fallow), two walled pastures a tile. Homes scale up less than the view (`ring`), fields keep outside them; the
-  land within 36 region tiles of home is drawn finer (`landArt(g, part)` at 8 px a tile, shores displaced by smooth noise).
+  land within 36 region tiles of home is drawn finer (`landArt(g, part)` at 16 px a tile, made on the first zoom out, its edge faded).
+- Region map look (Dustin 2026-12-02, yes to all 8 picks): landArt paints the land as the home map does (tile values blended
+  between tile middles, the sample point wandered by smooth noise, colours in steps with an ordered dither; `fieldsOf(g)` caches
+  each tile's numbers): woods as crowns lit from the west, hill shading lit from the west, crags as cracked grey stone, snow caps
+  on cold heights, sand and foam on shores, an earth bank on the far shores, round bog pools; whole land 4 px a tile. Woods within
+  TREE_B 30 of home stand up as the home map's trees (x1.9) at the nearest region steps only, on known land. Fields and pastures
+  grow with the view (`fsOf(ring)`), each cell checked dry and off rivers as drawn. Fog is pale parchment (feathered; sea clears
+  7 tiles off shore), borders smooth (ours red, others dashed), labels with a crisp outline.
 
 ## Art and text
 
