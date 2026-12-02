@@ -499,7 +499,7 @@ export function makeLivingMap(THREE, scene, o) {
   let shown = [], lastKey = '', moverKey = '', scaleUp = 1, ring = 1, seasonWas = -1, freeKey = '', freeShown = [];
   function update(state, f) {
     const { t, phase, scale, homeFit, camera, project, region } = f;
-    if (!fineMade && region) { fineMade = true; makeFine(); }
+    if (!fineMade && (region || f.fine)) { fineMade = true; makeFine(); }
     // what is shown: every village we know (and still stands as we know it); rebuilt when that changes
     allPos = (state.neighbours || []).map(nb => ({ id: nb.id, x: nb.x, y: nb.y }));
     const list = [], mask0 = K.seenMask ? K.seenMask(state) : null;
@@ -529,6 +529,8 @@ export function makeLivingMap(THREE, scene, o) {
     for (const m of treeMeshes) m.visible = scaleUp > 1.5 && scaleUp < 3;
     // villages grow as the view draws back, so they stay seen; true size from the whole home map in
     for (const V of vills.values()) V.group.scale.set(ring, ring, ring);
+    // a village drawn close up as a patch of its own (patches.js) hides its far look
+    for (const [id, V] of vills) { const h = !!(f.hide && f.hide.has(id)); V.group.visible = !h; V.land.visible = !h; }
     // smoke rises from the homes; walkers go out along their way and come back
     for (const V of vills.values()) for (const m of V.smokes) {
       const fr = (t * 0.3 + m.userData.j / 3) % 1;

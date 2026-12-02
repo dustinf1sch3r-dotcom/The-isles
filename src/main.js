@@ -21,6 +21,7 @@ import { placeOn, refusal, preview, STRIPS } from './place.js';
 import { drawTreeIso, drawTreeShadow } from './isoart.js';
 import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf, windmillTower, WINDMILL_TOP, dockItems, DOCK_Z } from './blocks.js';
 import { syncLook, visitWorld } from './look.js';
+import { makePatches } from './patches.js';
 import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.js';
 
 const params = new URLSearchParams(location.search);
@@ -830,6 +831,8 @@ const folk = makeFolk(THREE, scene, world, { dockZ: ISO ? DOCK_Z : 0, homes: () 
 // browser blows it up with whole pixels (canvas image-rendering: pixelated), so the pixels stay crisp squares.
 // the living map: the region round home, its villages and the fog, seen by zooming out past the whole home map (M)
 const living = ISO && region && world.site != null && !VISIT ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view }) : null;
+// the seamless world: the live villages round home drawn close up where the view is (patches.js)
+const patches = living ? makePatches(THREE, scene, { seed, g: region, toData: living.toData, wy, patch: (m, kind) => seasons.patch(m, kind), SIZE, N: world.N, TILE: world.TILE, home: region.sites[world.site], seenMask: Know.seenMask }) : null;
 const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
 let W = 1, H = 1;
 const ISO_A = 4;                                  // screen px per art px along the ground's x at zoom 1
@@ -872,6 +875,11 @@ function clamp() {
     if (inRegion()) {
       const b = living.bounds;
       if (cam.scale <= steps[0] + 1e-9) { cam.cx = (b.x0 + b.x1) / 2; cam.cy = (b.y0 + b.y1) / 2; }
+      cam.cx = Math.max(b.x0, Math.min(b.x1, cam.cx)); cam.cy = Math.max(b.y0, Math.min(b.y1, cam.cy));
+      return;
+    }
+    if (living) {   // the seamless world: pan on past home over all the land (Dustin 2026-12-02)
+      const b = living.bounds;
       cam.cx = Math.max(b.x0, Math.min(b.x1, cam.cx)); cam.cy = Math.max(b.y0, Math.min(b.y1, cam.cy));
       return;
     }
@@ -1076,7 +1084,7 @@ window.addEventListener('keydown', e => {
   else if (k === 't') bars.tab('trade');
   else if (k === 'm') toggleRegion();
   else if (k === 'v') bars.tab('folk');
-  else if (k === 'h') { if (VISIT) goHome(); }
+  else if (k === 'h') { if (VISIT) goHome(); else if (living) { cam.scale = 1; cam.cx = world.village.x; cam.cy = world.village.y; applyCamera(); updateGhost(); } }
   else if (VISIT && 'fcpg'.includes(k)) { /* only looking */ }
   else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; ui.marking = null; refresh(); } }
   else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; ui.marking = null; refresh(); } }
@@ -1495,6 +1503,8 @@ function visitUrl(id) {
   return '?' + q.toString();
 }
 function goVisit(id) { saveSim(); location.search = visitUrl(id); }
+// the seamless world: Go there moves the view to the village, close up (its patch is drawn as the view arrives)
+function goTo(nb) { const [x, y] = living.toData(nb.x + 0.5, nb.y + 0.5); cam.scale = 1; cam.cx = x; cam.cy = y; applyCamera(); bars.hideBanner(); updateGhost(); }
 function goHome() { saveSim(); location.search = visitUrl(null); }
 function visitWords() {
   const nb = look && look.visiting, st = look && look.settlements[0];
@@ -1526,6 +1536,10 @@ window.__isles = {
   theWorld: () => world,
   region: () => inRegion(),
   toggleRegion: () => toggleRegion(),
+  patches: () => (patches ? [...patches.ids()] : []),
+  patchMs: () => (patches ? [patches.ms(), patches.mb()] : 0),
+  goTo: id => goTo(sim.neighbours.find(n => n.id === id)),
+  viewAt: (x, y, sc) => { cam.cx = x; cam.cy = y; if (sc) cam.scale = sc; applyCamera(); },
   zoomOut: () => { const st = isoSteps(); cam.scale = st[0]; applyCamera(); },
   regionTap: (x, y) => regionTap(x, y),
   freeKnown: () => Found.freeKnown(sim, homeWorld, Know.seenMask(sim)).map(c => ({ x: c.p.x, y: c.p.y, name: c.p.name })),
@@ -1657,7 +1671,7 @@ function regionTap(x, y) {
   if (r.village && r.words) {
     if (r.village.dead) { bars.banner(r.words[0], r.words[1] + ' None live there to visit.'); return; }
     if (r.village.site == null && r.village.spare == null) { bars.banner(r.words[0], r.words[1]); return; }
-    bars.ask(`${r.words[0]}. ${r.words[1]}`, 'Go there', 'Not now', yes => { if (yes) goVisit(r.id); });
+    bars.ask(`${r.words[0]}. ${r.words[1]}`, 'Go there', 'Not now', yes => { if (yes) goTo(r.village); });
     return;
   }
   if (r.words) { bars.banner(r.words[0], r.words[1]); return; }
@@ -1724,7 +1738,9 @@ function frame() {
   folk.update(D(), t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
   const [hw, hh] = halfSeen();
   ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value, settings.flakes === false ? 0 : seasons.uniforms.uSnow.value);
-  if (living) living.update(sim, { t, phase: choosing ? 0 : phasePeek ?? Math.min(1, acc / PERIOD), scale: cam.scale, homeFit: isoFit(), camera, region: inRegion() && !choosing,
+  const close = !!patches && !inRegion() && !choosing;
+  if (patches) patches.update(sim, { on: close, cx: cam.cx, cy: cam.cy });
+  if (living) living.update(sim, { hide: close ? patches.ids() : null, fine: close, t, phase: choosing ? 0 : phasePeek ?? Math.min(1, acc / PERIOD), scale: cam.scale, homeFit: isoFit(), camera, region: inRegion() && !choosing,
     project: (x, y) => { const [a, b] = offScreen(x - snap.cx, y - snap.cy); return [VX + a, VY + b]; } });
   grade.render(scene, camera, ISO && settings.look !== false);
   requestAnimationFrame(frame);
