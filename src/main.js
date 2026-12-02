@@ -1741,7 +1741,7 @@ function frame() {
   ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value, settings.flakes === false ? 0 : seasons.uniforms.uSnow.value);
   const close = !!patches && !inRegion() && !choosing;
   if (patches) patches.update(sim, { on: close, cx: cam.cx, cy: cam.cy });
-  if (living) living.update(sim, { hide: close ? patches.ids() : null, fine: close, t, phase: choosing ? 0 : phasePeek ?? Math.min(1, acc / PERIOD), scale: cam.scale, homeFit: isoFit(), camera, region: inRegion() && !choosing,
+  if (living) living.update(sim, { hide: close ? patches.ids() : null, t, phase: choosing ? 0 : phasePeek ?? Math.min(1, acc / PERIOD), scale: cam.scale, homeFit: isoFit(), camera, region: inRegion() && !choosing,
     project: (x, y) => { const [a, b] = offScreen(x - snap.cx, y - snap.cy); return [VX + a, VY + b]; } });
   grade.render(scene, camera, ISO && settings.look !== false);
   requestAnimationFrame(frame);
