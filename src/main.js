@@ -102,7 +102,7 @@ let sim = loadSim();
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
 const freshGame = !sim; // a new game waits, paused, until the player sets the clock going (Dustin 2026-12-02)
-if (!sim) { sim = newSim(seed, homeWorld, urlStart || 'farm'); sim.site = site; choosing = !urlStart; }
+if (!sim) { sim = newSim(seed, homeWorld, urlStart || 'farm', { revamp: REVAMP }); sim.site = site; choosing = !urlStart; }
 
 // What the map draws: the home game, or when visiting the visited village's look (look.js) with the home's season.
 let look = null, visitCell = null;
@@ -833,8 +833,8 @@ const folk = makeFolk(THREE, scene, world, { dockZ: ISO ? DOCK_Z : 0, homes: () 
 // and an art px across the ground is 2 * scale screen px wide. From zoom 1 up the canvas draws at 1/scale and the
 // browser blows it up with whole pixels (canvas image-rendering: pixelated), so the pixels stay crisp squares.
 // the living map: the region round home, its villages and the fog, seen by zooming out past the whole home map (M)
-const living = ISO && region && world.site != null && !VISIT ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view }) : null;
-if (REVAMP) { rv = makeRevamp(THREE, scene, { g: region, site, world, wy, saved: sim.revamp }); console.log('revamp land', Math.round(rv.buildMs), 'ms'); }
+const living = ISO && region && world.site != null && !VISIT ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view, revamp: REVAMP }) : null;
+if (REVAMP) { rv = makeRevamp(THREE, scene, { g: region, site, world, wy, saved: sim.revamp, banner: (t, l) => bars.banner(t, l), getSim: () => sim }); console.log('revamp land', Math.round(rv.buildMs), 'ms'); window.__rv = rv; }
 let follow = false;   // K: the camera keeps the headman in view
 const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
 let W = 1, H = 1;
@@ -1060,7 +1060,7 @@ el.addEventListener('wheel', e => {
 document.addEventListener('gesturestart', e => e.preventDefault());
 // a right click puts away the work being set
 el.addEventListener('contextmenu', e => { e.preventDefault(); if (ui.marking) { stopMarking(); return; } if (ui.works) { ui.works = null; ui.worksOpen = false; refresh(); return; }
-  if (rv && !choosing && !bars.asking()) { const [sx, sy] = local(e); const p = dataAt(sx, sy); rv.walkTo(p.x, p.y); } });
+  if (rv && !choosing && !bars.asking()) { const [sx, sy] = local(e); const p = dataAt(sx, sy); rv.rightClick(p.x, p.y); } });
 function setCursor() { el.style.cursor = (ui.works || ui.marking) && !choosing ? 'crosshair' : 'default'; }
 function stopMarking() { ui.marking = null; stroke = null; refresh(); }
 
@@ -1463,7 +1463,7 @@ let startMap = null;
 const startScreen = () => startMap || (startMap = makeStartMap({ seed, site, region: () => region || regionOf(seed), homeLand, begin,
   clearSave: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } } }));
 function begin(start) {
-  sim = newSim(seed, homeWorld, start); sim.site = site; choosing = false; ui.speed = 0; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
+  sim = newSim(seed, homeWorld, start, { revamp: REVAMP }); sim.site = site; choosing = false; ui.speed = 0; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
 }
 woodUI();
