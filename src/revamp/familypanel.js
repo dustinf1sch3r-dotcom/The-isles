@@ -1,6 +1,6 @@
 // The families panel: the tribe, its clans and their families, in the wooden UI. No sim here: it reads
 // families.js and calls its few player actions (dues, work, gifts).
-import { PROFS, PROF_KEYS, tribeFolk, headmanFamily, tribeLoyalty, familiesOf, clanFocus, handsOf,
+import { PROFS, PROF_KEYS, tribeFolk, headmanFamily, tribeLoyalty, familiesOf, clanFocus, handsOf, helpersOf,
   setProfession, setDues, giveGift, CLAN_BONUS } from './families.js';
 import { P } from '../woodui.js';
 
@@ -56,7 +56,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     const goods = Object.entries(f.store).filter(([, n]) => n >= 1).sort((a, b) => b[1] - a[1]).slice(0, 3)
       .map(([g, n]) => `${esc(goodName(g))} ${Math.floor(n)}`).join(', ') || 'nothing in store';
     return `<div class="fam ind">
-      <div class="row"><span class="g"><b>${esc(f.head.name)}</b>${head ? ' <span class="gold">(your household)</span>' : ''}, ${f.size ?? 0} folk, ${handsOf(f).toFixed(1)} hands</span>
+      <div class="row"><span class="g"><b>${esc(f.head.name)}</b>${head ? ' <span class="gold">(yours)</span>' : ''}, ${f.size ?? 0} folk, ${handsOf(f)} hand${handsOf(f) === 1 ? '' : 's'}${helpersOf(f) ? `, ${helpersOf(f)} helping` : ''}</span>
         <select data-fam="${f.id}" title="The family's work">${opts}</select></div>
       <div class="ln dim">${esc(cap(f.class || 'peasant'))}, ${skillWord(f.skill)}, ${happyWord(f.happy)}, ${loyalWord(f.loyal)}${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</div>
       <div class="ln dim">Store: ${goods}</div></div>`;

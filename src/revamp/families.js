@@ -30,7 +30,7 @@ export const PROFS = {
   farmer:     { name: 'Farmers',     makes: { 'wheat:1': [0, 0, 12, 0] } },
   herder:     { name: 'Herders',     makes: { 'dairy:1': [1.7, 1.7, 1.1, 0.5], 'meat:1': [0.4, 0.4, 1.2, 0.5], hides: [0, 0, 0.3, 0.05] } },
   fisher:     { name: 'Fishers',     makes: { 'fish:1': [2.4, 2.8, 2.2, 0.9] } },
-  hunter:     { name: 'Hunters',     makes: { 'meat:1': [1.5, 1.3, 1.8, 1.0], hides: [0.25, 0.2, 0.35, 0.2] } },
+  hunter:     { name: 'Hunters',     makes: { 'meat:1': [1.7, 1.5, 2.0, 1.1], hides: [0.25, 0.2, 0.35, 0.2] } },
   woodcutter: { name: 'Woodcutters', makes: { wood: [5, 3, 5, 6] } },
   potter:     { name: 'Potters',     makes: { 'pottery:2': [1.2, 1.4, 1.2, 0.5] } },
   tanner:     { name: 'Hide-workers', makes: { 'clothing:1': [0.5, 0.5, 0.5, 0.6] } },
@@ -77,7 +77,10 @@ function clanName(state) {
 
 // ---- helpers ----
 export const folkOf = f => f.bands.reduce((a, n) => a + n, 0);
-export const handsOf = f => f.bands.reduce((a, n, i) => a + n * LABOUR[i], 0);
+// Hands are whole folk: the grown and older. Children and elders help at a third of a hand's work.
+export const handsOf = f => f.bands[2] + f.bands[3];
+export const helpersOf = f => f.bands[1] + f.bands[4];
+export const workOf = f => f.bands.reduce((a, n, i) => a + n * LABOUR[i], 0);
 export const tribeFolk = state => state.families.reduce((a, f) => a + folkOf(f), 0);
 export const familiesOf = (state, clan) => state.families.filter(f => f.clan === clan.id);
 export const clanOf = (state, f) => state.clans.find(c => c.id === f.clan);
@@ -152,7 +155,7 @@ export function yieldOf(state, f, season = state.season) {
   if (clan && clan.protest) return out;
   const p = PROFS[f.prof]; if (!p) return out;
   const bonus = clan && clanFocus(state, clan).prof === f.prof ? 1 + CLAN_BONUS : 1;
-  const x = handsOf(f) * (0.7 + 0.6 * f.skill) * bonus * (f.toolX ?? 1);
+  const x = workOf(f) * (0.7 + 0.6 * f.skill) * bonus * (f.toolX ?? 1);
   for (const g in p.makes) out[g] = p.makes[g][season] * x;
   return out;
 }
@@ -208,7 +211,7 @@ export function stepTribe(state) {
     f.idle = !!clanOf(state, f)?.protest;
     for (const g in y) give(f, g, y[g]);
     // tools wear; without tools a family works at 3/4
-    const tw = handsOf(f) * 0.025;
+    const tw = workOf(f) * 0.025;
     f.toolX = has(f, 'tools:1') >= tw ? 1 : 0.75;
     take(f, 'tools:1', tw);
   }
