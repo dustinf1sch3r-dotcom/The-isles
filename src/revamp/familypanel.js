@@ -29,9 +29,33 @@ html body .fp .dim { opacity: 0.8; }
 html body .fp .red { color: #ff7a5c; }
 html body .fp .gold { color: #e8c35a; }
 html body .fp button, html body .fp select { height: ${P}px; line-height: ${P - 4}px; padding: 0 8px; font: 14px Georgia, serif; margin: 0; }
-html body .fp select { padding: 0 4px; max-width: 150px; }
+html body .fp select { padding: 0 20px 0 8px; max-width: 150px; appearance: none; -webkit-appearance: none; cursor: pointer; }
+html body .fp .selw { position: relative; display: inline-block; }
+html body .fp .selw::after { content: '▾'; position: absolute; right: 7px; top: 0; line-height: ${P}px; color: #ffdf8e; pointer-events: none; }
+html body .fp option { background: #3a2817; color: #f3e6c6; }
 `;
 let styled = false;
+const GOOD_WORD = { wheat: 'grain', clothing: 'clothing', dairy: 'milk and cheese', meat: 'meat', pottery: 'pots', furniture: 'furniture', glass: 'glass', tools: 'tools', lighting: 'light', housing: 'a good house' };
+function skillWhy(f) {
+  const yrs = Math.round(f.skill / 0.04);
+  return `About ${yrs} years at this work. Skill grows each year worked; a family set to new work starts over.`;
+}
+function moodWhy(f) {
+  const r = [...(f.why || [])];
+  const g = f.goodsWhy || {};
+  const lack = Object.keys(g).filter(k => g[k].d < 0).map(k => GOOD_WORD[k] || k);
+  const glad = Object.keys(g).filter(k => g[k].d > 0).map(k => GOOD_WORD[k] || k);
+  if (lack.length) r.push('lacks ' + lack.join(', '));
+  if (glad.length) r.push('pleased with ' + glad.join(', '));
+  return r.length ? 'Why: ' + r.join('; ') + '.' : 'Nothing much troubles or pleases them.';
+}
+function loyalWhy(state, f) {
+  const r = [`follows their mood (${happyWord(f.happy)})`];
+  if (state.dues > 0.1) r.push('dues heavier than a tenth');
+  else if (state.dues < 0.1) r.push('dues lighter than a tenth');
+  if ((f.gift || 0) > 1) r.push('your gifts remembered');
+  return 'Loyalty ' + r.join('; ') + '. It moves slowly toward their mood.';
+}
 
 export function mountFamilyPanel(el, state, { onChange } = {}) {
   if (!styled) { const s = document.createElement('style'); s.textContent = CSS; document.head.appendChild(s); styled = true; }
@@ -57,8 +81,8 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
       .map(([g, n]) => `${esc(goodName(g))} ${Math.floor(n)}`).join(', ') || 'nothing in store';
     return `<div class="fam ind">
       <div class="row"><span class="g"><b>${esc(f.head.name)}</b>${head ? ' <span class="gold">(yours)</span>' : ''}, ${f.size ?? 0} folk, ${handsOf(f)} hand${handsOf(f) === 1 ? '' : 's'}${helpersOf(f) ? `, ${helpersOf(f)} helping` : ''}</span>
-        <select data-fam="${f.id}" title="The family's work">${opts}</select></div>
-      <div class="ln dim">${esc(cap(f.class || 'peasant'))}, ${skillWord(f.skill)}, ${happyWord(f.happy)}, ${loyalWord(f.loyal)}${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</div>
+        <span class="selw"><select class="btn" data-fam="${f.id}" title="The family's work">${opts}</select></span></div>
+      <div class="ln dim">${esc(cap(f.class || "peasant"))}. <span title="${esc(skillWhy(f))}">Skill: ${skillWord(f.skill)}</span>. <span title="${esc(moodWhy(f))}">Mood: ${happyWord(f.happy)}</span>. <span title="${esc(loyalWhy(state, f))}">Loyalty: ${loyalWord(f.loyal)}</span>${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</div>
       <div class="ln dim">Store: ${goods}</div></div>`;
   }
 
@@ -70,12 +94,12 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
       <div class="ln">Headman: ${esc(head ? head.head.name : 'none')}. The tribe is ${loyalWord(tribeLoyalty(state))}.</div>
       <div class="ln">Treasury: ${Math.floor(state.treasury.store['wheat:1'] || 0)} grain</div>
       <div class="row"><span class="g">Dues: ${SHARES[pct] ?? pct + '%'} of grain (${pct}%)</span>
-        <button data-act="dues" data-d="-0.05" title="Lighter dues">&minus;</button><button data-act="dues" data-d="0.05" title="Heavier dues">+</button></div>`;
+        <button class="btn" data-act="dues" data-d="-0.05" title="Lighter dues">&minus;</button><button class="btn" data-act="dues" data-d="0.05" title="Heavier dues">+</button></div>`;
     for (const c of clans) {
       const mine = c.id === head?.clan, foc = clanFocus(state, c);
       h += `<h3>${esc(cap(c.name))}${mine ? ' (your clan)' : ''}</h3>
         <div class="row"><span class="g">${cap(loyalWord(c.loyal))}${c.protest ? ', <span class="red">laid down work</span>' : ''}</span>
-          <button data-act="gift" data-id="${c.id}" title="Give the clan 10 grain from the treasury">Give 10 grain</button></div>`;
+          <button class="btn" data-act="gift" data-id="${c.id}" title="Give the clan 10 grain from the treasury">Give 10 grain</button></div>`;
       if (foc.prof) h += `<div class="ln dim">Mostly ${esc(PROFS[foc.prof].name)}: works ${fracWord(CLAN_BONUS)} better</div>`;
       for (const f of familiesOf(state, c)) h += famRow(f, f.id === head?.id);
     }
