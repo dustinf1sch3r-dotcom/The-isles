@@ -9,6 +9,7 @@ import { makeUI } from './ui.js';
 import { woodUI } from './woodui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
+import { revampFamilies } from './revamp/hook.js';
 import { makeFolk } from './folk.js';
 import { makeLivingMap } from './livingmap.js';
 import * as Know from './knowledge.js';
@@ -99,6 +100,9 @@ function loadSim() {
 let rv = null;   // the revamp's region, fog and headman (?revamp=1)
 function saveSim() { if (rv) sim.revamp = rv.save(); try { localStorage.setItem(SAVE, JSON.stringify(sim)); } catch (e) { /* storage off */ } }
 let sim = loadSim();
+// revamp (families, behind ?revamp=1): the tribe steps beside the sim, its panel opens with V (src/revamp/hook.js)
+let tribeOn = null;
+const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind] })) : null;
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
 const freshGame = !sim; // a new game waits, paused, until the player sets the clock going (Dustin 2026-12-02)
@@ -1084,7 +1088,7 @@ window.addEventListener('keydown', e => {
   else if (k === 't') bars.tab('trade');
   else if (k === 'm') toggleRegion();
   else if (k === 'k') { if (rv) follow = !follow; }
-  else if (k === 'v') bars.tab('folk');
+  else if (k === 'v') { const tr = tribeOf(); if (tr) tr.toggle(); else bars.tab('folk'); }
   else if (k === 'h') { if (VISIT) goHome(); }
   else if (VISIT && 'fcpg'.includes(k)) { /* only looking */ }
   else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; ui.marking = null; refresh(); } }
@@ -1443,6 +1447,7 @@ let cardWas = 1;   // the speed to go on at once a card is answered
 function runSeasons(n, onClock = false) {
   const said = [];
   for (let k = 0; k < n; k++) said.push(...(step(sim, homeWorld) || []));
+  tribeOf()?.step(n);
   resyncLook();
   saveSim();
   // a petition or a happening waits for the player's answer: the clock stops until it is given (voices.js)
