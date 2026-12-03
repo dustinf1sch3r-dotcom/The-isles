@@ -174,6 +174,8 @@ export function generateWorld(seed, land = null) {
     const a = rng.range(0, 6.28), r = villageR * rng.range(0.85, 1.1);
     const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
     if (!onLand(x, y) || roadDist(x, y).d < 24) continue;
+    // the tower and its sails stand clear of water all round (region land only: the old map is kept as it was)
+    if (land && [[-24, 0], [24, 0], [0, -24], [0, 24], [-17, -17], [17, -17], [-17, 17], [17, 17]].some(([u, v]) => !onLand(x + u, y + v))) continue;
     const t = tiles[Math.floor(y / TILE) * N + Math.floor(x / TILE)];
     if (t !== GRASS) continue;
     objects.push({ type: 'windmill', x, y, rot: 0, size: 1, variant: 0 });

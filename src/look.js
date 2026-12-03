@@ -79,8 +79,13 @@ export function syncLook(sim, nb, world) {
     const state = newSim(sim.seed, { ...world, site: null }, start);   // no site: none of the region's world is settled for it
     // a village seen, not run: none of the home's world or voices
     state.neighbours = []; delete state.voices; delete state.known; delete state.trade;
+    const st0 = state.settlements[0], village = st0.kind === 'village';
+    // the lanes the cottages were raised along come back first, so fields laid again keep off them as they did
+    if (village) { const have = new Set((st0.tracks || []).map(t => t.id)); st0.tracks = (st0.tracks || []).concat(clone((nb.look.tracks || []).filter(t => t.lane)).filter(t => !have.has(t.id))); }
     for (const op of nb.look.ops) if (!op.no) apply(state, world, op);
-    if (state.settlements[0].kind === 'village') state.settlements[0].homes = clone(nb.look.homes);
+    // and every track as it was laid (a work's track laid again could take another way than the one cottages stand on)
+    if (village && nb.look.tracks) st0.tracks = clone(nb.look.tracks);
+    if (village) st0.homes = clone(nb.look.homes);
     c = { state, world }; cache.set(nb.id, c);
   }
   const state = c.state, st = state.settlements[0], ops = nb.look.ops;
@@ -109,7 +114,7 @@ export function syncLook(sim, nb, world) {
   st.herd = nb.herd || 0;
   st.houses = Math.max(2, nb.houses || 0);
   st.name = nb.name;
-  if (st.kind === 'village') { growHomes(state, world); nb.look.homes = clone(st.homes || []); }
+  if (st.kind === 'village') { growHomes(state, world); nb.look.homes = clone(st.homes || []); nb.look.tracks = clone(st.tracks || []); }
   return state;
 }
 export const lookFolk = st => folkOf(st);
