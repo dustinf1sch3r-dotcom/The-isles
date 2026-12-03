@@ -1131,12 +1131,12 @@ function readSlot(n) {
 function saveSlot(n) {
   if (choosing) return false;
   if (rv) sim.revamp = rv.save();
-  try { localStorage.setItem(SLOT(n), JSON.stringify({ savedAt: Date.now(), label: labelOf(sim), sim })); return true; } catch (e) { return false; }
+  try { localStorage.setItem(SLOT(n), JSON.stringify({ savedAt: Date.now(), label: labelOf(sim), sim, tribe: localStorage.getItem('isles2.tribe') })); return true; } catch (e) { return false; }
 }
 function loadSlot(n) {
   const d = readSlot(n);
   if (!d) return false;
-  try { localStorage.setItem(SAVE, JSON.stringify(d.sim)); } catch (e) { return false; }
+  try { localStorage.setItem(SAVE, JSON.stringify(d.sim)); if (d.tribe) localStorage.setItem('isles2.tribe', d.tribe); else localStorage.removeItem('isles2.tribe'); } catch (e) { return false; }
   location.search = '?seed=' + d.sim.seed + (d.sim.site != null ? '&site=' + d.sim.site : '');
   return true;
 }
