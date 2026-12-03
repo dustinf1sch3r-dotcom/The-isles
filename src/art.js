@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { TILE, N, SIZE, WATER, FOREST, HOUSE_SIZES } from './world.js';
 import { makeRng } from './rand.js';
+import { pivotOf } from './tracks.js';
 
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
@@ -1832,7 +1833,7 @@ function makeTurned(put, fine) {
 }
 // One building, at its tile, turned.
 function drawBuilding(turned, b, still) {
-    const cx = (b.tile % N) * TILE + 8, cy = Math.floor(b.tile / N) * TILE + 8, a = ISO_BODY ? Math.round((b.rot || 0) / (Math.PI / 2)) * (Math.PI / 2) : b.rot || 0;
+    const [cx, cy] = pivotOf({ N, TILE }, b), a = ISO_BODY ? Math.round((b.rot || 0) / (Math.PI / 2)) * (Math.PI / 2) : b.rot || 0;
     if (b.type === 'granary') turned(a, cx, cy, p => granary(p, cx, cy, b));
     else if (b.type === 'longhouse') turned(a, cx, cy, p => longhouse(p, cx, cy, b));
     else if (b.type === 'mill') turned(0, cx, cy, p => windmill(p, cx, cy, b, still)); // round, sails always to the south

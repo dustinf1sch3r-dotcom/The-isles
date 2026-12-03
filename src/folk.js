@@ -2,7 +2,7 @@
 // these figures follow its share of hands (about one hand to a figure) to the fields, works and shops.
 import { RES, drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_FRAMES, FOLK_COLS, FOLK_ROWS, FOLK_LOOKS, FOLK_FOOT, folkRow, toTexture, waymarkAt, drawBoat, sizeOf } from './art.js';
 import { SIZE, WATER, FOREST, HOUSE_SIZES } from './world.js';
-import { buildingBox, boxOf, offBox } from './tracks.js';
+import { buildingBox, boxOf, offBox, pivotOf } from './tracks.js';
 import { snapTurn } from './blocks.js';
 
 const CAP = 110, SHEEP = 140, PER = 1;
@@ -431,7 +431,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       for (const b of st.buildings || []) {
         if (!b.built || !WORKSHOPS[b.type] || !(b.hands > 0)) continue;
         // each hand at a place in the yard where the work is drawn: the loom, the drying frames, the anvil
-        const ox = (b.tile % N) * T + 8, oy = Math.floor(b.tile / N) * T, ca = Math.cos(b.rot || 0), sa = Math.sin(b.rot || 0);
+        const [ox, oy8] = pivotOf(world, b), oy = oy8 - 8, ca = Math.cos(b.rot || 0), sa = Math.sin(b.rot || 0);
         const ST = STATIONS[b.type];
         add(b.type, b.hands, i => {
           const [ux, uy, pose, face] = ST[i % ST.length], k = Math.floor(i / ST.length);

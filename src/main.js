@@ -17,7 +17,7 @@ import { openCard, answerCard, setReeve } from './voices.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
 import { paintMarks, brushTiles, setReeveBuilds } from './marks.js';
-import { placeOn, refusal, preview, STRIPS } from './place.js';
+import { placeOn, refusal, preview, STRIPS, BUILDS } from './place.js';
 import { drawTreeIso, drawTreeShadow } from './isoart.js';
 import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf, windmillTower, WINDMILL_TOP, dockItems, DOCK_Z } from './blocks.js';
 import { syncLook, visitWorld } from './look.js';
@@ -1091,6 +1091,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; ui.marking = null; refresh(); } }
   else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; ui.marking = null; refresh(); } }
   else if (k === 'g') toggleMarks();
+  else if (k === 'r' && ui.worksOpen && BUILDS.includes(ui.works)) { sim.turnPick = ((sim.turnPick || 0) + 1) % 4; refresh(); } // turn the building being placed a quarter
   else if (k === 'r') { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); }
   else if (k === '+' || k === '=') zoomAt(W / 2, H / 2, 1.25);
   else if (k === '-' || k === '_') zoomAt(W / 2, H / 2, 1 / 1.25);
@@ -1244,7 +1245,7 @@ function updateGhost(soon = true) {
   if (VISIT || !mode || choosing || ui.menu || !ghost.at || bars.asking() || pointers.size || sim.settlements[0].kind === 'band') { clearGhost(); return; }
   const tile = tileUnder(ghost.at[0], ghost.at[1]);
   if (tile < 0) { clearGhost(); return; }
-  const key = mode + ':' + tile + ':' + sim.year + ':' + sim.season + ':' + worksKey + ':' + fieldKey;
+  const key = mode + ':' + tile + ':' + (sim.turnPick || 0) + ':' + sim.year + ':' + sim.season + ':' + worksKey + ':' + fieldKey;
   if (key === ghost.key) { placeTip(); return; }
   clearTimeout(ghost.timer);
   const run = () => showGhost(mode, tile, key);
