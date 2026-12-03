@@ -30,6 +30,7 @@ html body .fp .red { color: #ff7a5c; }
 html body .fp .gold { color: #e8c35a; }
 html body .fp button, html body .fp select { height: ${P}px; line-height: ${P - 4}px; padding: 0 8px; font: 14px Georgia, serif; margin: 0; }
 html body .fp select { padding: 0 20px 0 8px; max-width: 150px; appearance: none; -webkit-appearance: none; cursor: pointer; }
+html body .fp .lbl { color: #ffdf8e; font-weight: bold; }
 html body .fp .selw { position: relative; display: inline-block; }
 html body .fp .selw::after { content: '▾'; position: absolute; right: 7px; top: 0; line-height: ${P}px; color: #ffdf8e; pointer-events: none; }
 html body .fp option { background: #3a2817; color: #f3e6c6; }
@@ -82,8 +83,8 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     return `<div class="fam ind">
       <div class="row"><span class="g"><b>${esc(f.head.name)}</b>${head ? ' <span class="gold">(yours)</span>' : ''}, ${f.size ?? 0} folk, ${handsOf(f)} hand${handsOf(f) === 1 ? '' : 's'}${helpersOf(f) ? `, ${helpersOf(f)} helping` : ''}</span>
         <span class="selw"><select class="btn" data-fam="${f.id}" title="The family's work">${opts}</select></span></div>
-      <div class="ln dim">${esc(cap(f.class || "peasant"))}. <span title="${esc(skillWhy(f))}">Skill: ${skillWord(f.skill)}</span>. <span title="${esc(moodWhy(f))}">Mood: ${happyWord(f.happy)}</span>. <span title="${esc(loyalWhy(state, f))}">Loyalty: ${loyalWord(f.loyal)}</span>${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</div>
-      <div class="ln dim">Store: ${goods}</div></div>`;
+      <div class="ln dim">${esc(cap(f.class || "peasant"))}&ensp;<span title="${esc(skillWhy(f))}"><b class="lbl">Skill</b> ${skillWord(f.skill)}</span>&ensp;<span title="${esc(moodWhy(f))}"><b class="lbl">Mood</b> ${happyWord(f.happy)}</span>&ensp;<span title="${esc(loyalWhy(state, f))}"><b class="lbl">Loyalty</b> ${loyalWord(f.loyal)}</span>${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</div>
+      <div class="ln dim"><b class="lbl">Store</b> ${goods}</div></div>`;
   }
 
   function refresh() {
