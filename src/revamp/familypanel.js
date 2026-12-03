@@ -30,6 +30,12 @@ html body .fp .red { color: #ff7a5c; }
 html body .fp .gold { color: #e8c35a; }
 html body .fp button, html body .fp select { height: ${P}px; line-height: ${P - 4}px; padding: 0 8px; font: 14px Georgia, serif; margin: 0; }
 html body .fp select { padding: 0 20px 0 8px; max-width: 150px; appearance: none; -webkit-appearance: none; cursor: pointer; }
+@font-face { font-family: 'Alegreya'; src: url(${new URL('../../lib/fonts/alegreya-400.ttf', import.meta.url)}) format('truetype'); font-weight: 400; }
+@font-face { font-family: 'Alegreya'; src: url(${new URL('../../lib/fonts/alegreya-700.ttf', import.meta.url)}) format('truetype'); font-weight: 700; }
+html body .fp, html body .fp button, html body .fp select, html body .fp h3 { font-family: Alegreya, Georgia, serif; }
+html body .fp { font-size: 16px; }
+html body .fp .cls { color: #dcc597; font-style: italic; white-space: nowrap; margin-left: 8px; }
+html body .fp .row .g { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html body .fp .lbl { color: #ffdf8e; font-weight: bold; }
 html body .fp .selw { position: relative; display: inline-block; }
 html body .fp .selw::after { content: '▾'; position: absolute; right: 7px; top: 0; line-height: ${P}px; color: #ffdf8e; pointer-events: none; }
@@ -81,9 +87,11 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     const goods = Object.entries(f.store).filter(([, n]) => n >= 1).sort((a, b) => b[1] - a[1]).slice(0, 3)
       .map(([g, n]) => `${esc(goodName(g))} ${Math.floor(n)}`).join(', ') || 'nothing in store';
     return `<div class="fam ind">
-      <div class="row"><span class="g"><b>${esc(f.head.name)}</b>${head ? ' <span class="gold">(yours)</span>' : ''}, ${f.size ?? 0} folk, ${handsOf(f)} hand${handsOf(f) === 1 ? '' : 's'}${helpersOf(f) ? `, ${helpersOf(f)} helping` : ''}</span>
+      <div class="row"><span class="g"><b>${esc(f.head.name)}</b>${head ? ' <span class="gold">(yours)</span>' : ''}</span>
+        <span class="cls">${esc(cap(f.class || 'peasant'))}</span></div>
+      <div class="row"><span class="g">${f.size ?? 0} folk, ${handsOf(f)} hand${handsOf(f) === 1 ? '' : 's'}${helpersOf(f) ? `, ${helpersOf(f)} helping` : ''}${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</span>
         <span class="selw"><select class="btn" data-fam="${f.id}" title="The family's work">${opts}</select></span></div>
-      <div class="ln dim">${esc(cap(f.class || "peasant"))}&ensp;<span title="${esc(skillWhy(f))}"><b class="lbl">Skill</b> ${skillWord(f.skill)}</span>&ensp;<span title="${esc(moodWhy(f))}"><b class="lbl">Mood</b> ${happyWord(f.happy)}</span>&ensp;<span title="${esc(loyalWhy(state, f))}"><b class="lbl">Loyalty</b> ${loyalWord(f.loyal)}</span>${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</div>
+      <div class="ln"><span title="${esc(skillWhy(f))}"><b class="lbl">Skill</b> ${skillWord(f.skill)}</span>&ensp;<span title="${esc(moodWhy(f))}"><b class="lbl">Mood</b> ${happyWord(f.happy)}</span>&ensp;<span title="${esc(loyalWhy(state, f))}"><b class="lbl">Loyalty</b> ${loyalWord(f.loyal)}</span></div>
       <div class="ln dim"><b class="lbl">Store</b> ${goods}</div></div>`;
   }
 
