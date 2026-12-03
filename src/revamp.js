@@ -7,12 +7,13 @@ import { makeRng, valueNoise } from './rand.js';
 import { W as RW, H as RH, T, RIVER_FLOW } from './region/gen.js';
 import { SCALE, WK } from './homeland.js';
 import { WATER, FOREST } from './world.js';
+import { makeEncounters } from './revamp/encounters.js';
 
 export const RN = 384;              // revamp tiles a side
 const HN = 96, OFF = (RN - HN) / 2; // the home map's 96 in the middle
 const TILE = 16, CH = 64, PX = 4;   // chunk tiles, canvas px a tile
 const SIGHT = 6, HILL_SIGHT = 3, PACE = 2; // tiles; tiles a second on open ground
-const VILLAGE_SIGHT = 24;
+const VILLAGE_SIGHT = 18;
 const G = { LAND: 0, SEA: 1, LAKE: 2, RIVER: 3 };
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
@@ -77,7 +78,7 @@ const COL = { sea: [49, 87, 128], lake: [58, 104, 138], river: [64, 116, 146],
   ground: [[112, 128, 66], [52, 78, 40], [128, 120, 84], [86, 104, 72], [128, 124, 116], [196, 178, 128]] };
 const hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
-export function makeRevamp(THREE, scene, { g, site, world, wy, saved }) {
+export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = () => {}, getSim = () => null }) {
   const s = g.sites[site];
   const t0 = performance.now();
   const L = buildLand(g, s, world);
@@ -140,7 +141,7 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved }) {
   function sightFrom(u, v) {
     seen.fill(0);
     look(vil.u, vil.v, VILLAGE_SIGHT);
-    look(u, v, SIGHT + (L.hill[idx(u, v)] ? HILL_SIGHT : 0));
+    look(u, v, SIGHT + (L.hill[idx(u, v)] ? HILL_SIGHT : 0) + (man.sightBonus || 0));
     paintFog();
   }
 
@@ -195,6 +196,8 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved }) {
     return true;
   }
 
+  const enc = makeEncounters(THREE, root, { L, RN, OFF, TILE, idx, seed: g.seed * 31 + site, vil, man, wy, banner, getSim, saved: (saved && saved.enc) || {}, walkTo, vilSight: VILLAGE_SIGHT });
+  const treasury = enc.state;   // rv.treasury.meat, .grain
   let face = 1;
   function update(dt, camera, show) {
     root.visible = show;
@@ -203,22 +206,24 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved }) {
       let left = dt;
       while (left > 0 && man.path.length) {
         const p = man.path[0], [u, v] = tileOf(man.x, man.y), c = cost(idx(clamp(u, 0, RN - 1), clamp(v, 0, RN - 1)));
-        const sp = PACE * TILE / (Number.isFinite(c) ? c : 1), dx = p.x - man.x, dy = p.y - man.y, dd = Math.hypot(dx, dy);
+        const sp = PACE * (man.speed || 1) * TILE / (Number.isFinite(c) ? c : 1), dx = p.x - man.x, dy = p.y - man.y, dd = Math.hypot(dx, dy);
         if (Math.abs(dx - dy) > 0.5) face = dx - dy > 0 ? 1 : -1;
         if (dd <= sp * left) { man.x = p.x; man.y = p.y; man.path.shift(); left -= dd / sp; } else { man.x += dx / dd * sp * left; man.y += dy / dd * sp * left; left = 0; }
       }
     }
+    if (show) enc.update(Math.min(dt, 0.25), camera, seen, performance.now() / 1000);
     const [u, v] = tileOf(man.x, man.y);
     if (u !== man.tu || v !== man.tv) { man.tu = u; man.tv = v; sightFrom(u, v); }
     const bob = man.path.length ? Math.abs(Math.sin(performance.now() / 120)) * 1 : 0;
-    manM.position.set(man.x, wy(man.y), 1 + bob); manM.quaternion.copy(camera.quaternion); manM.scale.x = face;
+    manM.position.set(man.x, wy(man.y), 1 + bob); manM.quaternion.copy(camera.quaternion); manM.scale.x = face; enc.dress(manM, face);
     shadow.position.set(man.x + 1, wy(man.y) - 1, 0.5);
   }
 
   function save() {
     let b = ''; for (let i = 0; i < RN * RN; i += 8) { let c = 0; for (let k = 0; k < 8; k++) c |= explored[i + k] << k; b += String.fromCharCode(c); }
-    return { ex: btoa(b), x: Math.round(man.x), y: Math.round(man.y) };
+    return { ex: btoa(b), x: Math.round(man.x), y: Math.round(man.y), enc: enc.save() };
   }
   const bounds = { x0, y0: x0, x1: x0 + RN * TILE, y1: x0 + RN * TILE };
-  return { update, walkTo, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
+  const rightClick = (x, y) => enc.pick(x, y) || (enc.clear(), walkTo(x, y));
+  return { update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
 }

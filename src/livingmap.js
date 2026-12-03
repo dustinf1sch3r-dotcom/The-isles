@@ -170,7 +170,7 @@ export function makeLivingMap(THREE, scene, o) {
       const ay = Math.max(py0, Math.floor((v.y - REACH - 0.5) * BP)), by = Math.min(py0 + ph, Math.ceil((v.y + REACH + 0.5) * BP));
       for (let py = ay; py < by; py++) for (let px = ax; px < bx; px++) {
         const rx = (px + 0.5) / BP - v.x, ry = (py + 0.5) / BP - v.y, i = (py - py0) * pw + (px - px0);
-        if (v.home) { own[i] = 0; best[i] = -1; continue; }   // home holds its square
+        if (v.home) { if (o.revamp) continue; own[i] = 0; best[i] = -1; continue; }   // home holds its square (none under ?revamp=1)
         const dd = Math.hypot(rx, ry); if (dd > REACH || dd >= best[i]) continue;
         best[i] = dd; own[i] = v.id;
       }
