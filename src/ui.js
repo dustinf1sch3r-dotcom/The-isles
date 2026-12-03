@@ -4,7 +4,8 @@ import { CAMP_THIN, SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, 
   boardOf, yearYield, COPPICE_FIRST, moveJob, setCrew, toggleLock, setStewards, setAim, asNeeded, maxCrew, stewardsNeeded, FOLK_PER_STEWARD } from './sim.js';
 import { knownVillages, trendOf, LINK_DAYS } from './villages.js';
 import { knownOf } from './knowledge.js';
-import { GOOD_NAMES as TGOOD, BASE, STEPS, about as aboutRun, addRun, stopRun, setRun, toggleKeep, bearingWord, carriersFor, plentyShort, roughFolk, wayWords, waitWords } from './trade.js';
+import { GOOD_NAMES as TGOOD, BASE, STEPS, about as aboutRun, addRun, stopRun, setRun, toggleKeep, bearingWord, carriersFor, plentyShort, roughFolk, wayWords, waitWords,
+  MARKET_CREW, MARKET_TRADERS, MARKET_FOLK, MARKET_STEPS, hasMarket, marketOf, setOrder, marketGoods, marketAdvice, marketWords } from './trade.js';
 import * as rough from './rough.js';
 import * as D from './daughters.js';
 import { MARK_KINDS, MARK_WORDS, reeveBuilds } from './marks.js';
@@ -35,6 +36,11 @@ const TRADE_CSS = `
   .trade .vil .vrun { min-width: 0; padding: 0 6px; }
   .trade .vil.ruin { color: #7a6a55; }
   .trade .news p { margin: 2px 0; font-size: 13px; }
+  .trade .mmode .btn.on { font-weight: bold; }
+  .trade .mgrid { display: grid; grid-template-columns: minmax(0, 1fr) 3em 4.6em 4.6em; column-gap: 6px; align-items: center; font-size: 13px; }
+  .trade .mgrid .n { text-align: right; }
+  .trade .mgrid > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .trade .mgrid .mstep { min-width: 0; width: 100%; }
   .rows.chg.tr { grid-template-columns: minmax(0, 1fr) auto 3.6em 2.8em 2.8em; column-gap: 6px; font-size: 14px; }
   .rows.chg.tr .hd { white-space: nowrap; }
   .query.tradeask { top: 140px; }
@@ -58,12 +64,12 @@ const GOOD_NAMES = { grain: 'Grain', fish: 'Fish', meat: 'Meat', milk: 'Milk', w
 const MAT_NAMES = [['wood', 'Wood'], ['peat', 'Peat'], ['stone', 'Stone'], ['clay', 'Clay'], ['copper', 'Copper ore'], ['hides', 'Hides'], ['wool', 'Wool'],
   ['leather', 'Leather'], ['cloth', 'Cloth'], ['clothing', 'Clothing'], ['tools', 'Tools'], ['coppertools', 'Copper tools'], ['charcoal', 'Charcoal'], ['copperbar', 'Copper'],
   ['ironore', 'Iron ore'], ['ironbar', 'Iron'], ['irontools', 'Iron tools']];
-export const WORK_NAMES = { field: 'Field', coppice: 'Coppice', pasture: 'Pasture', wood: 'Woodcutters', peatbank: 'Peat bank', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse', mill: 'Mill', bakehouse: 'Bakehouse',
+export const WORK_NAMES = { field: 'Field', coppice: 'Coppice', pasture: 'Pasture', wood: 'Woodcutters', peatbank: 'Peat bank', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse', mill: 'Mill', bakehouse: 'Bakehouse', market: 'Market',
   tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine' };
-const WORK_LONG = { wood: "Woodcutters' camp", peatbank: 'Peat bank', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse', mill: 'Mill', bakehouse: 'Bakehouse',
+const WORK_LONG = { wood: "Woodcutters' camp", peatbank: 'Peat bank', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse', mill: 'Mill', bakehouse: 'Bakehouse', market: 'Market',
   tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine' };
 // choices that show only once the smith has come so far
-const LATER = { bloomery: st => bloomeryAllowed(st), bogpit: st => bloomeryAllowed(st) || hasBloomery(st), ironmine: st => ironMineAllowed(st) };
+const LATER = { market: (st, s) => !!(s && s.trade && s.trade.open) && folkOf(st) >= MARKET_FOLK, bloomery: st => bloomeryAllowed(st), bogpit: st => bloomeryAllowed(st) || hasBloomery(st), ironmine: st => ironMineAllowed(st) };
 export const cladWords = c => c >= 0.85 ? 'Well clad' : c >= 0.6 ? 'Decently clad' : c >= 0.35 ? 'Thin' : 'Ragged';
 export const toolWords = st => st.ironShare >= 0.3 ? 'Iron tools' : st.copperShare >= 0.3 ? 'Copper tools' : st.tooled >= 0.9 ? 'Good tools' : st.tooled >= 0.45 ? 'Worn tools' : 'Few tools';
 const costWords = t => Object.entries(BUILD_COST[t]).map(([k, n]) => `${n} ${k}`).join(' and ');
@@ -79,6 +85,7 @@ const HINTS = {
   granary: `Click open ground to raise a granary. It costs ${costWords('granary')}.`,
   mill: `Click open ground to raise a mill. It costs ${costWords('mill')}. Six millers grind flour for about three hundred.`,
   bakehouse: `Click open ground to raise a bakehouse. It costs ${costWords('bakehouse')}. Four bakers bake bread for about a hundred and twenty; the oven eats wood.`,
+  market: `Click open ground to raise a market. It costs ${costWords('market')}. Only one may stand. Its traders buy and sell for the village; set them on the Trade tab.`,
   longhouse: `Click open ground to raise a longhouse. It costs ${costWords('longhouse')}.`,
   tannery: `Click open ground to raise a tannery. It costs ${costWords('tannery')}. Must stand near water.`,
   weaver: `Click open ground to raise a weaving shed. It costs ${costWords('weaver')}.`,
@@ -92,10 +99,10 @@ const ABOUT = {
   field: 'Wheat for bread and pottage.', coppice: 'Hazel and willow, cut for poles.', pasture: 'A walled flock of sheep.',
   wood: 'Fells the woods for timber and firing.', peatbank: 'Turves cut and dried for the hearths.', quarry: 'Cuts stone for building and tools.', claypit: 'Clay for pots, smithy and building.',
   mine: 'Copper ore for the smith.', granary: 'Keeps grain dry and from the rats.', longhouse: 'A great hall that roofs many.',
-  mill: 'Grinds grain to flour.', bakehouse: 'Bakes flour into bread.', tannery: 'Tans hides into leather.', weaver: 'Weaves wool into cloth.',
+  mill: 'Grinds grain to flour.', bakehouse: 'Bakes flour into bread.', market: 'Traders buy and sell for us.', tannery: 'Tans hides into leather.', weaver: 'Weaves wool into cloth.',
   smithy: 'Tools, charcoal and copper.', bloomery: 'Smelts iron from ore.', bogpit: 'Bog iron from wet ground.', ironmine: 'Iron ore from red rock.',
 };
-const KEYS = { field: 'F', coppice: 'C', pasture: 'P' };
+const KEYS = { field: 'F', coppice: 'C', pasture: 'P', market: 'K' };
 // Growth marks: where the reeve should lay things as the village grows
 const MARK_ABOUT = {
   home: 'New cottages and their lanes go here first.',
@@ -142,6 +149,7 @@ function yieldWords(st, k) {
     case 'longhouse': return `Roof for ${y.room} folk.`;
     case 'mill': return `About ${about(y.n)} grain ground a year${crew}: flour for about ${about(y.feeds)} folk. Bread feeds in full, unground grain only three parts in four.`;
     case 'bakehouse': return `About ${about(y.n)} grain baked a year${crew}: bread for about ${about(y.feeds)} folk. The oven burns wood.`;
+    case 'market': return `Up to ${MARKET_CREW} traders, ${MARKET_TRADERS} to start; each carries what a carrier does, and more of them strike better bargains. Pedlars come to it from villages we know. Wants ${MARKET_FOLK} folk and trade open.`;
     case 'tannery': return `About ${about(y.n)} leather a year${crew}, from as many hides. Must stand near water.`;
     case 'weaver': return `About ${about(y.n)} cloth a year${crew}, from twice as much wool. Children and elders work here too.`;
     case 'smithy': return `About ${about(y.n)} tools or loads of charcoal a year${crew}. A tool takes a wood and a stone, charcoal three wood. Smelts copper ore into copper tools.`;
@@ -581,11 +589,13 @@ export function makeUI(view, on) {
     for (const k of WORKSHOPS) has[k] = (st.buildings || []).some(b => b.type === k);
     has.burners = !!st.coppices?.length && has.smithy;
     has.carry = tradeOpen();
+    has.trade = tradeOpen() && (st.buildings || []).some(b => b.type === 'market' && b.built);
     const sites = {};
     for (const w of st.works || []) sites[w.type] = (sites[w.type] || 0) + 1;
     const NAMES = { fields: 'Fields', mill: 'Millers', bake: 'Bakers', herd: 'Herd', flocks: 'Flocks', fish: 'Fishing', build: 'Building', smithy: 'Smithy', weaver: 'Weaving shed', tannery: 'Tannery',
-      wood: 'Woodcutters', peatbank: 'Peat cutters', coppice: 'Coppice', burners: 'Burners', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine', carry: 'Carriers' };
-    const TIPS = { carry: 'Carry goods on the trade runs. Taken as the runs ask; away the whole season.' };
+      wood: 'Woodcutters', peatbank: 'Peat cutters', coppice: 'Coppice', burners: 'Burners', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', bogpit: 'Bog pits', ironmine: 'Iron mine', carry: 'Carriers', trade: 'Traders' };
+    const TIPS = { carry: 'Carry goods on the trade runs. Taken as the runs ask; away the whole season.',
+      trade: `Traders at the market buy and sell by its orders (Trade tab). Up to ${MARKET_CREW}; more of them move more goods and strike better bargains.` };
     jsheet.append(h('h3', '', 'The board'));
     const grid = h('div', 'jobgrid');
     grid.append(h('span', 'hd', ''), h('span', 'hd', 'Job'), h('span', 'hd n', 'Hands'), h('span', 'hd c', 'Crew'), h('span', 'hd', ''));
@@ -722,6 +732,37 @@ export function makeUI(view, on) {
     const nr = btn('New run', 'Set a new trade run', () => addRun(state, st, first.id), 'newrun');
     nr.disabled = !first;
     tsheet.append(nr);
+    // the market (Dustin 2026-12-03): Auto or by orders, what moved last season, the reeve's word
+    tsheet.append(h('h3', '', 'Market'));
+    if (!hasMarket(st)) tsheet.append(h('p', 'sub', `A market lets traders run the trade for us (Works tab, K; ${MARKET_FOLK} folk or more).`));
+    else {
+      const M = marketOf(state);
+      const mode = h('div', 'tline mmode');
+      const auto = btn('Auto', 'The traders buy what runs short and sell what piles up, by the village\'s own needs', () => { M.auto = true; }, M.auto ? 'on' : '');
+      const ord = btn('By orders', 'The traders keep to the orders set below, good by good', () => { M.auto = false; }, M.auto ? '' : 'on');
+      mode.append(auto, ord);
+      tsheet.append(mode);
+      tsheet.append(h('p', 'last', marketWords(M.lastAt != null && M.lastAt >= state.year * 4 + state.season - 1 ? M : null)));
+      tsheet.append(h('p', 'last', marketAdvice(state, st)));
+      if (!M.auto) {
+        const stepO = (v, dir, kind) => { const L = [null, ...MARKET_STEPS.filter(n => kind === 'sell' || n > 0)], i = L.indexOf(v ?? null); return L[Math.max(0, Math.min(L.length - 1, (i < 0 ? 0 : i) + dir))]; };
+        const grid = h('div', 'mgrid');
+        grid.append(h('span', 'hd', 'Good'), h('span', 'hd n', 'Have'), h('span', 'hd', 'Sell past'), h('span', 'hd', 'Buy under'));
+        for (const g of marketGoods()) {
+          const o = M.orders[g] || {};
+          const step = kind => {
+            const v = o[kind];
+            const b = btn(v == null ? '-' : String(v), (kind === 'sell' ? 'Keep this many and sell the rest' : 'Buy when the store falls under this') + '. Click for more; shift-click or right-click for less.',
+              e => setOrder(state, g, kind, stepO(v, e.shiftKey ? -1 : 1, kind)), 'tiny mstep');
+            b.addEventListener('contextmenu', e => { e.preventDefault(); setOrder(state, g, kind, stepO(v, -1, kind)); changed(); });
+            b.dataset.good = g; b.dataset.kind = kind;
+            return b;
+          };
+          grid.append(h('span', '', TGOOD[g][0].toUpperCase() + TGOOD[g].slice(1)), h('span', 'n', String(Math.floor(st.store[g] || 0))), step('sell'), step('buy'));
+        }
+        tsheet.append(grid);
+      }
+    }
     tsheet.append(h('h3', '', 'Kept'));
     const keep = h('div', 'keep');
     keep.title = 'Kept goods are never sent away.';
@@ -887,7 +928,7 @@ export function makeUI(view, on) {
     ledger.style.display = tab === 'ledger' ? '' : 'none';
     jobs.style.display = tab === 'jobs' ? '' : 'none';
     folkPane.style.display = tab === 'folk' ? '' : 'none';
-    for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = (band || (LATER[k] && !LATER[k](st))) ? 'none' : ''; }
+    for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = (band || (LATER[k] && !LATER[k](st, state))) ? 'none' : ''; }
     row.style.display = band ? 'none' : '';
     marksBox.style.display = band ? 'none' : '';
     bandNote.style.display = band ? '' : 'none';

@@ -1838,6 +1838,7 @@ function drawBuilding(turned, b, still) {
     else if (b.type === 'mill') turned(0, cx, cy, p => windmill(p, cx, cy, b, still)); // round, sails always to the south
     else if (b.type === 'bakehouse') turned(a, cx, cy, p => bakehouse(p, cx, cy, b));
     // a workshop's yard is its tile and the tiles beside and above it
+    else if (b.type === 'market') turned(a, cx, cy - 8, p => market(p, cx, cy - 8, b));
     else if (b.type === 'tannery') turned(a, cx, cy - 8, p => tannery(p, cx, cy - 8, b));
     else if (b.type === 'weaver') turned(a, cx, cy - 8, p => weavingShed(p, cx, cy - 8, b));
     else if (b.type === 'smithy') turned(a, cx, cy - 8, p => { smithy(p, cx, cy - 8, b); if (b.built && b.bloom) bloomery(p, cx - 12, cy - 6, b.bloom); });
@@ -2640,6 +2641,43 @@ function tileRoof(salt) {
 }
 // Where a workshop will stand, and its raising.
 function shopFrame(put, x0, y0, L, D, b, stone) { raising(put, x0, y0, L, D, b, stone); }
+
+// The market (Dustin 2026-12-03): an open green yard, trodden bare about a stone market cross in its middle, two or three
+// stalls under striped awnings (red and cream, ochre and cream) and a small half-timbered tollhouse at its back corner.
+// Stalls as in blocks.js MARKET_STALLS; in iso only the yard is drawn here and the rest stands up as blocks.
+const MARKET_STALLS = [[7, -6, 0], [11, 4, 1], [-6, 7, 0]];
+function market(put, cx, cy, b) {
+  const F = put.fine, x0 = cx - 14.5, y0 = cy - 7.5, L = 9, D = 6;
+  if (!b.built) { shopFrame(put, x0, y0, L, D, b, false); return; }
+  yardWash(put, cx, cy, 16, 11, '#7d8a4a', 0.55, 1.4, 131);          // the green, a little brighter than the sward
+  yardWash(put, cx + 2, cy + 1, 7, 5, '#9a8660', 0.6, 1.6, 132);       // trodden bare round the cross
+  // a scatter of trodden patches before each stall
+  for (const [sx, sy] of MARKET_STALLS) yardWash(put, cx + sx, cy + sy + 3, 3.5, 2, '#9a8660', 0.45, 1.5, 133 + sx);
+  if (ISO_BODY) return;
+  // the tollhouse: a little roof in red tile, a daubed wall with its timbers and a door
+  boxShadow(put, x0 + 2, y0 + 2, L, D + 3, 0.32);
+  roofFine(put, x0, y0, L, D, tileRoof(cx * 3 + cy), cx + cy);
+  const DAUB = hex('#d8c9a0'), TIM = hex('#5b3e24');
+  for (let fx = 0; fx < L * RES; fx++) for (let fy = 0; fy < 2 * RES; fy++) F(x0 * RES + fx, (y0 + D) * RES + fy, fx % (3 * RES) < 1 || fy === 0 ? TIM : fy === 2 * RES - 1 ? hex('#a8936a') : DAUB);
+  doorFine(put, (x0 + 5) * RES, (y0 + D) * RES, 3, 4);
+  // the stalls: a striped awning seen from above, its shadow thrown down-right, the counter's front below it
+  MARKET_STALLS.forEach(([sx, sy, k]) => {
+    const ax = cx + sx - 3.4, ay = cy + sy - 2.4, A = hex(k ? '#b8863b' : '#9a4b3c'), B = hex('#e2d6b8');
+    boxShadow(put, ax + 1.5, ay + 1.5, 7, 5, 0.3);
+    for (let fy = 0; fy < 5 * RES; fy++) for (let fx = 0; fx < 7 * RES; fx++) {
+      let col = Math.floor(fx / RES) % 2 ? B : A;
+      if (fy >= 5 * RES - 2) col = shift(col, -22); else if (fy < 2) col = shift(col, 10);
+      F(Math.round(ax * RES) + fx, Math.round(ay * RES) + fy, col);
+    }
+    for (let fy = 0; fy < 3; fy++) for (let fx = 2; fx < 7 * RES - 2; fx++) F(Math.round(ax * RES) + fx, Math.round((ay + 5) * RES) + fy, fy === 0 ? hex('#5e4226') : hex('#8a6a44'));
+  });
+  // the market cross: a stepped base and a shaft, the arms seen from above, a shadow to the down-right
+  const XC = (cx + 2) * RES, YC = (cy + 1) * RES, ST = ['#c3bfb3', '#a9a69b', '#8e8b80'].map(hex);
+  for (let y = -6; y <= 6; y++) for (let x = -6; x <= 6; x++) F(XC + x + 3, YC + y + 3, SHADE, 0.25);
+  for (let y = -6; y <= 6; y++) for (let x = -6; x <= 6; x++) F(XC + x, YC + y, ST[Math.abs(x) > 3 || Math.abs(y) > 3 ? (x + y < 0 ? 1 : 2) : 0]);
+  for (let y = -1; y <= 1; y++) for (let x = -6; x <= 6; x++) F(XC + x, YC - 10 + y, ST[y < 0 ? 0 : 1]);
+  for (let y = -14; y <= -3; y++) for (let x = -1; x <= 1; x++) F(XC + x, YC + y, ST[x < 0 ? 0 : x > 0 ? 2 : 1]);
+}
 
 // The tannery: a low timber shed, soaking pits dark with bark liquor, and hides stretched on frames to dry.
 function tannery(put, cx, cy, b) {

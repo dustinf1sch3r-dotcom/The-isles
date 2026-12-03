@@ -73,6 +73,8 @@ function addWorkNear(state, world, type) {
 let onRegion = false;
 // trading: the player sets trade runs once trade opens (the trade section below)
 let trading = false;
+// marketAt: the player raises a market from this year (the market section below), traders on Auto
+let marketAt = -1;
 const regionWorlds = new Map();
 function regionWorld(seed, start) {
   const k = seed + start;
@@ -146,6 +148,7 @@ function run(seed, years, mode0, start = 'farm', settleAt = -1) {
         }
       }
     }
+    if (marketAt >= 0 && y >= marketAt && st.kind !== 'band' && !st.buildings.some(b => b.type === 'market')) addWorkNear(s, world, 'market');
     // the trading player: each year two runs, our most spare good for what we lack most that they have, after harvest
     if (trading && s.trade.open && st.kind !== 'band') {
       s.trade.runs.length = 0;
@@ -256,6 +259,38 @@ const scen = [
   const d1 = go(-1), d2 = go(-1), d3 = go(130);
   console.log(`trade: same seed twice identical: ${d1 === d2}; saved and resumed identical: ${d1 === d3}`);
   if (d1 !== d2 || d1 !== d3) fail('trade not deterministic or resume differs');
+  onRegion = false;
+}
+// The market (Dustin 2026-12-03): the tended player raises a market from year 15 and leaves its traders on Auto.
+// Traders must move goods, and the village must not come out more than 5% smaller than without the market.
+{
+  onRegion = true;
+  console.log('\nMarket from year 15, traders on Auto, 60 years (mean folk of years 50-60, without | with market)');
+  console.log('seed start  without   with  built  moved  pedlars');
+  const mean = r => Math.round(r.folk.slice(50).reduce((a, c) => a + c, 0) / 11);
+  let sumA = 0, sumB = 0, moved = 0;
+  for (const [seed, start] of [[1, 'farm'], [2, 'farm'], [3, 'farm'], [4, 'fish'], [5, 'farm']]) {
+    const a = run(seed, 60, 'all', start);
+    marketAt = 15; const b = run(seed, 60, 'all', start); marketAt = -1;
+    const mk = b.st.buildings.find(q => q.type === 'market'), M = b.s.trade.market;
+    sumA += mean(a); sumB += mean(b); moved += (M && M.moved) || 0;
+    console.log(pad(seed, 4), start.padEnd(5), pad(mean(a)), pad(mean(b)), pad(mk && mk.built ? 'yes' : 'no'), pad(Math.round((M && M.moved) || 0)), pad((M && M.pedlars) || 0));
+    if (mean(b) < mean(a) * 0.95) fail(`market seed ${seed} ${start}: folk fell more than 5% with the market`);
+  }
+  console.log(`all: without ${sumA}, with market ${sumB}, goods moved ${Math.round(moved)}`);
+  if (!(moved > 0)) fail('the traders moved no goods');
+  const go = cut => {
+    const world = regionWorld(1, 'farm'); let s = newSim(1, world, 'farm');
+    for (let k = 0; k < 200; k++) {
+      if (k === cut) s = JSON.parse(JSON.stringify(s));
+      if (k >= 60 && !s.settlements[0].buildings.some(b => b.type === 'market')) addWorkNear(s, world, 'market');
+      step(s, world);
+    }
+    return JSON.stringify(s);
+  };
+  const d1 = go(-1), d2 = go(-1), d3 = go(120);
+  console.log(`market: same seed twice identical: ${d1 === d2}; saved and resumed identical: ${d1 === d3}`);
+  if (d1 !== d2 || d1 !== d3) fail('market not deterministic or resume differs');
   onRegion = false;
 }
 // Daughter villages (roadmap phase 4): a farm start left to itself sends a party of 25 in year 15 to the best place it can

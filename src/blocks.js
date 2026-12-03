@@ -776,11 +776,30 @@ function paintBellows(f, W, H, R = RES) {
   }
 }
 paintBellows.hi = true;
+// the market's stalls (about the yard's middle, before the turn): x, y, awning (0 red and cream, 1 ochre and cream)
+export const MARKET_STALLS = [[7, -6, 0], [11, 4, 1], [-6, 7, 0]];
+// an awning of striped cloth, a world px a stripe, the stripes a little uneven and faded at the edge
+function paintStripes(c1, c2) {
+  const A = hex(c1), B = hex(c2);
+  const out = (f, W, H, R = RES) => {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let col = Math.floor(x / R) % 2 ? B : A;
+      if (vnoise(x, y, R * 2, 88) > 0.7) col = sh(col, -8);
+      if (y < 2 || x < 1) col = sh(col, 10);
+      if (y >= H - 2) col = sh(col, -18);
+      f(x, y, col);
+    }
+  };
+  out.hi = true;
+  return out;
+}
+const AWNING_RED = { key: 'awnR', side: '#9a4b3c', paint: paintStripes('#9a4b3c', '#e2d6b8') };
+const AWNING_OCHRE = { key: 'awnO', side: '#b8863b', paint: paintStripes('#b8863b', '#e2d6b8') };
 const MILL_ROOF = ['#7a6e60', '#8d8070', '#5e5448', '#4e4438'];
 export function bodiesOf(b, world) {
   const N = world.N, T = world.TILE || 16, cx = (b.tile % N) * T + 8, cy = Math.floor(b.tile / N) * T + 8;
   const a = snapTurn(b.rot || 0), c = Math.cos(a), s = Math.sin(a);
-  const shop = b.type === 'tannery' || b.type === 'weaver' || b.type === 'smithy';
+  const shop = b.type === 'tannery' || b.type === 'weaver' || b.type === 'smithy' || b.type === 'market';
   const ox = cx, oy = shop ? cy - 8 : cy;
   // a point given about (ox, oy) in the drawing, turned as the yard is
   const at = (dx, dy) => [ox + c * dx - s * dy, oy + s * dx + c * dy];
@@ -795,6 +814,7 @@ export function bodiesOf(b, world) {
     // walls tall enough that the folk stand about two thirds of them (Dustin 2026-12-02: bigger buildings, same folk)
     granary: [0.5, -0.5, 15, 11, 7, 6], longhouse: [0, -0.5, 38, 13, 9, 8], mill: [0, 0, 12, 10, 11, 4], bakehouse: [-2.5, -0.5, 11, 9, 8, 5],
     tannery: [-5.5, -5, 13, 9, 8, 5], weaver: [-2.5, -5, 15, 9, 8, 5], smithy: [-2, -5, 14, 9, 9, 5],
+    market: [-10, -4, 9, 7, 7, 4],   // the tollhouse
   }[b.type];
   if (!S) return out;
   const [dx, dy, L, D, wall, rise] = S;
@@ -806,7 +826,7 @@ export function bodiesOf(b, world) {
     if (b.paid) { // the stack of squared timber or dressed stone beside the frame (as art.js raising lays it)
       const stone = b.type === 'granary' || b.type === 'smithy';
       const [X0, Y0, LL] = { granary: [-6, -6, 13], mill: [-5, -5, 10], bakehouse: [-7, -5, 9], longhouse: [-19, -7, 38],
-        tannery: [-11, -9, 11], weaver: [-9, -9, 13], smithy: [-8, -9, 12] }[b.type];
+        tannery: [-11, -9, 11], weaver: [-9, -9, 13], smithy: [-8, -9, 12], market: [-14, -8, 9] }[b.type];
       for (let k = 0; k < 3; k++) box(X0 + LL + 5, Y0 + 3.75 + k * 2, { L: 6, D: 1.5, H: stone ? 1.2 : 1.4, mat: stone ? 'stone' : 'timber', top: stone ? '#b4b0a4' : '#a8865a' });
     }
     return out;
@@ -831,6 +851,23 @@ export function bodiesOf(b, world) {
       cone(-15, 11, { r0: 3.2, r1: 1, H: 2, mat: 'slag', n: 12 });                         // the slag heap
       box(-19.2, 5.2, { L: 3.5, D: 2, H: 1.2, mat: 'bellows', top: '#a8865a' });       // the bellows
     }
+  } else if (b.type === 'market') {
+    // stalls under striped awnings: four posts, a counter with goods on it, the awning on top
+    MARKET_STALLS.forEach(([sx, sy, k]) => {
+      for (const [px, py] of [[-2.8, -1.8], [2.8, -1.8], [-2.8, 1.8], [2.8, 1.8]]) box(sx + px, sy + py, { L: 0.6, D: 0.6, H: py < 0 ? 6 : 5.2, mat: 'timber', shadow: false });
+      box(sx, sy + 1.2, { L: 5.6, D: 1.6, H: 2.2, mat: 'board', top: '#a8865a' });
+      const aw = k ? AWNING_OCHRE : AWNING_RED;
+      box(sx, sy, { L: 6.8, D: 4.8, H: 0.5, z0: 5.4, mat: aw.side, side: { key: aw.key + 's', w: 7, h: 0.5, paint: aw.paint }, lid: { key: aw.key, w: 7, h: 5, paint: aw.paint } });
+      // goods on the counter: a heap of wool or a barrel, a little crate
+      if (k === 1) cone(sx - 1.4, sy + 1.2, { r0: 0.9, r1: 0.8, H: 1.4, z0: 2.2, mat: 'barrel', n: 8 });
+      else cone(sx - 1.3, sy + 1.2, { r0: 1.1, r1: 0.4, H: 0.9, z0: 2.2, mat: 'wool', n: 8 });
+      box(sx + 1.4, sy + 1.2, { L: 1.4, D: 1.2, H: 1, z0: 2.2, mat: 'board', top: '#b89260', shadow: false });
+    });
+    // the market cross: a stepped base, a shaft and its arms, all of stone
+    box(2, 1, { L: 3.6, D: 3.6, H: 0.8, mat: 'stone' });
+    box(2, 1, { L: 2.4, D: 2.4, H: 0.7, z0: 0.8, mat: 'stone', shadow: false });
+    box(2, 1, { L: 0.9, D: 0.9, H: 8, z0: 1.5, mat: 'stone' });
+    box(2, 1, { L: 3.4, D: 0.8, H: 0.8, z0: 7.2, mat: 'stone', shadow: false });
   } else if (b.type === 'bakehouse') box(-10.5, 1, { L: 3.5, D: 7, H: 2, mat: 'timber', top: '#b39a6c' }); // the oven wood
   if (b.type === 'granary') {
     house(dx, dy, { L, D, wall, rise, walls: 'stone', lift: 2 });
@@ -845,6 +882,7 @@ export function bodiesOf(b, world) {
     const [x, y] = at(5, 1);
     out.push({ shape: 'cone', x, y, r0: 3.4, r1: 0.8, H: 5, mat: 'clay', n: 10 });
   } else if (b.type === 'tannery' || b.type === 'weaver') house(dx, dy, { L, D, wall, rise, wash: b.type === 'weaver' ? 2 : 1 });   // half-timbered, as the cottages
+  else if (b.type === 'market') house(dx, dy, { L, D, wall, rise, wash: 0 });   // half-timbered, as the cottages
   else if (b.type === 'smithy') {
     house(dx, dy, { L, D, wall, rise, walls: 'stone' });
     box(2, -7.5, { L: 2.6, D: 2.6, H: wall + rise + 3, mat: 'stone', top: 'soot' });

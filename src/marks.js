@@ -14,7 +14,7 @@ const STRIP = { field: 1, coppice: 1, pasture: 1 };
 const GATHER = ['wood', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine', 'peatbank'];
 const SAY = { field: 'a field', coppice: 'a coppice', pasture: 'a pasture', wood: "a woodcutters' camp", quarry: 'a quarry',
   claypit: 'a clay pit', mine: 'a copper mine', bogpit: 'a bog pit', ironmine: 'an iron mine', peatbank: 'a peat bank',
-  granary: 'a granary', longhouse: 'a longhouse', mill: 'a mill', bakehouse: 'a bakehouse', tannery: 'a tannery',
+  granary: 'a granary', longhouse: 'a longhouse', mill: 'a mill', bakehouse: 'a bakehouse', market: 'a market', tannery: 'a tannery',
   weaver: 'a weaving shed', smithy: 'a smithy' };
 const COOLDOWN = 4;   // seasons before the reeve lays the same kind of thing again
 

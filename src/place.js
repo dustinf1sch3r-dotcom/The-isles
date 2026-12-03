@@ -9,7 +9,7 @@
 import { whyNotFarm, whyNotWork, whyNotCoppice, whyNotPasture, toggleField, toggleWork, toggleCoppice, togglePasture,
   pickSite, pickField, pickCoppice, pickPasture, siteAt } from './sim.js';
 
-export const BUILDS = ['granary', 'longhouse', 'mill', 'bakehouse', 'tannery', 'weaver', 'smithy'];
+export const BUILDS = ['granary', 'longhouse', 'mill', 'bakehouse', 'market', 'tannery', 'weaver', 'smithy'];
 export const STRIPS = ['field', 'coppice', 'pasture'];
 
 // a work already standing at the tile that a tap of this kind would act on (take away, or order a bloomery for)

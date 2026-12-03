@@ -585,7 +585,7 @@ function refreshTrees() {
     for (const w of st.works || []) things.push({ x: (w.tile % N + 0.5) * T, y: (Math.floor(w.tile / N) + 0.5) * T, w: w.type === 'wood' ? 18 : 14, h: 14 });
     for (const b of st.buildings || []) {
       const shop = !['longhouse', 'granary', 'mill', 'bakehouse'].includes(b.type);
-      things.push({ x: (b.tile % N + 0.5) * T, y: (Math.floor(b.tile / N) + (shop ? 0 : 0.5)) * T, w: b.type === 'longhouse' ? 26 : shop ? 20 : 13, h: shop ? 16 : 13 });
+      things.push({ x: (b.tile % N + 0.5) * T, y: (Math.floor(b.tile / N) + (shop ? 0 : 0.5)) * T, w: b.type === 'longhouse' ? 26 : b.type === 'market' ? 32 : shop ? 20 : 13, h: b.type === 'market' ? 22 : shop ? 16 : 13 });
       if (b.bloom) things.push({ x: (b.tile % N + 0.5) * T - 12, y: Math.floor(b.tile / N) * T + 2, w: 10, h: 12 });
     }
   }
@@ -1077,10 +1077,11 @@ window.addEventListener('keydown', e => {
   else if (k === 'm') toggleRegion();
   else if (k === 'v') bars.tab('folk');
   else if (k === 'h') { if (VISIT) goHome(); }
-  else if (VISIT && 'fcpg'.includes(k)) { /* only looking */ }
+  else if (VISIT && 'fcpgk'.includes(k)) { /* only looking */ }
   else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; ui.marking = null; refresh(); } }
   else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; ui.marking = null; refresh(); } }
   else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; ui.marking = null; refresh(); } }
+  else if (k === 'k') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'market'; ui.marking = null; refresh(); } }
   else if (k === 'g') toggleMarks();
   else if (k === 'r') { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); }
   else if (k === '+' || k === '=') zoomAt(W / 2, H / 2, 1.25);
@@ -1135,7 +1136,7 @@ const GREAT = [[/ is raised\./, 'Raised'], [/first copper|first iron|Copper blad
 const PERIOD = 20;   // seconds a season at 1x (Dustin 2026-12-02: slower again, time to decide; was 10, first 6)
 let acc = 0;
 // A refused tap says why, in the banner.
-const WORK_NAME = { field: 'No field', coppice: 'No coppice', pasture: 'No pasture', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary', mill: 'No mill', bakehouse: 'No bakehouse',
+const WORK_NAME = { field: 'No field', coppice: 'No coppice', pasture: 'No pasture', wood: 'No camp', quarry: 'No quarry', claypit: 'No clay pit', mine: 'No mine', granary: 'No granary', mill: 'No mill', bakehouse: 'No bakehouse', market: 'No market',
   longhouse: 'No longhouse', tannery: 'No tannery', weaver: 'No weaving shed', smithy: 'No smithy', bloomery: 'No bloomery', bogpit: 'No bog pit', ironmine: 'No iron mine', peatbank: 'No peat bank' };
 function refuse(type, why) { bars.banner(WORK_NAME[type] || 'Not here', why); }
 // Setting something that would pull cottages down: first try it on a copy and see which cottages go.
@@ -1170,7 +1171,7 @@ function withCottages(apply, what, done, refuseWhy) {
   });
   return true;
 }
-const SAY_WHAT = { field: 'this field', coppice: 'this coppice', pasture: 'this pasture', wood: 'the woodcutters', quarry: 'the quarry', claypit: 'the clay pit', mine: 'the copper mine', granary: 'the granary', mill: 'the mill', bakehouse: 'the bakehouse',
+const SAY_WHAT = { field: 'this field', coppice: 'this coppice', pasture: 'this pasture', wood: 'the woodcutters', quarry: 'the quarry', claypit: 'the clay pit', mine: 'the copper mine', granary: 'the granary', mill: 'the mill', bakehouse: 'the bakehouse', market: 'the market',
   longhouse: 'the longhouse', tannery: 'the tannery', weaver: 'the weaving shed', smithy: 'the smithy', bloomery: 'the bloomery', bogpit: 'the bog pit', ironmine: 'the iron mine', peatbank: 'the peat bank' };
 // Red marks over the cottages that would go.
 const markTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d');
@@ -1382,7 +1383,7 @@ function tellAbout(tx, ty) {
   let title = null, line = null;
   const w = st.kind === 'band' ? null : siteAt(st, world, tile);
   const nbHere = (sim.neighbours || []).find(n => { const p = waymarkAt(world, n); return p && Math.abs(tx * world.TILE + world.TILE / 2 - p[0]) < 12 && Math.abs(ty * world.TILE + world.TILE / 2 - (p[1] - 6)) < 12; });
-  const SHOP_SAY = { mill: ['Mill', 'The mill. Grain is ground to flour here.'], bakehouse: ['Bakehouse', 'The bakehouse. Flour is baked into bread here; the oven eats wood.'], tannery: ['Tannery', 'The tannery. Hides become leather here.'], weaver: ['Weaving shed', 'The weaving shed. Wool becomes cloth here.'],
+  const SHOP_SAY = { mill: ['Mill', 'The mill. Grain is ground to flour here.'], bakehouse: ['Bakehouse', 'The bakehouse. Flour is baked into bread here; the oven eats wood.'], market: ['Market', 'The market. Traders buy and sell here, and pedlars come with their packs.'], tannery: ['Tannery', 'The tannery. Hides become leather here.'], weaver: ['Weaving shed', 'The weaving shed. Wool becomes cloth here.'],
     smithy: ['Smithy', 'The smithy. Ore and charcoal become copper here.'] };
   if (nbHere) [title, line] = [nbHere.name, waymarkWords(nbHere)];
   else if (w && w.built && w.type === 'smithy' && w.bloom) [title, line] = w.bloom.built ? ['Smithy and bloomery', 'The smithy and its bloomery. Ore and charcoal become copper and iron here.']

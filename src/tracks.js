@@ -114,7 +114,7 @@ export function footprint(world, thing) {
 }
 
 // A building as it stands, turned to its road: its middle and half sizes (world px), as drawn in art.js.
-const BOX = { granary: [8, 7], mill: [8, 7], bakehouse: [8, 7], longhouse: [20, 8], tannery: [14, 11], weaver: [14, 11], smithy: [17, 11] };
+const BOX = { granary: [8, 7], mill: [8, 7], bakehouse: [8, 7], market: [16, 11], longhouse: [20, 8], tannery: [14, 11], weaver: [14, 11], smithy: [17, 11] };
 export function buildingBox(world, type, tile, rot = 0) {
   const T = world.TILE, x = (tile % world.N + 0.5) * T, y = (Math.floor(tile / world.N) + 0.5) * T, [hx, hy] = BOX[type] || [8, 8];
   return { x, y: BOX[type] && hx >= 14 ? y - T / 2 : y, hx, hy, rot };

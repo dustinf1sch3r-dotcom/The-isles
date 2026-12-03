@@ -7,8 +7,9 @@
 // each it is. Kept goods are never sent. In its hunger years the neighbour asks for food once.
 import { GOODS, MATERIALS, NEED, FUEL, CLOTH_WEAR, TOOL_WEAR, SEASONS, folkOf, needOf, storeTotal, rand } from './sim.js';
 import { newRough, stepRough, roughFolk, roughKinds } from './rough.js';
-import { settleWorld, stepWorld } from './villages.js';
-import { knowInit, stepKnowledge } from './knowledge.js';
+import { settleWorld, stepWorld, LINK_DAYS } from './villages.js';
+import { knowInit, stepKnowledge, isKnown } from './knowledge.js';
+import { mulberry32 } from './rand.js';
 import { stepDaughters, helpedDaughter } from './daughters.js';
 
 export const TRADE_YEAR = 12;     // trade opens from this year (P3)
@@ -469,3 +470,166 @@ export function plentyShort(nb) {
   return { plenty, short };
 }
 export { roughFolk };
+
+// --- the market (Dustin 2026-12-03) ---
+// A market hires traders (a Jobs row) who run the flow of goods on their own: by the player's standing orders per good
+// ("Sell past N", "Buy when under M"), or, on Auto, by the village's own wants (sell past half again its want, buy under
+// four fifths). Each trader carries what one carrier on foot does (by sea, four to a boat); more traders haggle better.
+// Pedlars come to the market from villages we know, now and then, with a good we are short of. Hand runs go on as ever.
+// The pedlars' roll is its own hash, never the sim's rng, so a game without a market runs exactly as before.
+export const MARKET_CREW = 6, MARKET_TRADERS = 4;      // most traders a market takes; the crew it starts with
+export const MARKET_FOLK = 80;                          // folk before a market may be raised (and trade open)
+export const MARKET_SELL = 1.5, MARKET_BUY = 0.8;      // Auto: sell past this share of the want, buy under this
+const PEDLAR_CHANCE = 0.35;
+export const MARKET_STEPS = [0, 5, 10, 20, 30, 40, 60, 80, 120, 160, 240];
+// goods the market deals in (milk and wild food do not keep for the road)
+export const marketGoods = () => Object.keys(BASE).filter(g => g !== 'milk' && g !== 'wild');
+export const hasMarket = st => !!st && (st.buildings || []).some(b => b.type === 'market' && b.built);
+export function marketOf(state) {
+  const T = state.trade || (state.trade = newTrade());
+  if (!T.market) T.market = { auto: true, orders: {}, last: [] };
+  if (!T.market.orders) T.market.orders = {};
+  if (!T.market.last) T.market.last = [];
+  return T.market;
+}
+// set one standing order: kind 'sell' or 'buy', n a number or null (off)
+export function setOrder(state, g, kind, n) {
+  const M = marketOf(state), o = M.orders[g] || (M.orders[g] = {});
+  if (n == null || !(n >= 0)) delete o[kind]; else o[kind] = Math.round(n);
+  if (o.sell == null && o.buy == null) delete M.orders[g];
+}
+// What the traders would sell and buy now: [{ g, n }] each, most pressing first.
+export function marketPlan(state, st) {
+  const M = marketOf(state), sells = [], buys = [];
+  for (const g of marketGoods()) {
+    const have = st.store[g] || 0, can = sendable(state, st, g);
+    if (M.auto) {
+      const sh = shareOf(st, g);
+      if (sh > MARKET_SELL && can >= 1 && !PERISH_SELL_NO[g]) sells.push({ g, n: Math.min(can, (holdOf(st, g) - wantOf(st, g) * 1.2) / weight(g)), k: sh });
+      else if (sh < MARKET_BUY && !PERISH[g] && (!POOL[g] || g === 'grain' || g === 'tools')) buys.push({ g, n: Math.max(0, (wantOf(st, g) - holdOf(st, g)) / weight(g)), k: sh });
+    } else {
+      const o = M.orders[g];
+      if (!o) continue;
+      if (o.sell != null && have > o.sell && can >= 1) sells.push({ g, n: Math.min(can, have - o.sell), k: have / Math.max(1, o.sell) });
+      if (o.buy != null && have < o.buy) buys.push({ g, n: o.buy - have, k: have / Math.max(1, o.buy) });
+    }
+  }
+  return { sells: sells.filter(x => x.n >= 1).sort((a, b) => b.k - a.k), buys: buys.filter(x => x.n >= 1).sort((a, b) => a.k - b.k) };
+}
+const PERISH_SELL_NO = { milk: 1, wild: 1 };
+// villages the traders and pedlars deal with: known, alive, within reach, back within the season
+function marketPartners(state) {
+  return (state.neighbours || []).filter(nb => !nb.dead && !nb.far && nb.days != null && nb.days <= LINK_DAYS && !twoSeasons(nb) && isKnown(state, nb));
+}
+// The reeve's word on the market panel: the good most short and the one most spare.
+export function marketAdvice(state, st) {
+  const gs = marketGoods().filter(g => !POOL[g] || g === 'grain' || g === 'tools');
+  const short = gs.filter(g => shareOf(st, g) < 1).sort((a, b) => shareOf(st, a) - shareOf(st, b))[0];
+  const spare = gs.filter(g => sendable(state, st, g) >= 5 && shareOf(st, g) > 1.2).sort((a, b) => shareOf(st, b) - shareOf(st, a))[0];
+  if (!short && !spare) return 'The reeve would leave the market be: nothing runs short, nothing piles up.';
+  if (!short) return `The reeve would sell ${GOOD_NAMES[spare]}; nothing runs short.`;
+  if (!spare) return `The reeve would buy ${GOOD_NAMES[short]}, but has little to spare for it.`;
+  return `The reeve would buy ${GOOD_NAMES[short]} and sell ${GOOD_NAMES[spare]}.`;
+}
+// The season at the market: the traders' deals, then perhaps a pedlar. traders: the hands the board gave.
+export function stepMarket(state, st, traders) {
+  const T = state.trade;
+  if (!T || !T.open || !hasMarket(st)) return;
+  const M = marketOf(state), season = state.season;
+  M.last = []; M.lastAt = state.year * 4 + season;
+  for (const b of st.buildings) if (b.type === 'market' && b.built) b.hands = traders;   // the folk stand at the stalls (folk.js)
+  const y = st.year; y.tradeIn = y.tradeIn || {}; y.tradeOut = y.tradeOut || {};
+  const bonus = 1 + 0.10 * Math.min(traders, MARKET_CREW) / MARKET_CREW;
+  const partners = marketPartners(state).filter(nb => !shutWhy(nb, season, st));
+  const moveIn = (g, n) => { st.store[g] = (st.store[g] || 0) + n; y.tradeIn[g] = (y.tradeIn[g] || 0) + n; };
+  const moveOut = (g, n) => { st.store[g] -= n; y.tradeOut[g] = (y.tradeOut[g] || 0) + n; };
+  // one deal: give up to n of `give` to nb for `get` (want: the most of `get` worth having), with h traders
+  const deal = (nb, give, n, get, want, who) => {
+    const loss = keepOf(nb);
+    n = Math.floor(Math.min(n, sendable(state, st, give)));
+    if (n < 1) return 0;
+    if (want != null) {   // buying: send no more than brings in what is wanted
+      const d = offer(nb, give, n * (PERISH[give] ? loss : 1), get);
+      const back = d.back * bonus * (PERISH[get] ? loss : 1);
+      if (back <= 0) return 0;
+      if (back > want) n = Math.max(1, Math.floor(n * want / back));
+    }
+    const o = offer(nb, give, n * (PERISH[give] ? loss : 1), get, false);
+    if (o.took <= 0) return 0;
+    const sent = Math.min(n, PERISH[give] ? o.took / loss : o.took);
+    const extra = Math.min(o.back * (bonus - 1), Math.max(0, (nb.store[get] || 0) - 0));
+    nb.store[get] -= extra;
+    const got = (o.back + extra) * (PERISH[get] ? loss : 1);
+    moveOut(give, sent); moveIn(get, got);
+    nb.ranYear = state.year;
+    M.last.push({ who, to: nb.id, name: nb.name, give, n: Math.round(sent), get, m: Math.round(got) });
+    return sent;
+  };
+  let hands = Math.max(0, traders);
+  if (hands >= 1 && partners.length) {
+    const plan = marketPlan(state, st);
+    // what to pay with when buying and nothing is set to sell: the good held most past its want
+    const payWith = (not, nb) => marketGoods().filter(g => g !== not && !PERISH[g] && sendable(state, st, g) >= 3 && shareOf(st, g) > 1 && scarcity(nb, g) >= 0.7)
+      .sort((a, b) => shareOf(st, b) - shareOf(st, a))[0];
+    const pairs = [];
+    const buys = plan.buys.slice(), sells = plan.sells.slice();
+    for (const b of buys) {
+      // the partner with most of it to spare
+      const nb = partners.filter(v => spareOf(v, b.g) >= 2).sort((p, q) => spareOf(q, b.g) - spareOf(p, b.g))[0];
+      if (!nb) continue;
+      const s = sells.find(x => x.g !== b.g && x.n >= 1 && scarcity(nb, x.g) >= 0.7);
+      const give = s ? s.g : payWith(b.g, nb);
+      if (!give) continue;
+      pairs.push({ nb, give, n: s ? s.n : sendable(state, st, give) * 0.5, get: b.g, want: b.n, s });
+      if (s) s.n = 0;
+    }
+    for (const s of sells) if (s.n >= 1) {
+      // sell to whoever values it most, for what we are least well off in that they can spare
+      const nb = partners.filter(v => scarcity(v, s.g) >= 0.7).sort((p, q) => worth(q, s.g) - worth(p, s.g))[0];
+      if (!nb) continue;
+      const get = marketGoods().filter(g => g !== s.g && !PERISH[g] && spareOf(nb, g) >= 2 && shareOf(st, g) < MARKET_SELL).sort((a, b) => shareOf(st, a) - shareOf(st, b))[0];
+      if (!get) continue;
+      pairs.push({ nb, give: s.g, n: s.n, get, want: null });
+    }
+    for (const p of pairs) {
+      if (hands < 1) break;
+      const per = p.nb.way === 'sea' ? loadOf(p.nb, season) / BOAT_HANDS : loadOf(p.nb, season);
+      const h = Math.min(hands, Math.ceil(p.n / per));
+      const n = Math.min(p.n, p.nb.way === 'sea' ? Math.floor(h / BOAT_HANDS) * loadOf(p.nb, season) : h * per);
+      if (n < 1) continue;
+      if (deal(p.nb, p.give, n, p.get, p.want, 'traders') > 0) hands -= h;
+    }
+  }
+  // a pedlar, about a season in three but winter, from a village we know, with a good we are short of
+  const roll = mulberry32(((state.seed >>> 0) ^ Math.imul(state.year * 4 + season + 1, 0x9e3779b1)) >>> 0);
+  roll();
+  if (season !== 3 && roll() < PEDLAR_CHANCE) {
+    const from = marketPartners(state);
+    const nb = from.length ? from[Math.floor(roll() * from.length)] : null;
+    if (nb) {
+      const g = marketGoods().filter(x => !PERISH[x] && shareOf(st, x) < 1 && spareOf(nb, x) >= 2).sort((a, b) => shareOf(st, a) - shareOf(st, b))[0];
+      if (g) {
+        const want = Math.min(10 + 2 * Math.min(traders, MARKET_CREW), spareOf(nb, g), Math.max(2, (wantOf(st, g) - holdOf(st, g)) / weight(g)));
+        const pay = marketGoods().filter(x => x !== g && !PERISH[x] && sendable(state, st, x) >= 2 && scarcity(nb, x) >= 0.7).sort((a, b) => shareOf(st, b) - shareOf(st, a))[0];
+        if (pay && want >= 1) {
+          const d = offer(nb, pay, sendable(state, st, pay), g);
+          if (d.back > 0) {
+            const n = Math.max(1, Math.min(sendable(state, st, pay), d.took * Math.min(1, want / d.back)));
+            const o = offer(nb, pay, n, g, false);
+            if (o.took > 0) {
+              moveOut(pay, o.took); moveIn(g, o.back);
+              M.pedlars = (M.pedlars || 0) + 1;
+              M.last.push({ who: 'pedlar', to: nb.id, name: nb.name, give: pay, n: Math.round(o.took), get: g, m: Math.round(o.back) });
+            }
+          }
+        }
+      }
+    }
+  }
+  M.moved = (M.moved || 0) + M.last.reduce((a, d) => a + d.n + d.m, 0);
+}
+// The market's season in words, one line.
+export function marketWords(M) {
+  if (!M || !M.last || !M.last.length) return 'Last season: nothing changed hands at the market.';
+  return 'Last season: ' + M.last.map(d => `${d.who === 'pedlar' ? 'a pedlar from ' + d.name + ' brought' : 'traders got'} ${Math.max(1, d.m)} ${GOOD_NAMES[d.get]} for ${Math.max(1, d.n)} ${GOOD_NAMES[d.give]}${d.who === 'pedlar' ? '' : ' at ' + d.name}`).join('; ') + '.';
+}

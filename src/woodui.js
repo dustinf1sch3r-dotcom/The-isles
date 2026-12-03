@@ -197,6 +197,8 @@ ${H} .trade .vil, ${H} .trade .newrun { margin-top: ${P}px; }
 ${H} .trade .vil.ruin { color: ${faint}; }
 ${H} .trade .news p, ${H} .folk .news p { margin: 0; }
 ${H} .trade .keep { gap: 0 8px; }
+${H} .trade .mgrid { row-gap: 0; }
+${H} .trade .mgrid > span { min-height: ${P}px; line-height: ${P}px; }
 ${H} .folk .mbar { height: 10px; padding: 6px 0; margin: 0; border: 0; background: #2a1a0e content-box; box-sizing: content-box; }
 ${H} .folk .prop { margin-top: 0; min-height: ${P}px; align-items: flex-start; }
 ${H} .folk .toggle { margin-top: ${P}px; }

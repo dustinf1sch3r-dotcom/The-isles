@@ -11,7 +11,7 @@ const WALK = 16, AMBLE = 5;
 const CARRY_PACE = 36; // carriers on the road to the neighbour, art px a second at most
 // the round of a working day: hours at the work, then home a while, the walk both ways between (seconds)
 const AT_WORK = 24, AT_HOME = 7;
-const COMMUTE = new Set(['field', 'wood', 'quarry', 'claypit', 'mine', 'tannery', 'weaver', 'smithy', 'fish']); // art px a second
+const COMMUTE = new Set(['field', 'wood', 'quarry', 'claypit', 'mine', 'tannery', 'weaver', 'smithy', 'market', 'fish']); // art px a second
 // a sheep's row: its coat by its number (about 1 in 6 brown, 1 in 10 black); one fleece the year round
 // (Dustin 2026-12-02); rows are folkRow(coat, 0)
 const sheepRow = (n, season) => { const h = hash(n, 31); return folkRow(h < 0.1 ? 2 : h < 0.27 ? 1 : 0, 0, false, false); };
@@ -19,12 +19,14 @@ const POSE = Object.fromEntries(FOLK_POSES.map((p, i) => [p, i * FOLK_FRAMES]));
 // what each work wears: a straw hat in the fields, a leather apron at the forge and the tannery, a cap at the boats, a spear for the hunt
 const OUTFIT = { field: 1, smithy: 2, tannery: 2, fish: 3, hunt: 4 };
 const STEP = [1, 2, 3, 0]; // the walk: one foot out, passing, the other out, passing
-const WORKSHOPS = { tannery: 'scrape', weaver: 'loom', smithy: 'hammer' };
+const WORKSHOPS = { tannery: 'scrape', weaver: 'loom', smithy: 'hammer', market: 'idle' };
 // where the crew of each workshop stands, as drawn in art.js before the building is turned to its road:
 // [x, y from the yard's centre (the tile's centre, 8 px up), pose, facing], in the order hands are taken on
 const STATIONS = {
   weaver: [[3, 4, 'loomBare', -1], [4, 9, 'loomBare', 1], [-3, 10, 'reap', -1], [9, 11, 'loomBare', 1], [-10, 11, 'reap', 1]],
   tannery: [[-2, 9, 'scrapeBare', -1], [4, 4, 'reap', 1], [8, 9, 'scrapeBare', -1], [10, 1, 'reap', -1], [-13, 9, 'scrapeBare', 1]],
+  // traders behind the counters, and one by the cross (blocks.js MARKET_STALLS)
+  market: [[7, -2, 'idle', -1], [11, 8, 'idle', -1], [-6, 11, 'idle', 1], [4, 3, 'idle', -1], [9, -2, 'idle', 1], [-3, 11, 'idle', -1]],
   smithy: [[-8, 8, 'hammerBare', 1], [-1, 5, 'scrapeBare', -1], [9, 0, 'hoe', -1], [5, 12, 'reap', -1], [-11, 3, 'idle', 1]],
 };
 const DIG = { quarry: 'pick', claypit: 'pick', mine: 'pick', peatbank: 'hoe' };
