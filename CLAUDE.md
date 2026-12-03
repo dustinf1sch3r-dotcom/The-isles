@@ -5,8 +5,8 @@ Read this instead of re-reading the codebase. README.md has the player-facing su
 ## The game
 
 A tribal band or village grows, over generations, into a settled realm and then a kingdom.
-Managed at tribe or nation scale: population is counted in aggregate (age bands), never as
-households, families or named folk. Three starts: farming village, fishing hamlet, wandering
+Managed at tribe or nation scale: population is counted in families (REVAMP 2026-12-03, see 'Revamp rules'): each family has a named head,
+members in age bands, a clan, a class, a profession and its own store; no one else is named. Three starts: farming village, fishing hamlet, wandering
 band (hunts over its grounds, may settle and found a village). New games begin on the region map (two isles):
 the player picks a village site and a start, and the 96x96 home map is that site's own land. `?seed=N` picks the
 region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no site: that start's marked site).
@@ -171,7 +171,7 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 ## Design decisions Dustin has approved (keep to them)
 
 - One tick per season, 4 a year; pause and 1x/2x/4x. Harvest in autumn, lean winter.
-- Light control: the player places fields, works and buildings and sets rations; births, deaths,
+- (Superseded by 'Revamp rules' for control, stores, map size, pace, reeve.) Light control: the player places fields, works and buildings and sets rations; births, deaths,
   harvests and houses run on their own. A field is an uneven strip of ~12 tiles following the roads.
 - Growth target: a well-tended village doubles in ~20 years (70, ~150 by y20, ~300 by y40);
   left alone it grows a little (~100) and levels off. simcheck holds these targets.
@@ -432,3 +432,23 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   in a long thread, because a long thread grows the context and cache use. A new thread reads this
   file and the in-flight memory note instead of re-reading the codebase or old chats, so bring both
   up to date before a thread ends.
+
+## Revamp rules (Dustin 2026-12-03, these win over older lines above)
+
+Design doc: https://claude.ai/artifact/7k3gAdnwb2uEdpuHoBy5qA (families revamp, phased roadmap; phase 1 = region, fog, headman).
+- Families: counted in families with a named head (only heads named), age bands, clan, class, profession, own store.
+  New families branch off with part of the wealth and stay in the father's clan; clans split when too big.
+- Stores: no village store. Families and clans keep their own goods; the headman keeps a treasury from the grain due
+  every family pays; goods change hands at a local market. Money ladder: grain first, silver later.
+- Control: you are the headman, a unit you walk (right-click to walk; left-click places and tells), on foot first, a horse
+  later. You lay out land and work. No job board: a family panel shows each family's working hands and you give them a
+  profession. Births, deaths, harvests and branching run on their own. People don't change work unless forced.
+- Reeve unlocks at 600 villagers. Stewards and the old jobs board are gone.
+- Map: the home region is 384x384 tiles, one isle cut from the region generator, in chunks, under fog; the headman
+  sees 6 tiles, more from hills. Other villages lie beyond on the living map.
+- Pace: the economy ticks once a season; the game is slowed down a lot for exploring; units move in real time between ticks.
+- Growth target kept (70, ~150 by y20, ~300 by y40), to be re-tuned for the family sim.
+- Daughters become satellite villages founded by families sent to distant resources; a clan with low loyalty may leave.
+- Overthrow (loyalty too low) is game over. Inheritance: the headman's heir rules after him.
+- No icons and period wording kept ('standing', 'freeman', 'craft' on screen).
+- Phase 1 build: fresh branch from main; the old village keeps running underneath until phase 2 replaces it.
