@@ -12,6 +12,8 @@
 //   state.market          optional { price(good), settle(state) }; settle runs each season after work and before
 //                         eating, in place of the plain swap below (localSwap), which stands in until the market exists.
 import { makeRng } from '../rand.js';
+import { makeMarket } from './market.js';
+import { happinessFromGoods } from './goods.js';
 
 export const BANDS = ['Babes', 'Children', 'Grown', 'Older', 'Elders'];
 export const LABOUR = [0, 0.3, 1, 1, 0.3];
@@ -130,6 +132,7 @@ export function newTribe(seed, kind = 'farm') {
   headmanFamily(state).bands[2] += 2; headmanFamily(state).bands[1] += 1;
   headmanFamily(state).head.age = 34;
   state.families.forEach(f => { f.wealth = wealthOf(state, f); f.size = folkOf(f); f.class = CLASSES[f.cls]; });
+  state.market = makeMarket(state, { give, take });
   return state;
 }
 
@@ -255,6 +258,7 @@ export function stepTribe(state) {
     if (s === 3 && f.warm < 1) { h -= (1 - f.warm) * 30; f.why.push('cold'); }
     if (f.clad < 1) { h -= (1 - f.clad) * 15; f.why.push('in rags'); }
     h += f.cls * 3;
+    if (state.market) { const g = happinessFromGoods(f, state.market); h += g; if (g < -5) f.why.push('wants goods'); }
     if (f.idle) h -= 5;
     f.happy += (Math.max(0, Math.min(100, h)) - f.happy) / 3;
     const pull = f.happy - (state.dues - DUES) * 150 + (f.gift || 0);
@@ -420,5 +424,6 @@ export function saveTribe(state) {
 export function loadTribe(data) {
   const s = JSON.parse(JSON.stringify(data));
   s.rng = makeRng(s.seedNow); s.nameRng = makeRng(s.seedNow + 1);
+  s.market = makeMarket(s, { give, take });
   return s;
 }
