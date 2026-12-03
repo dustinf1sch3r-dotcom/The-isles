@@ -37,6 +37,8 @@ html body .fp { font-size: 16px; }
 html body .fp .cls { color: #dcc597; font-style: italic; white-space: nowrap; margin-left: 8px; }
 html body .fp .row .g { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html body .fp .tip { cursor: help; }
+html body .fptip .th { font-weight: bold; }
+html body .fptip .th.up { color: #b9e08a; } html body .fptip .th.down { color: #ff9a7a; } html body .fptip .dim { color: #c8ae7e; }
 html body .fptip { position: fixed; z-index: 50; max-width: 300px; padding: 6px 10px; background: #3a2817; color: #f3e6c6;
   border: 2px solid #1a110a; box-shadow: 0 3px 8px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,225,175,.2);
   font: 15px/${P}px Alegreya, Georgia, serif; text-shadow: 0 1px 0 #1a110a; pointer-events: none; display: none; }
@@ -51,21 +53,26 @@ function skillWhy(f) {
   const yrs = Math.round(f.skill / 0.04);
   return `About ${yrs} years at this work. Skill grows each year worked; a family set to new work starts over.`;
 }
+// Tooltips are small pieces of markup: a heading of what is met and one of what is wanting.
+const tipList = (head, items, cls) => items.length ? `<div class="th ${cls}">${head}</div><div>${items.map(cap).join(', ')}</div>` : '';
 function moodWhy(f) {
-  const r = (f.why || []).filter(w => w !== 'wants goods');
+  const met = [], want = [];
+  (f.fed >= 1 ? met : want).push(f.fed >= 1 ? 'enough food' : 'food (hungry)');
+  if (f.warm != null) (f.warm >= 1 ? met : want).push(f.warm >= 1 ? 'firewood' : 'firewood (cold)');
+  if (f.clad != null) (f.clad >= 1 ? met : want).push(f.clad >= 1 ? 'clothes' : 'clothes (in rags)');
   const g = f.goodsWhy || {};
-  const lack = Object.keys(g).filter(k => g[k].d < 0).map(k => GOOD_WORD[k] || k);
-  const glad = Object.keys(g).filter(k => g[k].d > 0).map(k => GOOD_WORD[k] || k);
-  if (lack.length) r.push('lacks ' + lack.join(', '));
-  if (glad.length) r.push('pleased with ' + glad.join(', '));
-  return r.length ? 'Why: ' + r.join('; ') + '.' : 'Nothing much troubles or pleases them.';
+  for (const k in g) {
+    if (k === 'wheat' || (k === 'clothing' && f.clad < 1)) continue;
+    (g[k].got && g[k].d >= 0 ? met : want).push(GOOD_WORD[k] || k);
+  }
+  return tipList('Needs met', met, 'up') + tipList('Wanting', want, 'down') || 'Nothing much troubles or pleases them.';
 }
 function loyalWhy(state, f) {
-  const r = [`follows their mood (${happyWord(f.happy)})`];
-  if (state.dues > 0.1) r.push('dues heavier than a tenth');
-  else if (state.dues < 0.1) r.push('dues lighter than a tenth');
-  if ((f.gift || 0) > 1) r.push('your gifts remembered');
-  return 'Loyalty ' + r.join('; ') + '. It moves slowly toward their mood.';
+  const up = [], down = [];
+  (f.happy >= 50 ? up : down).push(`their mood (${happyWord(f.happy)})`);
+  if (state.dues > 0.1) down.push('dues heavier than a tenth'); else if (state.dues < 0.1) up.push('dues lighter than a tenth');
+  if ((f.gift || 0) > 1) up.push('your gifts');
+  return tipList('Drawing them to you', up, 'up') + tipList('Pulling them away', down, 'down') + '<div class="dim">Loyalty moves slowly toward their mood.</div>';
 }
 
 export function mountFamilyPanel(el, state, { onChange } = {}) {
@@ -83,7 +90,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     hideTip(); if (!t) return;
     tipOn = t;
     tipT = setTimeout(() => {
-      tip.textContent = t.dataset.tip; tip.style.display = 'block';
+      tip.innerHTML = t.dataset.tip; tip.style.display = 'block';
       const w = tip.offsetWidth, h = tip.offsetHeight;
       tip.style.left = Math.max(4, Math.min(innerWidth - w - 4, mx - w / 2)) + 'px';
       tip.style.top = (my + h + 24 > innerHeight ? my - h - 12 : my + 18) + 'px';
