@@ -843,7 +843,7 @@ const folk = makeFolk(THREE, scene, world, { dockZ: ISO ? DOCK_Z : 0, homes: () 
 // the living map: the region round home, its villages and the fog, seen by zooming out past the whole home map (M)
 const living = ISO && region && world.site != null && !VISIT ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view }) : null;
 // the seamless world: the live villages round home drawn close up where the view is (patches.js)
-const patches = living ? makePatches(THREE, scene, { seed, g: region, toData: living.toData, wy, patch: (m, kind) => seasons.patch(m, kind), SIZE, N: world.N, TILE: world.TILE, home: region.sites[world.site], seenMask: Know.seenMask, knownRev: Know.knownRev }) : null;
+const patches = living ? makePatches(THREE, scene, { seed, g: region, toData: living.toData, wy, patch: (m, kind) => seasons.patch(m, kind), SIZE, N: world.N, TILE: world.TILE, home: region.sites[world.site], seenMask: Know.seenMask, knownRev: Know.knownRev, roads: world.roads }) : null;
 const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
 let W = 1, H = 1;
 const ISO_A = 4;                                  // screen px per art px along the ground's x at zoom 1

@@ -87,6 +87,18 @@ export function makePatches(THREE, scene, o) {
   // the full-size canvases drawGround keeps on a world: let them go
   const forget = world => { for (const k of ['_terrain', '_groundBase', '_depBase']) if (world[k]) { if (world[k].width) free(world[k]); delete world[k]; } };
 
+  // a point's distance from any of the lines (ways), each { w, pts }
+  const offWays = (ways, x, y, m = 4) => ways.every(r => { const p = r.pts; for (let i = 0; i < p.length - 1; i++) { const [ax, ay] = p[i], [bx, by] = p[i + 1], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1;
+    const u = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L)); if (Math.hypot(ax + dx * u - x, ay + dy * u - y) < (r.w || 4) / 2 + m) return false; } return true; });
+  // the home's main roads carry on past its edge toward the villages they lead to (Dustin 2026-12-02: no road to
+  // nowhere): from where each leaves the home map, a wandering line to that village, in data units
+  const onward = (o.roads || []).filter(r => r.kind === 'road' && r.to != null && g.sites[r.to]).map(r => {
+    const a = r.pts[r.pts.length - 1], [bx, by] = toData(g.sites[r.to].x + 0.5, g.sites[r.to].y + 0.5);
+    const L = Math.hypot(bx - a[0], by - a[1]), n = Math.max(2, Math.ceil(L / 48)), nx = -(by - a[1]) / (L || 1), ny = (bx - a[0]) / (L || 1);
+    const pts = [];
+    for (let k = 0; k <= n; k++) { const t = k / n, wob = k && k < n ? Math.sin(t * 9 + r.to) * 22 + Math.sin(t * 23 + r.to * 3) * 8 : 0; pts.push([a[0] + (bx - a[0]) * t + nx * wob, a[1] + (by - a[1]) * t + ny * wob]); }
+    return { kind: 'road', w: 9, pts };
+  });
   // trees: instanced upright cutouts, as the home map's; `skip` says which not to draw
   function plantTrees(E, world, skip) {
     for (const m of E.trees) { E.group.remove(m); m.geometry.dispose(); m.material.dispose(); }
@@ -139,7 +151,8 @@ export function makePatches(THREE, scene, o) {
     if (mill && state.start === 'farm') items.push(...windmillTower(mill.x, mill.y));
     E.blocks.set(items.filter(it => inMask(it.x, it.y)));
     const felled = st.felled || {};
-    plantTrees(E, world, t => { const j = Math.floor(t.y / T) * N + Math.floor(t.x / T); return j in felled || taken.has(j) || near(world, t.x, t.y + 2) || spots.some(h => Math.abs(h.x - t.x) < 12 && Math.abs(h.y - t.y) < 12); });
+    const ways = [...(st.tracks || []), ...(world.roads || [])];
+    plantTrees(E, world, t => { const j = Math.floor(t.y / T) * N + Math.floor(t.x / T); return j in felled || !offWays(ways, t.x, t.y) || taken.has(j) || near(world, t.x, t.y + 2) || spots.some(h => Math.abs(h.x - t.x) < 12 && Math.abs(h.y - t.y) < 12); });
   }
 
   const keyOf = (state, nb) => [Math.round((nb.acres || 0)), Math.round((nb.flock || 0) / 8), nb.houses || 0, Math.round(nb.bands.reduce((a, b) => a + b, 0) / 20)].join('.');
@@ -164,11 +177,14 @@ export function makePatches(THREE, scene, o) {
   // a square of wild land: its ground, deposits and trees, drawn once (again when the fog lifts or a village comes)
   function drawSquare(E, vills) {
     const world = E.world;
-    const [gc, wc] = withRes(2, () => [drawGround(world, { iso: true, town: false, paths: [], tracks: [], foot: [] }), drawWorks(world, null, 1, undefined, { iso: true })]);
+    const [ox0, oy0] = offOf(E.c);
+    world.roads = onward.map(r => ({ ...r, pts: r.pts.map(([x, y]) => [x - ox0, y - oy0]) }));
+    world.plaza = { x: -9999, y: -9999, r: 8 };   // no plaza on wild land (drawn off the map)
+    const [gc, wc] = withRes(2, () => [drawGround(world, { iso: true, town: true, paths: [], tracks: [], foot: [] }), drawWorks(world, null, 1, undefined, { iso: true })]);
     dropMesh(E, E.ground); E.ground = plane(cut([gc, wc], E.M), E.M, -1); E.group.add(E.ground);
     free(gc); free(wc); forget(world);
     const [ox, oy] = offOf(E.c), R = (RV - 2) * TILE;
-    plantTrees(E, world, t => near(world, t.x, t.y + 2) || vills.some(v => Math.hypot(t.x + ox - v[0], t.y + oy - v[1]) < R));
+    plantTrees(E, world, t => near(world, t.x, t.y + 2) || !offWays(world.roads, t.x, t.y, 6) || vills.some(v => Math.hypot(t.x + ox - v[0], t.y + oy - v[1]) < R));
   }
   function make(key, c, nb, mask, build) {
     const E = { key, c, nb, trees: [], ground: null, fields: null };
