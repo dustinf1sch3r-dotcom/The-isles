@@ -36,6 +36,10 @@ html body .fp, html body .fp button, html body .fp select, html body .fp h3 { fo
 html body .fp { font-size: 16px; }
 html body .fp .cls { color: #dcc597; font-style: italic; white-space: nowrap; margin-left: 8px; }
 html body .fp .row .g { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html body .fp .tip { cursor: help; }
+html body .fptip { position: fixed; z-index: 50; max-width: 300px; padding: 6px 10px; background: #3a2817; color: #f3e6c6;
+  border: 2px solid #1a110a; box-shadow: 0 3px 8px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,225,175,.2);
+  font: 15px/${P}px Alegreya, Georgia, serif; text-shadow: 0 1px 0 #1a110a; pointer-events: none; display: none; }
 html body .fp .lbl { color: #ffdf8e; font-weight: bold; }
 html body .fp .selw { position: relative; display: inline-block; }
 html body .fp .selw::after { content: '▾'; position: absolute; right: 7px; top: 0; line-height: ${P}px; color: #ffdf8e; pointer-events: none; }
@@ -48,7 +52,7 @@ function skillWhy(f) {
   return `About ${yrs} years at this work. Skill grows each year worked; a family set to new work starts over.`;
 }
 function moodWhy(f) {
-  const r = [...(f.why || [])];
+  const r = (f.why || []).filter(w => w !== 'wants goods');
   const g = f.goodsWhy || {};
   const lack = Object.keys(g).filter(k => g[k].d < 0).map(k => GOOD_WORD[k] || k);
   const glad = Object.keys(g).filter(k => g[k].d > 0).map(k => GOOD_WORD[k] || k);
@@ -67,6 +71,26 @@ function loyalWhy(state, f) {
 export function mountFamilyPanel(el, state, { onChange } = {}) {
   if (!styled) { const s = document.createElement('style'); s.textContent = CSS; document.head.appendChild(s); styled = true; }
   el.classList.add('fp');
+  // a slow tooltip: shown after the pointer rests 3 s on a word that carries data-tip
+  const TIP_DELAY = 3000;
+  const tip = document.createElement('div'); tip.className = 'fptip'; document.body.appendChild(tip);
+  let tipT = 0, tipOn = null, mx = 0, my = 0;
+  const hideTip = () => { clearTimeout(tipT); tipOn = null; tip.style.display = 'none'; };
+  el.addEventListener('mousemove', e => { mx = e.clientX; my = e.clientY; });
+  el.addEventListener('mouseover', e => {
+    const t = e.target.closest('[data-tip]');
+    if (t === tipOn) return;
+    hideTip(); if (!t) return;
+    tipOn = t;
+    tipT = setTimeout(() => {
+      tip.textContent = t.dataset.tip; tip.style.display = 'block';
+      const w = tip.offsetWidth, h = tip.offsetHeight;
+      tip.style.left = Math.max(4, Math.min(innerWidth - w - 4, mx - w / 2)) + 'px';
+      tip.style.top = (my + h + 24 > innerHeight ? my - h - 12 : my + 18) + 'px';
+    }, TIP_DELAY);
+  });
+  el.addEventListener('mouseleave', hideTip);
+  el.addEventListener('scroll', hideTip);
   const changed = () => { onChange && onChange(); refresh(); };
 
   el.addEventListener('click', e => {
@@ -91,11 +115,12 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
         <span class="cls">${esc(cap(f.class || 'peasant'))}</span></div>
       <div class="row"><span class="g">${f.size ?? 0} folk, ${handsOf(f)} hand${handsOf(f) === 1 ? '' : 's'}${helpersOf(f) ? `, ${helpersOf(f)} helping` : ''}${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</span>
         <span class="selw"><select class="btn" data-fam="${f.id}" title="The family's work">${opts}</select></span></div>
-      <div class="ln"><span title="${esc(skillWhy(f))}"><b class="lbl">Skill</b> ${skillWord(f.skill)}</span>&ensp;<span title="${esc(moodWhy(f))}"><b class="lbl">Mood</b> ${happyWord(f.happy)}</span>&ensp;<span title="${esc(loyalWhy(state, f))}"><b class="lbl">Loyalty</b> ${loyalWord(f.loyal)}</span></div>
+      <div class="ln"><span class="tip" data-tip="${esc(skillWhy(f))}"><b class="lbl">Skill</b> ${skillWord(f.skill)}</span>&ensp;<span class="tip" data-tip="${esc(moodWhy(f))}"><b class="lbl">Mood</b> ${happyWord(f.happy)}</span>&ensp;<span class="tip" data-tip="${esc(loyalWhy(state, f))}"><b class="lbl">Loyalty</b> ${loyalWord(f.loyal)}</span></div>
       <div class="ln dim"><b class="lbl">Store</b> ${goods}</div></div>`;
   }
 
   function refresh() {
+    hideTip();
     const head = headmanFamily(state), pct = Math.round(state.dues * 100);
     const clans = [...state.clans].sort((a, b) => (b.id === head?.clan) - (a.id === head?.clan));
     let h = `<h3>The tribe</h3>
