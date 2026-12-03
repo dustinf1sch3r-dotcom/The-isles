@@ -224,6 +224,24 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
     return { ex: btoa(b), x: Math.round(man.x), y: Math.round(man.y), enc: enc.save() };
   }
   const bounds = { x0, y0: x0, x1: x0 + RN * TILE, y1: x0 + RN * TILE };
-  const rightClick = (x, y) => enc.pick(x, y) || (enc.clear(), walkTo(x, y));
-  return { update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
+  // fog: true where the land is not yet explored
+  const fogAt = (x, y) => { const [u, v] = tileOf(x, y); return u >= 0 && v >= 0 && u < RN && v < RN && !explored[idx(u, v)]; };
+  // a walk into the fog: if the tile itself is shut (sea, crag), the nearest open tile round it
+  function walkNear(x, y) {
+    if (walkTo(x, y)) return true;
+    const [gu, gv] = tileOf(x, y);
+    for (let r = 1; r <= 6; r++) for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) {
+      if (Math.max(Math.abs(a), Math.abs(b)) !== r) continue; const u = gu + a, v = gv + b;
+      if (u < 0 || v < 0 || u >= RN || v >= RN || cost(idx(u, v)) === Infinity) continue;
+      if (walkTo((u - OFF + 0.5) * TILE, (v - OFF + 0.5) * TILE)) return true;
+    }
+    return false;
+  }
+  const rightClick = (x, y) => enc.pick(x, y) || (enc.clear(), fogAt(x, y) ? walkNear(x, y) : walkTo(x, y));
+  // the headman's line (roadmap phase 2 hangs the families on this): gen 1 the first, +1 each heir
+  const headman = { get name() { return enc.state.name; }, set name(n) { enc.state.name = n; },
+    get heirs() { return enc.state.heirs; }, get gen() { return enc.state.heirs + 1; } };
+  const onHeadmanFalls = cb => enc.onFalls(cb);
+  const deliver = st => enc.deliver(st && st.store);
+  return { fogAt, headman, onHeadmanFalls, deliver, update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
 }

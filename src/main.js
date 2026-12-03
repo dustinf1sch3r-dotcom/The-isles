@@ -96,7 +96,7 @@ function loadSim() {
   const d = peekSave();
   return d && (d.site ?? null) === site ? upgrade(d, homeWorld) : null;
 }
-let rv = null;   // the revamp's region, fog and headman (?revamp=1)
+let rv = null, rvStore = null;   // the revamp's region, fog and headman (?revamp=1)
 function saveSim() { if (rv) sim.revamp = rv.save(); try { localStorage.setItem(SAVE, JSON.stringify(sim)); } catch (e) { /* storage off */ } }
 let sim = loadSim();
 // No save: start as asked in the address, or show the start screen over a farming village for now.
@@ -1035,7 +1035,8 @@ const up = e => {
   if (wasTap && !choosing && !bars.asking()) {
     const { x, y } = dataAt(tap.x, tap.y);
     const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
-    if (living && (inRegion() || tx < 0 || ty < 0 || tx >= world.N || ty >= world.N)) regionTap(x, y);
+    if (rv && rv.fogAt(x, y)) bars.banner('Unknown land', 'Walk the headman there to see it.');
+    else if (living && (inRegion() || tx < 0 || ty < 0 || tx >= world.N || ty >= world.N)) regionTap(x, y);
     else if (VISIT) { const v = visitWords(); bars.banner(v.title, v.text); }
     else if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty, true);
     else if (ui.worksOpen && ui.works === 'coppice') toggleCoppiceAt(tx, ty, true);
@@ -1442,7 +1443,7 @@ function pastureWords(p) {
 let cardWas = 1;   // the speed to go on at once a card is answered
 function runSeasons(n, onClock = false) {
   const said = [];
-  for (let k = 0; k < n; k++) said.push(...(step(sim, homeWorld) || []));
+  for (let k = 0; k < n; k++) { if (rv) rv.deliver(sim.settlements[0]); said.push(...(step(sim, homeWorld) || [])); }
   resyncLook();
   saveSim();
   // a petition or a happening waits for the player's answer: the clock stops until it is given (voices.js)
@@ -1730,7 +1731,10 @@ function frame() {
       m.scale.setScalar(0.6 + f * 1.1); m.material.opacity = 1 - f;
     });
   }
-  if (rv) { rv.update(dt, camera, !choosing); if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }
+  if (rv) { const tr = rv.treasury, w = `Headman's store: ${tr.meat} meat, ${tr.grain} grain`;
+    if (!rvStore) { rvStore = document.createElement('span'); rvStore.className = 'cell'; rvStore.title = 'What the headman has brought in; it goes to the village store when the season turns'; const c = document.querySelector('.bar.top .cells'); if (c) c.append(rvStore); }
+    if (rvStore.textContent !== w) rvStore.textContent = w;
+    rv.update(dt, camera, !choosing); if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }
   markLay.mesh.visible = marksShown() && markLay.any;
   folk.update(D(), t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
   const [hw, hh] = halfSeen();
