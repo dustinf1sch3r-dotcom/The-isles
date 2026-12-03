@@ -16,6 +16,100 @@ Done so far: map, population and food, resources, crafting, copper then iron, tr
 Founding daughters is built (Folk tab, M then tap an empty place). Next on the roadmap (design review, Dustin 2026-12-01; order in `docs/world-design.md` section 9): one seamless world map (own thread, after the painterly work), noble houses, allegiance and war, kings. In flight: see the in-flight memory note; draft PR #64 is a side branch not to merge yet.
 Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more"); `?view=flat` keeps the old top-down view until it is dropped. Built on this branch (#73, fords #78), ported to main (#79) with ghost preview, windmill mills and the dock (#80), then main was merged back here: the dock and boats are mirrored for a west dock (`dockItems(d, shore, dir)` in blocks.js, folk `liftAt`), none inland. Left: snow on blocks and trees, dropping the flat view.
 
+## Design brief: Tribes-to-Nations World Sim (Dustin 2026-12-03, standing rules)
+
+How to use this brief: apply these rules whenever you propose, build, or review a feature for this game. If a request
+conflicts with a rule, say so, name the rule (e.g. "S2"), and suggest an alternative before building. Don't silently
+override Dustin's request. Rules are drawn from established game-design writing (sources below); treat them as strong
+defaults, not laws.
+
+F. What makes this fun
+- F1. Fun is learning a system. Players enjoy a game while they are still discovering its patterns. Once it's solved, it
+  goes stale. Each stage of the game (band, tribe, settlement, chiefdom, nation) must introduce new patterns to learn, not
+  just bigger numbers.
+- F2. A game is a series of interesting decisions. A decision is interesting when it has a real tradeoff, the right answer
+  depends on the situation, and the player has enough information to reason about it. A choice with an obvious answer, or
+  with no visible consequence, is a chore. Cut it or automate it.
+- F3. Design from the feeling backward. Before adding a mechanic, name the experience it serves: discovery, challenge,
+  narrative, fantasy, expression, fellowship. Then work back to the rules that produce it. A mechanic that serves no named
+  experience doesn't go in.
+- F4. Three needs keep players playing. Every feature should do at least one of these: make the player feel competent
+  (their skill visibly matters); give autonomy (meaningful freedom of choice); create relatedness (attachment to people,
+  families, or communities in the world).
+
+S. Simulation rules
+- S1. Legibility beats depth. A simulation the player can't see or understand creates no stories and no decisions. Every
+  simulated variable must surface somewhere: visible behavior on the map, UI, or event and chronicle text. If it can't be
+  surfaced, abstract it or cut it.
+- S2. Several simple interacting systems beat one deep system. Emergence comes from the connections between food, land,
+  kinship, trade, conflict, and belief. Prefer adding a link between existing systems over adding a new isolated one.
+- S3. No hidden mechanics. Players should be able to learn why something happened: why a clan split, why a famine hit,
+  why a rival grew strong. Provide a way to inspect causes, such as tooltips, a "why?" breakdown, or a chronicle.
+- S4. Simulate at the scale stories happen. Too fine (tracking every object) wastes performance and buries the interesting
+  parts. Too coarse loses the drama. Model individuals where relationships matter (families, leaders, heirs) and aggregate
+  where they don't.
+- S5. More stuff is not more game. Add units, buildings, or resources only when they create a new decision (F2). Content
+  that duplicates an existing choice is bloat.
+- S6. The AI must be able to play every mechanic. Players lose interest once they find how to beat the AI. Before adding a
+  mechanic, decide how AI-controlled groups will use it competently. If they can't, simplify the mechanic.
+- S7. Assume players will find the exploit. For every mechanic, ask what the degenerate dominant strategy is, and fix it
+  before shipping.
+
+N. Emergent narrative
+- N1. Simulation makes events; curation makes stories. Raw simulation output is mostly noise. Build a curation layer that
+  detects notable chains, such as a feud across generations, a famine-driven migration, or a succession crisis, and
+  surfaces them as named stories or chronicle entries. Don't report everything.
+- N2. Use storylets, not branching scripts. Events are small, self-contained pieces, each with preconditions read from
+  world state, content (text and choices), and effects written back into world state. Prefer salience-based selection:
+  choose the event that best fits the current situation, rather than a random event from an eligible pool.
+- N3. Every event feeds back into the simulation. An event with no lasting effect on world state is flavor text. Keep it rare.
+- N4. Interrupt only for decisions. Log information-only events to a chronicle or feed. Use modal popups only when the
+  player must choose.
+
+P. Player experience
+- P1. Keep each decision readable. Players have less appetite for long-horizon planning and many-parameter decisions than
+  a decade ago. Consequences can be deep and long-term, but the decision in front of the player should turn on a few clear
+  factors. Working heuristic: about 3 factors per decision.
+- P2. Let players tune their own challenge. Offer in-play choices that trade safety for growth, such as expanding,
+  raiding, or settling early. These let players find their own difficulty without a single fixed curve.
+- P3. Clear goals and clear feedback. A sandbox needs goals the player can adopt, such as surviving, growing, or uniting.
+  Every action needs visible feedback. Open-ended simulations drift toward being "toys" unless outcomes are valued and visible.
+- P4. Layer complexity in. Introduce systems in the order the player needs them, so each one is learned before the next
+  arrives. The early game should teach the core loop with only a few systems active.
+
+L. If an LLM generates events or narration
+- L1. Game state lives in code. The LLM narrates and proposes; code validates and resolves outcomes. Never treat model
+  prose as the source of truth.
+- L2. Separate the narrator from the state-keeper. One component tracks facts (people, holdings, relationships, past
+  events), another writes prose from those facts.
+- L3. Constrain knowledge. Characters and narration should only reference what they could plausibly know.
+
+Review checklist (run on every new feature; when reviewing Dustin's code or design, report checklist failures first,
+ordered by impact, with a suggested fix for each):
+- [ ] F3: Which experience does this serve?
+- [ ] F2: What new decision does it create? What's the tradeoff? Does the player have enough information?
+- [ ] F1: Does it add a new pattern to learn at its stage of the game?
+- [ ] S1/S3: Where does the player see it working? Can they find out why it happened?
+- [ ] S2: Which existing systems does it connect to? (Aim for at least two.)
+- [ ] S6: How will AI-controlled groups use it?
+- [ ] S7: What's the exploit, and is it closed?
+- [ ] N1/N4: What story moments can it produce, and how are they surfaced without spamming the player?
+- [ ] P1: How many factors does the player weigh for this decision?
+- [ ] S5: Could an existing mechanic do this job instead?
+
+Sources (no need to fetch): Hunicke, LeBlanc & Zubek, MDA (2004): F3. Sid Meier, "interesting decisions" (GDC 2012): F2.
+Raph Koster, A Theory of Fun, 10 Years Later (2012); Daniel Cook, "The Chemistry of Game Design" (2007): F1, P4. Ryan,
+Rigby & Przybylski, "The Motivational Pull of Video Games" (2006): F4. Tynan Sylvester on RimWorld and "The Simulation
+Dream": S1, S4. Mike Sellers, "Systems, Game Systems, and Systemic Games" (2015): S2. Soren Johnson, "7 Deadly Sins for
+Strategy Games" (2008), "AI Fallibility and the Chick Parabola" (2010): S3, S5, S6. S7 is general practice. James Ryan,
+Curating Simulated Storyworlds (2018): N1, S4. Emily Short, "Beyond Branching" (2016); Kreminski & Wardrip-Fruin,
+storylets design space (2018): N2. Quantic Foundry (2024): P1. Jenova Chen, "Flow in Games" (2007); Sweetser & Wyeth,
+GameFlow (2005); Jesper Juul (2003): P2, P3. Ian Bicking, Intra LLM text adventure notes (2025); Jørgensen et al., static
+vs. agentic AI game masters (2025): L1-L3.
+
+Note: the population rule above (aggregate, never named folk) is how S4 applies to commoners; named individuals belong to
+the noble houses (roadmap phase 5), where relationships matter.
+
 ## Tech
 
 - No build step. `index.html` loads ES modules from `src/` and three.js from `lib/` through an
