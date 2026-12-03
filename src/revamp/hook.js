@@ -1,0 +1,24 @@
+// The family sim in the game (behind ?revamp=1): one tribe stepped each season beside the old sim, saved as
+// isles2.tribe, and its panel over the side panel, opened and shut with V. main.js calls only what is exported here.
+import { newTribe, stepTribe, saveTribe, loadTribe } from './families.js';
+import { mountFamilyPanel } from './familypanel.js';
+
+const KEY = 'isles2.tribe';
+
+export function revampFamilies({ seed, kind }) {
+  let state = null;
+  try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && d.seed === seed) state = loadTribe(d.tribe); } catch (e) { state = null; }
+  if (!state) state = newTribe(seed, kind || 'farm');
+  const el = document.createElement('div');
+  el.className = 'panel fpanel';
+  el.style.cssText = 'position: fixed; top: 56px; right: 4px; bottom: 4px; width: 430px; z-index: 30; overflow-y: auto; padding: 0 16px; box-sizing: border-box; display: none;';
+  document.body.appendChild(el);
+  const panel = mountFamilyPanel(el, state, { onChange: save });
+  function save() { try { localStorage.setItem(KEY, JSON.stringify({ seed, tribe: saveTribe(state) })); } catch (e) { /* storage full or shut */ } }
+  return {
+    get state() { return state; },
+    get open() { return el.style.display !== 'none'; },
+    toggle(on = !this.open) { el.style.display = on ? 'block' : 'none'; if (on) panel.refresh(); },
+    step(n = 1) { for (let i = 0; i < n; i++) stepTribe(state); if (this.open) panel.refresh(); save(); },
+  };
+}
