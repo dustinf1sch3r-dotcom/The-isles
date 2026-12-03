@@ -446,7 +446,7 @@ Design doc: https://claude.ai/artifact/7k3gAdnwb2uEdpuHoBy5qA (families revamp, 
 - Reeve unlocks at 600 villagers. Stewards and the old jobs board are gone.
 - Map: the home region is 384x384 tiles, one isle cut from the region generator, in chunks, under fog; the headman
   sees 6 tiles, more from hills. Other villages lie beyond on the living map.
-- Pace: the economy ticks once a season; the game is slowed down a lot for exploring; units move in real time between ticks.
+- Pace: the economy ticks once a season; a season lasts 90 s at 1x (Dustin 2026-12-03; was 20), so a year is 6 min; units move in real time between ticks.
 - Growth target kept (70, ~150 by y20, ~300 by y40), to be re-tuned for the family sim.
 - Daughters become satellite villages founded by families sent to distant resources; a clan with low loyalty may leave.
 - Overthrow (loyalty too low) is game over. Inheritance: the headman's heir rules after him.
