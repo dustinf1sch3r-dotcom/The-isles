@@ -34,7 +34,7 @@ export const PROFS = {
   fisher:     { name: 'Fishers',     makes: { 'fish:1': [2.4, 2.8, 2.2, 0.9] } },
   hunter:     { name: 'Hunters',     makes: { 'meat:1': [1.7, 1.5, 2.0, 1.1], hides: [0.25, 0.2, 0.35, 0.2] } },
   woodcutter: { name: 'Woodcutters', makes: { wood: [5, 3, 5, 6] } },
-  potter:     { name: 'Potters',     makes: { 'pottery:2': [1.2, 1.4, 1.2, 0.5] } },
+  potter:     { name: 'Potters',     makes: { 'pottery:1': [1.2, 1.4, 1.2, 0.5] } },
   tanner:     { name: 'Hide-workers', makes: { 'clothing:1': [0.5, 0.5, 0.5, 0.6] } },
   smith:      { name: 'Smiths',      makes: { 'tools:1': [0.35, 0.35, 0.35, 0.35] } },
 };
