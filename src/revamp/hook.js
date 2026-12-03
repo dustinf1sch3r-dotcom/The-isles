@@ -18,7 +18,13 @@ export function revampFamilies({ seed, kind }) {
   return {
     get state() { return state; },
     get open() { return el.style.display !== 'none'; },
-    toggle(on = !this.open) { el.style.display = on ? 'block' : 'none'; if (on) panel.refresh(); },
+    toggle(on = !this.open) {
+      // sit under the side panel's tab bar, never over it
+      const tabs = [...document.querySelectorAll('.panel .tabs')].find(t => !el.contains(t));
+      if (tabs && !tabs.dataset.fp) { tabs.dataset.fp = 1; tabs.addEventListener('click', () => { el.style.display = 'none'; }); }   // a tab shuts the family panel
+      if (tabs) el.style.top = Math.round(tabs.getBoundingClientRect().bottom + 4) + 'px';
+      el.style.display = on ? 'block' : 'none'; if (on) panel.refresh();
+    },
     step(n = 1) { for (let i = 0; i < n; i++) stepTribe(state); if (this.open) panel.refresh(); save(); },
   };
 }
