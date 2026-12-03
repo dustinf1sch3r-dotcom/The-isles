@@ -1,0 +1,90 @@
+// The families panel: the tribe, its clans and their families, in the wooden UI. No sim here: it reads
+// families.js and calls its few player actions (dues, work, gifts).
+import { PROFS, PROF_KEYS, tribeFolk, headmanFamily, tribeLoyalty, familiesOf, clanFocus, handsOf,
+  setProfession, setDues, giveGift, CLAN_BONUS } from './families.js';
+import { P } from '../woodui.js';
+
+const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
+const loyalWord = v => v >= 70 ? 'steadfast' : v >= 45 ? 'content' : v >= 25 ? 'uneasy' : 'mutinous';
+const happyWord = v => v >= 70 ? 'glad' : v >= 45 ? 'content' : v >= 25 ? 'sullen' : 'bitter';
+const skillWord = v => v >= 0.85 ? 'master' : v >= 0.6 ? 'skilled' : v > 0.3 ? 'fair' : 'green';
+const SHARES = { 0: 'none', 5: 'a twentieth', 10: 'a tenth', 15: 'a sixth or so', 20: 'a fifth', 25: 'a quarter', 30: 'nigh a third', 35: 'a third and more', 40: 'two fifths' };
+const FRACS = [[1/2,'half'],[1/3,'a third'],[1/4,'a quarter'],[1/5,'a fifth'],[1/6,'a sixth'],[1/7,'a seventh'],[1/8,'an eighth'],[1/10,'a tenth']];
+const fracWord = x => FRACS.reduce((b, f) => Math.abs(f[0] - x) < Math.abs(b[0] - x) ? f : b)[1];
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const goodName = g => g.split(':')[0];
+
+const CSS = `
+html body .fp { color: #f3e6c8; font: 15px/${P}px Georgia, serif; text-shadow: 0 1px 0 #000, 0 0 2px #000; }
+html body .fp * { box-sizing: border-box; }
+html body .fp h3 { color: #e8c35a; font: bold 16px/${P}px Georgia, serif; margin: ${P}px 0 0; height: ${P}px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html body .fp h3:first-child { margin-top: 0; }
+html body .fp .ln { height: ${P}px; line-height: ${P}px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html body .fp .row { display: flex; align-items: center; gap: 6px; height: ${P}px; white-space: nowrap; }
+html body .fp .row > .g { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+html body .fp .fam { margin-top: ${P}px; }
+html body .fp .ind { padding-left: 12px; }
+html body .fp .dim { opacity: 0.8; }
+html body .fp .red { color: #ff7a5c; }
+html body .fp .gold { color: #e8c35a; }
+html body .fp button, html body .fp select { height: ${P}px; line-height: ${P - 4}px; padding: 0 8px; font: 14px Georgia, serif; margin: 0; }
+html body .fp select { padding: 0 4px; max-width: 150px; }
+`;
+let styled = false;
+
+export function mountFamilyPanel(el, state, { onChange } = {}) {
+  if (!styled) { const s = document.createElement('style'); s.textContent = CSS; document.head.appendChild(s); styled = true; }
+  el.classList.add('fp');
+  const changed = () => { onChange && onChange(); refresh(); };
+
+  el.addEventListener('click', e => {
+    const b = e.target.closest('button[data-act]'); if (!b) return;
+    if (b.dataset.act === 'dues') setDues(state, Math.round((state.dues + Number(b.dataset.d)) * 100) / 100);
+    if (b.dataset.act === 'gift') { const c = state.clans.find(c => c.id === Number(b.dataset.id)); if (c) giveGift(state, c, 'wheat:1', 10); }
+    changed();
+  });
+  el.addEventListener('change', e => {
+    const s = e.target.closest('select[data-fam]'); if (!s) return;
+    const f = state.families.find(f => f.id === Number(s.dataset.fam));
+    if (f) setProfession(state, f, s.value);
+    changed();
+  });
+
+  function famRow(f, head) {
+    const opts = PROF_KEYS.map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join('');
+    const goods = Object.entries(f.store).filter(([, n]) => n >= 1).sort((a, b) => b[1] - a[1]).slice(0, 3)
+      .map(([g, n]) => `${esc(goodName(g))} ${Math.floor(n)}`).join(', ') || 'nothing in store';
+    return `<div class="fam ind">
+      <div class="row"><span class="g"><b>${esc(f.head.name)}</b>${head ? ' <span class="gold">(your household)</span>' : ''}, ${f.size ?? 0} folk, ${handsOf(f).toFixed(1)} hands</span>
+        <select data-fam="${f.id}" title="The family's work">${opts}</select></div>
+      <div class="ln dim">${esc(cap(f.class || 'peasant'))}, ${skillWord(f.skill)}, ${happyWord(f.happy)}, ${loyalWord(f.loyal)}${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</div>
+      <div class="ln dim">Store: ${goods}</div></div>`;
+  }
+
+  function refresh() {
+    const head = headmanFamily(state), pct = Math.round(state.dues * 100);
+    const clans = [...state.clans].sort((a, b) => (b.id === head?.clan) - (a.id === head?.clan));
+    let h = `<h3>The tribe</h3>
+      <div class="ln">${tribeFolk(state)} folk in ${state.families.length} families, ${state.clans.length} clans</div>
+      <div class="ln">Headman: ${esc(head ? head.head.name : 'none')}. The tribe is ${loyalWord(tribeLoyalty(state))}.</div>
+      <div class="ln">Treasury: ${Math.floor(state.treasury.store['wheat:1'] || 0)} grain</div>
+      <div class="row"><span class="g">Dues: ${SHARES[pct] ?? pct + '%'} of grain (${pct}%)</span>
+        <button data-act="dues" data-d="-0.05" title="Lighter dues">&minus;</button><button data-act="dues" data-d="0.05" title="Heavier dues">+</button></div>`;
+    for (const c of clans) {
+      const mine = c.id === head?.clan, foc = clanFocus(state, c);
+      h += `<h3>${esc(cap(c.name))}${mine ? ' (your clan)' : ''}</h3>
+        <div class="row"><span class="g">${cap(loyalWord(c.loyal))}${c.protest ? ', <span class="red">laid down work</span>' : ''}</span>
+          <button data-act="gift" data-id="${c.id}" title="Give the clan 10 grain from the treasury">Give 10 grain</button></div>`;
+      if (foc.prof) h += `<div class="ln dim">Mostly ${esc(PROFS[foc.prof].name)}: works ${fracWord(CLAN_BONUS)} better</div>`;
+      for (const f of familiesOf(state, c)) h += famRow(f, f.id === head?.id);
+    }
+    h += `<h3>Of late</h3>`;
+    const log = state.log.slice(-6).reverse();
+    if (!log.length) h += `<div class="ln dim">Nothing of note yet.</div>`;
+    for (const l of log) h += `<div class="ln${l.great ? ' gold' : ''}" title="${esc(l.text)}">${SEASONS[l.season]} ${l.year}: ${esc(l.text)}</div>`;
+    el.innerHTML = h;
+  }
+  refresh();
+  return { refresh };
+}
