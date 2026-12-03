@@ -12,7 +12,7 @@ export const RN = 384;              // revamp tiles a side
 const HN = 96, OFF = (RN - HN) / 2; // the home map's 96 in the middle
 const TILE = 16, CH = 64, PX = 4;   // chunk tiles, canvas px a tile
 const SIGHT = 6, HILL_SIGHT = 3, PACE = 2; // tiles; tiles a second on open ground
-const VILLAGE_SIGHT = 10;
+const VILLAGE_SIGHT = 24;
 const G = { LAND: 0, SEA: 1, LAKE: 2, RIVER: 3 };
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
