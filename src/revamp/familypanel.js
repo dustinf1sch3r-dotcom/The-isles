@@ -49,7 +49,7 @@ html body .fp .selw::after { content: '▾'; position: absolute; right: 7px; top
 html body .fp option { background: #3a2817; color: #f3e6c6; }
 `;
 let styled = false;
-const GOOD_WORD = { wheat: 'grain', clothing: 'clothing', dairy: 'dairy', meat: 'meat', pottery: 'pots', furniture: 'furniture', glass: 'glass', tools: 'tools', lighting: 'light', housing: 'house' };
+const GOOD_WORD = { wheat: 'grain', clothing: 'clothes', dairy: 'dairy', meat: 'meat', pottery: 'pots', furniture: 'furniture', glass: 'glass', tools: 'tools', lighting: 'light', housing: 'house' };
 function skillWhy(f) {
   const yrs = Math.round(f.skill / 0.04);
   return `About ${yrs} years at this work. Skill grows each year worked; a family set to new work starts over.`;
@@ -62,12 +62,11 @@ function moodWhy(f) {
   const met = [], want = [];
   (f.fed >= 1 ? met : want).push(f.fed >= 1 ? 'enough food' : 'food (hungry)');
   if (f.warm != null) (f.warm >= 1 ? met : want).push(f.warm >= 1 ? 'firewood' : 'firewood (cold)');
-  if (f.clad != null) (f.clad >= 1 ? met : want).push(f.clad >= 1 ? 'clothes' : 'clothes (in rags)');
   const g = f.goodsWhy || {};
   for (const k in g) {
-    if (k === 'wheat' || (k === 'clothing' && f.clad < 1)) continue;
+    if (k === 'wheat') continue;
     const ok = g[k].got && g[k].d >= 0, tier = ok ? g[k].got : g[k].own;
-    (ok ? met : want).push(goodTier(k, tier));
+    (ok ? met : want).push(goodTier(k, tier) );
   }
   return tipList('Needs met', met, 'up') + tipList('Wanting', want, 'down') || 'Nothing much troubles or pleases them.';
 }

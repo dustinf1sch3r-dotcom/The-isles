@@ -165,7 +165,7 @@ export function yieldOf(state, f, season = state.season) {
 
 // Until the market exists: families short of food buy it from families with food to spare, at PRICE, paying with
 // whatever they hold beyond their own wants. Firewood and clothing go the same way.
-export function localSwap(state) {
+export function localSwap(state, needs = ['food', 'wood', 'clothing', 'tools']) {
   const want = (f, g) => {
     const n = folkOf(f);
     if (g === 'food') return n * EAT * 2 - foodOf(f);                 // two seasons of food
@@ -201,6 +201,33 @@ export function localSwap(state) {
   }
 }
 
+// What a family makes for itself at home, enough for its own use (tier 1, the plainest):
+// tools of wood and stone and wooden bowls from wood, hide clothing sewn from hides (two hides a garment).
+export const HOME = { 'tools:1': { from: 'wood', per: 1, use: 0.1 }, 'pottery:1': { from: 'wood', per: 1, use: 0.05 },
+  'clothing:1': { from: 'hides', per: 2, use: 0.125 } };
+export const GATHER = [1.2, 0.8, 1.2, 1.0];        // deadwood a helper (child or elder) gathers for the hearth a season
+function homeMade(f, season) {
+  give(f, 'wood', helpersOf(f) * GATHER[season]);
+  for (const k in HOME) {
+    const h = HOME[k], want = Math.ceil(folkOf(f) * h.use * 2) - has(f, k);
+    if (want <= 0) continue;
+    const spareFrom = h.from === 'wood' ? has(f, 'wood') - folkOf(f) * 1.2 : has(f, h.from);
+    const n = Math.min(want, Math.floor(Math.max(0, spareFrom) / h.per));
+    if (n > 0) { take(f, h.from, n * h.per); give(f, k, n); }
+  }
+}
+// Every family has a mud house, and a fire in it gives light while it has firewood: these are not goods to sell,
+// so they are added only when its wants are weighed.
+// Dustin 2026-12-03: the first level of every good is met by having its basic resource: grain, a mud house, wood (and stone)
+// for tools and bowls, hides for clothes, meat or fish to butcher, milk, firewood for light.
+const BASIC = { 'tools:1': ['wood'], 'pottery:1': ['wood', 'clay'], 'clothing:1': ['hides'], 'meat:1': ['fish:1'] };
+function withHome(f) {
+  const store = { ...f.store, 'housing:1': 1 };
+  for (const k in BASIC) if (!(store[k] > 0) && BASIC[k].some(g => has(f, g) >= 1)) store[k] = 1;
+  if ((f.warm ?? 1) >= 0.5) store['lighting:1'] = 1;     // a fire at all, even a mean one, gives light
+  return { ...f, store };
+}
+
 // ---- one season ----
 export function stepTribe(state) {
   if (state.over) return state;
@@ -230,8 +257,12 @@ export function stepTribe(state) {
     state.duesLast = got;
   }
 
+  // home work: the plainest goods are made at the hearth from the family's own wood and hides
+  for (const f of state.families) homeMade(f, s);
+
   // the market (or the plain swap until it exists)
-  if (state.market && state.market.settle) state.market.settle(state); else localSwap(state);
+  // firewood is not on the market's list: neighbours swap it for grain, as before the market
+  if (state.market && state.market.settle) { state.market.settle(state); localSwap(state, ['wood']); } else localSwap(state);
 
   // eat, burn, wear
   for (const f of state.families) {
@@ -258,7 +289,7 @@ export function stepTribe(state) {
     if (s === 3 && f.warm < 1) { h -= (1 - f.warm) * 30; f.why.push('cold'); }
     if (f.clad < 1) { h -= (1 - f.clad) * 15; f.why.push('in rags'); }
     h += f.cls * 3;
-    if (state.market) { const g = happinessFromGoods(f, state.market); h += g; if (g < -5) f.why.push('wants goods'); }
+    if (state.market) { const v = withHome(f), g = happinessFromGoods(v, state.market); f.goodsWhy = v.goodsWhy; h += g; if (g < -5) f.why.push('wants goods'); }
     if (f.idle) h -= 5;
     f.happy += (Math.max(0, Math.min(100, h)) - f.happy) / 3;
     const pull = f.happy - (state.dues - DUES) * 150 + (f.gift || 0);
