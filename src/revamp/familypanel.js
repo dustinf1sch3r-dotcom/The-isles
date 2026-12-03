@@ -1,3 +1,4 @@
+import { TIERS } from './goods.js';
 // The families panel: the tribe, its clans and their families, in the wooden UI. No sim here: it reads
 // families.js and calls its few player actions (dues, work, gifts).
 import { PROFS, PROF_KEYS, tribeFolk, headmanFamily, tribeLoyalty, familiesOf, clanFocus, handsOf, helpersOf,
@@ -48,12 +49,14 @@ html body .fp .selw::after { content: '▾'; position: absolute; right: 7px; top
 html body .fp option { background: #3a2817; color: #f3e6c6; }
 `;
 let styled = false;
-const GOOD_WORD = { wheat: 'grain', clothing: 'clothing', dairy: 'milk and cheese', meat: 'meat', pottery: 'pots', furniture: 'furniture', glass: 'glass', tools: 'tools', lighting: 'light', housing: 'a good house' };
+const GOOD_WORD = { wheat: 'grain', clothing: 'clothing', dairy: 'dairy', meat: 'meat', pottery: 'pots', furniture: 'furniture', glass: 'glass', tools: 'tools', lighting: 'light', housing: 'house' };
 function skillWhy(f) {
   const yrs = Math.round(f.skill / 0.04);
   return `About ${yrs} years at this work. Skill grows each year worked; a family set to new work starts over.`;
 }
 // Tooltips are small pieces of markup: a heading of what is met and one of what is wanting.
+// a good named at a tier: 'milk', 'meat (home butchered)', 'tools (wood and stone)'
+const goodTier = (k, t) => { const n = TIERS[k]?.[(t || 1) - 1]; return k === 'dairy' ? n || 'milk' : n ? `${GOOD_WORD[k] || k} (${n})` : GOOD_WORD[k] || k; };
 const tipList = (head, items, cls) => items.length ? `<div class="th ${cls}">${head}</div><div>${items.map(cap).join(', ')}</div>` : '';
 function moodWhy(f) {
   const met = [], want = [];
@@ -63,7 +66,8 @@ function moodWhy(f) {
   const g = f.goodsWhy || {};
   for (const k in g) {
     if (k === 'wheat' || (k === 'clothing' && f.clad < 1)) continue;
-    (g[k].got && g[k].d >= 0 ? met : want).push(GOOD_WORD[k] || k);
+    const ok = g[k].got && g[k].d >= 0, tier = ok ? g[k].got : g[k].own;
+    (ok ? met : want).push(goodTier(k, tier));
   }
   return tipList('Needs met', met, 'up') + tipList('Wanting', want, 'down') || 'Nothing much troubles or pleases them.';
 }
