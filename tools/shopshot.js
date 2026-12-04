@@ -5,7 +5,7 @@ const root = path.join(__dirname, '..'), out = process.argv[2] || '/tmp/shots';
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/json' };
 const server = http.createServer((req, res) => { let p = decodeURIComponent(req.url.split('?')[0]); if (p.endsWith('/')) p += 'index.html';
   fs.readFile(path.join(root, p), (e, d) => { if (e) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream' }); res.end(d); }); });
-const SHOPS = ['dairy', 'butcher', 'kiln', 'joiner', 'glasshouse', 'chandler'];
+const SHOPS = process.env.TYPES ? process.env.TYPES.split(',') : ['dairy', 'butcher', 'kiln', 'joiner', 'glasshouse', 'chandler'];
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}/`;
@@ -14,7 +14,7 @@ const SHOPS = ['dairy', 'butcher', 'kiln', 'joiner', 'glasshouse', 'chandler'];
   await page.goto(base + '?revamp=1&seed=1&start=farm'); await page.waitForFunction(() => window.__isles && window.__isles.sim(), null, { timeout: 120000 }); await page.waitForTimeout(3000);
   const placed = await page.evaluate(SHOPS => { const I = window.__isles, st = I.sim().settlements[0], T = 16, got = {};
     Object.assign(st.store, { wood: 999, stone: 999, clay: 999 });
-    for (const [i, type] of ['joiner', ...SHOPS.filter(t => t !== 'joiner')].entries()) {
+    for (const [i, type] of [SHOPS.includes('joiner') ? 'joiner' : SHOPS[0], ...SHOPS.filter(t => t !== (SHOPS.includes('joiner') ? 'joiner' : SHOPS[0]))].entries()) {
       for (let r = 8; r < 40 && got[type] == null; r++) for (let a = 0; a < 48 && got[type] == null; a++) {
         const tx = Math.round(st.x / T + r * Math.cos(a / 7.6 + i)), ty = Math.round(st.y / T + r * Math.sin(a / 7.6 + i));
         if (I.whyNotWork(type, tx, ty) == null && Object.values(got).every(([x, y]) => Math.hypot(x - tx, y - ty) > 5)) { I.toggleWork(type, tx, ty); let b = st.buildings.find(q => q.type === type);

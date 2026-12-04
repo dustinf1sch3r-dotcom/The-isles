@@ -884,6 +884,17 @@ export function bodiesOf(b, world) {
       box(-19.2, 5.2, { L: 3.5, D: 2, H: 1.2, mat: 'bellows', top: '#a8865a' });       // the bellows
     }
   } else if (b.type === 'bakehouse') box(-10.5, 1, { L: 3.5, D: 7, H: 2, mat: 'timber', top: '#b39a6c' }); // the oven wood
+  // yard detail (Dustin 2026-12-04: richer, same shapes): sacks, barrels, wood stacks, the trade's own odds and ends
+  const sack = (x, y, z0 = 0) => cone(x, y, { r0: 0.9, r1: 0.6, H: 1.5, z0, mat: '#cbb98e', n: 8 });
+  const barrel = (x, y, h = 2) => box(x, y, { L: 1.7, D: 1.7, H: h, mat: 'staves', top: '#6e5034' });
+  const logs = (x, y, n = 3, l = 5) => { for (let k = 0; k < n; k++) box(x, y + k * 1.1, { L: l, D: 1, H: 1, mat: 'timber', top: '#c8a676', shadow: k === 0 }); if (n > 1) box(x, y + 0.55, { L: l, D: 1, H: 1, z0: 1, mat: 'timber', top: '#c8a676', shadow: false }); };
+  if (b.type === 'granary') { for (const [x, y] of [[-7.5, 5], [-6.2, 5.8], [-7, 6.8]]) sack(x, y); barrel(7.5, 5.5); }
+  else if (b.type === 'longhouse') { logs(-15, 5, 3, 6); barrel(14, 5); barrel(15.8, 6.2, 1.7); }
+  else if (b.type === 'mill') { for (const [x, y, z] of [[5, 9, 0], [6.4, 9.5, 0], [5.7, 10.6, 0], [5.6, 9.6, 1.3]]) sack(x, y, z); box(-6.5, 6, { L: 3.5, D: 2, H: 1, z0: 0.8, mat: 'plank', top: '#a8865a' }); for (const x of [-8, -5]) cone(x, 7.2, { r0: 0.9, r1: 0.9, H: 0.3, z0: 0, mat: 'timber', n: 8 }); }
+  else if (b.type === 'bakehouse') { for (const [x, y] of [[-1, 4.5], [0.3, 5.2]]) sack(x, y); barrel(8, 7.5, 1.8); box(-6, 4.8, { L: 0.3, D: 0.3, H: 4, mat: 'timber', shadow: false }); box(-6, 4.8, { L: 1.4, D: 0.3, H: 0.3, z0: 3.7, mat: 'timber', shadow: false }); }
+  else if (b.type === 'tannery') { cone(14, -2, { r0: 2.6, r1: 0.8, H: 1.8, mat: '#6e4a2e', n: 10 }); barrel(13, 3); barrel(14.6, 4.2, 1.7); }
+  else if (b.type === 'weaver') { box(2.5, 3.5, { L: 3, D: 1.2, H: 1.4, mat: 'timber', top: '#b39a6c' }); for (const [x, c] of [[0, '#7a5a8a'], [1.3, '#5a7a9a'], [2.6, '#b06040']]) box(x + 1.2, 3.5, { L: 1, D: 0.9, H: 0.5, z0: 1.4, mat: c, shadow: false }); cone(-11, 3, { r0: 1.3, r1: 1.5, H: 1.6, mat: 'timber', n: 10 }); }
+  else if (b.type === 'smithy') { logs(-11, 3, 3, 5); box(6, 9, { L: 0.8, D: 2.6, H: 2.2, mat: 'timber' }); cone(6, 9, { r0: 1.4, r1: 1.4, H: 0.6, z0: 1.4, mat: 'stone', n: 10 }); for (let k = 0; k < 3; k++) box(-6.5, 10 + k * 0.5, { L: 3, D: 0.4, H: 0.4, mat: 'iron', top: 'ironTop', shadow: false }); }
   if (b.type === 'granary') {
     house(dx, dy, { L, D, wall, rise, walls: 'stone', lift: 2 });
     for (const [sx, sy] of [[-5, -3], [5, -3], [-5, 3], [5, 3], [0, 0]]) box(dx + sx, dy + sy, { L: 1.6, D: 1.6, H: 2, mat: 'stone', shadow: false });
