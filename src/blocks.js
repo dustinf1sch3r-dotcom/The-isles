@@ -276,14 +276,14 @@ function gabled(paint, rise) {
 function builder() {
   const pos = [], uv = [], col = [], up = [];
   // pts: [x, y, z] in three coords; tuv: matching [u, v] in 0..1 of the rect
-  function face(pts, tuv, r, normal, tint = 1) {
+  function face(pts, tuv, r, normal, tint = 1, upOf = null) {
     const [u0, v0, u1, v1] = r.uv(), s = shadeOf(normal) * tint;
     const tri = pts.length === 3 ? [[0, 1, 2]] : [[0, 1, 2], [0, 2, 3]];
     for (const t of tri) for (const k of t) {
       pos.push(...pts[k]);
       uv.push(u0 + (u1 - u0) * tuv[k][0], v0 + (v1 - v0) * tuv[k][1]);
       col.push(s, s, s);
-      up.push(normal[2] / (Math.hypot(normal[0], normal[1], normal[2]) || 1));   // how much the face looks up (snow)
+      up.push(upOf ?? normal[2] / (Math.hypot(normal[0], normal[1], normal[2]) || 1));   // how much the face looks up (snow)
     }
   }
   return { face, pos, uv, col, up };
@@ -457,7 +457,7 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
     const { x, y, rot = 0, W, H, z0 = 0, key, paint } = it, c = Math.cos(rot), s = Math.sin(rot);
     const R = CARDS[key] || (CARDS[key] = atlas.rect(W, H, paint));
     const P = (lx, z) => [x + c * lx, wy(y + s * lx), z0 + z];
-    b.face([P(-W / 2, H), P(W / 2, H), P(W / 2, 0), P(-W / 2, 0)], [[0, 0], [1, 0], [1, 1], [0, 1]], R, [-s * 0.3, -c * 0.3, 0.95]);
+    b.face([P(-W / 2, H), P(W / 2, H), P(W / 2, 0), P(-W / 2, 0)], [[0, 0], [1, 0], [1, 1], [0, 1]], R, [-s * 0.3, -c * 0.3, 0.95], 1, 0);   // lit like a lid, but upright: no snow lies on it
     if (shadows && it.shadow !== false) shadows.push(throwShadow([P(-W / 2, 0), P(W / 2, 0), P(W / 2, 0), P(-W / 2, 0)].map(p => [p[0], p[1], 0]), z0 + H * 0.8).map(q => q));
   }
   // the shadow of something standing on base (three coords, z 0) with its top at height z
