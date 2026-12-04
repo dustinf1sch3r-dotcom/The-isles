@@ -1206,9 +1206,11 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
   const apply = s => placeOn(s, world, mode, tile, exact);
   const done = () => { refreshWorks(); refreshFields(); saveSim(); refresh(); };
   delete sim.why;
+  const turned = sim.turnPick;
   const ok = say && !(standing && (standing.type === mode || mode === 'bloomery')) ? withCottages(apply, SAY_WHAT[mode] || 'this', done, mode) : (apply(sim) && (done(), true));
   const why = sim.why; delete sim.why;
   if (!ok && say) refuse(mode, refusal(sim, world, mode, tile, why));
+  if (ok && turned) sim.turnPick = 0; // R turns the next building only
   return ok;
 }
 const toggleFieldAt = (tx, ty, say) => placeAt('field', tx, ty, say);
