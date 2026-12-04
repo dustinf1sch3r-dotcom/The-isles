@@ -4,7 +4,7 @@ import { makeGrade } from './grade.js';
 import { generateWorld, SIZE, N, TILE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, drawGhost, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
-import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX } from './sim.js';
+import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX, BUILD_SEASONS } from './sim.js';
 import { makeUI } from './ui.js';
 import { woodUI } from './woodui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
@@ -1720,10 +1720,10 @@ function frame() {
   for (const m of marks) m.material.opacity = 0.6 + 0.4 * Math.sin(t * 5); // the marked cottages pulse
   for (const m of ghost.marks) m.material.opacity = 0.65 + 0.3 * Math.sin(t * 5);
   if (ghost.mesh) ghost.mesh.material.opacity = 0.68 + 0.12 * Math.sin(t * 3);
-  // a building rises through the season: what this season's crew will add is shown coming on bit by bit (the sim adds it at the turn,
-  // and `raised` is what the last season added, so the drawing climbs from progress - raised to progress)
+  // a building rises through the season: the drawing climbs from progress toward what this season's crew should add by the turn
+  // (last season's gain, `raised`, or a full crew's share in the first), so the roof is laid before the building stands
   if (!choosing) { let moved = false; for (const b of sim.settlements[0].buildings || []) if (!b.built) {
-    const v = shownPeek ?? Math.max(0, (b.progress || 0) - (b.raised || 0) * (1 - Math.min(1, acc / PERIOD)));
+    const v = shownPeek ?? Math.min(1, (b.progress || 0) + (b.paid ? (b.raised || 1 / (BUILD_SEASONS[b.type] || 2)) : 0) * Math.min(1, acc / PERIOD));
     if (Math.round(v * 40) !== Math.round((b.shown ?? -1) * 40)) moved = true;
     Object.defineProperty(b, 'shown', { value: v, writable: true, configurable: true, enumerable: false });
   } if (moved) refreshWorks(); }

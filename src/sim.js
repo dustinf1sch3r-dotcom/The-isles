@@ -1647,7 +1647,7 @@ function stepSettlement(state, st, world) {
     const bd = x.ref, S = BUILD_SEASONS[bd.type] || 1, crew = BUILD_HANDS / S,
       got = eff(x.h, crew) / crew / S * (season === 3 ? 0.5 : 1);   // a smaller crew for longer: the work in a building is as before
     bd.progress += got; bd.raised = Math.min(1, got); bd.crew = Math.round(x.h);
-    if (bd.progress >= 0.999) { bd.built = true; bd.progress = 1; const more = st.buildings.some(q => q !== bd && q.type === bd.type && q.built); say(s, `${when}. ${more ? 'Another' : 'The'} ${SHOP_WORDS[bd.type] || bd.type} is raised.`); }
+    if (bd.progress >= 0.999) { bd.built = true; bd.progress = 1; bd.crew = 0; const more = st.buildings.some(q => q !== bd && q.type === bd.type && q.built); say(s, `${when}. ${more ? 'Another' : 'The'} ${SHOP_WORDS[bd.type] || bd.type} is raised.`); }
   }
 
   // Workshops come before the gathering works, so raw goods in store are worked up first.
