@@ -1,9 +1,10 @@
 // The family sim in the game (behind ?revamp=1): one tribe stepped each season beside the old sim, saved as
 // isles2.tribe, and its panel over the side panel, opened and shut with V. main.js calls only what is exported here.
-import { newTribe, stepTribe, saveTribe, loadTribe, worthOf } from './families.js';
+import { newTribe, stepTribe, saveTribe, loadTribe, headmanFamily, headmanFalls, give, take, has, worthOf } from './families.js';
 import { mountFamilyPanel } from './familypanel.js';
 
 const KEY = 'isles2.tribe';
+const GOOD = { meat: 'meat:1', grain: 'wheat:1' };   // encounters' words -> the families' goods
 
 export function revampFamilies({ seed, kind }) {
   let state = null;
@@ -26,6 +27,13 @@ export function revampFamilies({ seed, kind }) {
       if (tabs) el.style.top = Math.round(tabs.getBoundingClientRect().bottom + 4) + 'px';
       el.style.display = on ? 'block' : 'none'; if (on) panel.refresh();
     },
+    // the headman's own store is his family's store (Dustin 2026-12-04): what he hunts and loots goes there
+    purse: { get: k => Math.round(has(headmanFamily(state) || { store: {} }, GOOD[k]) * 10) / 10,
+      add: (k, n) => { const f = headmanFamily(state); if (f) { give(f, GOOD[k], n); save(); } },
+      take: (k, n) => { const f = headmanFamily(state); const t = f ? take(f, GOOD[k], n) : 0; save(); return t; } },
+    get headName() { return headmanFamily(state)?.head.name || null; },
+    // the headman fell in the land: his family's heir by the families rule takes over
+    falls() { const r = headmanFalls(state); save(); if (this.open) panel.refresh(); return r; },
     step(n = 1) { for (let i = 0; i < n; i++) stepTribe(state); if (this.open) panel.refresh(); save(); },
   };
 }
