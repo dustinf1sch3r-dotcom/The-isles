@@ -4,6 +4,8 @@
 // home, dies of a second wound (his heir takes the seat), and rides once a pasture holds a flock of HORSE_FLOCK.
 // Placement is seeded (rand.js); the rolls come from their own rng, replayed on load by its count.
 import { makeRng } from '../rand.js';
+import { drawBeasts, BIG, BIG_FOOT } from './beasts.js';
+import { CW, CH, FOOT } from './headman.js';
 
 const KINDS = {
   deer: { meat: 4, pace: 0.5, w: 12, h: 11 },
@@ -13,30 +15,6 @@ const KINDS = {
 };
 const SAFE = 30, CAMP_FAR = 60, BITE_R = 2, ROB_R = 3, HUNT_R = 1.1, HORSE_FLOCK = 10;
 
-// little upright pixel pictures, drawn in code; [w, h, draw(f)] with f(x, y, w, h, colour)
-const ART = {
-  deer: f => { f(2, 4, 8, 3, '#8a5a32'); f(2, 6, 7, 1, '#6e4626'); f(9, 2, 2, 3, '#8a5a32'); f(10, 1, 2, 2, '#8a5a32'); f(11, 2, 1, 1, '#2a1a10');
-    f(9, 0, 1, 1, '#5a4028'); f(11, 0, 1, 1, '#5a4028'); f(1, 4, 1, 1, '#e8dcc8'); f(3, 7, 1, 4, '#5e3c20'); f(8, 7, 1, 4, '#5e3c20'); f(4, 5, 4, 1, '#a8744a'); },
-  boar: f => { f(1, 2, 8, 4, '#4a3a2e'); f(2, 1, 5, 1, '#3a2c22'); f(8, 3, 3, 2, '#5a4636'); f(10, 4, 1, 1, '#d8ccb0'); f(9, 3, 1, 1, '#1a120c');
-    f(2, 6, 1, 2, '#2e241c'); f(7, 6, 1, 2, '#2e241c'); f(0, 3, 1, 1, '#3a2c22'); },
-  wolf: f => { f(2, 2, 7, 3, '#7a7570'); f(2, 4, 6, 1, '#5e5a56'); f(8, 1, 3, 3, '#7a7570'); f(8, 0, 1, 1, '#5e5a56'); f(10, 0, 1, 1, '#5e5a56');
-    f(10, 2, 1, 1, '#d8b040'); f(11, 3, 1, 1, '#3a3632'); f(0, 1, 2, 2, '#6a6560'); f(3, 5, 1, 3, '#4e4a46'); f(7, 5, 1, 3, '#4e4a46'); },
-  bear: f => { f(1, 2, 10, 6, '#4e3622'); f(2, 1, 7, 1, '#5e4430'); f(10, 2, 4, 4, '#5a3e28'); f(10, 1, 1, 1, '#4e3622'); f(13, 4, 1, 1, '#1a120c');
-    f(12, 3, 1, 1, '#1a120c'); f(2, 8, 2, 3, '#3a2818'); f(8, 8, 2, 3, '#3a2818'); },
-  tent: f => { // two hide tents and a fire
-    for (let r = 0; r < 8; r++) { f(5 - (r >> 1), 2 + r, 1 + (r & ~1), 1, r & 1 ? '#7a6248' : '#8a7052'); }
-    f(5, 6, 1, 4, '#2a1e14');
-    for (let r = 0; r < 6; r++) f(13 - (r >> 1), 4 + r, 1 + (r & ~1), 1, '#6a5440');
-    f(9, 10, 3, 1, '#3a2a1a'); f(10, 9, 1, 1, '#d87a2a'); f(10, 8, 1, 1, '#e8b040'); },
-  bandit: f => { f(2, 0, 4, 4, '#2e2a24'); f(3, 2, 2, 1, '#c89a74'); f(1, 4, 6, 6, '#4a4436'); f(1, 9, 6, 1, '#3a342a');
-    f(2, 10, 1, 3, '#2a2218'); f(5, 10, 1, 3, '#2a2218'); f(7, 3, 1, 8, '#8a8a8a'); },
-  den: f => { f(2, 6, 12, 5, '#5a5048'); f(4, 4, 8, 2, '#6a6058'); f(6, 3, 4, 1, '#7a7068'); f(6, 7, 4, 4, '#1a1410'); f(1, 10, 3, 1, '#d8d0c0'); f(12, 10, 2, 1, '#d8d0c0'); },
-  horse: f => { f(2, 4, 11, 4, '#6a4a30'); f(12, 1, 3, 4, '#6a4a30'); f(14, 2, 2, 2, '#5a3c26'); f(12, 0, 1, 1, '#3a2618'); f(11, 2, 1, 3, '#2e1e12');
-    f(1, 4, 1, 4, '#2e1e12'); f(3, 8, 1, 4, '#4a3220'); f(5, 8, 1, 4, '#4a3220'); f(10, 8, 1, 4, '#4a3220'); f(12, 8, 1, 4, '#4a3220');
-    f(5, 3, 4, 2, '#7a2420'); },
-};
-const SIZE = { deer: [12, 11], boar: [11, 8], wolf: [12, 8], bear: [14, 11], tent: [16, 12], den: [16, 12], bandit: [8, 13], horse: [16, 12] };
-
 export function makeEncounters(THREE, root, o) {
   const { L, RN, OFF, TILE, idx, seed, vil, man, wy, banner, getSim, saved = {}, walkTo, look } = o;
   const G = { SEA: 1, LAKE: 2 };
@@ -44,15 +22,21 @@ export function makeEncounters(THREE, root, o) {
   const dVil = (u, v) => Math.hypot(u - vil.u, v - vil.v);
   const dry = i => !L.wk[i] && L.gr[i] !== 4;
 
-  // --- meshes, one material a kind
-  const mats = {};
-  for (const k in ART) {
-    const [w, h] = SIZE[k], c = document.createElement('canvas'); c.width = w; c.height = h;
-    const p = c.getContext('2d'); ART[k]((x, y, ww, hh, col) => { p.fillStyle = col; p.fillRect(x, y, ww, hh); });
-    const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
-    mats[k] = { geo: new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0), mat: new THREE.MeshBasicMaterial({ map: t, transparent: true, alphaTest: 0.5, depthTest: false, depthWrite: false }) };
+  // --- meshes: one atlas a kind (beasts.js; walkers four frames across), at the headman's scale (4 fine px a world px x HS),
+  // the plane's anchor on the feet; each walker has its own texture copy so its frame (UV offset) is its own
+  const HS = 0.75, atlas = drawBeasts(), R = Math.SQRT1_2, UP = 1 / Math.cos(Math.PI / 6), tex = {}, geos = {};
+  for (const k in atlas) {
+    const t = new THREE.CanvasTexture(atlas[k]); t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
+    const big = BIG[k], w = (big ? big[0] : CW) / 4 * HS, h = (big ? big[1] : CH) / 4 * HS, foot = big ? BIG_FOOT : FOOT;
+    if (!big) t.repeat.set(1 / 4, 1);
+    tex[k] = t; geos[k] = new THREE.PlaneGeometry(w, h).translate(0, h / 2 - ((big ? big[1] : CH) - foot) / 4 * HS, 0);
   }
-  const mesh = (k, order) => { const m = new THREE.Mesh(mats[k].geo, mats[k].mat); m.renderOrder = order; m.frustumCulled = false; m.visible = false; root.add(m); return m; };
+  const mesh = (k, order) => { const t = BIG[k] ? tex[k] : tex[k].clone();
+    const m = new THREE.Mesh(geos[k], new THREE.MeshBasicMaterial({ map: t, transparent: true, alphaTest: 0.5, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+    m.renderOrder = order; m.frustumCulled = false; m.visible = false; m.matrixAutoUpdate = false; root.add(m); return m; };
+  // stood upright across the view like the headman (revamp.js), feet on (x, y), turned by face; fr the walk frame
+  const stand = (m, x, y, z, face, fr) => { m.matrix.set(face * R, 0, R, x, face * R, 0, -R, wy(y), 0, UP, 0, z, 0, 0, 0, 1); m.matrixWorldNeedsUpdate = true;
+    if (fr != null) m.material.map.offset.set(fr / 4, 0); };
 
   // --- the beasts: placed from the seed on woods and moor
   const pr = makeRng(seed * 7919 + 31), beasts = [];
@@ -63,7 +47,7 @@ export function makeEncounters(THREE, root, o) {
     const r = pr(); let k;
     if (d < SAFE) k = r < 0.65 ? 'deer' : 'boar';
     else k = gr === 1 ? (r < 0.4 ? 'deer' : r < 0.65 ? 'boar' : r < 0.88 ? 'wolf' : 'bear') : (r < 0.55 ? 'deer' : r < 0.85 ? 'wolf' : 'boar');
-    beasts.push({ k, hu: u, hv: v, x: toX(u), y: toX(v), tx: toX(u), ty: toX(v), dead: 0, calm: 0, face: 1, wait: pr() * 5 });
+    beasts.push({ k, hu: u, hv: v, x: toX(u), y: toX(v), tx: toX(u), ty: toX(v), dead: 0, calm: 0, face: 1, wait: pr() * 5, walk: 0 });
   }
   // --- bandit camps: far off on rough ground
   const camps = [];
@@ -97,7 +81,10 @@ export function makeEncounters(THREE, root, o) {
   const rr = makeRng(seed * 104729 + 7); for (let n = 0; n < state.rolls; n++) rr();
   const roll = p => { state.rolls++; return rr() < p; };
   for (const b of beasts) { b.m = mesh(b.k, 18); }
-  for (const c of camps) { c.m = mesh(c.k === 'bandit' ? 'tent' : 'den', 17); c.b = mesh(c.k, 18); }
+  // a camp's folk: up to three stand about it, each bandit with his own look (from the camp's place, not the rolls)
+  for (const c of camps) { c.m = mesh(c.k === 'bandit' ? 'camp' : 'den', 17);
+    c.bs = []; for (let j = 0; j < Math.min(3, c.size); j++) c.bs.push(mesh(c.k === 'bandit' ? 'bandit' + (1 + (c.u * 7 + c.v * 13 + j) % 3) : c.k, 18));
+    c.b = c.bs[0]; }
   const horseM = mesh('horse', 21.5);
 
   const seasonNo = () => { const s = getSim(); return s ? s.year * 4 + s.season : 0; };
@@ -151,15 +138,15 @@ export function makeEncounters(THREE, root, o) {
     for (const b of beasts) {
       if (b.dead) { if (sn >= b.dead) { b.dead = 0; b.x = b.tx = toX(b.hu); b.y = b.ty = toX(b.hv); } b.m.visible = false; continue; }
       const K = KINDS[b.k], dx = b.tx - b.x, dy = b.ty - b.y, dd = Math.hypot(dx, dy), sp = K.pace * TILE * (b.calm > now ? 3 : 1);
-      if (dd > 0.5) { const s = Math.min(dd, sp * dt); b.x += dx / dd * s; b.y += dy / dd * s; if (Math.abs(dx - dy) > 0.3) b.face = dx - dy > 0 ? 1 : -1; }
-      else if ((b.wait -= dt) <= 0) {
+      if (dd > 0.5) { const s = Math.min(dd, sp * dt); b.walk += dt; b.x += dx / dd * s; b.y += dy / dd * s; if (Math.abs(dx - dy) > 0.3) b.face = dx - dy > 0 ? 1 : -1; }
+      else if ((b.walk = 0, b.wait -= dt) <= 0) {
         b.wait = 3 + pr() * 6;
         const u = b.hu + pr.int(-6, 6), v = b.hv + pr.int(-6, 6);
         if (u >= 0 && v >= 0 && u < RN && v < RN && dry(idx(u, v)) && (KINDS[b.k].meat || dVil(u, v) >= SAFE)) { b.tx = toX(u); b.ty = toX(v); }
       }
       const bu = toU(b.x), bv = toU(b.y), vis = bu >= 0 && bv >= 0 && bu < RN && bv < RN && !!seen[idx(bu, bv)];
       b.m.visible = vis;
-      if (vis) { b.m.position.set(b.x, wy(b.y), 0.9); b.m.quaternion.copy(camera.quaternion); b.m.scale.x = b.face; }
+      if (vis) stand(b.m, b.x, b.y, 0.9, b.face, b.walk ? Math.floor(b.walk * (b.calm > now ? 9 : 5)) % 4 : 0);
       const dm = Math.hypot(b.x - man.x, b.y - man.y) / TILE;
       if (K.bite && b.calm <= now && dm <= BITE_R) {
         b.calm = now + 40; const a = Math.atan2(b.y - man.y, b.x - man.x); b.tx = b.x + Math.cos(a) * 8 * TILE; b.ty = b.y + Math.sin(a) * 8 * TILE;
@@ -188,12 +175,12 @@ export function makeEncounters(THREE, root, o) {
     }
     if (raid && !man.path.length && Math.hypot(raid.u - mu, raid.v - mv) > 2) raid = null;
     for (const c of camps) {
-      if (c.gone) { c.m.visible = c.b.visible = false; continue; }
+      if (c.gone) { c.m.visible = false; for (const m of c.bs) m.visible = false; continue; }
       const i = idx(c.u, c.v), x = toX(c.u), y = toX(c.v);
       if (seen[i]) c.found = 1;
-      c.m.visible = !!c.found; c.b.visible = !!seen[i];
-      if (c.found) { c.m.position.set(x, wy(y), 0.8); c.m.quaternion.copy(camera.quaternion); }
-      if (c.b.visible) { c.b.position.set(x + 9, wy(y + 4), 0.9); c.b.quaternion.copy(camera.quaternion); }
+      c.m.visible = !!c.found;
+      if (c.found) stand(c.m, x, y, 0.8, 1);
+      c.bs.forEach((m, j) => { m.visible = !!seen[i]; if (m.visible) stand(m, x + 10 + j * 7, y + 6 + (j % 2) * 4, 0.9, j % 2 ? -1 : 1, 0); });
       const d = Math.hypot(c.u - mu, c.v - mv);
       if (d > ROB_R + 3) c.armed = 1;
       else if (c.k === 'bandit' && d <= ROB_R && c.armed && raid !== c) {

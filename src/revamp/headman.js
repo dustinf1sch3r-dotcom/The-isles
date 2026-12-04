@@ -39,7 +39,7 @@ function painter() {
 }
 
 // the man: ox, oy the cell px of his body's left-top; fr the walk frame; seated on a pony
-function man(P, L, back, fr, seated, ox, oy) {
+export function man(P, L, back, fr, seated, ox, oy) {
   const { set, ell, poly, line } = P;
   const X = x => ox + x, Y = y => oy + y;
   const sw = seated ? 0 : [0, 2, 0, -2][fr], by = seated ? 0 : (fr % 2 ? -1 : 0);
@@ -82,7 +82,7 @@ function man(P, L, back, fr, seated, ox, oy) {
 // arched neck and tapered head, shaded by how far a pixel lies inside its edge toward the light; legs with knees,
 // hocks and hooves, the far pair darker; a black mane and a long tail. fr: the walk, legs in diagonal pairs.
 export const PONY = { coat: '#86562e', dark: '#2a1d15', sock: '#2e2118', muzzle: '#4a3020', hoof: '#1a120c', cloth: '#7a3a20', trim: '#c9a23a' };
-function pony(P, fr, ox, oy) {
+export function pony(P, fr, ox, oy, bare) {
   const { set } = P, C = PONY;
   const W0 = 60, H0 = 44, sil = new Uint8Array(W0 * H0);
   const inE = (x, y, cx, cy, rx, ry) => ((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2 <= 1;
@@ -122,6 +122,7 @@ function pony(P, fr, ox, oy) {
   for (let i = 0; i < 14; i++) { const x = 40.5 + i * 0.75, y = 9 - i * 0.55 + (i < 3 ? 1 : 0);              // mane along the crest
     set(ox + x, oy + y, C.dark); set(ox + x - 1, oy + y + 1, sh(C.dark, 8)); if (i % 3 === 0) set(ox + x - 2, oy + y + 2, C.dark); }
   leg(37, 25, g * 0.4, g, false, false); leg(21, 24, g2 * 0.4, g2, false, true);
+  if (bare) return;
   // saddle cloth and girth
   for (let y = 12; y <= 19; y++) for (let x = 23; x <= 34; x++) { if (!sil[y * W0 + x]) continue;
     set(ox + x, oy + y, y === 19 || x === 23 || x === 34 ? C.trim : x < 26 ? sh(C.cloth, 14) : x > 31 ? sh(C.cloth, -16) : C.cloth); }
