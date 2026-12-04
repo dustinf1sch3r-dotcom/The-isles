@@ -18,7 +18,7 @@ const server = http.createServer((req, res) => { let p = decodeURIComponent(req.
   const opening = await page.evaluate(async F => { const fam = await import(F), I = window.__isles, w = I.theWorld(), st = window.__tribe.state;
     const d = w.deposits.find(d => d.kind === 'stone'); let q = false;
     if (d) for (const j of d.tiles) if (!q && I.placeAt('quarry', j % w.N, Math.floor(j / w.N), false)) q = true;
-    const fs = st.families.filter(f => f.id !== st.headman && f.prof === 'farmer').sort((a, b) => fam.folkOf(a) - fam.folkOf(b));
+    const fs = st.families.filter(f => f.id !== st.headman && (f.prof === 'farmer' || f.prof === 'herder')).sort((a, b) => fam.folkOf(a) - fam.folkOf(b));
     if (fs[0]) fam.setProfession(st, fs[0], 'woodcutter'); if (q && fs[1]) fam.setProfession(st, fs[1], 'quarryman');
     return { quarry: q, wood: fs[0]?.head.name, stone: fs[1]?.head.name }; }, F);
   console.log('opening', JSON.stringify(opening));
@@ -40,7 +40,7 @@ const server = http.createServer((req, res) => { let p = decodeURIComponent(req.
         if (built('brewhouse') && !st.families.some(f => f.prof === 'brewer') && pick()) { const f = pick(); fam.setProfession(st, f, 'brewer'); said.push('brewer ' + f.head.name); }
         if (built('shrine') && !st.families.some(f => f.prof === 'priest') && pick()) { const f = pick(); fam.setProfession(st, f, 'priest'); said.push('priest ' + f.head.name); }
         // the harvest feast in autumn, if the store can bear it
-        if (st.season === 2 && !st.rule?.fed) { const c = rule.feastCost(st, 'tribe'); const ok = rule.feast(st, 'tribe'); if (!c.can) said.push('feast: store too low'); }
+        if (st.season >= 2 && st.rule?.feastYear !== st.year) { const c = rule.feastCost(st, 'tribe'); const ok = rule.feast(st, 'tribe'); if (!c.can) said.push('feast: store too low'); }
         // answer a card as a player: rising -> face down when stronger, else give in; quarrel -> favour the more loyal clan's side
         const card = I.ruleCard && I.ruleCard();
         if (card) { let i = card.kind === 'rise' ? (card.strong ? 1 : 0) : 0; said.push('card: ' + card.title + ' -> ' + (card.answers?.[i]?.label || card.answers?.[i] || i)); I.answerRule(i); }
