@@ -6,6 +6,7 @@ import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, drawGhost, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
 import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX } from './sim.js';
 import { makeUI } from './ui.js';
+import { offered, quote, BUILDINGS, WORKS as RV_WORKS } from './revamp/buildings.js';
 import { woodUI } from './woodui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
@@ -1476,6 +1477,14 @@ woodUI();
 const bars = makeUI(view, {
   visit: id => goVisit(id),
   climate: () => world.climate || null,
+  // the revamp: only the works and the headman's buildings the tribe's classes need (src/revamp/buildings.js)
+  offer: () => { const tr = tribeOf(); return tr ? new Set([...RV_WORKS, ...offered(tr.state.families)]) : null; },
+  offerTip: k => { const tr = tribeOf(); if (!tr || !BUILDINGS[k]) return null; const st = tr.state, q = quote(k, st.families, g => tr.price(g));
+    const cost = Object.entries(BUILDINGS[k].cost).map(([g, n]) => `${n} ${g}`).join(', ');
+    return [`The headman buys ${cost} from the families for about ${q.grain} grain; he has ${Math.floor(st.treasury.store['wheat:1'] || 0)}.`,
+      ...Object.keys(q.short).map(g => `The families have ${q.short[g]} ${g} too few to sell.`),
+      BUILDINGS[k].toll ? `It is his: those who work there pay him one part in ${Math.round(1 / BUILDINGS[k].toll)}.` : 'It is his.'];
+  },
   speed: v => setSpeed(v),
   marks: () => toggleMarks(),
   mark: k => { if (ui.marking === k) ui.marking = null; else { ui.marking = k; ui.works = null; ui.worksOpen = false; } refresh(); },

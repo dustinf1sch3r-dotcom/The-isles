@@ -1,6 +1,6 @@
 // The family sim in the game (behind ?revamp=1): one tribe stepped each season beside the old sim, saved as
 // isles2.tribe, and its panel over the side panel, opened and shut with V. main.js calls only what is exported here.
-import { newTribe, stepTribe, saveTribe, loadTribe } from './families.js';
+import { newTribe, stepTribe, saveTribe, loadTribe, worthOf } from './families.js';
 import { mountFamilyPanel } from './familypanel.js';
 
 const KEY = 'isles2.tribe';
@@ -17,6 +17,7 @@ export function revampFamilies({ seed, kind }) {
   function save() { try { localStorage.setItem(KEY, JSON.stringify({ seed, tribe: saveTribe(state) })); } catch (e) { /* storage full or shut */ } }
   return {
     get state() { return state; },
+    price: g => worthOf(state, g),
     get open() { return el.style.display !== 'none'; },
     toggle(on = !this.open) {
       // sit under the side panel's tab bar, never over it

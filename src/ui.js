@@ -239,7 +239,8 @@ export function makeUI(view, on) {
     if (!state) return;
     tip.textContent = '';
     tip.append(h('strong', '', WORK_NAMES[k]));
-    for (const l of tipFor(state.settlements[0], k)) tip.append(h('p', '', l));
+    const rv = on.offerTip && on.offerTip(k);
+    for (const l of rv || tipFor(state.settlements[0], k)) tip.append(h('p', '', l));
     tip.style.display = 'block';
     const r = b.getBoundingClientRect(), p = panel.getBoundingClientRect();
     tip.style.right = (window.innerWidth - p.left + 8) + 'px';
@@ -887,7 +888,7 @@ export function makeUI(view, on) {
     ledger.style.display = tab === 'ledger' ? '' : 'none';
     jobs.style.display = tab === 'jobs' ? '' : 'none';
     folkPane.style.display = tab === 'folk' ? '' : 'none';
-    for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); b.style.display = (band || (LATER[k] && !LATER[k](st))) ? 'none' : ''; }
+    for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); const offer = on.offer && on.offer(); b.style.display = (band || (LATER[k] && !LATER[k](st)) || (offer && !offer.has(k))) ? 'none' : ''; }
     row.style.display = band ? 'none' : '';
     marksBox.style.display = band ? 'none' : '';
     bandNote.style.display = band ? '' : 'none';
