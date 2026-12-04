@@ -928,7 +928,7 @@ export function makeUI(view, on) {
         tStore.textContent = tb.seasons ? `Stores: ${tb.seasons} season${tb.seasons === 1 ? '' : 's'}` : 'Stores: scant';
         tStore.title = tb.storeTip;
         tHeart.style.display = '';
-        tHeart.textContent = `Heart: ${tb.heart}`;
+        tHeart.textContent = `Mood: ${tb.heart}`;
         tHeart.title = tb.heartTip;
       }
       for (const [v, b] of speedBtns) b.classList.toggle('on', v === ui.speed);
