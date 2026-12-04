@@ -150,7 +150,7 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   windows centred in the bays (only walls 12+ high get them, so the old cottages stay pixel-identical). Every chimney has a flue.
   `proto/houses/` shows them (`?nof=1` without the frames). families.js: `f.tier` (own house; longhouse 0), `HOUSE_COST` (2: 20 wood
   40 grain; 3: +15 stone, 80 grain; 4: 25 wood 20 stone 15 tile 150 grain), `HOUSE_SEASONS`, `stepHouses` each season: a family builds
-  the next tier by saved wealth alone, not class (Dustin 2026-12-04): once its grain covers the cost plus HOUSE_KEEP 4 seasons of food
+  the next tier by saved wealth alone, not class (Dustin 2026-12-04): once it can pay the cost and keep HOUSE_KEEP 4 seasons of food; the grain part may be paid in any food (`payFood`), and spare goods are sold to other families for grain (`spareGoods`, `sellFor`; Dustin 2026-12-04: any goods count)
   (`f.houseWant` {tier, need, has} for the panel's 'Saving for' line); `grantNobility` (Make noble) is now standing only; `holdHouse` (panel's Hold back). Lacking goods are bought from families holding them, else for grain. `houseWorth`
   (HOUSE_WORTH, the tiers' costs) counts in `wealthOf`, so in class. withHome gives 'housing:<tier>'. main.js refreshHouses draws the
   families' houses (by id, nearest the plaza first) at their tier, a house going up as an addFrame by `f.build`; only as many homes

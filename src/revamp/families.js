@@ -146,6 +146,44 @@ export function houseCost(state, f, t) {
   for (const [k, n] of Object.entries(HOUSE_COST[t] || {})) g += k === 'wheat:1' ? n : Math.max(0, n - has(f, k)) * worthOf(state, k);
   return g;
 }
+// What a family could sell toward a house: goods past what it needs to live (food past a year's eating, firewood,
+// clothes and tools it wears), worth at market. list: [key, n] to sell, the dearest first.
+const foodWorth = (state, f) => EATS.reduce((a, g) => a + has(f, g) * worthOf(state, g) / worthOf(state, 'wheat:1'), 0);
+// pay n grain's worth in food: grain first, then the rest by worth
+function payFood(state, f, n) {
+  for (const g of ['wheat:1', ...EATS.filter(x => x !== 'wheat:1')]) {
+    if (n <= 0) break;
+    const w = worthOf(state, g) / worthOf(state, 'wheat:1'); n -= take(f, g, n / w) * w;
+  }
+}
+function spareGoods(state, f) {
+  const n = folkOf(f), keep = { wood: n * 3.2, clothing: n * 0.5, tools: handsOf(f) * 0.3 };
+  let food = foodOf(f) - n * EAT * HOUSE_KEEP, worth = 0; const list = [];
+  for (const k of Object.keys(f.store)) {
+    if (k === 'wheat:1') continue;
+    let q = has(f, k);
+    if (EATS.includes(k)) q = Math.min(q, Math.max(0, food - Math.max(0, has(f, 'wheat:1'))));
+    else q -= keep[parseKey(k).kind] || 0;
+    q = Math.floor(q); if (q <= 0) continue;
+    if (EATS.includes(k)) food -= q;
+    list.push([k, q]); worth += q * worthOf(state, k);
+  }
+  list.sort((a, b) => worthOf(state, b[0]) - worthOf(state, a[0]));
+  return { worth, list };
+}
+// Sell goods from the list to families with grain past BUY_KEEP seasons of food, until `need` grain is got.
+function sellFor(state, f, need, list) {
+  for (const [k, n] of list) {
+    let left = n; const w = Math.max(0.01, worthOf(state, k));
+    for (const b of state.families) {
+      if (need <= 0 || left <= 0) break;
+      if (b === f) continue;
+      const q = Math.floor(Math.min(left, need / w + 1, (has(b, 'wheat:1') - folkOf(b) * EAT * BUY_KEEP) / w));
+      if (q <= 0) continue;
+      give(f, 'wheat:1', take(b, 'wheat:1', q * w)); give(b, k, take(f, k, q)); left -= q; need -= q * w;
+    }
+  }
+}
 function stepHouses(state) {
   for (const f of state.families) {
     if (f.house !== 'own') { f.build = null; continue; }
@@ -156,13 +194,18 @@ function stepHouses(state) {
     }
     const t = nextHouse(f);
     if (!t || f.hold) continue;
-    // builds once its grain covers the cost and a year's food besides (HOUSE_KEEP seasons)
-    const g = houseCost(state, f, t), spare = has(f, 'wheat:1') - folkOf(f) * EAT * HOUSE_KEEP;
+    // builds once it can pay the cost and keep a year's food besides (HOUSE_KEEP seasons). Its grain counts, and
+    // (Dustin 2026-12-04) any spare goods it can sell to the other families for grain: fish, meat, wool, hides, tools...
+    const g = houseCost(state, f, t), keep = folkOf(f) * EAT * HOUSE_KEEP;
+    // the grain part may be paid in any food past the year's keep (fish, meat, cheese at their worth)
+    const grainSpare = () => foodWorth(state, f) - keep;
+    let spare = grainSpare();
+    if (spare < g) { const can = spareGoods(state, f); if (spare + can.worth >= g) { sellFor(state, f, g - spare, can.list); spare = grainSpare(); } else spare += can.worth; }
     f.houseWant = spare < g ? { tier: t, need: Math.ceil(g), has: Math.max(0, Math.floor(spare)) } : null;
     if (spare < g) continue;
     // pay: its own wood, stone and tile first; what it lacks is bought from families who hold it, else got in for grain
     for (const [k, n] of Object.entries(HOUSE_COST[t])) {
-      if (k === 'wheat:1') { take(f, k, n); continue; }
+      if (k === 'wheat:1') { payFood(state, f, n); continue; }
       noteWant(state, k, n);
       let need = n - take(f, k, n);
       for (const o of state.families) {
