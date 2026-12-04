@@ -86,6 +86,7 @@ export const START_MIN = 60;                            // a new tribe has at le
 // Land (Dustin 2026-12-04, balance): the land feeds only so many hands at each land work. Past LAND[work] hands
 // tribe-wide, each hand brings in less (cap / hands), so the tribe levels off at what its land can feed. Hands a start
 // begins with: farm ~10 farm hands; the caps let a farm start reach ~600-900 by year 100. state.land overrides: on a region map, land.js landLimits from the ground round home.
+export const FOLK_A_HAND = 2.5, CROWD_AT = 0.7;          // folk the food works' land feeds a hand; births slow past 70% of it
 export const LAND = { farm:  { farmer: 260, herder: 70, hunter: 35, fisher: 25, woodcutter: 90 },
                       fish:  { farmer: 110, herder: 45, hunter: 25, fisher: 130, woodcutter: 70 },
                       band:  { farmer: 80, herder: 70, hunter: 80, fisher: 15, woodcutter: 60 } };
@@ -736,13 +737,17 @@ function pruneEmpty(state) {
 
 function yearEnd(state) {
   const rng = state.rng;
+  // the whole tribe crowds its land (Dustin 2026-12-04): crafts buy their food, so the food works' land, FOLK_A_HAND
+  // folk to a hand it can take, bounds the tribe; births slow past CROWD_AT of that and all but stop at it
+  const feeds = FOOD_PROFS.reduce((a, p) => a + (landOf(state, p) || 0), 0) * FOLK_A_HAND, folkNow = tribeFolk(state);
+  const crowd = Math.max(0.1, Math.min(1, (feeds - folkNow) / (feeds * (1 - CROWD_AT))));
   for (const f of state.families) {
     const b = f.bands, fed = Math.min(1, f.fed);
     // births
     const women = Math.round(b[2] / 2);
     // births slow when the store runs thin (Dustin 2026-12-04: the land, not a number, holds the tribe back)
     const plenty = Math.max(0.25, Math.pow(landX(state, landOf(state, f.prof) ? f.prof : 'farmer'), 2));
-    b[0] += binom(rng, women, BIRTH * Math.pow(fed, 2) * plenty * (folkOf(f) > 16 ? 0.7 : 1));
+    b[0] += binom(rng, women, BIRTH * Math.pow(fed, 2) * plenty * crowd * (folkOf(f) > 16 ? 0.7 : 1));
     // deaths
     for (let i = 0; i < 5; i++) b[i] -= binom(rng, b[i], DEATH[i] * (fed < 0.9 ? 1.6 : 1));
     // ageing
