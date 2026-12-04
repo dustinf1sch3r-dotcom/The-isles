@@ -191,6 +191,12 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   PROTEST 25, RISE 20 a whole year -> a 'rise' card (Give in / Face them down by `strength`); quarrels (DISPUTE 0.075 a season) -> a
   'dispute' card. `openRuleCard`/`answerRule`; a card unanswered by the next step takes its default. main.js shows them in the voices card
   (ui.js `on.ruleCard`), stops the clock for them and banners the clans' warnings. `tools/rulecheck.mjs`, `tools/ruleshot.js <dir>`.
+- Band starts (Dustin 2026-12-04): dues are paid in each food (FOODS) at state.dues; the treasury sells food past 2 seasons
+  of its own eating to families with grain (sellFor), so where grain is ample it becomes grain. Buildings are paid in any
+  food (main.js `foodWorth`/`payFood`). Traders (`PROFS.trader`, `carryOut` every season, winter at half load): CARRY 60 a hand of wool/hides (light to carry, Dustin 2026-12-04)
+  worth under GLUT 0.5 of PRICE, sold abroad at PRICE for grain (ABROAD_GRAIN 250 a season all told, then barter: ABROAD_GOODS 750 worth in the BARTER good dearest at home), TRADER_CUT 0.2,
+  a day's food a carrier a day (TRADE_DAYS 4, `state.tradeDays`); a branching son turns trader when wool or hides fall under
+  TRADER_AT 0.3 of PRICE, one trader family a TRADER_PER 100 folk. A band's herders and hunters roam BAND_ROAM 36 (land.js).
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the

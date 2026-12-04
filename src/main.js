@@ -12,7 +12,7 @@ import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { revampFamilies } from './revamp/hook.js';
 import { landLimits } from './revamp/land.js';
-import { houseTier, noteWant, tribeFolk, tribeBar } from './revamp/families.js';
+import { houseTier, noteWant, tribeFolk, tribeBar, foodWorth, payFood } from './revamp/families.js';
 import { SOIL_YIELD } from './homeland.js';
 import { makeFolk } from './folk.js';
 import { makeLivingMap } from './livingmap.js';
@@ -112,7 +112,7 @@ const sellersOf = st => st.families.filter(f => f.id !== st.headman);
 let rvWoundKey = null;   // the headman's wound and line as last saved (main loop)
 // the home fields as the tribe's land (src/revamp/land.js): each plot with its soil's yield, on the home map
 const tribePlots = () => sim.settlements[0].plots.map(p => ({ id: p.id, acres: p.tiles.length, soil: homeWorld.soil ? p.tiles.reduce((a, t) => a + SOIL_YIELD[homeWorld.soil[t]], 0) / p.tiles.length : 1 }));
-const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind], plots: tribePlots, land: landLimits(homeWorld), saveAll: () => saveSim() })) : null;
+const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind], plots: tribePlots, land: landLimits(homeWorld, sim.settlements[0].kind === 'band' ? 'band' : null), saveAll: () => saveSim() })) : null;
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
 const freshGame = !sim; // a new game waits, paused, until the player sets the clock going (Dustin 2026-12-02)
@@ -1274,7 +1274,7 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
   // the revamp: the headman buys a new building's stuff from the families with his grain, and it is his (src/revamp/buildings.js)
   const tr = tribeOf(), st0 = sim.settlements[0], before = st0.buildings.length, worksBefore = st0.works.length;
   if (tr && costOf(mode) && !(standing && standing.type === mode)) {
-    const q = quote(mode, sellersOf(tr.state), g => tr.price(g)), purse = tr.state.treasury.store['wheat:1'] || 0;
+    const q = quote(mode, sellersOf(tr.state), g => tr.price(g)), purse = foodWorth(tr.state, tr.state.treasury);   // any food pays (Dustin 2026-12-04)
     const why = Object.keys(q.short).length ? `The families are ${Object.entries(q.short).map(([g, n]) => `${n} ${g}`).join(' and ')} short.`
       : purse < q.grain ? `It needs ${q.grain} grain to buy the stuff; the headman has ${Math.floor(purse)}.` : null;
     if (why) { if (say) { refuse(mode, why); for (const [g, n] of Object.entries(costOf(mode))) noteWant(tr.state, g, n); } return false; }   // a want unmet is still a want
@@ -1282,17 +1282,17 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
   const done = () => {
     // a paid work (the quarry: Dustin 2026-12-04) is bought like a building but is not one of the headman's shops
     if (tr && WORK_COST[mode] && st0.works.length > worksBefore) {
-      const t = { grain: tr.state.treasury.store['wheat:1'] || 0 };
+      const t = { grain: foodWorth(tr.state, tr.state.treasury) }, was = t.grain;
       if (buyBuilding(mode, sellersOf(tr.state), t, g => tr.price(g)) === null) {
-        tr.state.treasury.store['wheat:1'] = t.grain;
+        payFood(tr.state, tr.state.treasury, was - t.grain);
         for (const [g, n] of Object.entries(WORK_COST[mode])) noteWant(tr.state, g, n);
         tr.save?.();
       }
     }
     if (tr && BUILDINGS[mode] && st0.buildings.length > before) {
-      const t = { grain: tr.state.treasury.store['wheat:1'] || 0 };
+      const t = { grain: foodWorth(tr.state, tr.state.treasury) }, was = t.grain;
       if (buyBuilding(mode, sellersOf(tr.state), t, g => tr.price(g)) === null) {
-        tr.state.treasury.store['wheat:1'] = t.grain;
+        payFood(tr.state, tr.state.treasury, was - t.grain);
         for (const [g, n] of Object.entries(BUILDINGS[mode].cost)) noteWant(tr.state, g, n);   // the headman's buying counts in the market (Dustin 2026-12-04)
         for (const b of st0.buildings.slice(before)) { b.paid = true; b.lord = 'headman'; (tr.state.buildings ||= []).push({ type: b.type, tile: b.tile, built: !!b.built }); }
         tr.save?.(); if (tr.open) tr.refresh?.();
