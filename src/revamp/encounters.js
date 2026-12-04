@@ -160,7 +160,7 @@ export function makeEncounters(THREE, root, o) {
       }
       if (hunt === b && K.meat && dm <= HUNT_R) {
         state.meat += K.meat; b.dead = sn + 4; hunt = null; man.path = [];
-        banner('A kill', `The headman brought down a ${b.k}: ${K.meat} meat, to the village's store when the season turns.`);
+        banner('A kill', `The headman brought down a ${b.k}: ${K.meat} meat for his own store.`);
       }
     }
     if (hunt && !hunt.dead && now > rehunt) { rehunt = now + 1.5; walkTo(hunt.x, hunt.y); }
@@ -170,7 +170,7 @@ export function makeEncounters(THREE, root, o) {
       const c = raid; raid = null; const hurt = roll(0.3), won = roll(state.horse ? 0.8 : 0.65);
       if (won) {
         c.gone = 1; c.armed = 0;
-        if (c.k === 'bandit') { state.grain += 10; banner('Outlaws driven off', `The headman has driven off the bandits at ${placeName(c)}. Their hoard, 10 grain, goes to the village's store when the season turns.`); }
+        if (c.k === 'bandit') { state.grain += 10; banner('Outlaws driven off', `The headman has driven off the bandits at ${placeName(c)}. Their hoard, 10 grain, goes to his own store.`); }
         else banner(c.k === 'bear' ? 'A lair cleared' : 'A den cleared', `The headman has cleared the ${c.k === 'bear' ? "bear's lair" : "wolves' den"} in ${placeName(c)}.`);
         if (hurt) wound('He took a wound in the fight.');
       } else {

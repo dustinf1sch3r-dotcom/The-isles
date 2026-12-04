@@ -1443,7 +1443,7 @@ function pastureWords(p) {
 let cardWas = 1;   // the speed to go on at once a card is answered
 function runSeasons(n, onClock = false) {
   const said = [];
-  for (let k = 0; k < n; k++) { if (rv) rv.deliver(sim.settlements[0]); said.push(...(step(sim, homeWorld) || [])); }
+  for (let k = 0; k < n; k++) { said.push(...(step(sim, homeWorld) || [])); }
   resyncLook();
   saveSim();
   // a petition or a happening waits for the player's answer: the clock stops until it is given (voices.js)

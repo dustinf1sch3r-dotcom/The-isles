@@ -47,7 +47,7 @@ const HELP = () => {
   // the season turn: deliver, then the sim eats. Compare with the same season run without the meat.
   const turn = await E(() => { const sim = window.__isles.sim(), copy = JSON.parse(JSON.stringify(sim)); window.__isles.step(1);
     return { storeAfter: sim.settlements[0].store.meat, treasury: window.__rv.treasury.meat, gave: window.__rv.treasury.gaveMeat }; });
-  check('meat delivered at the season turn', turn.treasury === 0 && turn.gave === 4, { storeBefore: s0, ...turn });
+  check('meat stays in the headman store at the season turn', turn.treasury === 4, { storeBefore: s0, ...turn });
 
   // 2. a wolf bites (a 0.4 roll: bring one up until one lands)
   await E(() => { window.__h.put(window.__h.toX(144 + 48 + 40), window.__h.toX(144 + 48)); });
@@ -82,7 +82,7 @@ const HELP = () => {
   }
   check('small camp cleared, grain', !!camp && camp.gone === 1 && camp.grain === 10, { small, tries: tries + 1, ...camp });
   const g = await E(() => { window.__isles.step(1); return { grain: window.__rv.treasury.grain, gave: window.__rv.treasury.gaveGrain }; });
-  check('grain delivered at the season turn', g.grain === 0 && g.gave === 10, g);
+  check('grain stays in the headman store at the season turn', g.grain === 10, g);
 
   // 6. a large camp refuses
   const big = await E(() => window.__rv.enc.camps.findIndex(c => c.k === 'bandit' && c.size >= 5));

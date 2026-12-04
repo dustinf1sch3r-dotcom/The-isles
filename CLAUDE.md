@@ -133,7 +133,7 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   paints only the yards and track; the buildings stand as see-through blocks (`ghostBlocks`, makeBlocks `{ ghost: true }`:
   a depth-only pass first, so only the nearest faces show). `tileUnder` goes through `dataAt`.
   shot.js asks for `view=flat` on every page that names no view (its checks were written for flat); the z-* checks are iso.
-- `src/revamp.js` + `src/revamp/encounters.js` (?revamp=1): region, fog, headman, beasts, camps, wounds. Heir hook for the families sim: `rv.onHeadmanFalls(cb)` (cb gets {why, gen, heirs, name}; returns an unsubscribe), `rv.headman` {name (settable), heirs, gen}; `rv.treasury` meat/grain go into `settlements[0].store` at each season turn (`rv.deliver`).
+- `src/revamp.js` + `src/revamp/encounters.js` (?revamp=1): region, fog, headman, beasts, camps, wounds. Heir hook for the families sim: `rv.onHeadmanFalls(cb)` (cb gets {why, gen, heirs, name}; returns an unsubscribe), `rv.headman` {name (settable), heirs, gen}; `rv.treasury` meat/grain are the headman's own store (Dustin 2026-12-04: not the tribe's; to join the headman family's store when families land).
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
