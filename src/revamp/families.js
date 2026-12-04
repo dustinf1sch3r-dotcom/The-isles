@@ -27,7 +27,7 @@ export const FOODS = ['wheat:1', 'fish:1', 'meat:1', 'dairy:1'];
 export const EATS = ['dairy:1', 'fish:1', 'meat:1', 'wheat:1', 'dairy:2', 'meat:2', 'wheat:2', 'meat:3', 'wheat:3', 'meat:4', 'wheat:4'];
 export const EAT = 1;                                    // food a head eats a season
 export const FIREWOOD = [0.3, 0.2, 0.4, 1.0];             // wood a head burns a season
-export const CLOTH_WEAR = 0.1;
+export const CLOTH_WEAR = 0.5;                            // garments a head wears out a year (Dustin 2026-12-04: steady demand)
 export const POT_WEAR = 0.05, POT_BREAK = 0.02;            // pots a head breaks a season; share of a store broken a season                           // clothing a head wears out a year
 export const PRICE = { 'wheat:1': 1, 'fish:1': 1, 'meat:1': 1.2, 'dairy:1': 0.8, wood: 0.4, hides: 1.5, 'clothing:1': 3, 'pottery:2': 1.5, 'tools:1': 4, wool: 1 };
 
@@ -423,10 +423,44 @@ export function localSwap(state, needs = ['food', 'wood', 'clothing', 'tools']) 
   }
 }
 
+// Families that grow no food buy theirs first each season (Dustin 2026-12-04), from families with food past what they
+// need until their next harvest, paying with what they make at its worth. f.unsold names what nobody would take.
+const FOOD_PROFS = ['farmer', 'herder', 'fisher', 'hunter'];
+function buyFood(state) {
+  const s = state.season, toHarvest = ((2 - s + 4) % 4) + 1;          // seasons to eat before the next harvest is in
+  const keepOf = c => folkOf(c) * EAT * (c.prof === 'farmer' ? toHarvest : 2);
+  const sellers = state.families.filter(c => FOOD_PROFS.includes(c.prof) || SHOPS[c.prof]?.hire);
+  for (const f of state.families) {
+    f.unsold = null;
+    if (FOOD_PROFS.includes(f.prof)) continue;
+    let need = Math.ceil(folkOf(f) * EAT * 2 - foodOf(f));
+    if (need <= 0) continue;
+    const goods = Object.keys(f.store).filter(k => !EATS.includes(k) && k !== 'wheat:1' && has(f, k) >= 1
+      && !(k === 'wood' && has(f, k) <= folkOf(f) * 1.6) && !(k.startsWith('clothing') && has(f, k) <= folkOf(f) * 0.5) && !(k.startsWith('tools') && has(f, k) <= handsOf(f) * 0.3));
+    let paidAny = false;
+    for (const c of sellers) {
+      if (c === f || need <= 0) continue;
+      for (const g of EATS) {
+        let q = Math.floor(Math.min(need, has(c, g), foodOf(c) - keepOf(c)));
+        if (q <= 0) continue;
+        let cost = q * worthOf(state, g);
+        for (const k of goods) {
+          if (cost <= 0) break;
+          const w = Math.max(worthOf(state, k), 0.2), n = Math.min(has(f, k), Math.ceil(cost / w));
+          if (n > 0) { give(c, k, take(f, k, n)); cost -= n * w; paidAny = true; }
+        }
+        if (cost > 0) q = Math.floor(q - cost / worthOf(state, g));
+        if (q > 0) { give(f, g, take(c, g, q)); need -= q; }
+      }
+    }
+    if (need > 0 && !paidAny) f.unsold = goods.length ? goods.map(k => k.split(':')[0]).slice(0, 2).join(' or ') : 'nothing to sell';
+  }
+}
+
 // What a family makes for itself at home, enough for its own use (tier 1, the plainest):
 // tools of wood and stone and wooden bowls from wood, hide clothing sewn from hides (two hides a garment).
 export const HOME = { 'tools:1': { from: 'wood', per: 1, use: 0.1 }, 'pottery:1': { from: 'wood', per: 1, use: 0.05 },
-  'clothing:1': { from: 'hides', per: 2, use: 0.125 } };
+  'clothing:1': { from: 'hides', per: 2, use: 0.35 } };   // hide clothing sewn at home, a garment from two hides
 export const GATHER = [1.2, 0.8, 1.2, 1.0];        // deadwood a helper (child or elder) gathers for the hearth a season
 function homeMade(f, season) {
   give(f, 'wood', helpersOf(f) * GATHER[season]);
@@ -486,6 +520,7 @@ export function stepTribe(state) {
 
   // the market (or the plain swap until it exists)
   // firewood is not on the market's list: neighbours swap it for grain, as before the market
+  buyFood(state);
   if (state.market && state.market.settle) { state.market.settle(state); localSwap(state, ['wood']); } else localSwap(state);
 
   // eat, burn, wear
@@ -497,7 +532,9 @@ export function stepTribe(state) {
     const wood = n * FIREWOOD[s];
     f.warm = wood ? take(f, 'wood', wood) / wood : 1;
     const cl = n * CLOTH_WEAR / 4;
-    f.clad = cl ? take(f, 'clothing:1', cl) / cl : 1;
+    let worn = 0;                                        // any garment wears, plainest first
+    for (const k of ['clothing:1', 'clothing:2', 'clothing:3', 'clothing:4']) worn += take(f, k, cl - worn);
+    f.clad = cl ? worn / cl : 1;
     // pots wear like tools (Dustin 2026-12-04): each head breaks POT_WEAR a season, plainest first, and a store breaks a little
     let pw = n * POT_WEAR;
     for (const k of ['pottery:1', 'pottery:2', 'pottery:3', 'pottery:4']) { pw -= take(f, k, pw); take(f, k, has(f, k) * POT_BREAK); }
