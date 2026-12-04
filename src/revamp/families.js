@@ -459,6 +459,13 @@ function buyFood(state) {
         if (q > 0) { give(f, g, take(c, g, q)); need -= q; }
       }
     }
+    // forced to change (Dustin 2026-12-04): a trade that cannot feed its family a year long is given up for the land
+    f.lean = need > folkOf(f) * EAT * 0.5 ? (f.lean || 0) + 1 : 0;
+    if (f.lean >= 4) {
+      const to = worthOf(state, 'wood') * 5 > worthOf(state, 'wheat:1') * 4 ? 'woodcutter' : 'farmer';
+      note(state, `${f.head.name}'s family could not live as ${PROFS[f.prof].name.toLowerCase()} and has taken up ${to === 'farmer' ? 'farming' : 'woodcutting'}.`);
+      f.prof = to; f.skill = Math.min(f.skill, RETRAIN); f.lean = 0;
+    }
     if (need > 0 && !paidAny) f.unsold = goods.length ? goods.map(k => k.split(':')[0]).slice(0, 2).join(' or ') : 'nothing to sell';
   }
 }

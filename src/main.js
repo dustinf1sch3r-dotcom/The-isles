@@ -11,7 +11,7 @@ import { woodUI } from './woodui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { revampFamilies } from './revamp/hook.js';
-import { houseTier } from './revamp/families.js';
+import { houseTier, noteWant } from './revamp/families.js';
 import { makeFolk } from './folk.js';
 import { makeLivingMap } from './livingmap.js';
 import * as Know from './knowledge.js';
@@ -1248,13 +1248,14 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
     const q = quote(mode, sellersOf(tr.state), g => tr.price(g)), purse = tr.state.treasury.store['wheat:1'] || 0;
     const why = Object.keys(q.short).length ? `The families are ${Object.entries(q.short).map(([g, n]) => `${n} ${g}`).join(' and ')} short.`
       : purse < q.grain ? `It needs ${q.grain} grain to buy the stuff; the headman has ${Math.floor(purse)}.` : null;
-    if (why) { if (say) refuse(mode, why); return false; }
+    if (why) { if (say) { refuse(mode, why); for (const [g, n] of Object.entries(BUILDINGS[mode].cost)) noteWant(tr.state, g, n); } return false; }   // a want unmet is still a want
   }
   const done = () => {
     if (tr && BUILDINGS[mode] && st0.buildings.length > before) {
       const t = { grain: tr.state.treasury.store['wheat:1'] || 0 };
       if (buyBuilding(mode, sellersOf(tr.state), t, g => tr.price(g)) === null) {
         tr.state.treasury.store['wheat:1'] = t.grain;
+        for (const [g, n] of Object.entries(BUILDINGS[mode].cost)) noteWant(tr.state, g, n);   // the headman's buying counts in the market (Dustin 2026-12-04)
         for (const b of st0.buildings.slice(before)) { b.paid = true; b.lord = 'headman'; (tr.state.buildings ||= []).push({ type: b.type, tile: b.tile, built: !!b.built }); }
         tr.save?.();
       }
