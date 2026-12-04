@@ -95,6 +95,8 @@ export function settle(state, m, fx) {
       if (n < need - have) break;
     }
   }
+  for (const k in state.demand || {}) wanted[k] = (wanted[k] || 0) + state.demand[k];   // builders' and shops' asks
+  state.demand = {};
   for (const key of new Set([...Object.keys(offers), ...Object.keys(wanted)])) {
     if (key === money) continue;
     const ratio = Math.min(HIGH, Math.max(LOW, ((wanted[key] || 0) + 1) / ((m.forSale[key] || 0) + 1)));

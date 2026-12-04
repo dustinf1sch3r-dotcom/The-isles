@@ -42,7 +42,7 @@ export const PROFS = {
   tanner:     { name: 'Hide-workers', makes: { 'clothing:1': [0.5, 0.5, 0.5, 0.6] } },
   smith:      { name: 'Smiths',      makes: { 'tools:1': [0.35, 0.35, 0.35, 0.35] } },
   // diggers (Dustin 2026-12-04: clay, sand and stone each their own work)
-  quarryman:  { name: 'Quarrymen',    makes: { stone: [3, 3.5, 3, 1] } },
+  quarryman:  { name: 'Quarrymen',    makes: { stone: [1, 1.2, 1, 0.3] } },   // a third of before (Dustin 2026-12-04: dearer stone)
   claydigger: { name: 'Clay diggers', makes: { clay: [3, 3.5, 3, 0.5] } },
   sanddigger: { name: 'Sand diggers', makes: { sand: [3, 3.5, 3, 1] } },
 };
@@ -142,6 +142,7 @@ function stepHouses(state) {
     // pay: its own wood, stone and tile first; what it lacks is bought from families who hold it, else got in for grain
     for (const [k, n] of Object.entries(HOUSE_COST[t])) {
       if (k === 'wheat:1') { take(f, k, n); continue; }
+      noteWant(state, k, n);
       let need = n - take(f, k, n);
       for (const o of state.families) {
         if (need <= 0) break;
@@ -155,6 +156,8 @@ function stepHouses(state) {
     note(state, `${f.head.name}'s family is building a house of ${HOUSE_WORD[t]}.`);
   }
 }
+// What builders and shops asked for this season, weighed by the market with its own wants (raw goods have no class wants).
+export function noteWant(state, k, n) { if (n > 0) (state.demand ||= {})[k] = (state.demand[k] || 0) + n; }
 export const HOUSE_WORD = ['', 'mud', 'wood', 'wood and stone', 'stone and tile'];
 // The headman holds a family back from building (or lets it go on).
 export function holdHouse(f, on = !f.hold) { f.hold = !!on; return f.hold; }
@@ -320,6 +323,7 @@ function workShop(state, f) {
   const wares = () => Object.keys(f.store).filter(k => parseKey(k).kind === sh.kind && k !== 'wheat:1' || (sh.also && sh.also[k] !== undefined));
   const purse = g => (g === 'wheat:1' ? 0 : Math.max(0, has(f, 'wheat:1') - folkOf(f) * EAT * 2)) + wares().reduce((a, k) => a + has(f, k) * worthOf(state, k), 0);
   for (const g in sh.uses) {
+    noteWant(state, g, want * sh.uses[g]);
     for (const s of state.families) {
       const lack = Math.ceil(want * sh.uses[g] - has(f, g));
       if (lack <= 0) break;
