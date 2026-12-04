@@ -153,7 +153,8 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   its class's tier (townsfolk 2, wealthy 3), or one above with twice the cost spare; tier 4 only once noble (`grantNobility`, the panel's
   Make noble); `holdHouse` (panel's Hold back). Lacking goods are bought from families holding them, else for grain. `houseWorth`
   (HOUSE_WORTH, the tiers' costs) counts in `wealthOf`, so in class. withHome gives 'housing:<tier>'. main.js refreshHouses draws the
-  families' houses (by id, nearest the plaza first) at their tier, a house going up as an addFrame by `f.build`.
+  families' houses (by id, nearest the plaza first) at their tier, a house going up as an addFrame by `f.build`; only as many homes
+  (and footpaths, cottagesOf) as families with a house of their own (Dustin 2026-12-04).
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the

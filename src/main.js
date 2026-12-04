@@ -651,7 +651,9 @@ function cottagesOf(s) {
   const out = coreShown(st, n).map(o => { const w = (HOUSE_SIZES[o.variant] || [o.size])[0], h = (HOUSE_SIZES[o.variant] || [0, o.size * 0.75])[1], key = 'c' + houseRank.indexOf(o), [x, y] = spotOf(key, o.x, o.y, w, h, o.rot);
     return { key, x, y, w, h, rot: ISO ? snapTurn(o.rot || 0) : o.rot || 0 }; });
   for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) { const key = 'g' + h.x + ',' + h.y, [x, y] = spotOf(key, h.x, h.y, HOUSE_SIZES[h.v][0], HOUSE_SIZES[h.v][1], h.rot); out.push({ key, x, y, w: HOUSE_SIZES[h.v][0], h: HOUSE_SIZES[h.v][1], rot: ISO ? snapTurn(h.rot || 0) : h.rot || 0 }); }
-  return out;
+  // revamp: only the families' homes stand, so only they get footpaths (refreshHouses draws the same first ones)
+  const tribe = tribeOf()?.state;
+  return tribe ? out.slice(0, tribe.families.filter(f => f.house === 'own').length) : out;
 }
 
 function refreshHouses() {
@@ -721,6 +723,14 @@ function refreshHouses() {
           list[k] = { shape: 'frame', x: it.x, y: it.y, rot: it.rot, L: nk.L, D: nk.D, H: nk.wall, rise: nk.rise, roof: nk.thatch ? 'thatch' : 'tile', wall: '#c2ad84',
             progress: Math.min(0.97, (f.build.done + 0.5) / f.build.of), kind: { L: nk.L, D: nk.D } }; }
         else list[k] = { ...it, kind };
+      }
+      // only as many homes as there are families with a house of their own (Dustin 2026-12-04): the rest are not drawn
+      let seen = 0;
+      const gone = new Set(list.filter(it => !it.shape && it.kind && it.kind.L && ++seen > fams.length));
+      if (gone.size) {
+        for (let k = list.length - 1; k >= 0; k--) if (gone.has(list[k])) list.splice(k, 1);
+        const kept = list.filter(it => it.kind && it.kind.L);
+        for (let k = ambientHouses.length - 1; k >= 0; k--) { const a = ambientHouses[k]; if (!kept.some(it => Math.hypot(it.x - a.x, it.y - a.y) < 12)) ambientHouses.splice(k, 1); }
       }
     }
     // the cottages as drawn, for the headman to walk round (revamp.js)
