@@ -825,7 +825,9 @@ function paintBellows(f, W, H, R = RES) {
 paintBellows.hi = true;
 const MILL_ROOF = ['#7a6e60', '#8d8070', '#5e5448', '#4e4438'];
 export function bodiesOf(b, world) {
+  const own = SHOP_LOOK[b.type] ? b.type : null;
   if (ART_AS[b.type]) b = { ...b, type: ART_AS[b.type] };
+  if (own) return shopBodies(b, world, own);
   const N = world.N, T = world.TILE || 16, [cx, cy] = pivotOf({ N, TILE: T }, b);
   const a = snapTurn(b.rot || 0), c = Math.cos(a), s = Math.sin(a);
   const shop = b.type === 'tannery' || b.type === 'weaver' || b.type === 'smithy';
@@ -882,6 +884,17 @@ export function bodiesOf(b, world) {
       box(-19.2, 5.2, { L: 3.5, D: 2, H: 1.2, mat: 'bellows', top: '#a8865a' });       // the bellows
     }
   } else if (b.type === 'bakehouse') box(-10.5, 1, { L: 3.5, D: 7, H: 2, mat: 'timber', top: '#b39a6c' }); // the oven wood
+  // yard detail (Dustin 2026-12-04: richer, same shapes): sacks, barrels, wood stacks, the trade's own odds and ends
+  const sack = (x, y, z0 = 0) => cone(x, y, { r0: 0.9, r1: 0.6, H: 1.5, z0, mat: '#cbb98e', n: 8 });
+  const barrel = (x, y, h = 2) => box(x, y, { L: 1.7, D: 1.7, H: h, mat: 'staves', top: '#6e5034' });
+  const logs = (x, y, n = 3, l = 5) => { for (let k = 0; k < n; k++) box(x, y + k * 1.1, { L: l, D: 1, H: 1, mat: 'timber', top: '#c8a676', shadow: k === 0 }); if (n > 1) box(x, y + 0.55, { L: l, D: 1, H: 1, z0: 1, mat: 'timber', top: '#c8a676', shadow: false }); };
+  if (b.type === 'granary') { for (const [x, y] of [[-7.5, 5], [-6.2, 5.8], [-7, 6.8]]) sack(x, y); barrel(7.5, 5.5); }
+  else if (b.type === 'longhouse') { logs(-15, 5, 3, 6); barrel(14, 5); barrel(15.8, 6.2, 1.7); }
+  else if (b.type === 'mill') { for (const [x, y, z] of [[5, 9, 0], [6.4, 9.5, 0], [5.7, 10.6, 0], [5.6, 9.6, 1.3]]) sack(x, y, z); box(-6.5, 6, { L: 3.5, D: 2, H: 1, z0: 0.8, mat: 'plank', top: '#a8865a' }); for (const x of [-8, -5]) cone(x, 7.2, { r0: 0.9, r1: 0.9, H: 0.3, z0: 0, mat: 'timber', n: 8 }); }
+  else if (b.type === 'bakehouse') { for (const [x, y] of [[-1, 4.5], [0.3, 5.2]]) sack(x, y); barrel(8, 7.5, 1.8); box(-6, 4.8, { L: 0.3, D: 0.3, H: 4, mat: 'timber', shadow: false }); box(-6, 4.8, { L: 1.4, D: 0.3, H: 0.3, z0: 3.7, mat: 'timber', shadow: false }); }
+  else if (b.type === 'tannery') { cone(14, -2, { r0: 2.6, r1: 0.8, H: 1.8, mat: '#6e4a2e', n: 10 }); barrel(13, 3); barrel(14.6, 4.2, 1.7); }
+  else if (b.type === 'weaver') { box(2.5, 3.5, { L: 3, D: 1.2, H: 1.4, mat: 'timber', top: '#b39a6c' }); for (const [x, c] of [[0, '#7a5a8a'], [1.3, '#5a7a9a'], [2.6, '#b06040']]) box(x + 1.2, 3.5, { L: 1, D: 0.9, H: 0.5, z0: 1.4, mat: c, shadow: false }); cone(-11, 3, { r0: 1.3, r1: 1.5, H: 1.6, mat: 'timber', n: 10 }); }
+  else if (b.type === 'smithy') { logs(-11, 3, 3, 5); box(6, 9, { L: 0.8, D: 2.6, H: 2.2, mat: 'timber' }); cone(6, 9, { r0: 1.4, r1: 1.4, H: 0.6, z0: 1.4, mat: 'stone', n: 10 }); for (let k = 0; k < 3; k++) box(-6.5, 10 + k * 0.5, { L: 3, D: 0.4, H: 0.4, mat: 'iron', top: 'ironTop', shadow: false }); }
   if (b.type === 'granary') {
     house(dx, dy, { L, D, wall, rise, walls: 'stone', lift: 2 });
     for (const [sx, sy] of [[-5, -3], [5, -3], [-5, 3], [5, 3], [0, 0]]) box(dx + sx, dy + sy, { L: 1.6, D: 1.6, H: 2, mat: 'stone', shadow: false });
@@ -906,6 +919,136 @@ export function bodiesOf(b, world) {
   }
   return out;
 }
+
+// The revamp's six shops (Dustin 2026-12-04): each its own body and yard on the yard of the shop it borrows (ART_AS).
+// [walls, roof ('thatch' | 'tile' | 'slate'), L, D, wall, rise]
+const SHOP_LOOK = {
+  dairy: ['stone', 'slate', 14, 9, 7, 5], butcher: ['daub', 'thatch', 13, 9, 8, 5], kiln: ['clay', 'tile', 10, 8, 7, 4],
+  joiner: ['plank', 'thatch', 15, 9, 8, 5], glasshouse: ['stone', 'tile', 14, 10, 9, 5], chandler: ['board', 'thatch', 12, 9, 8, 5],
+};
+function shopBodies(b, world, shop) {
+  const N = world.N, T = world.TILE || 16, [cx, cy] = pivotOf({ N, TILE: T }, b);
+  const a = snapTurn(b.rot || 0), c = Math.cos(a), s = Math.sin(a), ox = cx, oy = cy - 8;
+  const at = (dx, dy) => [ox + c * dx - s * dy, oy + s * dx + c * dy];
+  const out = [], [walls, roof, L, D, wall, rise] = SHOP_LOOK[shop], dx = -3, dy = -5;
+  const box = (x, y, it) => { const [X, Y] = at(x, y); out.push({ shape: 'box', rot: a, ...it, x: X, y: Y }); };
+  const card = (x, y, it) => { const [X, Y] = at(x, y); out.push({ shape: 'card', rot: a, z0: 0, ...it, x: X, y: Y }); };
+  const cone = (x, y, it) => { const [X, Y] = at(x, y); out.push({ shape: 'cone', n: 10, ...it, x: X, y: Y }); };
+  if (!b.built) {
+    if (!b.paid && !(b.progress > 0)) return out;
+    const p = b.shown ?? (b.progress > 0 ? b.progress : 0.02), stone = walls === 'stone' || walls === 'clay';
+    const [X, Y] = at(dx, dy);
+    out.push({ shape: 'frame', x: X, y: Y, rot: a, L, D, H: wall, rise, stone, roof: roof === 'thatch' ? 'thatch' : 'tile', progress: p });
+    if (b.paid) { const left = Math.ceil(3 * (1 - p) - 0.01);
+      for (let k = 0; k < left; k++) box(dx + L / 2 + 6, -9 + k * 2, { L: 6, D: 1.5, H: stone ? 1.2 : 1.4, mat: stone ? 'stone' : 'timber', top: stone ? '#b4b0a4' : '#a8865a' }); }
+    return out;
+  }
+  const pal = roof === 'thatch' ? ROOF_THATCH[b.tile % 3] : roof === 'slate' ? ROOF_SLATE : ROOF_TILE[b.tile % 3];
+  const house = (x, y, k) => { const [X, Y] = at(x, y); out.push({ x: X, y: Y, rot: a, kind: { pal, thatch: roof === 'thatch', chimney: false, wash: 1, ...k } }); };
+  const thatch = ROOF_THATCH[(b.tile + 1) % 3];
+  // an open shed: four posts and a roof on them (a house kind of one-px walls lifted up)
+  const shed = (x, y, l, d, h, k = {}) => {
+    for (const [px, py] of [[-l / 2 + 0.5, -d / 2 + 0.5], [l / 2 - 0.5, -d / 2 + 0.5], [-l / 2 + 0.5, d / 2 - 0.5], [l / 2 - 0.5, d / 2 - 0.5]]) box(x + px, y + py, { L: 0.8, D: 0.8, H: h, mat: 'timber' });
+    house(x, y, { L: l, D: d, wall: 1, rise: Math.round(d * 0.45), lift: h - 1, walls: 'board', pal: thatch, thatch: true, ...k });
+  };
+  const chimney = (x, y, h, w = 2.2) => box(x, y, { L: w, D: w, H: h, mat: 'stone', top: 'soot' });
+  const barrel = (x, y, h = 2) => box(x, y, { L: 1.8, D: 1.8, H: h, mat: 'staves', top: '#6e5034' });
+  const logs = (x, y, n = 3, l = 5) => { for (let k = 0; k < n; k++) box(x, y + k * 1.1, { L: l, D: 1, H: 1, mat: 'timber', top: '#c8a676', shadow: k === 0 }); if (n > 1) box(x, y + 0.55, { L: l, D: 1, H: 1, z0: 1, mat: 'timber', top: '#c8a676', shadow: false }); };
+  const W = walls === 'daub' ? undefined : walls;
+  if (shop === 'dairy') {       // the cool stone dairy, a thatched byre lean-to, churns, the trough, cheeses on a shelf
+    house(dx, dy, { L, D, wall, rise, walls: W });
+    chimney(dx + 4, dy - 1, wall + rise + 2, 1.8);
+    for (const [x, y] of [[4, 4], [6.3, 4.6], [5, 6.6], [2.6, 6.2]]) { box(x, y, { L: 1.6, D: 1.6, H: 2.6, mat: 'staves', top: '#ece6d4' }); box(x, y, { L: 0.4, D: 0.4, H: 1.4, z0: 2.6, mat: 'timber', shadow: false }); }
+    box(-4, 4.5, { L: 6, D: 1.8, H: 1.2, mat: 'stone', top: 'tubWater' });
+    box(-12, 4.5, { L: 2.4, D: 4, H: 3, mat: 'timber', top: '#6e5a40' });
+    for (const z of [0.6, 1.7]) for (const y of [3.2, 4.6, 5.9]) cone(-12, y, { r0: 0.8, r1: 0.8, H: 0.7, z0: z, mat: '#e2c46a', n: 8 });
+  } else if (shop === 'butcher') { // half-timbered shop, an open shed in front with the sides hung under it, block, tub, a smoke-house
+    house(dx, dy, { L, D, wall, rise, walls: W, wash: 2 });
+    for (const x of [-0.5, 9.5]) box(x, 5.5, { L: 0.8, D: 0.8, H: 6.5, mat: 'timber' });
+    box(4.5, 5.5, { L: 10.8, D: 0.5, H: 0.5, z0: 6, mat: 'timber', shadow: false });
+    card(4.5, 5.5, { W: 9, H: 5.2, z0: 0.4, key: 'carcass', paint: paintCarcass });
+    box(-5, 6, { L: 2.2, D: 2.2, H: 2, mat: 'timber', top: '#8c5a40' });
+    box(-8.5, 5, { L: 2.6, D: 2.6, H: 1.8, mat: 'staves', top: '#e8e4dc' });
+    logs(-11, 2, 2, 4);
+  } else if (shop === 'kiln') {  // a clay workshop, two beehive kilns, a drying shed with ware on boards, clay heap and kindling
+    house(dx, dy, { L, D, wall, rise, walls: W });
+    cone(8, -5, { r0: 5, r1: 1.8, H: 7.5, mat: 'clay', n: 16 });
+    cone(8, -5, { r0: 1.8, r1: 1.2, H: 1.2, z0: 7.5, mat: 'soot', n: 10 });
+    box(8, 0.2, { L: 2, D: 0.6, H: 1.8, mat: 'soot', shadow: false });
+    box(3, 7, { L: 8, D: 2, H: 1.2, mat: 'plank', top: '#a8865a' });
+    for (const [x, r] of [[0.5, 0.9], [2.4, 0.8], [4.2, 1], [6, 0.75]]) cone(x, 7, { z0: 1.2, r0: r, r1: r * 0.55, H: r * 1.5, mat: '#b8703e', n: 8 });
+    cone(-10, 6, { r0: 2.8, r1: 0.9, H: 1.6, mat: '#9a7a5a', n: 10 });
+    logs(-5, 7, 2, 4);
+  } else if (shop === 'joiner') { // the shop, a long open shed over the sawpit, planks seasoning in a stack, a finished chest and stools
+    house(dx, dy, { L, D, wall, rise, walls: W });
+    box(8, 4.5, { L: 7, D: 2.2, H: 0.25, mat: '#2e241a', shadow: false });
+    for (const x of [5, 11]) box(x, 4.5, { L: 0.8, D: 3, H: 1.6, mat: 'timber' });
+    box(8, 4.5, { L: 9, D: 1.3, H: 1.3, z0: 1.6, mat: 'timber', top: '#c8a676' });
+    box(8, 4.5, { L: 0.3, D: 1.6, H: 3, z0: 2.9, mat: 'iron', shadow: false });   // the pit saw
+    for (let k = 0; k < 5; k++) box(-6, 5, { L: 9, D: 3, H: 0.4, z0: k * 0.65, mat: 'plank', top: '#c9a878', shadow: k === 0 });
+    for (let k = 0; k < 4; k++) box(-6 + (k - 1.5) * 2.6, 5, { L: 0.6, D: 3.2, H: 0.25, z0: k * 0.65 + 0.4, mat: 'timber', shadow: false });
+    box(1, 7.5, { L: 3, D: 2, H: 1.8, mat: 'plank', top: '#7a5a36' });
+    for (const x of [3.5, 5.2]) box(x, 8, { L: 1.2, D: 1.2, H: 1.3, mat: 'timber', top: '#b39a6c' });
+    logs(-14, 1, 3, 5);
+  } else if (shop === 'glasshouse') { // the hall, a tall cone over the furnace glowing at its arches, sand, ash and cullet
+    house(dx, dy, { L, D, wall, rise, walls: W });
+    cone(9, -3, { r0: 4, r1: 3, H: 6, mat: 'stone', n: 14 });
+    cone(9, -3, { r0: 3, r1: 1.2, H: 2, z0: 6, mat: 'soot', n: 12 });
+    card(9, 1.05, { W: 2.4, H: 2, z0: 1, key: 'glowmouth', paint: paintGlow });
+    card(dx + 1, dy + D / 2 + 0.05, { W: 2.6, H: 4.5, key: 'glowdoor', paint: paintGlow });
+    cone(-9, 6, { r0: 2.8, r1: 0.8, H: 1.6, mat: '#d9c89a', n: 10 });
+    cone(-4.5, 7, { r0: 1.8, r1: 0.6, H: 1, mat: '#6a6660', n: 10 });
+    for (const [x, y, c] of [[1, 6, '#7fb0a0'], [2.4, 6.6, '#9cc4b0'], [1.6, 7.6, '#6e9e8a']]) box(x, y, { L: 1, D: 1, H: 0.8, mat: c, shadow: false });
+    logs(13, 4, 3, 5);
+    for (const x of [-1.5, 0]) box(x, 9, { L: 0.5, D: 0.5, H: 3.2, mat: 'iron', shadow: false });   // blowpipes leant on a rest
+    box(-0.7, 9, { L: 2.4, D: 0.5, H: 0.5, z0: 2.6, mat: 'timber', shadow: false });
+  } else if (shop === 'chandler') { // a narrow shop with a tall chimney, a lean-to with candle racks, the tallow vat on its fire
+    house(dx, dy, { L, D, wall, rise, walls: W });
+    chimney(dx + 3, dy - 1.5, wall + rise + 5, 2);
+    for (const x of [1, 10]) box(x, 5.5, { L: 0.8, D: 0.8, H: 5.2, mat: 'timber' });
+    box(5.5, 5.5, { L: 9.8, D: 0.5, H: 0.5, z0: 4.9, mat: 'timber', shadow: false });
+    card(5.5, 5.5, { W: 8.6, H: 4.6, z0: 0.3, key: 'candles', paint: paintCandles });
+    box(-6, 6, { L: 3.6, D: 3.6, H: 0.5, mat: 'soot', shadow: false });
+    box(-6, 6, { L: 3, D: 3, H: 2.2, mat: 'iron', top: '#e6dcb4' });
+    barrel(-10, 4); barrel(-10, 6.4, 1.8);
+  }
+  return out;
+}
+// sides of meat hung from the rail: red flesh, white fat, a hook each
+function paintCarcass(f, W, H, R = RES) {
+  const RED = hex('#9a3a2c'), RED2 = hex('#b44c38'), FAT = hex('#e8dcc4'), HOOK = hex('#3a3632');
+  for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    const x = (fx + 0.5) / R, y = (fy + 0.5) / R; let col = CLEAR;
+    for (const cx of [1.4, 4.4, 7.6]) {
+      const t = (y - 0.5) / 4.8, u = (x - cx) / 0.95, w = t < 0 || t > 1 ? 0 : t < 0.15 ? 0.25 : Math.min(1, 0.45 + t) * (t > 0.85 ? (1 - t) / 0.15 : 1);   // a side: narrow at the hock, broad at the shoulder
+      if (y < 0.5 && Math.abs(x - cx) < 0.15) col = HOOK;
+      else if (y > 0.5 && w > 0 && Math.abs(u) < w) col = Math.abs(u) > w - 0.25 ? FAT : (vnoise(fx, fy, R * 0.6, cx) > 0.6 ? FAT : u < 0 ? RED2 : RED);
+    }
+    f(fx, fy, col);
+  }
+}
+paintCarcass.hi = true;
+// a furnace mouth or a door lit from within: yellow at the heart, orange to the rim
+function paintGlow(f, W, H) {
+  const A = hex('#ffe28a'), B = hex('#f5a040'), C = hex('#b8501e');
+  for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    const u = (fx + 0.5) / W - 0.5, v = 1 - (fy + 0.5) / H, top = v > 0.75 && Math.abs(u) > 0.5 * Math.sqrt(Math.max(0, 1 - ((v - 0.75) / 0.25) ** 2));
+    const d = Math.hypot(u * 1.4, v - 0.3); f(fx, fy, top ? CLEAR : d < 0.25 ? A : d < 0.45 ? B : C);
+  }
+}
+// dipped candles hung by their wicks from a pole, in pairs
+function paintCandles(f, W, H, R = RES) {
+  const POLE = hex('#7a5a36'), WAX = hex('#efe6c8'), WAXD = hex('#cfc3a0'), WICK = hex('#5a4a38');
+  for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    const x = (fx + 0.5) / R, y = (fy + 0.5) / R; let col = CLEAR;
+    if (y < 0.4) col = POLE;
+    else for (let k = 0; k < 7; k++) { const cx = 0.8 + k * 1.15, len = 3 + (k % 3) * 0.4;
+      if (y < 1 && Math.abs(x - cx) < 0.08) col = WICK;
+      else if (y >= 1 && y < 1 + len && Math.abs(x - cx) < 0.28 - (y - 1) * 0.02) col = x < cx ? WAX : WAXD; }
+    f(fx, fy, col);
+  }
+}
+paintCandles.hi = true;
 
 // The windmill (the farm village's own, and every mill raised): a round whitewashed tower and a boarded red cap.
 // Its sails turn on the south face (main.js makeSails), at WINDMILL_TOP - 1.
