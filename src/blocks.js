@@ -825,7 +825,9 @@ function paintBellows(f, W, H, R = RES) {
 paintBellows.hi = true;
 const MILL_ROOF = ['#7a6e60', '#8d8070', '#5e5448', '#4e4438'];
 export function bodiesOf(b, world) {
+  const own = SHOP_LOOK[b.type] ? b.type : null;
   if (ART_AS[b.type]) b = { ...b, type: ART_AS[b.type] };
+  if (own) return shopBodies(b, world, own);
   const N = world.N, T = world.TILE || 16, [cx, cy] = pivotOf({ N, TILE: T }, b);
   const a = snapTurn(b.rot || 0), c = Math.cos(a), s = Math.sin(a);
   const shop = b.type === 'tannery' || b.type === 'weaver' || b.type === 'smithy';
@@ -906,6 +908,105 @@ export function bodiesOf(b, world) {
   }
   return out;
 }
+
+// The revamp's six shops (Dustin 2026-12-04): each its own body and yard on the yard of the shop it borrows (ART_AS).
+// [walls, roof ('thatch' | 'tile' | 'slate'), L, D, wall, rise]
+const SHOP_LOOK = {
+  dairy: ['stone', 'slate', 14, 9, 7, 5], butcher: ['daub', 'thatch', 13, 9, 8, 5], kiln: ['clay', 'tile', 10, 8, 7, 4],
+  joiner: ['plank', 'thatch', 15, 9, 8, 5], glasshouse: ['stone', 'tile', 14, 10, 9, 5], chandler: ['board', 'thatch', 12, 9, 8, 5],
+};
+function shopBodies(b, world, shop) {
+  const N = world.N, T = world.TILE || 16, [cx, cy] = pivotOf({ N, TILE: T }, b);
+  const a = snapTurn(b.rot || 0), c = Math.cos(a), s = Math.sin(a), ox = cx, oy = cy - 8;
+  const at = (dx, dy) => [ox + c * dx - s * dy, oy + s * dx + c * dy];
+  const out = [], [walls, roof, L, D, wall, rise] = SHOP_LOOK[shop], dx = -3, dy = -5;
+  const box = (x, y, it) => { const [X, Y] = at(x, y); out.push({ shape: 'box', rot: a, ...it, x: X, y: Y }); };
+  const card = (x, y, it) => { const [X, Y] = at(x, y); out.push({ shape: 'card', rot: a, z0: 0, ...it, x: X, y: Y }); };
+  const cone = (x, y, it) => { const [X, Y] = at(x, y); out.push({ shape: 'cone', n: 10, ...it, x: X, y: Y }); };
+  if (!b.built) {
+    if (!b.paid && !(b.progress > 0)) return out;
+    const p = b.shown ?? (b.progress > 0 ? b.progress : 0.02), stone = walls === 'stone' || walls === 'clay';
+    const [X, Y] = at(dx, dy);
+    out.push({ shape: 'frame', x: X, y: Y, rot: a, L, D, H: wall, rise, stone, roof: roof === 'thatch' ? 'thatch' : 'tile', progress: p });
+    if (b.paid) { const left = Math.ceil(3 * (1 - p) - 0.01);
+      for (let k = 0; k < left; k++) box(dx + L / 2 + 6, -9 + k * 2, { L: 6, D: 1.5, H: stone ? 1.2 : 1.4, mat: stone ? 'stone' : 'timber', top: stone ? '#b4b0a4' : '#a8865a' }); }
+    return out;
+  }
+  const pal = roof === 'thatch' ? ROOF_THATCH[b.tile % 3] : roof === 'slate' ? ROOF_SLATE : ROOF_TILE[b.tile % 3];
+  const [hx, hy] = at(dx, dy);
+  out.push({ x: hx, y: hy, rot: a, kind: { L, D, wall, rise, pal, thatch: roof === 'thatch', chimney: false, walls: walls === 'daub' ? undefined : walls, wash: 1 } });
+  if (shop === 'dairy') {           // churns and a cooling trough by the cool stone wall, a cheese shelf under a lean-to
+    for (const [x, y] of [[4, 4], [6.3, 4.6], [5, 6.6]]) { box(x, y, { L: 1.6, D: 1.6, H: 2.6, mat: 'staves', top: '#d8d0b8' }); box(x, y, { L: 0.5, D: 0.5, H: 1.4, z0: 2.6, mat: 'timber', shadow: false }); }
+    box(-4, 4, { L: 6, D: 1.8, H: 1.2, mat: 'stone', top: 'tubWater' });
+    box(-11, 2, { L: 3, D: 5, H: 3, mat: 'timber', top: '#8a8f94' });
+    for (const z of [0.8, 1.9]) box(-11, 2, { L: 2.4, D: 4, H: 0.7, z0: z, mat: '#e2c46a', shadow: false });
+  } else if (shop === 'butcher') {  // a carcass rail on two posts, a block and a salting tub
+    for (const x of [-1, 10]) box(x, 4, { L: 0.8, D: 0.8, H: 6.5, mat: 'timber' });
+    box(4.5, 4, { L: 11, D: 0.6, H: 0.6, z0: 6, mat: 'timber', shadow: false });
+    card(4.5, 4, { W: 10, H: 5.5, z0: 0.6, key: 'carcass', paint: paintCarcass });
+    box(-6, 6, { L: 2.2, D: 2.2, H: 2, mat: 'timber', top: '#8c5a40' });
+    box(-9.5, 5, { L: 2.6, D: 2.6, H: 1.8, mat: 'staves', top: '#e8e4dc' });
+  } else if (shop === 'kiln') {     // the beehive kiln, its stoke hole, a stack of pots and a clay heap
+    cone(8, -4, { r0: 5, r1: 1.6, H: 7, mat: 'clay', n: 14 });
+    box(8, 0.8, { L: 2, D: 0.6, H: 1.8, mat: 'soot', shadow: false });
+    for (const [x, y, r] of [[-1, 5, 1.4], [1.6, 5.3, 1.3], [0.3, 7.4, 1.4], [0.4, 6, 1.2]]) cone(x, y, { r0: r, r1: r * 0.6, H: r * 1.3, z0: x === 0.4 ? 1.8 : 0, mat: '#b8703e', n: 8 });
+    cone(-8, 6, { r0: 2.6, r1: 0.8, H: 1.4, mat: '#9a7a5a', n: 10 });
+  } else if (shop === 'joiner') {   // a sawpit with a log on trestles, stacked planks, a bench
+    box(5, 5, { L: 9, D: 3, H: 0.25, mat: '#3a2c20', shadow: false });
+    for (const x of [1.5, 8.5]) box(x, 5, { L: 0.8, D: 3.4, H: 1.5, mat: 'timber' });
+    box(5, 5, { L: 11, D: 1.4, H: 1.4, z0: 1.5, mat: 'timber', top: '#c8a676' });
+    for (let k = 0; k < 4; k++) box(-8, 4 + k * 0.1, { L: 8, D: 2.6, H: 0.45, z0: k * 0.45, mat: 'plank', top: '#c9a878', shadow: k === 0 });
+    box(-1, 8.5, { L: 4, D: 1.2, H: 1.6, mat: 'timber', top: '#b39a6c' });
+  } else if (shop === 'glasshouse') { // the round furnace, glowing at its mouths, a sand heap, cullet
+    cone(9, -3, { r0: 4, r1: 3, H: 6, mat: 'stone', n: 14 });
+    cone(9, -3, { r0: 3, r1: 1.2, H: 2, z0: 6, mat: 'soot', n: 12 });
+    card(9, 1.05, { W: 2.4, H: 2, z0: 1, key: 'glowmouth', paint: paintGlow });
+    card(dx + 1, dy + D / 2 + 0.05, { W: 3, H: 4.5, key: 'glowdoor', paint: paintGlow });
+    cone(-8, 6, { r0: 2.8, r1: 0.8, H: 1.6, mat: '#d9c89a', n: 10 });
+    box(-3, 7, { L: 2, D: 2, H: 1.4, mat: 'staves', top: '#7fb0a0' });
+  } else if (shop === 'chandler') { // candles hung in rows on a rack, the tallow vat over a fire
+    for (const x of [0, 9]) box(x, 4, { L: 0.8, D: 0.8, H: 5, mat: 'timber' });
+    card(4.5, 4, { W: 8.6, H: 4.6, z0: 0.2, key: 'candles', paint: paintCandles });
+    box(-6, 6, { L: 3, D: 3, H: 2, mat: 'iron', top: '#e6dcb4' });
+    box(-6, 6, { L: 3.6, D: 3.6, H: 0.5, mat: 'soot', shadow: false });
+  }
+  return out;
+}
+// sides of meat hung from the rail: red flesh, white fat, a hook each
+function paintCarcass(f, W, H, R = RES) {
+  const RED = hex('#9a3a2c'), RED2 = hex('#b44c38'), FAT = hex('#e8dcc4'), HOOK = hex('#3a3632');
+  for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    const x = (fx + 0.5) / R, y = (fy + 0.5) / R; let col = CLEAR;
+    for (const cx of [1.4, 4.4, 7.6]) {
+      const t = (y - 0.5) / 4.8, u = (x - cx) / 0.95, w = t < 0 || t > 1 ? 0 : t < 0.15 ? 0.25 : Math.min(1, 0.45 + t) * (t > 0.85 ? (1 - t) / 0.15 : 1);   // a side: narrow at the hock, broad at the shoulder
+      if (y < 0.5 && Math.abs(x - cx) < 0.15) col = HOOK;
+      else if (y > 0.5 && w > 0 && Math.abs(u) < w) col = Math.abs(u) > w - 0.25 ? FAT : (vnoise(fx, fy, R * 0.6, cx) > 0.6 ? FAT : u < 0 ? RED2 : RED);
+    }
+    f(fx, fy, col);
+  }
+}
+paintCarcass.hi = true;
+// a furnace mouth or a door lit from within: yellow at the heart, orange to the rim
+function paintGlow(f, W, H) {
+  const A = hex('#ffe28a'), B = hex('#f5a040'), C = hex('#b8501e');
+  for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    const u = (fx + 0.5) / W - 0.5, v = 1 - (fy + 0.5) / H, top = v > 0.75 && Math.abs(u) > 0.5 * Math.sqrt(Math.max(0, 1 - ((v - 0.75) / 0.25) ** 2));
+    const d = Math.hypot(u * 1.4, v - 0.3); f(fx, fy, top ? CLEAR : d < 0.25 ? A : d < 0.45 ? B : C);
+  }
+}
+// dipped candles hung by their wicks from a pole, in pairs
+function paintCandles(f, W, H, R = RES) {
+  const POLE = hex('#7a5a36'), WAX = hex('#efe6c8'), WAXD = hex('#cfc3a0'), WICK = hex('#5a4a38');
+  for (let fy = 0; fy < H; fy++) for (let fx = 0; fx < W; fx++) {
+    const x = (fx + 0.5) / R, y = (fy + 0.5) / R; let col = CLEAR;
+    if (y < 0.4) col = POLE;
+    else for (let k = 0; k < 7; k++) { const cx = 0.8 + k * 1.15, len = 3 + (k % 3) * 0.4;
+      if (y < 1 && Math.abs(x - cx) < 0.08) col = WICK;
+      else if (y >= 1 && y < 1 + len && Math.abs(x - cx) < 0.28 - (y - 1) * 0.02) col = x < cx ? WAX : WAXD; }
+    f(fx, fy, col);
+  }
+}
+paintCandles.hi = true;
 
 // The windmill (the farm village's own, and every mill raised): a round whitewashed tower and a boarded red cap.
 // Its sails turn on the south face (main.js makeSails), at WINDMILL_TOP - 1.

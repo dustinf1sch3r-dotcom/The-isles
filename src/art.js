@@ -1833,6 +1833,7 @@ function makeTurned(put, fine) {
 }
 // One building, at its tile, turned.
 function drawBuilding(turned, b, still) {
+    if (ISO_BODY && ART_AS[b.type]) return;   // the revamp's shops stand whole as blocks (blocks.js shopBodies), no borrowed yard
     if (ART_AS[b.type]) b = { ...b, type: ART_AS[b.type] };
     const [cx, cy] = pivotOf({ N, TILE }, b), a = ISO_BODY ? Math.round((b.rot || 0) / (Math.PI / 2)) * (Math.PI / 2) : b.rot || 0;
     if (b.type === 'granary') turned(a, cx, cy, p => granary(p, cx, cy, b));
