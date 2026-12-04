@@ -19,6 +19,7 @@ import { makeLivingMap } from './livingmap.js';
 import * as Know from './knowledge.js';
 import * as Found from './daughters.js';
 import { openCard, answerCard, setReeve } from './voices.js';
+import { openRuleCard, answerRule } from './revamp/rule.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
 import { paintMarks, brushTiles, setReeveBuilds } from './marks.js';
@@ -1566,6 +1567,8 @@ function pastureWords(p) {
   if (p.tended < 0.5) return `${of}. ${p.flock} beasts, untended: they stray and sicken.`;
   return `${of}. ${p.flock} beasts${p.flock < bears * 0.75 ? `, filling toward ${bears}` : ''}.`;
 }
+// a matter of rule waits for the headman (rule.js): a rising or a quarrel
+const ruleCard = () => { const tr = tribeOf(); return tr ? openRuleCard(tr.state) : null; };
 let cardWas = 1;   // the speed to go on at once a card is answered
 // The tribe's shops follow the headman's buildings on the map: built once raised, gone once taken off before it was raised.
 function syncShops() {
@@ -1577,11 +1580,15 @@ function runSeasons(n, onClock = false) {
   const said = [];
   for (let k = 0; k < n; k++) { said.push(...(step(sim, homeWorld) || [])); }
   syncShops();   // shops work once raised
+  const tlog = tribeOf()?.state.log, tseen = new Set(tlog || []);
   tribeOf()?.step(n); if (rv && tribeOn?.headName) rv.headman.name = tribeOn.headName;
+  // the clans' warnings (rule.js) as a banner: grumbling, refusing dues, laying down work, the missed harvest feast
+  if (tlog) { const fresh = [...new Map(tlog.filter(l => !tseen.has(l) && /grumbling|refuse to pay|laid down their work|No harvest feast/.test(l.text)).map(l => [l.text, l])).values()];
+    if (fresh.length) bars.banner('Word from the clans', fresh.map(l => l.text).join(' ')); }
   resyncLook();
   saveSim();
   // a petition or a happening waits for the player's answer: the clock stops until it is given (voices.js)
-  if (onClock && openCard(sim)) { cardWas = ui.speed || cardWas; ui.speed = 0; acc = 0; refresh(); return; }
+  if (onClock && (openCard(sim) || ruleCard())) { cardWas = ui.speed || cardWas; ui.speed = 0; acc = 0; refresh(); return; }
   if (onClock && settings.autoPause) {
     for (const line of said) {
       const g = GREAT.find(([re]) => re.test(line));
@@ -1630,7 +1637,9 @@ const bars = makeUI(view, {
   answerAsk: give => { answerAsk(sim, give); saveSim(); refresh(); },
   world: () => world,
   // the answer to a petition or a happening: what came of it in the banner, then the clock goes on as it was
-  answerCard: i => { const c = openCard(sim), t = answerCard(sim, i); saveSim(); if (c && t) bars.banner(c.title, t); setSpeed(cardWas || 1); },
+  answerCard: i => { const rc = ruleCard(); if (rc) { const t = answerRule(tribeOf().state, i); tribeOf().save(); tribeOf().refresh(); saveSim(); if (t) bars.banner(rc.title, t, !!tribeOf().state.over); setSpeed(cardWas || 1); return; }
+    const c = openCard(sim), t = answerCard(sim, i); saveSim(); if (c && t) bars.banner(c.title, t); setSpeed(cardWas || 1); },
+  ruleCard: () => ruleCard(),
   setReeve: on => { setReeve(sim, on); saveSim(); refresh(); },
   ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
   reset: () => { try { localStorage.removeItem(SAVE); localStorage.removeItem('isles2.tribe'); } catch (e) { /* */ } tribeOn?.close?.(); tribeOn = null; if (VISIT) { location.search = visitUrl(null); return; } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
@@ -1701,6 +1710,8 @@ window.__isles = {
   goHome: () => goHome(),
   goVisit: id => goVisit(id),
   card: () => openCard(sim),
+  ruleCard: () => ruleCard(),
+  answerRule: i => { const tr = tribeOf(); const t = tr && answerRule(tr.state, i); tr?.save(); tr?.refresh(); refresh(); return t; },
   answerCard: i => { answerCard(sim, i); saveSim(); refresh(); },
   waymark: () => (sim.neighbours && sim.neighbours[0] ? waymarkAt(world, sim.neighbours[0]) : null),
   begin: start => begin(start),
@@ -1841,7 +1852,7 @@ let lastT = 0;
 function frame() {
   const t = clock.getElapsedTime();
   const dt = Math.min(0.5, t - lastT); lastT = t;
-  if (ui.speed && !choosing && !openCard(sim)) {
+  if (ui.speed && !choosing && !openCard(sim) && !ruleCard()) {
     acc += dt * ui.speed;
     if (acc >= PERIOD) { acc -= PERIOD; runSeasons(1, true); }
   }

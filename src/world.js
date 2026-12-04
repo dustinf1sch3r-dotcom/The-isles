@@ -543,4 +543,4 @@ function finishDeposits(deposits, farmable, objects, mix) {
 }
 
 // The revamp's new shops stand in the art of an older one until they get their own (src/revamp/buildings.js).
-export const ART_AS = { dairy: 'weaver', joiner: 'weaver', kiln: 'smithy', glasshouse: 'smithy', butcher: 'tannery', chandler: 'tannery' };
+export const ART_AS = { dairy: 'weaver', joiner: 'weaver', kiln: 'smithy', glasshouse: 'smithy', butcher: 'tannery', chandler: 'tannery', brewhouse: 'tannery', shrine: 'weaver' };

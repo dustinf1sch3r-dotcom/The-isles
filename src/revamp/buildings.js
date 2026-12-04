@@ -19,6 +19,8 @@ export const BUILDINGS = {
   joiner:    { cls: 'townsfolk', makes: ['furniture:2', 'furniture:3', 'furniture:4'], cost: { wood: 25 }, toll: 0.1, art: 'weaver' },
   glasshouse:{ cls: 'townsfolk', makes: ['glass:2', 'glass:3', 'glass:4'], cost: { stone: 20, clay: 10, wood: 10 }, toll: 0.1, art: 'smithy' },
   smithy:    { cls: 'townsfolk', makes: ['tools:2', 'tools:3', 'tools:4', 'lighting:2'], cost: { stone: 15, wood: 10, clay: 5 }, toll: 0.1, art: 'smithy' },
+  brewhouse: { cls: 'peasant',   makes: ['drink:1'], cost: { wood: 20, stone: 5 }, toll: 0.1, art: 'tannery' },
+  shrine:    { cls: 'peasant',   makes: [], cost: { wood: 15, stone: 15 }, toll: 0, art: 'weaver' },
   chandler:  { cls: 'wealthy',   makes: ['lighting:3', 'lighting:4'], cost: { wood: 15, stone: 5 }, toll: 0.1, art: 'tannery' },
 };
 // Works anyone may lay out from the start (gathering, no toll building).

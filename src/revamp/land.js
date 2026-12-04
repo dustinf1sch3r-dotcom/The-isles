@@ -30,12 +30,13 @@ export function ownerName(state, fl) {
   return f ? `${f.head.name}'s family` : null;
 }
 
-// The map's fields: plots [{ id, soil }]. New plots come in common; a plot taken up goes with its owner's claim.
+// The map's fields: plots [{ id, soil }]. The fields the tribe starts with are common; every field laid after is the
+// headman's own (Dustin 2026-12-04), worked by sharecroppers who give him half. A plot taken up goes with its owner's claim.
 export function syncFields(state, plots) {
   const was = new Map((state.fields || []).map(fl => [String(fl.id), fl]));
   state.fields = plots.map(p => {
     const o = was.get(String(p.id));
-    return o ? Object.assign(o, { soil: p.soil ?? 1, acres: p.acres }) : { id: p.id, soil: p.soil ?? 1, acres: p.acres, owner: null, hands: {} };
+    return o ? Object.assign(o, { soil: p.soil ?? 1, acres: p.acres }) : { id: p.id, soil: p.soil ?? 1, acres: p.acres, owner: state.mapFields ? 'headman' : null, hands: {} };
   });
   state.mapFields = true;
 }
@@ -77,6 +78,8 @@ export function assignFields(state) {
 
 // A farming family's grain this season, as made by yieldOf, spread over the fields it works: soil raises or lowers
 // each field's share, hands with no room reap OVERFLOW, and sharecroppers hand SHARE to the owner.
+// A field is worth what it brought in last year (Dustin 2026-12-04): a field no one works is worth nothing.
+export const fieldWorth = (state, fl) => (fl.yrAt === state.year ? fl.last || 0 : fl.yrAt === state.year - 1 ? fl.yr || 0 : 0) * worthOf(state, 'wheat:1');
 export function reapFields(state, f, grain) {
   const hands = handsOf(f);
   if (!(grain > 0) || !hands || !state.fields) return grain;
@@ -85,6 +88,9 @@ export function reapFields(state, f, grain) {
   for (const fl of state.fields) {
     const n = fl.hands[f.id]; if (!n) continue;
     const got = n * per * (fl.soil ?? 1);
+    // the field's harvest by year: fl.last is last year's whole (its worth, Dustin 2026-12-04), fl.yr this year's so far
+    if (fl.yrAt !== state.year) { fl.last = fl.yrAt === state.year - 1 ? fl.yr || 0 : 0; fl.yr = 0; fl.yrAt = state.year; }
+    fl.yr += got;
     const mine = fl.owner == null || fl.owner === f.id || (fl.owner === 'headman' && f.id === state.headman);
     if (mine) { kept += got; continue; }
     const due = got * SHARE;

@@ -170,10 +170,10 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   paying in their goods at CRAFT_MARKUP (1.5) over the market price (no floor); `f.unsold` puts 'Short of food' in the panel. Clothing of any tier wears
   CLOTH_WEAR 0.5 a head a year; hide clothing sewn at home. Farmers 16 grain a hand (was 12; Dustin's pick, a surplus for the trades). Quarrymen a third of before. `noteWant`: house builders' and shops' asks count as market wants (state.demand), so raw goods have a price; prices run 0.1-10x worth for craft wares and raw stuff, 0.4-3x for food, tier 1 and wood; a non-hire shop's ware is worth its stuff plus HAND_SEASON (10 grain: food cheap beside craft work) a piece's work, x1.5 a tier (setCraftWorth); the headman's building buys (and refusals) too. A non-food family short of food 4 seasons running takes up farming (or woodcutting when wood is dear).
 - Land (Dustin 2026-12-04, phase 3): `src/revamp/land.js`. `state.fields` [{id (plot id), soil, owner null|family id|'headman', hands}]:
-  main.js `tribePlots` syncs the map's plots (new ones common; headless the tribe keeps a field per FIELD_HANDS 4 farmer hands).
+  main.js `tribePlots` syncs the map's plots (the start's fields common, every field laid after the headman's own, Dustin 2026-12-04; headless the tribe keeps a field per FIELD_HANDS 4 farmer hands).
   `assignFields` each season: farmers to their own fields, then common (smallest families first), then others' (sharecropping);
   hands with no room reap OVERFLOW 0.5. `reapFields` spreads a farmer's grain by soil and gives SHARE 0.5 of what sharecroppers reap
-  to the owner (the headman's half to `state.treasury`). `buyField` (price FIELD_PRICE_YEARS 4 x a field's year, panel's 'Buy a field'
+  to the owner (the headman's half to `state.treasury`). Owned fields count in `wealthOf` at last year's harvest (`fieldWorth`, fl.last/fl.yr; Dustin 2026-12-04: an unworked field is worth nothing). `buyField` (price FIELD_PRICE_YEARS 4 x a field's year, panel's 'Buy a field'
   from the treasury); `familiesBuy` each autumn: wealthy families with BUY_SPARE 1.25 prices of spare grain and goods (`spareWorth`).
   Fields of any size (Dustin 2026-12-04): drag with the field tool (main.js `fieldDrag`, sim.js `rectPlot`/`layFieldRect`, 4-48 acres);
   a field takes a hand per ACRES_A_HAND 3 acres (`handsFor`), price and yield follow; families buy the biggest they can afford (`biggestFor`).
@@ -182,6 +182,15 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   open water and rivers within 24 (LAND_RATE, LAND_MIN); the old map keeps fixed LAND. New tribes have woodcutters, tanners and 60+ folk (START_MIN). Births slow past CROWD_AT 0.7 of what the food works' land feeds (FOLK_A_HAND 2.5 folk a hand of LAND caps), so craft families buying food can't grow the tribe past it.
   `landMood`: sharecropping -5, common under a third -4 to families holding none. Map: boundary stones at an owned plot's corners
   (art.js `drawStones`, drawFields `opts.owned`); a field's tap names owner and workers (hook.js `fieldWords`). Top bar folk = tribe's.
+- Rule (phase 5, Dustin 2026-12-04): `src/revamp/rule.js`, hooked into stepTribe (`ruleSeason` before happiness, `ruleMood`, `rulePull`
+  in the loyalty pull, `ruleClans` after the clans' loyalty). Feasts (`feast(state, clan|'tribe')`, `feastCost`: 0.5 grain a head + 0.3 meat a head
+  as far as the treasury has it; `f.feast` fades 0.9 a season); a tribe feast each year is the harvest feast, else each
+  winter `f.slight` NO_FEAST (Dustin: the headman must feast, no exceptions). Ale: 'drink:1' (USE.drink 0.25 a head a season), Brewers (SHOPS.brewer, 'brewhouse'); +2 with, -4 without once
+  past GODS_AT 100 folk or a brewhouse stands. Ale is dear (worth 4, brewer rate 1.5) so brewing pays. Shrine building + Priests (one family, `priestFree`; an empty shrine is taken up by the smallest farming family), fed a year's food from the treasury each autumn (Dustin: the headman feeds them; unfed = gods unkept);
+  +3 'keeps the gods', -3 past 100 folk. Clan steps (`stepOf`, `c.step`, STEP_WORDS): GRUMBLE 45, REFUSE 35 (`c.refuse`: no dues),
+  PROTEST 25, RISE 20 a whole year -> a 'rise' card (Give in / Face them down by `strength`); quarrels (DISPUTE 0.075 a season) -> a
+  'dispute' card. `openRuleCard`/`answerRule`; a card unanswered by the next step takes its default. main.js shows them in the voices card
+  (ui.js `on.ruleCard`), stops the clock for them and banners the clans' warnings. `tools/rulecheck.mjs`, `tools/ruleshot.js <dir>`.
 - Band starts (Dustin 2026-12-04): dues are paid in each food (FOODS) at state.dues; the treasury sells food past 2 seasons
   of its own eating to families with grain (sellFor), so where grain is ample it becomes grain. Buildings are paid in any
   food (main.js `foodWorth`/`payFood`). Traders (`PROFS.trader`, `carryOut` every season, winter at half load): CARRY 60 a hand of wool/hides (light to carry, Dustin 2026-12-04)
