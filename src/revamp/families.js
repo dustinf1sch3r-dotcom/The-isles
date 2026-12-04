@@ -34,7 +34,7 @@ export const PRICE = { 'wheat:1': 1, 'fish:1': 1, 'meat:1': 1.2, 'dairy:1': 0.8,
 // What a hand of each profession makes a season (before skill, season and clan bonus).
 export const PROFS = {
   farmer:     { name: 'Farmers',     makes: { 'wheat:1': [0, 0, 16, 0] } },   // 16 a hand (was 12; Dustin 2026-12-04: a surplus to feed the trades)
-  herder:     { name: 'Herders',     makes: { 'dairy:1': [1.7, 1.7, 1.1, 0.5], 'meat:1': [0.4, 0.4, 1.2, 0.5], hides: [0, 0, 0.3, 0.05], wool: [0, 0.8, 0.2, 0] } },
+  herder:     { name: 'Herders',     makes: { 'dairy:1': [1.7, 1.7, 1.1, 0.5], 'meat:1': [0.4, 0.4, 1.2, 0.5], hides: [0, 0, 0.3, 0.05], wool: [0, 2, 0.5, 0] } },
   fisher:     { name: 'Fishers',     makes: { 'fish:1': [2.4, 2.8, 2.2, 0.9] } },
   hunter:     { name: 'Hunters',     makes: { 'meat:1': [1.7, 1.5, 2.0, 1.1], hides: [0.25, 0.2, 0.35, 0.2] } },
   woodcutter: { name: 'Woodcutters', makes: { wood: [5, 3, 5, 6] } },
@@ -52,7 +52,7 @@ export const PROFS = {
 // The headman takes the shop's toll (BUILDINGS[shop].toll) of what is made. `also`: made besides, per piece.
 export const SHOPS = {
   baker:       { name: 'Bakers',        shop: 'bakehouse',  kind: 'wheat',     rate: 4,    uses: { 'wheat:1': 1, wood: 0.2 } , hire: 'wheat:1' },
-  weaver:      { name: 'Weavers',       shop: 'weaver',     kind: 'clothing',  rate: 0.4,  uses: { wool: 2 } },
+  weaver:      { name: 'Weavers',       shop: 'weaver',     kind: 'clothing',  rate: 1.2,  uses: { wool: 2 }, hire: 'wool' },
   dairyman:    { name: 'Cheesemakers',  shop: 'dairy',      kind: 'dairy',     rate: 1.5,  uses: { 'dairy:1': 1, wood: 0.1 } , hire: 'dairy:1' },
   butcher:     { name: 'Butchers',      shop: 'butcher',    kind: 'meat',      rate: 1.5,  uses: { 'meat:1': 1 } , hire: 'meat:1' },
   kilner:      { name: 'Kiln potters',  shop: 'kiln',       kind: 'pottery',   rate: 0.8,  uses: { clay: 2, wood: 1 }, also: { tile: 0.5 } },
