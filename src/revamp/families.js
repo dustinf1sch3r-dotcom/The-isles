@@ -72,6 +72,14 @@ export const PROTEST = 25, LEAVE = 12, OVERTHROW = 20;   // loyalty lines: clan 
 export const CLASSES = ['peasant', 'townsfolk', 'wealthy', 'noble'];
 export const CLASS_AT = [0, 60, 200];                    // wealth (grain worth a head) to rise to each class
 export const REEVE_AT = 600;
+// Land (Dustin 2026-12-04, balance): the land feeds only so many hands at each land work. Past LAND[work] hands
+// tribe-wide, each hand brings in less (cap / hands), so the tribe levels off at what its land can feed. Hands a start
+// begins with: farm ~10 farm hands; the caps let a farm start reach ~600-900 by year 100. state.land overrides (fields).
+export const LAND = { farm:  { farmer: 260, herder: 70, hunter: 35, fisher: 25, woodcutter: 90 },
+                      fish:  { farmer: 110, herder: 45, hunter: 25, fisher: 130, woodcutter: 70 },
+                      band:  { farmer: 80, herder: 70, hunter: 80, fisher: 15, woodcutter: 60 } };
+export const RICH_BRANCH = 9, RICH_FOOD = 8;             // a family with RICH_FOOD a head in store branches at 9 folk
+export const HOARD_YEARS = 2, HOARD_MIN = 6, HOARD_LOSS = 0.4;   // goods kept past two years' use (at least 6 a head) waste two fifths a season
 
 // ---- store interface ----
 export const storeOf = f => f.store;
@@ -385,8 +393,25 @@ export function yieldOf(state, f, season = state.season) {
   const p = PROFS[f.prof]; if (!p) return out;
   const bonus = clan && clanFocus(state, clan).prof === f.prof ? 1 + CLAN_BONUS : 1;
   const x = workOf(f) * (0.7 + 0.6 * f.skill) * bonus * (f.toolX ?? 1);
-  for (const g in p.makes) out[g] = p.makes[g][season] * x;
+  const lx = landX(state, f.prof);
+  for (const g in p.makes) out[g] = p.makes[g][season] * x * lx;
   return out;
+}
+// How much a hand at a land work brings in, 1 while the land has room for every hand at that work.
+export function landOf(state, prof) { const l = state.land || LAND[state.kind] || LAND.farm; return l[prof]; }
+export function landX(state, prof) {
+  const cap = landOf(state, prof); if (!cap) return 1;
+  const hands = state._hands?.[prof] ?? handsAt(state, prof);
+  return hands > cap ? cap / hands : 1;
+}
+function handsAt(state, prof) { let n = 0; for (const f of state.families) if (f.prof === prof) n += workOf(f); return n; }
+// goods a family keeps: two years of its own use, at least HOARD_MIN a head, more for what its work uses
+function hoardCap(state, f, k) {
+  const { kind } = parseKey(k), n = folkOf(f);
+  let use = (USE[kind] || 0) * 4 * HOARD_YEARS * n;
+  const sh = SHOPS[f.prof]; if (sh && sh.uses[k]) use += sh.uses[k] * sh.rate * workOf(f) * 4 * HOARD_YEARS;
+  if (k === 'wood') use += FIREWOOD.reduce((a, b) => a + b, 0) * n * HOARD_YEARS;
+  return Math.max(use, HOARD_MIN * n);
 }
 
 // Until the market exists: families short of food buy it from families with food to spare, at PRICE, paying with
@@ -503,6 +528,7 @@ export function stepTribe(state) {
   if (state.over) return state;
   const s = state.season, rng = state.rng;
   for (const f of state.families) f.why = [];
+  state._hands = {}; for (const f of state.families) state._hands[f.prof] = (state._hands[f.prof] || 0) + workOf(f);
 
   // work: each family at its profession, unless its clan has stopped work in protest
   for (const f of state.families) {
@@ -552,7 +578,10 @@ export function stepTribe(state) {
     let pw = n * POT_WEAR;
     for (const k of ['pottery:1', 'pottery:2', 'pottery:3', 'pottery:4']) { pw -= take(f, k, pw); take(f, k, has(f, k) * POT_BREAK); }
     // what is not eaten spoils a little (milk and fish fast)
-    for (const [g, k] of [['dairy:1', 0.5], ['fish:1', 0.5], ['meat:1', 0.15], ['wheat:1', 0.02]]) take(f, g, has(f, g) * k);
+    for (const [g, k] of [['dairy:1', 0.5], ['fish:1', 0.3], ['meat:1', 0.15], ['wheat:1', 0.02]]) take(f, g, has(f, g) * k);
+    // hoards (Dustin 2026-12-04): what is kept past two years' use and finds no buyer rots, is lost or given away
+    for (const k of Object.keys(f.store)) { if (k === 'coin' || k === 'wheat:1') continue;
+      const over = has(f, k) - hoardCap(state, f, k); if (over > 0) take(f, k, Math.ceil(over * HOARD_LOSS)); }
     // hunger kills (a season's share of a year's hunger deaths)
     if (f.fed < 0.8) for (const i of [0, 4, 3, 1, 2]) f.bands[i] -= binom(rng, f.bands[i], (0.8 - f.fed) * 0.12);
   }
@@ -599,7 +628,9 @@ function yearEnd(state) {
     const b = f.bands, fed = Math.min(1, f.fed);
     // births
     const women = Math.round(b[2] / 2);
-    b[0] += binom(rng, women, BIRTH * Math.pow(fed, 2) * (folkOf(f) > 16 ? 0.7 : 1));
+    // births slow when the store runs thin (Dustin 2026-12-04: the land, not a number, holds the tribe back)
+    const plenty = Math.max(0.25, Math.pow(landX(state, landOf(state, f.prof) ? f.prof : 'farmer'), 2));
+    b[0] += binom(rng, women, BIRTH * Math.pow(fed, 2) * plenty * (folkOf(f) > 16 ? 0.7 : 1));
     // deaths
     for (let i = 0; i < 5; i++) b[i] -= binom(rng, b[i], DEATH[i] * (fed < 0.9 ? 1.6 : 1));
     // ageing
@@ -636,7 +667,8 @@ function yearEnd(state) {
 
   // branching: a grown son leaves with his own household and a quarter of the store
   for (const f of [...state.families]) {
-    if (folkOf(f) < BRANCH_AT || f.bands[2] < 4) continue;
+    const rich = foodOf(f) >= RICH_FOOD * folkOf(f);   // a full store sends a son off sooner (Dustin 2026-12-04)
+    if (folkOf(f) < (rich ? RICH_BRANCH : BRANCH_AT) || f.bands[2] < 4) continue;
     const take3 = i => { const n = Math.floor(f.bands[i] / 3); f.bands[i] -= n; return n; };
     const nb = [take3(0), take3(1), 2 + take3(2) - 0, 0, 0];
     f.bands[2] -= 2;
@@ -724,6 +756,23 @@ function headDies(state, f) {
   const rel = male ? 'son' : 'daughter';
   if (f.id === state.headman) note(state, `${was} is dead. His ${rel} ${f.head.name} is headman now.`, true);
   else note(state, `${was} is dead; ${f.head.name}, his ${rel}, heads the family.`);
+}
+
+// The top bar in the families game: the tribe's food added up across every family (the headman's own store apart),
+// as seasons of eating, and its heart, the families' happiness weighed by folk, with the lowest clan in the hover box.
+const MOODS = [[75, 'glad'], [60, 'content'], [45, 'uneasy'], [30, 'sullen'], [0, 'bitter']];
+export const moodOf = h => MOODS.find(([at]) => h >= at)[1];
+export function tribeBar(state) {
+  const folk = tribeFolk(state), hm = headmanFamily(state);
+  let food = 0, wood = 0, happy = 0;
+  for (const f of state.families) { happy += f.happy * folkOf(f); if (f === hm) continue; food += foodOf(f); wood += has(f, 'wood'); }
+  const others = folk - (hm ? folkOf(hm) : 0);
+  const seasons = Math.floor(food / Math.max(1, others * EAT));
+  const heart = folk ? happy / folk : 50;
+  const low = state.clans.reduce((a, c) => (!a || c.happy < a.happy ? c : a), null);
+  return { folk, seasons, heart: moodOf(heart),
+    storeTip: `Food in the families' own stores, ${Math.round(food)} in all; wood ${Math.round(wood)}. The headman's store is apart.`,
+    heartTip: `How the families feel: ${Math.round(heart)} of 100.` + (low ? ` Lowest: ${cap(low.name)}, ${moodOf(low.happy)} (${Math.round(low.happy)}).` : '') };
 }
 
 export function tribeLoyalty(state) {

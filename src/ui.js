@@ -921,6 +921,16 @@ export function makeUI(view, on) {
       tWhen.textContent = `${SEASONS[s.season]}, year ${s.year}`;
       tHeart.style.display = s.voices ? '' : 'none';
       if (s.voices) tHeart.textContent = `Heart: ${moodWord(heartOf(s))}`;
+      // the families game (Dustin 2026-12-04): folk, stores and heart are the families', not the old village's
+      const tb = on.tribeBar && on.tribeBar();
+      if (tb) {
+        tFolk.textContent = `Folk ${tb.folk}`;
+        tStore.textContent = tb.seasons ? `Stores: ${tb.seasons} season${tb.seasons === 1 ? '' : 's'}` : 'Stores: scant';
+        tStore.title = tb.storeTip;
+        tHeart.style.display = '';
+        tHeart.textContent = `Heart: ${tb.heart}`;
+        tHeart.title = tb.heartTip;
+      }
       for (const [v, b] of speedBtns) b.classList.toggle('on', v === ui.speed);
       start.style.display = ui.choosing ? 'flex' : 'none';
       top.style.visibility = ui.choosing ? 'hidden' : '';
