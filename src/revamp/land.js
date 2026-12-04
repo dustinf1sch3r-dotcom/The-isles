@@ -120,10 +120,7 @@ export function buyField(state, fl, who) {
       if (q > 0) { take(who, g, q); left -= q * w; }
     }
   }
-  const wasCommon = commonShare(state);
   fl.owner = who === 'headman' ? 'headman' : who.id;
-  state.landNote ||= {};
-  if (wasCommon >= COMMON_LOW && commonShare(state) < COMMON_LOW) state.landGrumble = true;
   return price;
 }
 // The best common field for the money: most grain a year for the price is the same everywhere, so the best soil.

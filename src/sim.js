@@ -1965,9 +1965,15 @@ export function toggleField(state, world, tile, only = null) {
   const have = new Set(st.fields);
   const q = layPlot(world, tile, j => !have.has(j) && canFarm(state, world, j) && (!only || only(j)));
   if (!q) return false;
-  st.plots.push(q); st.fields.push(...q.tiles);
+  q.id = nextPlotId(st, world); st.plots.push(q); st.fields.push(...q.tiles);
   if (st.homes && st.homes.length) { const T = world.TILE, gone = new Set(q.tiles); st.homes = st.homes.filter(h => ![[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]].some(([a, b]) => gone.has(Math.floor((h.y + b) / T) * world.N + Math.floor((h.x + a) / T)))); }
   return true;
+}
+// Every new plot gets an id never used before (above any tile number), so a field laid again where one was taken up
+// is a new field: its land (revamp land.js) is common, not the old owner's.
+function nextPlotId(st, world) {
+  const top = Math.max(world.N * world.N, st.plotSeq || 0, ...st.plots.map(p => (typeof p.id === 'number' ? p.id : 0)));
+  return (st.plotSeq = top + 1);
 }
 // A field dragged out as a rectangle (Dustin 2026-12-04): corners a and b (tiles), FIELD_MIN to FIELD_MAX tiles; past the
 // most it is cut back from the far corner. Only ground a field may take counts; at least FIELD_FILL of the box must be.
@@ -1989,7 +1995,7 @@ export function rectPlot(state, world, a, b) {
 export function layFieldRect(state, world, a, b) {
   const st = state.settlements[0], r = rectPlot(state, world, a, b);
   if (!r.plot) { state.why = r.why; return false; }
-  st.plots.push(r.plot); st.fields.push(...r.plot.tiles);
+  r.plot.id = nextPlotId(st, world); st.plots.push(r.plot); st.fields.push(...r.plot.tiles);
   if (st.homes && st.homes.length) { const T = world.TILE, gone = new Set(r.plot.tiles); st.homes = st.homes.filter(h => ![[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]].some(([a, b]) => gone.has(Math.floor((h.y + b) / T) * world.N + Math.floor((h.x + a) / T)))); }
   return true;
 }
