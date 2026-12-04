@@ -377,7 +377,7 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
     if (!K.noDoor && K.wall >= 3) {
       let lx = -hL * 0.25, ly = hD;
       if (door) { const ddx = door[0] - x, ddy = door[1] - y; lx = c * ddx + s * ddy; ly = -s * ddx + c * ddy; }
-      const dh = Math.min(5, K.wall - 1.4), dw = 2.5, out = 0.12;
+      const dh = K.style ? Math.min(5, eaveZ - 1.2) : Math.min(5, K.wall - 1.4), dw = 2.5, out = 0.12;   // the poor huts: the door kept under the eaves
       let it;
       if (Math.abs(ly) / hD >= Math.abs(lx) / hL) {   // a long wall
         const sg = ly >= 0 ? 1 : -1, ax = Math.max(-hL + 2, Math.min(hL - 2, lx)), q = P(ax, sg * (hD + out), 0);
@@ -1046,7 +1046,7 @@ export function dockItems(d, shore, dir = 1) {
 // Returns block items about (x, y) turned by rot; tint as cottageKind's.
 export const HOUSE_TIERS = ['mud', 'wood', 'wood and stone', 'stone and tile'];
 export function houseItems(tier, x, y, rot = 0, tint = 0) {
-  if (tier <= 1) return [{ x, y, rot, kind: { L: 12, D: 8, wall: 4, rise: 5, pal: ROOF_TURF, thatch: true, chimney: 'wood', style: 'mud' } }];
+  if (tier <= 1) return [{ x, y, rot, kind: { L: 12, D: 8, wall: 5, rise: 4, pal: ROOF_TURF, thatch: true, chimney: 'wood', style: 'mud' } }];
   if (tier === 2) return [{ x, y, rot, kind: { L: 13, D: 9, wall: 6, rise: 5, pal: ROOF_THATCH[2], thatch: true, chimney: 'wood', style: 'plain' } }];
   if (tier === 3) return [{ x, y, rot, kind: { ...cottageKind(14, 9, tint, true), chimney: true } }];   // Dustin's cottage, as it is, with a stone chimney
   return [{ x, y, rot, kind: { ...cottageKind(20, 11, tint, false), wall: 15, rise: 7, pal: ROOF_TILE[tint % 3] } }];
