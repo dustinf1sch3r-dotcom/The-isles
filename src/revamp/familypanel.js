@@ -2,7 +2,7 @@ import { TIERS } from './goods.js';
 // The families panel: the tribe, its clans and their families, in the wooden UI. No sim here: it reads
 // families.js and calls its few player actions (dues, work, gifts).
 import { PROFS, PROF_KEYS, tribeFolk, headmanFamily, tribeLoyalty, familiesOf, clanFocus, handsOf, helpersOf,
-  setProfession, SHOPS, shopFree, FOOD_PROFS, landSpares, setDues, giveGift, CLAN_BONUS, houseTier, nextHouse, holdHouse, grantNobility, HOUSE_WORD } from './families.js';
+  setProfession, SHOPS, shopFree, setDues, giveGift, CLAN_BONUS, houseTier, nextHouse, holdHouse, grantNobility, HOUSE_WORD } from './families.js';
 import { P } from '../woodui.js';
 
 const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
@@ -139,7 +139,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
   }
 
   function famRow(f, head) {
-    const opts = PROF_KEYS.filter(k => k === f.prof || ((!SHOPS[k] || shopFree(state, k)) && (FOOD_PROFS.includes(k) || !FOOD_PROFS.includes(f.prof) || landSpares(state, f)))).map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join('');
+    const opts = PROF_KEYS.filter(k => !SHOPS[k] || k === f.prof || shopFree(state, k)).map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join('');
     const goods = Object.entries(f.store).filter(([, n]) => n >= 1).sort((a, b) => b[1] - a[1]).slice(0, 3)
       .map(([g, n]) => `${esc(goodName(g))} ${Math.floor(n)}`).join(', ') || 'nothing in store';
     return `<div class="fam ind">

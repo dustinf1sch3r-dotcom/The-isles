@@ -45,7 +45,7 @@ for (const kind of ['farm', 'fish', 'band']) for (const seed of [1, 2, 3]) {
   { const s = F.newTribe(1, 'farm'), a = s.families[1]; s.buildings.push({ type: 'joiner', tile: 1, built: true }); F.setProfession(s, a, 'joiner');
   a.skill = 0.9; F.give(a, 'wood', 100); F.give(a, 'wheat:1', 100); let m4 = 0; for (let i = 0; i < 4; i++) { F.stepTribe(s); m4 += a.made['furniture:4'] || 0; } ok(F.shopTier(a) === 4 && m4 > 0, 'a master makes the best tier'); }
   for (const [t, p, k] of [['kiln', 'kilner', 'pottery:2'], ['glasshouse', 'glassblower', 'glass:2'], ['dairy', 'dairyman', 'dairy:2'], ['butcher', 'butcher', 'meat:2'], ['chandler', 'chandler', 'lighting:3'], ['bakehouse', 'baker', 'wheat:2'], ['weaver', 'weaver', 'clothing:2'], ['smithy', 'forgesmith', 'tools:2']]) {
-    const s2 = F.newTribe(2, 'farm'); s2.buildings.push({ type: t, tile: 1, built: true }); const f = s2.families.find(g => !F.FOOD_PROFS.includes(g.prof));
+    const s2 = F.newTribe(2, 'farm'); s2.buildings.push({ type: t, tile: 1, built: true }); const f = s2.families[1];
     F.setProfession(s2, f, p); f.skill = 0.1;
     for (const g of ['clay', 'sand', 'wool', 'stone']) F.give(s2.families[2], g, 50);
     for (const g of ['dairy:1', 'meat:1']) F.give(s2.families[2], g, 80);
@@ -54,7 +54,4 @@ for (const kind of ['farm', 'fish', 'band']) for (const seed of [1, 2, 3]) {
   for (const p of ['quarryman', 'claydigger', 'sanddigger']) { const s3 = F.newTribe(1, 'farm'); F.setProfession(s3, s3.families[1], p); F.stepTribe(s3); ok(Object.values(s3.families[1].made)[0] > 0, p + ' dig'); }
 }
 { const s = run(2, 'farm', 10); ok(s.families.every(f => Object.values(f.store).every(n => Number.isInteger(n))), 'stores hold whole pieces only'); }
-{ const s = F.newTribe(2, 'farm'); s.buildings.push({ type: 'joiner', tile: 1, built: true }, { type: 'kiln', tile: 2, built: true });
-  const farmers = s.families.filter(f => F.FOOD_PROFS.includes(f.prof)); let moved = 0; for (const f of farmers) if (F.setProfession(s, f, 'quarryman')) moved++;
-  ok(moved < farmers.length && F.landSpares(s, farmers.find(f => F.FOOD_PROFS.includes(f.prof))) === false, `the land keeps ${F.FOOD_SHARE * 100}% of hands on food (moved ${moved} of ${farmers.length})`); }
 process.exit(bad ? 1 : 0);

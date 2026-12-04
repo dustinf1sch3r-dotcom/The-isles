@@ -272,20 +272,11 @@ export function linkTreasury(state) {
 export function setProfession(state, f, prof) {
   if (!PROFS[prof] || f.prof === prof) return false;
   if (SHOPS[prof] && !shopFree(state, prof)) return false;
-  if (!FOOD_PROFS.includes(prof) && FOOD_PROFS.includes(f.prof) && !landSpares(state, f)) return false;
   f.prof = prof; f.skill = Math.min(f.skill, RETRAIN); f.lean = 0; f.part = {}; f.shop = null;
   return true;
 }
 
 // Shops the headman has raised (state.buildings, kept built by main.js), and whether one is free for a new family.
-// The land must feed the trades (Dustin 2026-12-04): a family leaves food work only while FOOD_SHARE of the tribe's hands
-// would still grow or catch food after it goes.
-export const FOOD_SHARE = 0.7;
-export function landSpares(state, f) {
-  let all = 0, food = 0;
-  for (const g of state.families) { const h = handsOf(g); all += h; if (g !== f && FOOD_PROFS.includes(g.prof)) food += h; }
-  return food >= all * FOOD_SHARE;
-}
 export const shopsOf = (state, type) => (state.buildings || []).filter(b => b.type === type && b.built !== false).length;
 export const shopFree = (state, prof) => shopsOf(state, SHOPS[prof].shop) > state.families.filter(f => f.prof === prof).length;
 // The tier a shop family makes, by its skill, within what the shop can make.
@@ -448,7 +439,7 @@ export function localSwap(state, needs = ['food', 'wood', 'clothing', 'tools']) 
 
 // Families that grow no food buy theirs first each season (Dustin 2026-12-04), from families with food past what they
 // need until their next harvest, paying with what they make at its worth. f.unsold names what nobody would take.
-export const FOOD_PROFS = ['farmer', 'herder', 'fisher', 'hunter'];
+const FOOD_PROFS = ['farmer', 'herder', 'fisher', 'hunter'];
 // a skilled trade sells to the food growers at a markup on the market price, which may fall below a good's plain worth (Dustin 2026-12-04)
 export const CRAFT_MARKUP = 1.5;
 function buyFood(state) {
