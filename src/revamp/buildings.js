@@ -69,7 +69,7 @@ export function buyBuilding(type, families, treasury, price, spareOf) {
   if (why) return why;
   const q = quote(type, families, price, spareOf);
   const shortK = Object.keys(q.short);
-  if (shortK.length) return `The families have no ${shortK.map(k => `${q.short[k]} ${k}`).join(' or ')} to sell.`;
+  if (shortK.length) return `The families are ${shortK.map(k => `${q.short[k]} ${k}`).join(' and ')} short.`;
   if ((treasury.grain || 0) < q.grain) return `It needs ${q.grain} grain to buy the stuff; the headman has ${Math.floor(treasury.grain || 0)}.`;
   treasury.grain -= q.grain;
   for (const { f, key, q: n } of q.from) {

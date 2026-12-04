@@ -1244,7 +1244,7 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
   const tr = tribeOf(), st0 = sim.settlements[0], before = st0.buildings.length;
   if (tr && BUILDINGS[mode] && !(standing && standing.type === mode)) {
     const q = quote(mode, tr.state.families, g => tr.price(g)), purse = tr.state.treasury.store['wheat:1'] || 0;
-    const why = Object.keys(q.short).length ? `The families have no ${Object.entries(q.short).map(([g, n]) => `${n} ${g}`).join(' or ')} to sell.`
+    const why = Object.keys(q.short).length ? `The families are ${Object.entries(q.short).map(([g, n]) => `${n} ${g}`).join(' and ')} short.`
       : purse < q.grain ? `It needs ${q.grain} grain to buy the stuff; the headman has ${Math.floor(purse)}.` : null;
     if (why) { if (say) refuse(mode, why); return false; }
   }
@@ -1534,7 +1534,7 @@ const bars = makeUI(view, {
   offerTip: k => { const tr = tribeOf(); if (!tr || !BUILDINGS[k]) return null; const st = tr.state, q = quote(k, st.families, g => tr.price(g));
     const cost = Object.entries(BUILDINGS[k].cost).map(([g, n]) => `${n} ${g}`).join(', ');
     return [`The headman buys ${cost} from the families for about ${q.grain} grain; he has ${Math.floor(st.treasury.store['wheat:1'] || 0)}.`,
-      ...Object.keys(q.short).map(g => `The families have ${q.short[g]} ${g} too few to sell.`),
+      ...Object.keys(q.short).map(g => `The families are ${q.short[g]} ${g} short.`),
       BUILDINGS[k].toll ? `It is his: those who work there pay him one part in ${Math.round(1 / BUILDINGS[k].toll)}.` : 'It is his.'];
   },
   speed: v => setSpeed(v),

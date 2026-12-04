@@ -125,8 +125,9 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
   function shopRow(f) {
     const w = f.shop; if (!SHOPS[f.prof] || !w) return '';
     const n = x => Math.floor(x);
-    const why = w.made < w.could && w.why.length ? w.why.map((r, i) => `<div class="ln dim">${i ? 'and' : 'Less, as'} ${esc(r)}</div>`).join('') : '';
-    return `<div class="row"><span class="g"><b class="lbl">${esc(cap(SHOPS[f.prof].shop))}</b> made ${n(w.made)} ${esc(TIER_NAME(w.good))} this season, of ${n(w.could)} it could</span></div>${why}`;
+    const [kind] = w.good.split(':'), what = `${TIER_NAME(w.good)} ${kind === 'wheat' ? 'baking' : kind}`;
+    const why = w.made < w.could && w.why.length ? `<div class="ln dim">Why fewer:</div>` + w.why.map(r => `<div class="ln dim ind">${esc(cap(r))}</div>`).join('') : '';
+    return `<div class="row"><span class="g"><b class="lbl">${esc(SHOPS[f.prof].name)}</b> made ${n(w.made)} of ${n(w.could)} (${esc(what)})</span></div>${why}`;
   }
   function houseRow(f) {
     const t = houseTier(f);

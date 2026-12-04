@@ -21,7 +21,7 @@ const q = quote('granary', fs, price);
 ok(q.grain === 35, `granary costs ${q.grain} grain (30 stone + 10 wood)`);
 ok(buyBuilding('granary', fs, tr, price) === null && tr.grain === 65, 'bought: grain paid');
 ok(fs[0].store.stone === 10 && fs[0].store['wheat:1'] === 35, 'seller paid and stock used');
-ok(/no/.test(buyBuilding('glasshouse', fs, tr, price) || ''), 'refused when families lack stone');
+ok(/short/.test(buyBuilding('glasshouse', fs, tr, price) || ''), 'refused when families lack stone');
 
 const out = takeToll('mill', { flour: 100 }, tr);
 ok(out.flour === 90 && tr.goods.flour === 10, 'mill toll one in ten');
