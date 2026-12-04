@@ -14,7 +14,7 @@
 import { makeRng } from '../rand.js';
 import { makeMarket, baseWorth, setCraftWorth } from './market.js';
 import { happinessFromGoods, parseKey, keyOf, USE } from './goods.js';
-import { assignFields, reapFields, familiesBuy, landMood, fieldPrice } from './land.js';
+import { assignFields, reapFields, familiesBuy, landMood, fieldWorth } from './land.js';
 import { ruleSeason, ruleMood, rulePull, ruleClans } from './rule.js';
 import { BUILDINGS, longhouseGloom, leaveLonghouse, longhouseRoom, OWN_HOUSE } from './buildings.js';
 
@@ -122,9 +122,9 @@ export function take(f, g, n) {
 export const worthOf = (state, g) => (state.market && state.market.price ? state.market.price(g) : PRICE[g] ?? 1);
 export function wealthOf(state, f) {
   let w = houseWorth(f); for (const g in f.store) w += f.store[g] * worthOf(state, g);
-  // fields a family owns count at their price (Dustin 2026-12-04); the headman's are his family's
+  // fields a family owns count at last year's harvest (Dustin 2026-12-04); the headman's are his family's
   const own = f.id === state.headman ? fl => fl.owner === f.id || fl.owner === 'headman' : fl => fl.owner === f.id;
-  for (const fl of state.fields || []) if (own(fl)) w += fieldPrice(state, fl);
+  for (const fl of state.fields || []) if (own(fl)) w += fieldWorth(state, fl);
   return w;
 }
 

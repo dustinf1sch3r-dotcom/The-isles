@@ -173,7 +173,7 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   main.js `tribePlots` syncs the map's plots (the start's fields common, every field laid after the headman's own, Dustin 2026-12-04; headless the tribe keeps a field per FIELD_HANDS 4 farmer hands).
   `assignFields` each season: farmers to their own fields, then common (smallest families first), then others' (sharecropping);
   hands with no room reap OVERFLOW 0.5. `reapFields` spreads a farmer's grain by soil and gives SHARE 0.5 of what sharecroppers reap
-  to the owner (the headman's half to `state.treasury`). Owned fields count at their price in `wealthOf` (Dustin 2026-12-04). `buyField` (price FIELD_PRICE_YEARS 4 x a field's year, panel's 'Buy a field'
+  to the owner (the headman's half to `state.treasury`). Owned fields count in `wealthOf` at last year's harvest (`fieldWorth`, fl.last/fl.yr; Dustin 2026-12-04: an unworked field is worth nothing). `buyField` (price FIELD_PRICE_YEARS 4 x a field's year, panel's 'Buy a field'
   from the treasury); `familiesBuy` each autumn: wealthy families with BUY_SPARE 1.25 prices of spare grain and goods (`spareWorth`).
   Fields of any size (Dustin 2026-12-04): drag with the field tool (main.js `fieldDrag`, sim.js `rectPlot`/`layFieldRect`, 4-48 acres);
   a field takes a hand per ACRES_A_HAND 3 acres (`handsFor`), price and yield follow; families buy the biggest they can afford (`biggestFor`).

@@ -78,6 +78,8 @@ export function assignFields(state) {
 
 // A farming family's grain this season, as made by yieldOf, spread over the fields it works: soil raises or lowers
 // each field's share, hands with no room reap OVERFLOW, and sharecroppers hand SHARE to the owner.
+// A field is worth what it brought in last year (Dustin 2026-12-04): a field no one works is worth nothing.
+export const fieldWorth = (state, fl) => (fl.yrAt === state.year ? fl.last || 0 : fl.yrAt === state.year - 1 ? fl.yr || 0 : 0) * worthOf(state, 'wheat:1');
 export function reapFields(state, f, grain) {
   const hands = handsOf(f);
   if (!(grain > 0) || !hands || !state.fields) return grain;
@@ -86,6 +88,9 @@ export function reapFields(state, f, grain) {
   for (const fl of state.fields) {
     const n = fl.hands[f.id]; if (!n) continue;
     const got = n * per * (fl.soil ?? 1);
+    // the field's harvest by year: fl.last is last year's whole (its worth, Dustin 2026-12-04), fl.yr this year's so far
+    if (fl.yrAt !== state.year) { fl.last = fl.yrAt === state.year - 1 ? fl.yr || 0 : 0; fl.yr = 0; fl.yrAt = state.year; }
+    fl.yr += got;
     const mine = fl.owner == null || fl.owner === f.id || (fl.owner === 'headman' && f.id === state.headman);
     if (mine) { kept += got; continue; }
     const due = got * SHARE;
