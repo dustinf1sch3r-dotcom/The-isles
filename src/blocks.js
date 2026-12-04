@@ -948,6 +948,7 @@ export function bodiesOf(b, world) {
 const SHOP_LOOK = {
   dairy: ['stone', 'slate', 14, 9, 7, 5], butcher: ['daub', 'thatch', 13, 9, 8, 5], kiln: ['clay', 'tile', 10, 8, 7, 4],
   joiner: ['plank', 'thatch', 15, 9, 8, 5], glasshouse: ['stone', 'tile', 14, 10, 9, 5], chandler: ['board', 'thatch', 12, 9, 8, 5],
+  brewhouse: ['daub', 'thatch', 13, 9, 8, 5], shrine: ['stone', 'slate', 9, 7, 7, 7],
 };
 function shopBodies(b, world, shop) {
   const N = world.N, T = world.TILE || 16, [cx, cy] = pivotOf({ N, TILE: T }, b);

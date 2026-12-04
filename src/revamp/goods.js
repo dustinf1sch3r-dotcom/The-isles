@@ -24,7 +24,7 @@ const PEASANT = ['wheat', 'clothing', 'dairy', 'meat', 'pottery', 'tools', 'ligh
 export const WANTS = { peasant: PEASANT, townsfolk: Object.keys(TIERS), wealthy: Object.keys(TIERS), noble: Object.keys(TIERS) };
 // How much a folk uses a season (wheat is food, the rest wears).
 export const USE = { wheat: 1, clothing: 0.125, dairy: 0.25, meat: 0.25, pottery: 0.05, furniture: 0.03,
-  glass: 0.02, tools: 0.1, lighting: 0.1, housing: 0 };
+  glass: 0.02, tools: 0.1, lighting: 0.1, housing: 0, drink: 0.25 };   // drink: ale, a need of its own (rule.js), not a goods tier
 
 export const keyOf = (kind, tier) => tier ? `${kind}:${tier}` : kind;
 export function parseKey(key) {

@@ -179,6 +179,15 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   a field takes a hand per ACRES_A_HAND 3 acres (`handsFor`), price and yield follow; families buy the biggest they can afford (`biggestFor`).
   `landMood`: sharecropping -5, common under a third -4 to families holding none. Map: boundary stones at an owned plot's corners
   (art.js `drawStones`, drawFields `opts.owned`); a field's tap names owner and workers (hook.js `fieldWords`). Top bar folk = tribe's.
+- Rule (phase 5, Dustin 2026-12-04): `src/revamp/rule.js`, hooked into stepTribe (`ruleSeason` before happiness, `ruleMood`, `rulePull`
+  in the loyalty pull, `ruleClans` after the clans' loyalty). Feasts (`feast(state, clan|'tribe')`, `feastCost`: 1 grain + 0.3 meat a head
+  from the treasury, meat lacking two grain each; `f.feast` fades 0.9 a season); a tribe feast each year is the harvest feast, else each
+  winter `f.slight` NO_FEAST. Ale: 'drink:1' (USE.drink 0.25 a head a season), Brewers (SHOPS.brewer, 'brewhouse'); +2 with, -4 without once
+  past GODS_AT 100 folk or a brewhouse stands. Shrine building + Priests (one family, `priestFree`), OFFERING 3% of grain each autumn;
+  +3 'keeps the gods', -3 past 100 folk. Clan steps (`stepOf`, `c.step`, STEP_WORDS): GRUMBLE 45, REFUSE 35 (`c.refuse`: no dues),
+  PROTEST 25, RISE 20 a whole year -> a 'rise' card (Give in / Face them down by `strength`); quarrels (DISPUTE 0.075 a season) -> a
+  'dispute' card. `openRuleCard`/`answerRule`; a card unanswered by the next step takes its default. main.js shows them in the voices card
+  (ui.js `on.ruleCard`), stops the clock for them and banners the clans' warnings. `tools/rulecheck.mjs`, `tools/ruleshot.js <dir>`.
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the

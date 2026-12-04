@@ -60,10 +60,10 @@ const MAT_NAMES = [['wood', 'Wood'], ['peat', 'Peat'], ['stone', 'Stone'], ['cla
   ['ironore', 'Iron ore'], ['ironbar', 'Iron'], ['irontools', 'Iron tools']];
 export const WORK_NAMES = { field: 'Field', coppice: 'Coppice', pasture: 'Pasture', wood: 'Woodcutters', peatbank: 'Peat bank', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse', mill: 'Mill', bakehouse: 'Bakehouse',
   tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine',
-  dairy: 'Dairy', butcher: 'Butcher', kiln: 'Kiln', joiner: 'Joiner', glasshouse: 'Glasshouse', chandler: 'Chandler' };
+  dairy: 'Dairy', butcher: 'Butcher', kiln: 'Kiln', joiner: 'Joiner', glasshouse: 'Glasshouse', chandler: 'Chandler', brewhouse: 'Brewhouse', shrine: 'Shrine' };
 const WORK_LONG = { wood: "Woodcutters' camp", peatbank: 'Peat bank', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse', mill: 'Mill', bakehouse: 'Bakehouse',
   tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine',
-  dairy: 'Dairy', butcher: 'Butcher', kiln: 'Kiln', joiner: 'Joiner', glasshouse: 'Glasshouse', chandler: 'Chandler' };
+  dairy: 'Dairy', butcher: 'Butcher', kiln: 'Kiln', joiner: 'Joiner', glasshouse: 'Glasshouse', chandler: 'Chandler', brewhouse: 'Brewhouse', shrine: 'Shrine' };
 // choices that show only once the smith has come so far
 const LATER = { bloomery: st => bloomeryAllowed(st), bogpit: st => bloomeryAllowed(st) || hasBloomery(st), ironmine: st => ironMineAllowed(st) };
 export const cladWords = c => c >= 0.85 ? 'Well clad' : c >= 0.6 ? 'Decently clad' : c >= 0.35 ? 'Thin' : 'Ragged';
@@ -88,7 +88,7 @@ const HINTS = {
   bloomery: `Click the smithy to build a bloomery by it. It costs ${costWords('bloomery')}.`,
   bogpit: 'Click rusty bog ground to dig for bog iron; click a pit to close it.',
   ironmine: 'Click red-streaked rock to sink an iron mine; click a mine to close it.',
-  ...Object.fromEntries(['dairy', 'butcher', 'kiln', 'joiner', 'glasshouse', 'chandler'].map(k => [k, `Click open ground to raise a ${k}. The headman buys its stuff from the families.`])),
+  ...Object.fromEntries(['dairy', 'butcher', 'kiln', 'joiner', 'glasshouse', 'chandler', 'brewhouse', 'shrine'].map(k => [k, `Click open ground to raise a ${k}. The headman buys its stuff from the families.`])),
 };
 // The Works tab: a line under each work, and a fuller word on hover with what it costs and roughly yields.
 const ABOUT = {
@@ -98,7 +98,7 @@ const ABOUT = {
   mill: 'Grinds grain to flour.', bakehouse: 'Bakes flour into bread.', tannery: 'Tans hides into leather.', weaver: 'Weaves wool into cloth.',
   smithy: 'Tools, charcoal and copper.', bloomery: 'Smelts iron from ore.', bogpit: 'Bog iron from wet ground.', ironmine: 'Iron ore from red rock.',
   dairy: 'Milk made into cheese.', butcher: 'Meat cut and cured for sale.', kiln: 'Fires clay pots and roof tiles.',
-  joiner: 'Tables, chests and stools.', glasshouse: 'Glass from sand and fire.', chandler: 'Tallow candles and lamps.',
+  joiner: 'Tables, chests and stools.', glasshouse: 'Glass from sand and fire.', chandler: 'Tallow candles and lamps.', brewhouse: 'Ale brewed from grain.', shrine: 'A holy place for the gods and a priest.',
 };
 const KEYS = { field: 'F', coppice: 'C', pasture: 'P' };
 // Growth marks: where the reeve should lay things as the village grows
@@ -862,7 +862,7 @@ export function makeUI(view, on) {
   // the folk's card over the map, while it waits
   let cardShown = null;
   function drawCard() {
-    const c = state && !lastUI.choosing ? openCard(state) : null;
+    const c = state && !lastUI.choosing ? ((on.ruleCard && on.ruleCard()) || openCard(state)) : null;
     if (c === cardShown && (!c || vcard.style.display === 'flex')) return;
     cardShown = c;
     if (!c) { vcard.style.display = 'none'; return; }

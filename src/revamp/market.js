@@ -8,7 +8,7 @@ export const KEEP = 2;                      // seasons of own use a family keeps
 export const TRADER_SHARE = 0.2;            // a trader keeps a fifth of what he carries
 const TIER_X = [1, 1, 2.5, 6, 15];          // worth by tier
 const BASE = { wheat: 1, fish: 0.8, clothing: 6, dairy: 1.2, meat: 1.5, pottery: 3, furniture: 8, glass: 10, tools: 6,
-  lighting: 2, housing: 40, wood: 0.5, hides: 2, wool: 2, clay: 0.5, stone: 0.8, sand: 0.3, tile: 2, coin: COIN_WHEAT };
+  lighting: 2, housing: 40, wood: 0.5, hides: 2, wool: 2, clay: 0.5, stone: 0.8, sand: 0.3, tile: 2, drink: 1.5, coin: COIN_WHEAT };
 const DRIFT = 1 / 3, LOW = 0.4, HIGH = 3;   // food and the plainest goods: kept near their worth, so no one starves on a price
 const WIDE_LOW = 0.1, WIDE_HIGH = 10;        // craft wares and raw stuff: a tenth to ten times their worth (Dustin 2026-12-04)
 const narrow = key => { const { kind, tier } = parseKey(key); return ['wheat', 'dairy', 'meat', 'fish'].includes(kind) || tier === 1 || kind === 'wood'; };   // a price may run from a tenth of a good's worth to ten times it (Dustin 2026-12-04)

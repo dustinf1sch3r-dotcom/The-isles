@@ -15,6 +15,7 @@ import { makeRng } from '../rand.js';
 import { makeMarket, baseWorth, setCraftWorth } from './market.js';
 import { happinessFromGoods, parseKey, keyOf, USE } from './goods.js';
 import { assignFields, reapFields, familiesBuy, landMood } from './land.js';
+import { ruleSeason, ruleMood, rulePull, ruleClans } from './rule.js';
 import { BUILDINGS, longhouseGloom, leaveLonghouse, longhouseRoom, OWN_HOUSE } from './buildings.js';
 
 export const BANDS = ['Babes', 'Children', 'Grown', 'Older', 'Elders'];
@@ -60,6 +61,7 @@ export const SHOPS = {
   joiner:      { name: 'Joiners',       shop: 'joiner',     kind: 'furniture', rate: 0.25, uses: { wood: 3 } },
   glassblower: { name: 'Glassblowers',  shop: 'glasshouse', kind: 'glass',     rate: 0.2,  uses: { sand: 2, wood: 2 } },
   forgesmith:  { name: 'Forge smiths',  shop: 'smithy',     kind: 'tools',     rate: 0.3,  uses: { stone: 0.5, wood: 2 }, also: { 'lighting:2': 0.5 } },
+  brewer:      { name: 'Brewers',       shop: 'brewhouse',  kind: 'drink',     rate: 3,    uses: { 'wheat:1': 1, wood: 0.2 } },   // ale (rule.js)
   chandler:    { name: 'Chandlers',     shop: 'chandler',   kind: 'lighting',  rate: 0.8,  uses: { 'meat:1': 0.5, wood: 0.2 } },
 };
 // A shop's ware is worth its stuff plus a hand's season (what a farmer's hand grows, a quarter of a year's harvest) over
@@ -72,6 +74,7 @@ setCraftWorth(key => {
   return (stuff + HAND_SEASON / sh.rate) * Math.pow(1.5, tier - 2);
 });
 for (const k in SHOPS) PROFS[k] = { name: SHOPS[k].name, makes: {}, shop: SHOPS[k].shop };
+PROFS.priest = { name: 'Priests', makes: {} };            // one family, fed by the offering (rule.js)
 export const PROF_KEYS = Object.keys(PROFS);
 export const CLAN_FOCUS = 0.6, CLAN_BONUS = 0.15;       // a clan with 60% of its hands at one craft makes 15% more of it
 export const RETRAIN = 0.2;                              // skill a family keeps when moved to a new work
@@ -293,12 +296,14 @@ export function linkTreasury(state) {
 export function setProfession(state, f, prof) {
   if (!PROFS[prof] || f.prof === prof) return false;
   if (SHOPS[prof] && !shopFree(state, prof)) return false;
+  if (prof === 'priest' && !priestFree(state)) return false;   // one priest's family, once a shrine stands
   f.prof = prof; f.skill = Math.min(f.skill, RETRAIN); f.lean = 0; f.part = {}; f.shop = null;
   return true;
 }
 
 // Shops the headman has raised (state.buildings, kept built by main.js), and whether one is free for a new family.
 export const shopsOf = (state, type) => (state.buildings || []).filter(b => b.type === type && b.built !== false).length;
+export const priestFree = state => shopsOf(state, 'shrine') > 0 && !state.families.some(f => f.prof === 'priest');
 export const shopFree = (state, prof) => shopsOf(state, SHOPS[prof].shop) > state.families.filter(f => f.prof === prof).length;
 // The tier a shop family makes, by its skill, within what the shop can make.
 export function shopTier(f) {
@@ -566,7 +571,7 @@ export function stepTribe(state) {
   if (s === 2) {
     let got = 0;
     for (const f of state.families) {
-      if (f.id === state.headman || clanOf(state, f)?.protest) continue;
+      if (f.id === state.headman || clanOf(state, f)?.protest || clanOf(state, f)?.refuse) continue;   // refusing clans pay nothing (rule.js)
       got += take(f, 'wheat:1', has(f, 'wheat:1') * state.dues);
     }
     give(state.treasury, 'wheat:1', got);
@@ -619,6 +624,8 @@ export function stepTribe(state) {
   // after harvest, wealthy families with grain to spare buy common fields (land.js)
   if (s === 2) familiesBuy(state, t => note(state, t));
 
+  // feasts, ale, the priest's offering, quarrels (rule.js)
+  ruleSeason(state);
   // happiness and loyalty
   for (const f of state.families) {
     let h = 62;
@@ -630,8 +637,9 @@ export function stepTribe(state) {
     const lg = longhouseGloom(f); if (lg) { h += lg; f.why.push('in the longhouse'); }
     if (f.idle) h -= 5;
     h += landMood(state, f);
+    h += ruleMood(state, f);
     f.happy += (Math.max(0, Math.min(100, h)) - f.happy) / 3;
-    const pull = f.happy - (state.dues - DUES) * 150 + (f.gift || 0);
+    const pull = f.happy - (state.dues - DUES) * 150 + (f.gift || 0) + rulePull(state, f);
     f.loyal += (Math.max(0, Math.min(100, pull)) - f.loyal) / 4;
     f.gift = (f.gift || 0) * 0.8;
   }
@@ -644,6 +652,7 @@ export function stepTribe(state) {
     if (c.protest && !wasProtest) note(state, `${cap(c.name)} have laid down their work in protest.`);
     if (!c.protest && wasProtest) note(state, `${cap(c.name)} have gone back to work.`);
   }
+  ruleClans(state);   // warning steps, a rising (rule.js)
 
   // the year turns in winter
   if (s === 3) yearEnd(state);
@@ -783,7 +792,7 @@ export function headmanFalls(state) {
   return { was, name: h.head.name, rel: 'kinsman' };
 }
 
-function headDies(state, f) {
+export function headDies(state, f) {
   const was = f.head.name, b = f.bands;
   const band = b[2] > 0 ? 2 : b[3] > 0 ? 3 : b[1] > 0 ? 1 : b[4] > 0 ? 4 : -1;
   if (band < 0) { b.fill(0); return; }
@@ -835,8 +844,8 @@ export function giveGift(state, to, good, n) {
 
 export function setDues(state, share) { if (Number.isFinite(share)) state.dues = Math.max(0, Math.min(0.4, share)); }
 
-function endGame(state, why) { state.over = why; note(state, why, true); }
-function note(state, text, great = false) { state.log.push({ year: state.year, season: state.season, text, great }); if (state.log.length > 200) state.log.shift(); }
+export function endGame(state, why) { state.over = why; note(state, why, true); }
+export function note(state, text, great = false) { state.log.push({ year: state.year, season: state.season, text, great }); if (state.log.length > 200) state.log.shift(); }
 const cap = s => s[0].toUpperCase() + s.slice(1);
 
 // Saves: the rngs are functions, so they are saved as their seeds' draw counts would be awkward; instead a tribe

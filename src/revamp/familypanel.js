@@ -2,8 +2,9 @@ import { TIERS } from './goods.js';
 // The families panel: the tribe, its clans and their families, in the wooden UI. No sim here: it reads
 // families.js and calls its few player actions (dues, work, gifts).
 import { PROFS, PROF_KEYS, tribeFolk, headmanFamily, tribeLoyalty, familiesOf, clanFocus, handsOf, helpersOf,
-  setProfession, SHOPS, shopFree, setDues, giveGift, CLAN_BONUS, houseTier, nextHouse, holdHouse, grantNobility, HOUSE_WORD } from './families.js';
+  setProfession, SHOPS, shopFree, priestFree, setDues, giveGift, CLAN_BONUS, houseTier, nextHouse, holdHouse, grantNobility, HOUSE_WORD } from './families.js';
 import { P } from '../woodui.js';
+import { feast, feastCost, feastHeld, STEP_WORDS, stepOf, clanWhy, worship, openRuleCard } from './rule.js';
 import { bestCommon, buyField, fieldPrice, fieldsOf, commonShare, SHARE } from './land.js';
 
 const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
@@ -63,6 +64,8 @@ const tipList = (head, items, cls) => items.length ? `<div class="th ${cls}">${h
 function moodWhy(f) {
   const met = [], want = [];
   (f.fed >= 1 ? met : want).push(f.fed >= 1 ? 'enough food' : 'food (hungry)');
+  if (f.why?.includes('has ale')) met.push('ale'); else if (f.why?.includes('no ale')) want.push('ale');
+  if (f.why?.includes('keeps the gods')) met.push('the gods kept'); else if (f.why?.includes('no shrine')) want.push('a shrine'); else if (f.why?.includes('no priest')) want.push('a priest');
   if (f.warm != null) (f.warm >= 1 ? met : want).push(f.warm >= 1 ? 'firewood' : 'firewood (cold)');
   const g = f.goodsWhy || {};
   for (const k in g) {
@@ -77,6 +80,9 @@ function loyalWhy(state, f) {
   (f.happy >= 50 ? up : down).push(`their mood (${happyWord(f.happy)})`);
   if (state.dues > 0.1) down.push('dues heavier than a tenth'); else if (state.dues < 0.1) up.push('dues lighter than a tenth');
   if ((f.gift || 0) > 1) up.push('your gifts');
+  if ((f.feast || 0) > 1) up.push('your feast');
+  if ((f.slight || 0) < -1) down.push('no harvest feast');
+  if ((f.favour || 0) > 1) up.push('your judgement'); else if ((f.favour || 0) < -1) down.push('your judgement against them');
   return tipList('Drawing them to you', up, 'up') + tipList('Pulling them away', down, 'down') + '<div class="dim">Loyalty moves slowly toward their mood.</div>';
 }
 
@@ -112,6 +118,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     if (b.dataset.act === 'hold') { const f = fam(); if (f) holdHouse(f); }
     if (b.dataset.act === 'noble') { const f = fam(); if (f) grantNobility(state, f); }
     if (b.dataset.act === 'buyfield') buyField(state, bestCommon(state), 'headman');
+    if (b.dataset.act === 'feast') feast(state, b.dataset.id === 'tribe' ? 'tribe' : Number(b.dataset.id));
     if (b.dataset.act === 'gift') { const c = state.clans.find(c => c.id === Number(b.dataset.id)); if (c) giveGift(state, c, 'wheat:1', 10); }
     changed();
   });
@@ -155,7 +162,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
   }
 
   function famRow(f, head) {
-    const opts = PROF_KEYS.filter(k => !SHOPS[k] || k === f.prof || shopFree(state, k)).map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join('');
+    const opts = PROF_KEYS.filter(k => k === f.prof || (k === 'priest' ? priestFree(state) : !SHOPS[k] || shopFree(state, k))).map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join('');
     const goods = Object.entries(f.store).filter(([, n]) => n >= 1).sort((a, b) => b[1] - a[1]).slice(0, 3)
       .map(([g, n]) => `${esc(goodName(g))} ${Math.floor(n)}`).join(', ') || 'nothing in store';
     return `<div class="fam ind">
@@ -182,11 +189,20 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     const can = best && (state.treasury.store['wheat:1'] || 0) >= price;
     h += `<div class="row"><span class="g">Fields: ${fields.length}, ${common} common${fieldsOf(state, 'headman').length ? `, ${fieldsOf(state, 'headman').length} yours` : ''}${fields.length && commonShare(state) < 1 / 3 ? ' <span class="red">(the landless grumble)</span>' : ''}</span>
       ${best ? `<button class="btn" data-act="buyfield" ${can ? '' : 'disabled'} title="Buy the best common field for ${price} grain from the treasury. Those who work it then give you ${SHARE === 0.5 ? 'half' : SHARE} the crop.">Buy a field (${price})</button>` : ''}</div>`;
+    // feasts (rule.js): the harvest feast the folk look for by winter, and the shrine
+    const tc = feastCost(state, 'tribe'), w = worship(state);
+    const costWords = c => `${c.allGrain} grain${c.useMeat ? `, ${c.useMeat} meat` : ''}`;
+    h += `<div class="row"><span class="g">Harvest feast: ${feastHeld(state) ? 'held this year' : `<span class="red">not yet held</span>`}</span>
+      <button class="btn" data-act="feast" data-id="tribe" ${tc.can ? '' : 'disabled'} title="Feast the whole tribe from your store: ${costWords(tc)} (meat lacking is made up in grain, two for one). The folk look for a feast by winter.">Feast all (${tc.allGrain})</button></div>
+      <div class="ln dim">Worship: ${w.ok ? 'shrine and priest, the gods are kept' : !w.shrine ? 'no shrine raised' : 'a shrine, but no priest'}</div>`;
+    const card = openRuleCard(state);
+    if (card) h += `<div class="ln gold">Waiting on you: ${esc(card.title)}</div>`;
     for (const c of clans) {
-      const mine = c.id === head?.clan, foc = clanFocus(state, c);
+      const mine = c.id === head?.clan, foc = clanFocus(state, c), fc = feastCost(state, c);
       h += `<h3>${esc(cap(c.name))}${mine ? ' (your clan)' : ''}</h3>
-        <div class="row"><span class="g">${cap(loyalWord(c.loyal))}${c.protest ? ', <span class="red">laid down work</span>' : ''}</span>
-          <button class="btn" data-act="gift" data-id="${c.id}" title="Give the clan 10 grain from the headman's store">Give 10 grain</button></div>`;
+        <div class="row"><span class="g">${cap(loyalWord(c.loyal))}${!mine && stepOf(c) ? `, <span class="red tip" data-tip="${esc(cap(clanWhy(state, c).join(', ') || 'they are ill content'))}">${STEP_WORDS[stepOf(c)]}</span>` : ''}</span>
+          <button class="btn" data-act="gift" data-id="${c.id}" title="Give the clan 10 grain from the headman's store">Give 10</button>
+          <button class="btn" data-act="feast" data-id="${c.id}" ${fc.can ? '' : 'disabled'} title="Feast this clan from your store: ${costWords(fc)}">Feast (${fc.allGrain})</button></div>`;
       if (foc.prof) h += `<div class="ln dim">Mostly ${esc(PROFS[foc.prof].name)}: works ${fracWord(CLAN_BONUS)} better</div>`;
       for (const f of familiesOf(state, c)) h += famRow(f, f.id === head?.id);
     }
