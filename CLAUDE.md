@@ -4,17 +4,13 @@ Read this instead of re-reading the codebase. README.md has the player-facing su
 
 ## The game
 
-A tribal band or village grows, over generations, into a settled realm and then a kingdom.
-Managed at tribe or nation scale: population is counted in aggregate (age bands), never as
-households, families or named folk. Three starts: farming village, fishing hamlet, wandering
-band (hunts over its grounds, may settle and found a village). New games begin on the region map (two isles):
-the player picks a village site and a start, and the 96x96 home map is that site's own land. `?seed=N` picks the
-region, `?site=K` the site, `?start=farm|fish|band` skips the choice (with no site: that start's marked site).
-Saves made before the region map (no `site`) load on the old seeded map; `?map=old` forces it (tools/shot.js uses it).
-
-Done so far: map, population and food, resources, crafting, copper then iron, tracks, placement, jobs board, woodland (unlimited camps, coppice), pasture and flocks, bread (mills and bakehouses), villagers on the map, roads that stay put, trade with the first neighbour (phase 1), ways between villages (fords, passes, travel days), climate (wet windy west, dry east, cold north), herding that pays, living villages (every village on the region map lives, trades, sends out daughters), voices, the reeve and happenings, the living map (zoom out past home to the region, fog, scouts, news), growth marks (the reeve lays works in marked ground), the isometric view (on main, merged back here with the ghost preview, windmill mills and the dock on posts).
-Founding daughters is built (Folk tab, M then tap an empty place). Next on the roadmap (design review, Dustin 2026-12-01; order in `docs/world-design.md` section 9): one seamless world map (own thread, after the painterly work), noble houses, allegiance and war, kings. In flight: see the in-flight memory note; draft PR #64 is a side branch not to merge yet.
-Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more"); `?view=flat` keeps the old top-down view until it is dropped. Built on this branch (#73, fords #78), ported to main (#79) with ghost preview, windmill mills and the dock (#80), then main was merged back here: the dock and boats are mirrored for a west dock (`dockItems(d, shore, dir)` in blocks.js, folk `liftAt`), none inland. Left: snow on blocks and trees, dropping the flat view.
+You are the tribe's headman, inherited from your father; your child inherits after you. Keep the tribe prospering or
+they overthrow you (game over). The game centres on FAMILIES: individual -> family -> clan -> tribe -> nation (later).
+Design doc and phased roadmap: https://claude.ai/artifact/7k3gAdnwb2uEdpuHoBy5qA (Dustin 2026-12-03). The revamp is
+built behind `?revamp=1`; the old systems still in the code (see 'Legacy systems') run without it until replaced.
+Roadmap: 1 region, fog, headman (this branch); 2 families and clans with the family panel; 3 grain due, market, land;
+4 needs and goods tiers; 5 loyalty and rule; 6 encounters and the horse; 7 satellites and trade; 8 town (reeve at 600,
+tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with stores and market) run in parallel threads.
 
 ## Tech
 
@@ -137,6 +133,7 @@ Isometric view (Dustin 2026-12-01): the default (Dustin: "I like the look more")
   paints only the yards and track; the buildings stand as see-through blocks (`ghostBlocks`, makeBlocks `{ ghost: true }`:
   a depth-only pass first, so only the nearest faces show). `tileUnder` goes through `dataAt`.
   shot.js asks for `view=flat` on every page that names no view (its checks were written for flat); the z-* checks are iso.
+- `src/revamp.js` + `src/revamp/encounters.js` (?revamp=1): region, fog, headman, beasts, camps, wounds. Heir hook for the families sim: `rv.onHeadmanFalls(cb)` (cb gets {why, gen, heirs, name}; returns an unsubscribe), `rv.headman` {name (settable), heirs, gen}; `rv.treasury` meat/grain are the headman's own store (Dustin 2026-12-04: not the tribe's; to join the headman family's store when families land).
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
@@ -168,228 +165,46 @@ tools. After 20 copper tools a bloomery can be built and bog pits dug in wet gro
 after 20 iron tools iron mines can be sunk in iron rock. Every work and building gets a track to
 the road; new homes go up along roads and tracks; tracks may pass through cottages.
 
-## Design decisions Dustin has approved (keep to them)
+## Design (Dustin 2026-12-03, keep to it)
 
-- One tick per season, 4 a year; pause and 1x/2x/4x. Harvest in autumn, lean winter.
-- Light control: the player places fields, works and buildings and sets rations; births, deaths,
-  harvests and houses run on their own. A field is an uneven strip of ~12 tiles following the roads.
-- Growth target: a well-tended village doubles in ~20 years (70, ~150 by y20, ~300 by y40);
-  left alone it grows a little (~100) and levels off. simcheck holds these targets.
-- Goods are named stocks in each settlement's `store` (no coin yet), so trade can move them.
-- Resources show as drawn terrain, never icons; working changes the map. Each seed has its own mix.
-  Forest regrows over decades; stone is near endless; clay, copper and iron wear thin.
-- Wood is burned passively for cooking all year and for warmth in cold seasons.
-- Copper tools +25% to fields, woods and quarry; iron +40% and last longest. Iron takes two ore and
-  four charcoal per bar. Bog iron comes before mined iron.
-- The band gathers wood and hides only and sews its own clothing at camp until it settles.
-- Jobs board (2026-12-01): a Jobs tab (J), one row per kind of job with order, crew per site (max 12)
-  and lock. Stewards are a job the player sets (start at 0, never assigned on their own); 1 per 40 folk,
-  elders first; too few and they look after only that share of hands. Aims: Fill needs (a year of food
-  and firewood, two years of clothing, tools for every hand, building stone), Food, Wood and building,
-  Crafts. Locked rows are never touched by stewards.
-- Growth is uncapped (2026-12-01): simcheck keeps floors only for tended villages; left-alone villages
-  still level off. simcheck's 'all' player keeps the stewards it needs; `STEWARDS=0 node tools/simcheck.mjs`
-  runs it without (seed 3 then hits the 4-camp wood wall).
-- Woodland (2026-12-01): woodcutters' camps are unlimited; only felling limits them (felled tiles regrow in ~40 years).
-  Coppice (key C, Works tab): an uneven ~10-tile strip planted on open grass (the ground a field takes, so it eats
-  pasture too). Its Jobs row (wood need, crew 3) plants it, tends it spring to autumn (it grows only as far as it is
-  tended), then cuts it in turn: a tile first at 8 years of growth, then every 10, a tenth of the coppice a year,
-  40 wood a tile. Cutting stops only when the wood store is twice its plenty. Art: drawFields' coppice layer in art.js.
-- Pasture (2026-12-01): an uneven ~12-tile strip (key P, Works tab) on open grass, competing with fields and coppice.
-  Its Flocks row (cloth need, crew 2 a pasture) hedges it (0.3 hand-seasons and 1 wood a tile), then keeps it (1 shepherd per
-  6 beasts). Stocked from the common herd, 3 beasts each spring, plus lambs; bears ~8 (0.7 a tile, the common grass 0.05).
-  Autumn cull to 80% of what it bears: surplus first restocks pastures still filling, then hides and meat. Wool in summer.
-  Untended flocks lose beasts in winter. Flocks keep their hands when food is short. The common herd stays as it was.
-  simcheck's 'all' player hedges one per 30 folk when clothing runs short; `PASTURE=0` runs it without.
-  Look (Dustin 2026-12-01): fields are wheat (never 'corn'), bright gold in autumn until reaped. Pasture is even green turf
-  with clover and flowers inside a grey dry-stone wall (fields keep hedges and furrows). Sheep are side-on like the folk:
-  off-white, some brown and black, one fleece the year round (Dustin 2026-12-02: no change by season); a pasture shows its whole flock.
-- Bread (2026-12-01): grain milled and baked feeds in full; grain eaten unground (pottage) feeds 3/4. Jobs rows Millers
-  and Bakers (food, as needed, sized to the grain to be eaten). A mill holds 6 millers (45 grain a season each), a bakehouse
-  4 bakers (27 each); several of each may be built (Works tab; mill 35 wood, bakehouse 25 wood). Without a mill 2 grind
-  at hand querns at half pace; without a bakehouse 1 bakes at a hearth oven. The farm village's windmill and old oven stand
-  from the start. Ovens burn 0.025 wood per grain baked, only from wood beyond this season's and the next season's firewood
-  (in the harvest season, where a mill stands, the crews also count the grain being reaped). No building is
-  paid for with a winter's firewood. simcheck's players build a bakehouse per ~100 folk and a mill per ~250 (`BREAD=0` off).
-- Bread in the Ledger (2026-12-01): a 'Bread and pottage, last year' section (bar, folk fed on each, food lost to the pot,
-  mill and oven capacity, wood to the ovens, what held bread back) and a line under Millers/Bakers on the Jobs tab. The sim
-  notes it each season in `noteBread` (lastYear.millCap, bakeCap, breadFolk, potFolk, breadWhy: mills/ovens/hands/wood/grain).
-- More workshops (2026-12-01): weaving sheds, tanneries and smithies may be built as many times as wanted (only the granary
-  stands alone). Several of a kind share the work: each in turn takes up to its usual crew, the last whatever is left, so a
-  second only takes hands once the first is overworked. The Jobs crew is per building. One bloomery serves every smithy.
-  simcheck's 'more' player raises another weaving shed or smithy when all it has are crewed near 12 (it keeps one tannery).
-- Wood, stone and tools pass (2026-12-01): plain tools last two seasons of wear (copper three, iron four), halving the smithy's
-  wood and stone for tools. Coppice tending is taken first, like field work (crew 0 stops it), and keeps its hands when food is
-  short; planting and cutting go by the board. Burners (Jobs row, tools need, crew 3) cut ripe coppice poles and char them
-  beside it (3 poles to 1 charcoal), only what the ore in store wants plus 8; iron stays 4 charcoal a bar; the smithy still
-  chars spare wood too. The Jobs tab lists each camp's wood a hand (as in spring or autumn) and trees in reach; under 20
-  (CAMP_THIN) it reads thin in red and the clock pauses once ('Thin woods'). Camps never move on their own. Crowded with no
-  wood to spare for houses: told once, and the Jobs tab says how much wood the houses wait for. simcheck's 'all' player plants
-  a coppice more for the burners (1 + folk/100) once ore waits; two fragile single-year checks are now multi-year means.
-- Ways (Dustin 2026-12-01): no road, track, lane or cottage footpath ever crosses a field, coppice, pasture, work or building.
-  A new track goes round them (`layTrack` cost 0); if there is no way round the spot is refused ("No way to the road from there.").
-  Fields, coppice and pasture keep off every track, lane and footpath (a lane is no longer cut short by the plough).
-  Once laid, ways never move: footpaths are kept in `st.foot` ({k: cottage key, pts}) and new cottages keep off them.
-- Buildings (Dustin 2026-12-01): a building goes on the tapped tile when that tile is free, turned to its nearest way; else the
-  nearest free tile. Room is checked for the building as turned (`buildingBox`/`boxesMeet` in tracks.js, `roomFor` in sim.js):
-  3 px clear of other buildings, clear of planted ground, roads, tracks and paths.
-- Ghost preview (Dustin 2026-12-01): while placing, the cursor shows what a click would lay, where the village would put it
-  (nudged, turned to its way) and its new track: the real art, paled, with a soft glow (`drawGhost` in art.js). Refused:
-  a red crossed mark on the tile and the reason by the cursor. Cottages a click would pull down get the red marks
-  ('Pulls down a cottage.'); over a work a click would take away, red marks and 'A click takes it away.'
-- Mills (Dustin 2026-12-01): every mill raised is the farm village's windmill (round red cap, `windmillCap` in art.js), never a
-  post mill. Sails face south on every mill (one wind) and turn only while worked: the starting windmill takes the first crew of
-  6, then built mills in turn (`makeSails`/`millsTurning` in main.js). Timber frame while raised; the ghost draws still sails.
-- Villagers on the map (PR #46) are visual only: one figure per hand, shown only when zoomed in. Tool poses only at the workplace
-  (sown tiles, on/next to the deposit, the wood edge, workshop stations); about the houses folk stand, talk and play. Folk never
-  stand or walk on a house or building (turned boxes block the walk grid). Pastured sheep keep a fixed spot a step inside the wall
-  and shuffle at most 3 px; the common herd keeps off planted ground. Pasture turf has no drawn sheep-trails.
-- Villagers are side-on (a view from above was tried and dropped), with no outline, shaded like the roofs, and they
-  cast a shadow down and to the right like the houses (worked out in the folk shader). Clothes show the work (straw hat
-  in the fields, apron at the smithy and tannery, cap at the boats, spear for hunters), hoods and cloaks in winter, the
-  band in hides. Workshop crews stand at fixed STATIONS in `src/folk.js`, where the work is drawn in art.js.
-- Trade, phase 1 (Dustin 2026-12-01, plan picks P1-P10 in `docs/phase1-trade-plan.md`, plus): every site gets a first neighbour,
-  the nearest by travel days it can reach of the plan's kind (farm: hill herders, hamlet: woodland folk, band: farmers), else the one best for
-  what it lacks; boats only from a dock on the open sea. The neighbour starts from its region site's own profile (the plan's
-  table only on the old map). Copper
-  comes as ore. A waymark (cairn and signpost) stands where the road toward the neighbour leaves the map, or by the dock for a
-  sea neighbour; tapping it names the neighbour. Trade opens from year 12 with a way out (no year of food needed: Dustin 2026-12-01, so a place can specialize and buy food in). Trade runs (Trade
-  tab, key T): send N of a good in chosen seasons for a good of theirs, back by its worth to them, piece by piece so worth
-  falls as its store fills. Carriers (Jobs row, as needed): 12 a trip on foot (half in winter), a boat and 4 take 60 a trip
-  (none in winter); trips by the way's days (see Ways). Kept: tools and a year of food. In its hunger years the
-  neighbour asks once (Give / Refuse card, clock pauses); Give raises its bearing (a word only until phase 5). A dead
-  neighbour is resettled small 10 years on. simcheck's trade section: the tended player with and without trade on 15 region
-  starts; `node tools/roughcheck.mjs` checks the rough village alone (40-250 folk at 100 years), determinism and speed.
+- Families: counted in families, each with a named head (only heads named), members in age bands (babes, children,
+  grown, older, elders), a clan, a class, a profession and skill, a house, its own store, wealth, happiness, loyalty.
+  A head's heir takes over at death. New families branch off with part of the wealth and stay in the father's clan;
+  clans split when too big. Skill grows with years worked; nobody changes work unless forced.
+- Control: you are the headman, a unit you walk (right-click to walk; left-click places and tells), on foot first,
+  a horse later; later selectable characters and soldiers. You lay out land and work. No job board: a family panel
+  shows each family's working hands and you give them a profession. Workplaces can be clicked to see who works there.
+  Births, deaths, harvests and branching run on their own.
+- Stores and money: no village store. Families and clans keep their own goods; every family pays a grain due to the
+  headman (his treasury: gifts, feasts, public works). Money ladder: grain first, silver later. Goods change hands
+  at a local market (prices in grain). Fields are common land; the lord or a family can buy one, and those who work
+  it become sharecroppers. Trade brings in goods the village cannot make if it has something to offer; porterage
+  costs money; trader is a family profession.
+- Needs: food, clothing, drink (beer, wine), shelter, feasts and entertainment, religion, and the goods tiers.
+  Goods tiers (tier 2 +10% worth, 3 +15%, 4 +20%): wheat porridge/bread/pies/fine pastries; clothing hide/wool/finely
+  woven/silk; dairy milk/cheese; meat home butchered/local butcher/professional butcher/finely spiced; pottery
+  wooden/clay/fine clay/artisan; furniture rough hewn/low/good/artisan; glass rough/good/fine/crystal; tools
+  wood and stone/copper/bronze/iron; lighting firelight/braziers/candle/oil lantern; housing mud/wood/wood and
+  stone/wood, stone, clay tile. Peasants want tier 1, townsfolk 2, wealthy 3, nobility 4; above its own tier adds
+  happiness. Getting a good = it exists and the family can afford it. Hide clothing is sewn at home, wool needs a
+  weaver (pastures), fine wool weaver plus dyes. Wealth raises a family's class and its wants and the work it seeks.
+- Loyalty: clan happiness = the families' happiness summed; loyalty too low -> grumbling, refusing dues, leaving,
+  rebellion, overthrow (game over).
+- Map: the home region is 384x384 tiles, one isle cut from the region generator, varied (forests, rivers, hills,
+  valleys, swamps, coast, plains), in chunks, under fog; the headman sees 6 tiles, more from hills. Land competes
+  (grain land can't be quarried; few hands means choosing). Other villages lie beyond on the living map.
+- Satellites: villages founded by families sent to distant resources (from the daughters code); a disloyal clan may leave.
+- Reeve unlocks at 600 villagers.
+- Pace: the economy ticks once a season, 90 s at 1x (Dustin 2026-12-03; was 20), so a year is 6 min; speeds 1x/2x/4x/8x.
+  Units move in real time between ticks. A new game starts paused.
+- Growth target kept (70, ~150 by y20, ~300 by y40), to be re-tuned for the family sim.
+- No icons; plain period wording ('standing', 'freeman', 'craft' on screen).
 
-- Ways between villages (Dustin 2026-12-01): `src/region/ways.js` works out old tracks over the region's land (`waysOf(g)`, cached;
-  `wayBetween`, `wordsFor`): plain 1, sand 1.2, woods x1.5, moor 2, bog 3, high 3 a tile, crags (slope > STEEP) and sea impassable;
-  rivers crossed only where flow <= FORD_FLOW (a named ford, e.g. Hartford); the highest point over PASS_H is a named pass.
-  DAY_TILES 10 a day; by road up to ROAD_DAYS 14; by boat (30 sea tiles a day, open sea double, +1 day, putting out within 10 tiles)
-  up to SEA_DAYS 5 where quicker than the road (`roadOnly` keeps the road for a home without boats). Crags and big rivers within
-  2 tiles of a village are passable (its own path out). Ways join (Dustin 2026-12-01): villages are routed from the middle of the land
-  outward, nearest first, and ground an earlier track or sea lane already uses costs TRODDEN 0.35, so ways share tracks instead of
-  running side by side; a way's days still come from the ground itself. `neighbourFor` picks by days, only within NEAR_DAYS 9; `ang` points along the route, so the home road leaves the way the track goes. In trade.js
-  (`daysOf`, `tripsOf`, `wayWords`): a carrier makes floor(CARRY_DAYS 20 / (2 x days)) trips a season (1-6, boats 1-4); a way of
-  more than 10 days takes two seasons (goods back next season, carriers held: `T.pending`, `T.held`); perishables keep 0.95^days
-  each way; a pass shuts the way in winter, a ford in spring; each year with a run wears the track (`nb.used`), a quarter
-  faster after 15 ('worn into a road'). The region start screen draws every way (bold for first neighbours and the picked
-  village), ford stones and pass notches; the Trade tab and the waymark give the days and what lies on the way.
-  Price cap (2026-12-02, after Dustin saw 1 cloth fetch 28 clay): `offer` gives at most PRICE_CAP 2 times the plain worth (BASE)
-  however scarce a good is; runs send whole goods only; the Trade log shows any part of a good as one.
-  Trade worth (Dustin 2026-12-01): `suggestRun` asks for what we are short of (shareOf < 1) when the neighbour has any of it, and
-  simcheck's trading player sets a run only for a good it is short of (trade then adds ~8% folk over the starts).
+## Legacy systems (still in code, being replaced by the revamp)
 
-- Climate (Dustin 2026-12-01, all picks as suggested): `src/region/climate.js` reads each site's weather off the region's rain
-  (from the west, shadowed east of the hills) and warmth (colder north and high): `climateAt`/`climateOf` give wet (-1 dry .. 1 wet),
-  cold, mild and wind (west, coast, height) and a name ('Cool, wet and windy', 'Dry and sunny', 'Mild'); `climateX` turns that into
-  grain (x0.85 wettest .. x1.1 driest, x0.9 coldest), graze (+30% wet .. -20% dry), heat (firewood for warmth +30% cold, -10% mild),
-  mill (+20% windiest), wetSpring odds (0.1 .. 0.17), drySummer odds (up to 0.1: harvest x0.67, grass x0.7, fords stay open),
-  storm odds each autumn and winter (up to 0.3: catch down a quarter, trade boats kept in) and wetAutumn odds (fords high in autumn where
-  the ford country is wet, `fordWet` >= FORD_RAINS). `world.climate` comes from homeland.js; the old map has none (MILD: today's
-  weather, the same rolls, so old-map runs are unchanged). sim.js: `cx` in stepSettlement, `st.dry`, `st.storm`, `st.wetAutumn`,
-  `grassX(st, world)` for the common herd and `pastureBears(p, gx)`. Ways: neighbourFor notes `passCold` (pass shuts in winter only
-  at >= PASS_SNOW 0.3, autumn too at >= PASS_EARLY 0.75; older saves 1) and `fordWet`; `shutWhy(nb, season, st)`. The neighbour
-  (rough.js) takes its own site's climate (`nb.climate`: wet springs, dry years, grain, grass). Shown on the start screen
-  ('Weather: ...') and in the Ledger ('Weather' section, this year's, the neighbour's).
-  The band's game grazes too (band food x graze). The far north (Dustin 2026-12-01: lives by herds and boats, not grain):
-  `northOf(c)` 0 below cold 0.5 to 1 at 0.9; grain x(1 - 0.6 north), food other than grain and wild keeps `keepCold` (half
-  the spoiling) in sim.js and rough.js; a village starting or a band settling where cold > 0.5 has three beasts per folk
-  (`NORTH_HERD`; the first autumn culls past what the grass bears). Moor already grazes as open grass; the far north's herd
-  also ranges the rough ground, so its common grass bears COMMON_BEASTS x (1 + north). simcheck's region player in the far
-  north (cold > 0.75) hedges pastures instead of fields; seed 3's far-north band grows to ~125 by year 40.
-- Herding pays (Dustin 2026-12-01, all picks as suggested): constants at the top of sim.js, shared with rough.js. Herd grows
-  40% a year (HERD_GROW), flocks 45% (FLOCK_GROW); milk a season per tended beast HERD_MILK [0.6, 0.6, 0.3, 0], per ewe
-  FLOCK_MILK [0.4, 0.4, 0.2, 0]; a culled beast gives 4 meat (HERD_MEAT), a sheep 2; 1 herder per 15 beasts (HERD_CARE).
-  A beast of the herd at its limit feeds ~0.8 folk. Better everywhere, so hand sewing wastes more to keep the tannery and
-  weaving shed worth having (HOME_WOOL 5, HOME_HIDES 2.5). No pastoral start of its own: the north is where herding pays.
-
-- Living villages (Dustin 2026-12-02, yes to all 8 picks): every village on the region map runs the rough sim from year 0; the land
-  in its reach sets its size; villages trade with each other (2 runs a year), ask their strongest near neighbour (us or a village)
-  in hunger years and remember who helped; a village that outgrows its land sends ~25 folk to found a daughter on the best empty
-  site within 5 days; a dead village stays a ruin until a party takes it; the Trade tab lists the villages we know (within 9 days
-  or traded with) with folk, trend, plenty and short, runs go to any village within 9 days, and news lines; the clock pauses only
-  for news of villages we trade with. Unchecked balance: the world of a left-alone home grows ~2.5x in 50 years, ~5.5x by 200.
-- Voices, reeve and happenings (2026-12-02, PR #87; Dustin 'seems fine for now' to the overnight picks; a village with the reeve
-  does not count as left alone, so simcheck's left-alone targets run without him, `REEVE=1` with): five voices (elders, young
-  by age; field folk, herders and boatmen, crafts by last season's hands), mood 0-100 from base 55 plus hunger, rations, rags, cold,
-  crowding, graves past the usual, full stores and each voice's own wants, moving a third of the way each season. The heart (moods
-  weighed by size) sways work 0.94-1.06 and births 0.92-1.08. A voice under 20 for a year: 8% of the young and grown leave for the
-  biggest near village (founding comes in phase 4). Petitions in spring, 2+ years apart (land, pasture, second workshop, granary,
-  full rations, smithy, woodcutters, mill or bakehouse): Grant is a promise checked against the map (kept +12, broken -18), Refuse -8.
-  Happenings (pedlar, holy man, wanderers, quarrel, wolves, harvest home, wedding offer, fire), likelier in easy years, a lull of
-  6-12 seasons after each. Every card stops the clock until answered (not a setting) and shows the reeve's advice. The reeve runs
-  the board on new games (keeps stewards at 1 per 40, aim from his leaning: careful, open-handed, builder, crafts; food when stores
-  run under 3 seasons); old saves have none until named on the Folk tab (V). He proposes up to three works with a Set it button.
-- Growth marks (Dustin 2026-12-02, yes to all 8 picks): `src/marks.js`. `st.marks` maps a tile to 'home' | 'land' | 'craft' |
-  'clear', painted with a 3x3 brush (Works tab, key G). Each season but winter `reeveLays` (called in step after growHomes) takes the
-  first of `reeveSays` that is off its cooldown (4 seasons a kind) and affordable from spare wood and stone (past two seasons'
-  firewood, `houseWood` and builds owed), and lays it: strips from Farmland tiles nearest home, kept only if 60% lies in Farmland and
-  none in Keep clear; buildings on Crafts tiles; camps, quarries, pits and mines anywhere not kept clear. One a season, a banner
-  ('The reeve has laid out ...'), only once some ground is marked, only while `reeve.on` and `reeve.build !== false` (Folk tab switch).
-  Cottages (growHomes): a spot in a Homes mark may stand 80 px further out and is taken first; with none free, one lane into
-  the mark at a time (`branchLane(..., mustInto)`), and `markLaneStuck` stops that until marks are painted again. Keep clear tiles
-  are not homeGround. simcheck's marks section: a player who marks once (folk ~155 at y20, ~240 at y60 vs ~100 left alone).
-
-- Living map (Dustin 2026-12-02, yes to all 9 picks): zooming out past the whole home map goes into the region on the same iso slant
-  (M there and back); villages drawn from existing iso art, sized by folk, acres and flock; carriers, boats, daughter parties and scouts walk
-  the ways; faint borders, ours red; a tap on a village gives folk, trend, plenty/short, way and bearing (no house line until phase 5); fog
-  over all but home's reach (NEAR 20 region tiles) and the way to the first neighbour; a tap in fog sends a scout (one grown hand, one
-  season, reveals SIDE 5 either side of the route and 8 round the goal; max 3; refused on known land or with under 4 grown spare); trade
-  partners tell of their links each winter; a pedlar ~1 year in 3 (autumn) brings word of 1-2 villages within PEDLAR_REACH 60 region
-  tiles, 1 in 4 wrong (ruin, or folk x0.5/x1.5); villages not live show as last seen/heard with the year; live = within NEAR of home or traded with; the start screen shows
-  only the lay of the land and unnamed places; the Trade tab and news lines show only known villages.
-  With that, about a third of the villages are known by year 50 on seed 1 (levers PEDLAR_ODDS, PEDLAR_REACH). Fields round region
-  villages (Dustin 2026-12-02: none in water) lie on cells round the village (a region tile near, larger as the view draws back): dry cells a tile clear of sea and lake
-  (the finer land's shores wander), off rivers and crags, nearest this village, off the home map, grown in one piece; 2-3 strips a tile
-  (FIELD_PAL colours, hedges, some fallow), two walled pastures a tile. Homes scale up less than the view (`ring`), fields keep outside them; the
-  land within 36 region tiles of home is drawn finer (`landArt(g, part)` at 16 px a tile, made on the first zoom out, its edge faded).
-- Founding daughters (Dustin 2026-12-02, yes to all 10 picks): `src/daughters.js` (no DOM). The player founds; the reeve only
-  says so (Folk tab, `foundingAdvice`: home crowded, or short of food past 120 folk). On the living map (M) empty places on land we
-  know carry a small label ('open land', `freeKnown`); a tap there or on a ruin opens the founding card (`ui.found`): `foundPlan`
-  (known land, a way within FOUND_DAYS 9, home keeps HOME_KEEPS 60, not a band), party 15-40 (25 to start, steps of 5), mix as the
-  villages' parties, the reeve packs half a year of food, seed for two fields, wood, a tool a grown hand, some clothing and hides,
-  a tenth of the herd and flocks (`packFor`, which also says how many seasons of food home keeps); Grain +20 / Tools +5 add more;
-  three reeves to pick from (`reeveChoices`, leanings careful / open-handed (hearty) / builder / crafty). `sendFounders` takes them
-  from home now (a winter road costs 8% of the young, grown and elders) into `state.parties`; they walk the season (seen on the
-  living map) and `stepDaughters` (trade.js, after stepWorld) founds the village as the next season begins (villages.js
-  `settleParty`, shared with the villages' own parties), with `nb.daughter` {year, bond, order, lean, low, sent, contact}. The
-  reeve's leaning adds to the rough village's hand shares (`LEAN_HANDS`). Orders (Folk tab): Grow; Send surplus home (each autumn
-  30% of each spare good, 40% under an open-handed reeve, kin carry it so nothing spoils); Take settlers (each winter while home is
-  over 95% of its room and the daughter is fed and has land: up to 4 young and 10 grown); Hold (no trade with other villages).
-  Gifts (20 grain, 5 tools, 20 wood, 10 clothing) and a new reeve (bond -10) from the Folk tab. Bond 0-100 from 80, a word:
-  close 70+, warm 45+, cool 20+, distant. Each year: -4 without contact (-3 open-handed), +6 with a trade run of ours, help in a
-  hunger year +12 (refused -10), gifts by worth, Send surplus home -1 to -6 by what went. Distant: orders ignored; two distant
-  years and it breaks away (`nb.brokeAway`). A daughter is ours on the map (red border, its land washed), counts as traded with
-  (live, news), asks home first in hunger (even before trade opens), and trades with us at no loss on the way. simcheck's
-  daughters section: party of 25 in year 15 on seeds 1-5 (scouting first if nothing is known), neglected breaks away, a gift a
-  year keeps it close, determinism and resume mid-journey.
-- Region map look (Dustin 2026-12-02, yes to all 8 picks): landArt paints the land as the home map does (tile values blended
-  between tile middles, the sample point wandered by smooth noise, colours in steps with an ordered dither; `fieldsOf(g)` caches
-  each tile's numbers): woods as crowns lit from the west, hill shading lit from the west, crags as cracked grey stone, snow caps
-  on cold heights, sand and foam on shores, an earth bank on the far shores, round bog pools; whole land 4 px a tile. Woods within
-  TREE_B 30 of home stand up as the home map's trees (x1.9) at the nearest region steps only, on known land. Fields and pastures
-  grow with the view (`fsOf(ring)`), each cell checked dry and off rivers as drawn. Fog is pale parchment (feathered; sea clears
-  7 tiles off shore), borders smooth (ours red, others dashed), labels with a crisp outline.
-
-- Painterly look (Dustin 2026-12-02, after his reference shots; draw in their spirit, never copy): 64 px a tile (RES 4, `ISO_A` 4,
-  textures mipmapped so far zooms do not sparkle). Iso grass is the sward painted dark olive (`GRASS_I`) with soft clumps of
-  blades stamped on the screen's own pixel grid (`isoTufts` in art.js: column fx - fy, row (fx + fy) / 2); Dustin turned down a
-  busy speckle and a bright fur, keep it calm. Water `WATER_I` teal to deep blue with level wavelets (`isoWaves`), beaches of
-  speckled sand with surf and teal shallows off open water. Fields: dark furrowed earth, ridges 3 world px apart, upright wheat
-  plants (`drawPlants`, screen grid) green to gold. Trees (isoart.js): crowns of many small leaf sprays round a ball with a dark
-  inside, holes showing boughs, ragged pines. Cottages: half-timbered with braces, windows, stone plinth, limewash tints,
-  slate/tile/thatch; blocks.js painters marked `.hi` paint at full RES, the rest at 2 a world px laid as squares (same look).
-  Iso cottages are drawn turned square and nudged off any way they would overlap (`spotOf` in main.js, kept once worked out).
-  Part 2 (Dustin 2026-12-02): folk and sheep at twice the pixels (cell 40 x 48 fine px; the poses stay on the old 16 x 20 frame,
-  laid at K = 2 in drawFolkFigure: round head with eye, nose, ear, brow, hair or coif, sleeves and hands, cloth folds, belt and
-  pouch, shoes; the folk sheet has no mipmaps, folk show only close up). The works' walls (stone in courses, boards, planks, clay,
-  timber, barrels in blocks.js) paint at full RES; tannery and weaving shed are half-timbered like the cottages, smithy and
-  granary stone, mills keep the tower and red cap. Snow (seasons.js) on the 64 px grain in soft drifts; block faces carry
-  `aUp` so roofs and lids take an even blanket, not walls. Ground drifts (Dustin 2026-12-02 'make the snow look better'): broad
-  noise lit from the west with cool blue shaded slopes, a two-step edge, glints; ways (tan earth) turn to slush; snow caps on lit leaves.
-  Bigger buildings, same folk (Dustin 2026-12-02): HOUSE_SIZES a quarter larger, cottage walls 0.9 D, works' bodies taller
-  (bodiesOf S), the mill tower WINDMILL_TOP 27 with longer sails, so folk stand about two thirds of a wall. Falling snow in winter (ambient.js flakes, iso), Settings 'Falling
-  snow' (`settings.flakes`). Smoke puffs drawn at full RES.
+Aggregate population and one village store, the jobs board and stewards, the reeve from the start, growth marks,
+96x96 home map, the 20 s season. Their code is described in the file map; simcheck still guards them until phase 2
+replaces sim.js. The art, iso view, wooden UI, region generator, climate, ways and living map carry over.
 
 ## Art and text
 
@@ -407,7 +222,7 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
 - Mouse: wheel zooms at the cursor, left-drag pans, left-click places or tells what is there, right-click stops placing.
   Keys: Space pause, 1-4 speed 1x/2x/4x/8x, B Works, J Jobs, L Ledger, T Trade, V Folk, M the land round home, F field, C coppice, P pasture, G growth marks, R rations, WASD/arrows pan, +/- zoom,
   Esc the game menu (Resume, Save to three slots, Load, New game, Settings, Help). Every button's tooltip names its key.
-- Pace (Dustin 2026-12-02): a season lasts 20 s at 1x (`PERIOD` in main.js; was 10, first 6), so a year is 80 s; speeds stay
+- Pace: see Design (90 s). Before: a season lasted 20 s at 1x (`PERIOD` in main.js; was 10, first 6), so a year is 80 s; speeds stay
   1x/2x/4x/8x of that. Only the clock slowed: the sim's rates are per season as before. A new game starts paused (Space or a
   speed sets it going). Settings: 'Pause on great events' and 'Pause each new year' (stops each spring), both off by default (Dustin 2026-12-02).
 - Folk across a season's turn (2026-12-02): no one is ever set down out of sight of where they stood. Folk wade rivers where a
@@ -416,7 +231,6 @@ the road; new homes go up along roads and tracks; tracks may pass through cottag
   (`ft` in folk.js update, at most 0.1 s a frame), so the long frame when a season turns never jumps them ahead.
 - Play is balanced for long sittings: 8x for quiet years, and, when turned on in Settings (off by default), the clock pauses itself on great events (a building
   raised, the smith's steps, fever, hunger deaths, rags, no firewood, a work worked out, the end).
-- Map size stays 96x96 until the game grows into a full world of many villages with trade.
 - Home map from the region (Dustin 2026-12-01, all as suggested): the home map is the site's reach; rivers and lakes are water,
   roads ford rivers, no bridges yet; soil sets field yields and shows as a soft tint, named on click; moor is rough grass, crags
   can't be built on; deposits only where the region puts them, except the marked starts' sure wood, stone, clay (and copper);
