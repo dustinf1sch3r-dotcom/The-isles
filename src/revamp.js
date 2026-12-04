@@ -8,7 +8,6 @@ import { makeRng, valueNoise } from './rand.js';
 import { W as RW, H as RH, T, RIVER_FLOW } from './region/gen.js';
 import { SCALE, WK } from './homeland.js';
 import { WATER, FOREST } from './world.js';
-import { standingHomes } from './sim.js';
 import { makeEncounters } from './revamp/encounters.js';
 
 export const RN = 384;              // revamp tiles a side
@@ -80,7 +79,7 @@ const COL = { sea: [49, 87, 128], lake: [58, 104, 138], river: [64, 116, 146],
   ground: [[112, 128, 66], [52, 78, 40], [128, 120, 84], [86, 104, 72], [128, 124, 116], [196, 178, 128]] };
 const hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
-export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = () => {}, getSim = () => null }) {
+export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = () => {}, getSim = () => null, homeBoxes = () => [] }) {
   const s = g.sites[site];
   const t0 = performance.now();
   const L = buildLand(g, s, world);
@@ -210,13 +209,18 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
   let face = 1, row = 0, walkT = 0;
 
   // he walks round cottages, never through them: stepped back out of any he walks into
-  let homesKey = '', homes = [];
+  // the cottages as drawn (main.js homeBoxes: turned boxes L x D): he is set back out of any he walks into,
+  // a step clear of the walls so no corner cuts through him
   function keepOffHomes() {
-    const sim = getSim(); if (!sim || !sim.settlements) return;
-    const key = sim.year * 4 + sim.season + ':' + ((sim.settlements[0].homes || []).length);
-    if (key !== homesKey) { homesKey = key; try { homes = standingHomes(world, sim); } catch (e) { homes = []; } }
-    for (const h of homes) { const r = h.size * 0.5 + 2.5, dx = man.x - h.x, dy = man.y - h.y, d = Math.hypot(dx, dy);
-      if (d < r) { const k = d > 0.01 ? r / d : 0; man.x = d > 0.01 ? h.x + dx * k : h.x; man.y = d > 0.01 ? h.y + dy * k : h.y + r; } }
+    const M = enc.state.horse ? 10 : 6;   // about half his width: no wall can stand between his feet and his shoulder
+    for (const h of homeBoxes()) {
+      const c = Math.cos(h.rot), sn = Math.sin(h.rot), dx = man.x - h.x, dy = man.y - h.y;
+      const lx = dx * c + dy * sn, ly = -dx * sn + dy * c, ax = h.L / 2 + M, ay = h.D / 2 + M;
+      if (Math.abs(lx) >= ax || Math.abs(ly) >= ay) continue;
+      let nx = lx, ny = ly;
+      if (ax - Math.abs(lx) < ay - Math.abs(ly)) nx = lx < 0 ? -ax : ax; else ny = ly < 0 ? -ay : ay;
+      man.x = h.x + nx * c - ny * sn; man.y = h.y + nx * sn + ny * c;
+    }
   }
   function update(dt, camera, show) {
     root.visible = show;
