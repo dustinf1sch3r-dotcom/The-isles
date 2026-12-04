@@ -9,13 +9,20 @@ export const TRADER_SHARE = 0.2;            // a trader keeps a fifth of what he
 const TIER_X = [1, 1, 2.5, 6, 15];          // worth by tier
 const BASE = { wheat: 1, clothing: 6, dairy: 1.5, meat: 2, pottery: 3, furniture: 8, glass: 10, tools: 6,
   lighting: 2, housing: 40, wood: 0.5, hides: 2, wool: 2, clay: 0.5, stone: 0.8, sand: 0.3, tile: 2, coin: COIN_WHEAT };
-const DRIFT = 1 / 3, LOW = 0.4, HIGH = 3;
+const DRIFT = 1 / 3, LOW = 0.4, HIGH = 3;   // food and the plainest goods: kept near their worth, so no one starves on a price
+const WIDE_LOW = 0.1, WIDE_HIGH = 10;        // craft wares and raw stuff: a tenth to ten times their worth (Dustin 2026-12-04)
+const narrow = key => { const { kind, tier } = parseKey(key); return ['wheat', 'dairy', 'meat', 'fish'].includes(kind) || tier === 1 || kind === 'wood'; };   // a price may run from a tenth of a good's worth to ten times it (Dustin 2026-12-04)
+// a shop's wares are worth what goes into them plus the work (set by families.js, which knows the shops)
+let craftWorth = null;
+export function setCraftWorth(fn) { craftWorth = fn; }
 
 const add = (f, k, n, fx) => fx?.give ? fx.give(f, k, n) : (f.store[k] = (f.store[k] || 0) + n);
 const sub = (f, k, n, fx) => fx?.take ? fx.take(f, k, n) : (f.store[k] = (f.store[k] || 0) - n);
 
 export function baseWorth(key) {
   if (key === 'coin') return COIN_WHEAT;
+  const c = craftWorth && craftWorth(key);
+  if (c) return c;
   const { kind, tier } = parseKey(key);
   return (BASE[kind] ?? 1) * TIER_X[tier || 1];
 }
@@ -99,7 +106,7 @@ export function settle(state, m, fx) {
   state.demand = {};
   for (const key of new Set([...Object.keys(offers), ...Object.keys(wanted)])) {
     if (key === money) continue;
-    const ratio = Math.min(HIGH, Math.max(LOW, ((wanted[key] || 0) + 1) / ((m.forSale[key] || 0) + 1)));
+    const ratio = Math.min(narrow(key) ? HIGH : WIDE_HIGH, Math.max(narrow(key) ? LOW : WIDE_LOW, ((wanted[key] || 0) + 1) / ((m.forSale[key] || 0) + 1)));
     const target = baseWorth(key) * ratio, now = m.price(key);
     state.prices[key] = now + (target - now) * DRIFT;
   }

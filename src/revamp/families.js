@@ -12,7 +12,7 @@
 //   state.market          optional { price(good), settle(state) }; settle runs each season after work and before
 //                         eating, in place of the plain swap below (localSwap), which stands in until the market exists.
 import { makeRng } from '../rand.js';
-import { makeMarket, baseWorth } from './market.js';
+import { makeMarket, baseWorth, setCraftWorth } from './market.js';
 import { happinessFromGoods, parseKey, keyOf, USE } from './goods.js';
 import { BUILDINGS, longhouseGloom, leaveLonghouse, longhouseRoom, OWN_HOUSE } from './buildings.js';
 
@@ -61,6 +61,15 @@ export const SHOPS = {
   forgesmith:  { name: 'Forge smiths',  shop: 'smithy',     kind: 'tools',     rate: 0.3,  uses: { stone: 0.5, wood: 2 }, also: { 'lighting:2': 0.5 } },
   chandler:    { name: 'Chandlers',     shop: 'chandler',   kind: 'lighting',  rate: 0.8,  uses: { 'meat:1': 0.5, wood: 0.2 } },
 };
+// A shop's ware is worth its stuff plus a hand's season (what a farmer's hand grows, a quarter of a year's harvest) over
+// what a hand makes in it, more for the finer tiers (each a half again on the last). Dustin 2026-12-04.
+export const HAND_SEASON = 4;
+setCraftWorth(key => {
+  const { kind, tier } = parseKey(key);
+  const sh = Object.values(SHOPS).find(x => x.kind === kind && !x.hire); if (!sh || !tier || tier < 2) return null;
+  const stuff = Object.entries(sh.uses).reduce((a, [g, n]) => a + n * baseWorth(g), 0);
+  return (stuff + HAND_SEASON / sh.rate) * Math.pow(1.5, tier - 2);
+});
 for (const k in SHOPS) PROFS[k] = { name: SHOPS[k].name, makes: {}, shop: SHOPS[k].shop };
 export const PROF_KEYS = Object.keys(PROFS);
 export const CLAN_FOCUS = 0.6, CLAN_BONUS = 0.15;       // a clan with 60% of its hands at one craft makes 15% more of it
