@@ -12,7 +12,7 @@
 //   state.market          optional { price(good), settle(state) }; settle runs each season after work and before
 //                         eating, in place of the plain swap below (localSwap), which stands in until the market exists.
 import { makeRng } from '../rand.js';
-import { makeMarket } from './market.js';
+import { makeMarket, baseWorth } from './market.js';
 import { happinessFromGoods, parseKey, keyOf, USE } from './goods.js';
 import { BUILDINGS, longhouseGloom, leaveLonghouse, longhouseRoom, OWN_HOUSE } from './buildings.js';
 
@@ -33,7 +33,7 @@ export const PRICE = { 'wheat:1': 1, 'fish:1': 1, 'meat:1': 1.2, 'dairy:1': 0.8,
 
 // What a hand of each profession makes a season (before skill, season and clan bonus).
 export const PROFS = {
-  farmer:     { name: 'Farmers',     makes: { 'wheat:1': [0, 0, 12, 0] } },
+  farmer:     { name: 'Farmers',     makes: { 'wheat:1': [0, 0, 16, 0] } },   // 16 a hand (was 12; Dustin 2026-12-04: a surplus to feed the trades)
   herder:     { name: 'Herders',     makes: { 'dairy:1': [1.7, 1.7, 1.1, 0.5], 'meat:1': [0.4, 0.4, 1.2, 0.5], hides: [0, 0, 0.3, 0.05], wool: [0, 0.8, 0.2, 0] } },
   fisher:     { name: 'Fishers',     makes: { 'fish:1': [2.4, 2.8, 2.2, 0.9] } },
   hunter:     { name: 'Hunters',     makes: { 'meat:1': [1.7, 1.5, 2.0, 1.1], hides: [0.25, 0.2, 0.35, 0.2] } },
@@ -426,6 +426,8 @@ export function localSwap(state, needs = ['food', 'wood', 'clothing', 'tools']) 
 // Families that grow no food buy theirs first each season (Dustin 2026-12-04), from families with food past what they
 // need until their next harvest, paying with what they make at its worth. f.unsold names what nobody would take.
 const FOOD_PROFS = ['farmer', 'herder', 'fisher', 'hunter'];
+// a skilled trade sells to the food growers above its plain worth, never below it (Dustin 2026-12-04: craftsmen are better off than farmers)
+export const CRAFT_MARKUP = 1.5;
 function buyFood(state) {
   const s = state.season, toHarvest = ((2 - s + 4) % 4) + 1;          // seasons to eat before the next harvest is in
   const keepOf = c => folkOf(c) * EAT * (c.prof === 'farmer' ? toHarvest : 2);
@@ -446,7 +448,7 @@ function buyFood(state) {
         let cost = q * worthOf(state, g);
         for (const k of goods) {
           if (cost <= 0) break;
-          const w = Math.max(worthOf(state, k), 0.2), n = Math.min(has(f, k), Math.ceil(cost / w));
+          const w = Math.max(worthOf(state, k), baseWorth(k)) * CRAFT_MARKUP, n = Math.min(has(f, k), Math.ceil(cost / w));
           if (n > 0) { give(c, k, take(f, k, n)); cost -= n * w; paidAny = true; }
         }
         if (cost > 0) q = Math.floor(q - cost / worthOf(state, g));

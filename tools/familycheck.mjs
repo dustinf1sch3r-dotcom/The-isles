@@ -41,7 +41,7 @@ for (const kind of ['farm', 'fish', 'band']) for (const seed of [1, 2, 3]) {
   const t0 = s.treasury.store['furniture:2'] || 0; F.stepTribe(s); const made1 = a.made['furniture:2'] || 0; for (let i = 0; i < 16; i++) F.stepTribe(s);
   ok(a.shop && a.shop.could >= a.shop.made && a.shop.why.length > 0, 'the shop says what it could make and why less: ' + a.shop.why.join('; '));
   ok(made1 > 0, 'the joiners make furniture: ' + made1);
-  ok((s.treasury.store['furniture:2'] || 0) > t0, 'the headman takes his toll');
+  ok((s.treasury.store['furniture:2'] || 0) > t0 || (a.part['toll:furniture:2'] || 0) > 0, 'the headman takes his toll (whole pieces, the rest carried)');
   a.skill = 0.9; F.give(a, 'wood', 100); let m4 = 0; for (let i = 0; i < 4; i++) { F.stepTribe(s); m4 += a.made['furniture:4'] || 0; } ok(F.shopTier(a) === 4 && m4 > 0, 'a master makes the best tier');
   for (const [t, p, k] of [['kiln', 'kilner', 'pottery:2'], ['glasshouse', 'glassblower', 'glass:2'], ['dairy', 'dairyman', 'dairy:2'], ['butcher', 'butcher', 'meat:2'], ['chandler', 'chandler', 'lighting:3'], ['bakehouse', 'baker', 'wheat:2'], ['weaver', 'weaver', 'clothing:2'], ['smithy', 'forgesmith', 'tools:2']]) {
     const s2 = F.newTribe(2, 'farm'); s2.buildings.push({ type: t, tile: 1, built: true }); const f = s2.families[1];

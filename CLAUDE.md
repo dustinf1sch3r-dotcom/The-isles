@@ -164,7 +164,11 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   families.js give/take keep the part made or part used in `f.frac[g]`; shops finish whole pieces (`f.part` carries the rest), the toll too. Diggers: quarryman (stone), claydigger (clay), sanddigger (sand); herders give wool.
   Every shop may be raised from the start (`offered` returns all). `state.treasury` is a getter on the headman's family
   (`linkTreasury`, one store: dues, tolls, gifts; old saves fold their treasury in). Pots wear: POT_WEAR a head, POT_BREAK of a store.
-  Bread, cheese and the butcher's meat are eaten (`EATS`); a shop pays for stuff in its wares; a shop family's son farms.
+  Bread, cheese and the butcher's meat are eaten (`EATS`); a shop pays for stuff in its wares; a shop family's son farms. Food shops (baker, dairyman,
+  butcher: `hire`) work for hire: families bring grain/milk/meat and take back the better food less HIRE_FEE (up to HIRE_MAX to feed
+  the shop's family). `sellWares` sells other wares for grain. `buyFood`: families that grow no food buy theirs first each season,
+  paying in their goods at CRAFT_MARKUP (1.5) over worth; `f.unsold` puts 'Short of food' in the panel. Clothing of any tier wears
+  CLOTH_WEAR 0.5 a head a year; hide clothing sewn at home. Farmers 16 grain a hand (was 12; Dustin's pick, a surplus for the trades).
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
