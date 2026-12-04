@@ -108,6 +108,7 @@ export function footprint(world, thing) {
   const N = world.N, t = thing.tile;
   if (thing.type === 'wood') return [t];
   if (thing.dep != null && thing.dep >= 0) return world.deposits[thing.dep].tiles;
+  if (thing.grid) return gridTiles(world, thing.type, t, thing.rot || 0);
   if (thing.type === 'longhouse') return [t - 1, t, t + 1];
   if (thing.type === 'granary' || thing.type === 'mill' || thing.type === 'bakehouse') return [t];
   return [t - 1, t, t + 1, t - N - 1, t - N, t - N + 1];
@@ -115,7 +116,33 @@ export function footprint(world, thing) {
 
 // A building as it stands, turned to its road: its middle and half sizes (world px), as drawn in art.js.
 const BOX = { granary: [8, 7], mill: [8, 7], bakehouse: [8, 7], longhouse: [20, 8], tannery: [14, 11], weaver: [14, 11], smithy: [17, 11] };
-export function buildingBox(world, type, tile, rot = 0) {
+// Grid placement (Dustin 2026-12-03): a building raised now takes a block of whole tiles, W along its length and D
+// across, as turned a quarter at a time; buildings may stand side by side but never on one tile. The tapped tile is
+// the block's middle (for an even size, the tile right and below of the middle).
+export const FOOT = { granary: [1, 1], mill: [2, 2], bakehouse: [1, 1], longhouse: [3, 1], tannery: [2, 2], weaver: [2, 2], smithy: [2, 2] };
+const quarter = rot => ((Math.round(rot / (Math.PI / 2)) % 4) + 4) % 4;
+function gridBlock(world, type, tile, rot) {
+  const [L, D] = FOOT[type] || [1, 1], side = quarter(rot) % 2, W = side ? D : L, H = side ? L : D;
+  const x0 = tile % world.N - Math.floor(W / 2), y0 = Math.floor(tile / world.N) - Math.floor(H / 2);
+  return { x0, y0, W, H, L, D };
+}
+export function gridTiles(world, type, tile, rot = 0) {
+  const { x0, y0, W, H } = gridBlock(world, type, tile, rot), N = world.N, out = [];
+  for (let y = y0; y < y0 + H; y++) for (let x = x0; x < x0 + W; x++) out.push(x < 0 || y < 0 || x >= N || y >= N ? -1 : y * N + x);
+  return out;
+}
+// where a building's drawing is pinned (art.js cx, cy; a workshop's yard about cx, cy - 8)
+export function pivotOf(world, b) {
+  const T = world.TILE, N = world.N;
+  if (!b.grid) return [(b.tile % N) * T + 8, Math.floor(b.tile / N) * T + 8];
+  const g = buildingBox(world, b.type, b.tile, b.rot || 0, true);
+  return [g.x, ['tannery', 'weaver', 'smithy'].includes(b.type) ? g.y + 8 : g.y];
+}
+export function buildingBox(world, type, tile, rot = 0, grid = false) {
+  if (grid) {
+    const T = world.TILE, { x0, y0, W, H, L, D } = gridBlock(world, type, tile, rot), [hx, hy] = BOX[type] || [8, 8];
+    return { x: (x0 + W / 2) * T, y: (y0 + H / 2) * T, hx: Math.min(hx, L * T / 2), hy: Math.min(hy, D * T / 2), rot: quarter(rot) * Math.PI / 2 };
+  }
   const T = world.TILE, x = (tile % world.N + 0.5) * T, y = (Math.floor(tile / world.N) + 0.5) * T, [hx, hy] = BOX[type] || [8, 8];
   return { x, y: BOX[type] && hx >= 14 ? y - T / 2 : y, hx, hy, rot };
 }
@@ -163,7 +190,7 @@ export function lineNearBox(b, pts, w) {
   return best;
 }
 // a building's box, for one standing (or to be raised) on the map
-export const boxOf = (world, b) => buildingBox(world, b.type, b.tile, b.rot || 0);
+export const boxOf = (world, b) => buildingBox(world, b.type, b.tile, b.rot || 0, !!b.grid);
 
 const hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 

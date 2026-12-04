@@ -19,7 +19,7 @@ function standingAt(s, world, mode, tile) {
 }
 // where a work of this kind goes for a tap at tile: the village picks a building's spot near the tap
 function siteFor(s, world, mode, tile, exact) {
-  if (standingAt(s, world, mode, tile) || exact) return tile;
+  if (standingAt(s, world, mode, tile) || exact || BUILDS.includes(mode)) return tile; // buildings: on the grid where tapped, never nudged
   if (BUILDS.includes(mode) || mode === 'wood' || whyNotWork(s, world, mode, tile)) {
     const j = pickSite(s, world, mode, tile);
     if (j >= 0 || siteAt(s.settlements[0], world, tile)) return j;
