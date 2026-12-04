@@ -24,7 +24,7 @@ export function revampFamilies({ seed, kind, plots, saveAll }) {
   function save() { try { localStorage.setItem(KEY, JSON.stringify({ seed, tribe: saveTribe(state) })); } catch (e) { /* storage full or shut */ } }
   return {
     get state() { return state; },
-    close() { el.remove(); },
+    close() { el.remove(); panel.close?.(); },
     save,
     price: g => worthOf(state, g),
     get open() { return el.style.display !== 'none'; },

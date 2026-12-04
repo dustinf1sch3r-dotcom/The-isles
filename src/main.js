@@ -1136,10 +1136,10 @@ window.addEventListener('keydown', e => {
   if (e.repeat) return;
   if (k === ' ') { e.preventDefault(); setSpeed(ui.speed ? 0 : lastSpeed); }
   else if (k in SPEED_FOR) setSpeed(SPEED_FOR[k]);
-  else if (k === 'b') bars.tab('works');
-  else if (k === 'l') bars.tab('ledger');
-  else if (k === 'j') bars.tab('jobs');
-  else if (k === 't') bars.tab('trade');
+  else if (k === 'b') { tribeOn?.toggle(false); bars.tab('works'); }
+  else if (k === 'l') { tribeOn?.toggle(false); bars.tab('ledger'); }
+  else if (k === 'j') { tribeOn?.toggle(false); bars.tab('jobs'); }
+  else if (k === 't') { tribeOn?.toggle(false); bars.tab('trade'); }
   else if (k === 'm') toggleRegion();
   else if (k === 'k') { if (rv) follow = !follow; }
   else if (k === 'v') { const tr = tribeOf(); if (tr) tr.toggle(); else bars.tab('folk'); }
@@ -1862,7 +1862,7 @@ function frame() {
       m.scale.setScalar(0.6 + f * 1.1); m.material.opacity = 1 - f;
     });
   }
-  if (rv) { const tr = rv.treasury, w = `Headman's store: ${tr.meat} meat, ${tr.grain} grain`;
+  if (rv) { const tr = rv.treasury, w = `${innerWidth < 1400 ? 'His store' : "Headman's store"}: ${tr.meat} meat, ${tr.grain} grain`;
     if (!rvStore) { rvStore = document.createElement('span'); rvStore.className = 'cell'; rvStore.title = "The headman's own store, kept by his family: what he hunts and takes"; const c = document.querySelector('.bar.top .cells'); if (c) c.append(rvStore); }
     if (rvStore.textContent !== w) rvStore.textContent = w;
     rv.update(dt, camera, !choosing); if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }

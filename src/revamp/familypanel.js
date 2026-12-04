@@ -189,5 +189,5 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     el.innerHTML = h;
   }
   refresh();
-  return { refresh };
+  return { refresh, close() { tip.remove(); } };
 }
