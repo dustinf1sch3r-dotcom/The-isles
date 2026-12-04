@@ -38,7 +38,7 @@ for (const kind of ['farm', 'fish', 'band']) for (const seed of [1, 2, 3]) {
   s.buildings.push({ type: 'joiner', tile: 1, built: false }); ok(!F.setProfession(s, a, 'joiner'), 'nor while it is going up');
   s.buildings[s.buildings.length - 1].built = true; ok(F.setProfession(s, a, 'joiner'), 'a family takes the joiner\'s shop');
   ok(!F.setProfession(s, b, 'joiner'), 'one family to a shop');
-  const t0 = s.treasury.store['furniture:2'] || 0; F.stepTribe(s); const made1 = a.made['furniture:2'] || 0; for (let i = 0; i < 16; i++) F.stepTribe(s);
+  F.give(a, 'wheat:1', 300); F.give(a, 'wood', 60); const t0 = s.treasury.store['furniture:2'] || 0; F.stepTribe(s); const made1 = a.made['furniture:2'] || 0; for (let i = 0; i < 16; i++) F.stepTribe(s);
   ok(a.shop && a.shop.could >= a.shop.made && a.shop.why.length > 0, 'the shop says what it could make and why less: ' + a.shop.why.join('; '));
   ok(made1 > 0, 'the joiners make furniture: ' + made1);
   ok((s.treasury.store['furniture:2'] || 0) > t0 || (a.part['toll:furniture:2'] || 0) > 0, 'the headman takes his toll (whole pieces, the rest carried)');

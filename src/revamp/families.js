@@ -263,7 +263,7 @@ export function linkTreasury(state) {
 export function setProfession(state, f, prof) {
   if (!PROFS[prof] || f.prof === prof) return false;
   if (SHOPS[prof] && !shopFree(state, prof)) return false;
-  f.prof = prof; f.skill = Math.min(f.skill, RETRAIN);
+  f.prof = prof; f.skill = Math.min(f.skill, RETRAIN); f.lean = 0; f.part = {}; f.shop = null;
   return true;
 }
 
@@ -311,7 +311,7 @@ function workShop(state, f) {
   // season's eating) and take back bread, cheese or the butcher's cuts; the shop keeps HIRE_FEE of what it makes
   const brought = [];
   if (sh.hire) {
-    const g = sh.hire, need = Math.ceil(want * sh.uses[g]);
+    const g = sh.hire, need = Math.ceil(want * sh.uses[g] - has(f, g));
     let got = 0;
     for (const c of state.families) {
       if (c === f || got >= need) continue;
@@ -323,7 +323,7 @@ function workShop(state, f) {
   const wares = () => Object.keys(f.store).filter(k => parseKey(k).kind === sh.kind && k !== 'wheat:1' || (sh.also && sh.also[k] !== undefined));
   const purse = g => (g === 'wheat:1' ? 0 : Math.max(0, has(f, 'wheat:1') - folkOf(f) * EAT * 2)) + wares().reduce((a, k) => a + has(f, k) * worthOf(state, k), 0);
   for (const g in sh.uses) {
-    noteWant(state, g, want * sh.uses[g]);
+    noteWant(state, g, want * sh.uses[g] - has(f, g));   // only what it lacks
     for (const s of state.families) {
       const lack = Math.ceil(want * sh.uses[g] - has(f, g));
       if (lack <= 0) break;
@@ -339,7 +339,8 @@ function workShop(state, f) {
   }
   let n = want;
   for (const g in sh.uses) n = Math.min(n, has(f, g) / sh.uses[g]);
-  if (n <= 0.01) { if (want <= 0.01) { why.push('they have no hands to spare'); return out; }
+  const giveBack = () => { for (const b of brought) give(b.c, sh.hire, take(f, sh.hire, b.q)); };   // nothing made: the hired goods go home
+  if (n <= 0.01) { giveBack(); if (want <= 0.01) { why.push('they have no hands to spare'); return out; }
     const no = Object.keys(sh.uses).filter(g => has(f, g) < want * sh.uses[g]).map(g => g.split(':')[0]);
     why.push(`they had no ${no.join(' or ')} and none to buy`); const who = [...new Set(Object.keys(sh.uses).filter(g => has(f, g) < want * sh.uses[g]).map(g => DIG[g]).filter(Boolean))]; if (who.length) why.push(`set a family to work as ${who.join(' or ')}`); f.why?.push(`no ${no.join(' or ')} for the ${sh.shop}`); return out; }
   const short = Object.keys(sh.uses).filter(g => n < want * 0.98 && has(f, g) / sh.uses[g] <= n + 1e-9);
@@ -355,7 +356,7 @@ function workShop(state, f) {
   for (const g in out) { const t = whole('toll:' + g, out[g] * toll); give(f, g, out[g] - t); if (t) give(state.treasury, g, t); }
   if (brought.length) {                                   // the hired work goes home, less the fee; raw goods not used go back
     const all = brought.reduce((a, b) => a + b.q, 0), used = Math.min(all, n * sh.uses[sh.hire]), left = all - used;
-    const mine = key in out ? out[key] - Math.floor(out[key] * toll) : 0;
+    const mine = key in out ? Math.floor((out[key] - Math.floor(out[key] * toll)) * used / Math.max(used, n * sh.uses[sh.hire])) : 0;   // only the customers' part
     // the fee: HIRE_FEE, or more (up to HIRE_MAX) when that would not feed the shop's family a season and its firewood
     const fee = Math.min(HIRE_MAX, Math.max(HIRE_FEE, (folkOf(f) * EAT * 1.3 - foodOf(f) + mine) > 0 ? (folkOf(f) * EAT * 1.3) / Math.max(1, mine) : 0));
     const back = Math.floor(mine * (1 - fee));
@@ -541,7 +542,7 @@ export function stepTribe(state) {
       if (f.lean >= 4) {
         const to = worthOf(state, 'wood') * 5 > worthOf(state, 'wheat:1') * 4 ? 'woodcutter' : 'farmer';
         note(state, `${f.head.name}'s family could not live as ${PROFS[f.prof].name.toLowerCase()} and has taken up ${to === 'farmer' ? 'farming' : 'woodcutting'}.`);
-        f.prof = to; f.skill = Math.min(f.skill, RETRAIN); f.lean = 0;
+        f.prof = to; f.skill = Math.min(f.skill, RETRAIN); f.lean = 0; f.part = {}; f.shop = null;
       }
     }
     const wood = n * FIREWOOD[s];
