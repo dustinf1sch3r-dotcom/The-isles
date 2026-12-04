@@ -11,7 +11,7 @@ import { woodUI } from './woodui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { revampFamilies } from './revamp/hook.js';
-import { houseTier, tribeFolk } from './revamp/families.js';
+import { houseTier, noteWant, tribeFolk, tribeBar } from './revamp/families.js';
 import { SOIL_YIELD } from './homeland.js';
 import { makeFolk } from './folk.js';
 import { makeLivingMap } from './livingmap.js';
@@ -105,6 +105,8 @@ function saveSim() { if (rv) sim.revamp = rv.save(); try { localStorage.setItem(
 let sim = loadSim();
 // revamp (families, behind ?revamp=1): the tribe steps beside the sim, its panel opens with V (src/revamp/hook.js)
 let tribeOn = null;
+// the headman buys his buildings' stuff from the other families (his own store is the treasury he pays from)
+const sellersOf = st => st.families.filter(f => f.id !== st.headman);
 let rvWoundKey = null;   // the headman's wound and line as last saved (main loop)
 // the home fields as the tribe's land (src/revamp/land.js): each plot with its soil's yield, on the home map
 const tribePlots = () => sim.settlements[0].plots.map(p => ({ id: p.id, acres: p.tiles.length, soil: homeWorld.soil ? p.tiles.reduce((a, t) => a + SOIL_YIELD[homeWorld.soil[t]], 0) / p.tiles.length : 1 }));
@@ -1193,7 +1195,7 @@ function loadSlot(n) {
   const d = readSlot(n);
   if (!d) return false;
   try { localStorage.setItem(SAVE, JSON.stringify(d.sim)); if (d.tribe) localStorage.setItem('isles2.tribe', d.tribe); else localStorage.removeItem('isles2.tribe'); } catch (e) { return false; }
-  location.search = '?seed=' + d.sim.seed + (d.sim.site != null ? '&site=' + d.sim.site : '');
+  location.search = '?seed=' + d.sim.seed + (d.sim.site != null ? '&site=' + d.sim.site : '') + ['revamp', 'view'].filter(k => params.get(k)).map(k => `&${k}=${params.get(k)}`).join('');   // stay in the same game mode
   return true;
 }
 // great events stop the clock, if the player wishes it
@@ -1266,18 +1268,19 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
   // the revamp: the headman buys a new building's stuff from the families with his grain, and it is his (src/revamp/buildings.js)
   const tr = tribeOf(), st0 = sim.settlements[0], before = st0.buildings.length;
   if (tr && BUILDINGS[mode] && !(standing && standing.type === mode)) {
-    const q = quote(mode, tr.state.families, g => tr.price(g)), purse = tr.state.treasury.store['wheat:1'] || 0;
-    const why = Object.keys(q.short).length ? `The families have no ${Object.entries(q.short).map(([g, n]) => `${n} ${g}`).join(' or ')} to sell.`
+    const q = quote(mode, sellersOf(tr.state), g => tr.price(g)), purse = tr.state.treasury.store['wheat:1'] || 0;
+    const why = Object.keys(q.short).length ? `The families are ${Object.entries(q.short).map(([g, n]) => `${n} ${g}`).join(' and ')} short.`
       : purse < q.grain ? `It needs ${q.grain} grain to buy the stuff; the headman has ${Math.floor(purse)}.` : null;
-    if (why) { if (say) refuse(mode, why); return false; }
+    if (why) { if (say) { refuse(mode, why); for (const [g, n] of Object.entries(BUILDINGS[mode].cost)) noteWant(tr.state, g, n); } return false; }   // a want unmet is still a want
   }
   const done = () => {
     if (tr && BUILDINGS[mode] && st0.buildings.length > before) {
       const t = { grain: tr.state.treasury.store['wheat:1'] || 0 };
-      if (buyBuilding(mode, tr.state.families, t, g => tr.price(g)) === null) {
+      if (buyBuilding(mode, sellersOf(tr.state), t, g => tr.price(g)) === null) {
         tr.state.treasury.store['wheat:1'] = t.grain;
-        for (const b of st0.buildings.slice(before)) { b.paid = true; b.lord = 'headman'; (tr.state.buildings ||= []).push({ type: b.type, tile: b.tile }); }
-        tr.save?.();
+        for (const [g, n] of Object.entries(BUILDINGS[mode].cost)) noteWant(tr.state, g, n);   // the headman's buying counts in the market (Dustin 2026-12-04)
+        for (const b of st0.buildings.slice(before)) { b.paid = true; b.lord = 'headman'; (tr.state.buildings ||= []).push({ type: b.type, tile: b.tile, built: !!b.built }); }
+        tr.save?.(); if (tr.open) tr.refresh?.();
       }
     }
     // a building the headman bought and then took down is no longer his (revamp/buildings.js reads the list)
@@ -1553,6 +1556,7 @@ let cardWas = 1;   // the speed to go on at once a card is answered
 function runSeasons(n, onClock = false) {
   const said = [];
   for (let k = 0; k < n; k++) { said.push(...(step(sim, homeWorld) || [])); }
+  { const tr = tribeOf(); if (tr) for (const b of tr.state.buildings || []) { const o = sim.settlements[0].buildings.find(x => x.tile === b.tile && x.type === b.type); b.built = !!o?.built; } }   // shops work once raised
   tribeOf()?.step(n); if (rv && tribeOn?.headName) rv.headman.name = tribeOn.headName;
   resyncLook();
   saveSim();
@@ -1582,11 +1586,12 @@ const bars = makeUI(view, {
   visit: id => goVisit(id),
   climate: () => world.climate || null,
   // the revamp: only the works and the headman's buildings the tribe's classes need (src/revamp/buildings.js)
+  tribeBar: () => { const tr = tribeOf(); return tr ? tribeBar(tr.state) : null; },
   offer: () => { const tr = tribeOf(); return tr ? new Set([...RV_WORKS, ...offered(tr.state.families)]) : null; },
-  offerTip: k => { const tr = tribeOf(); if (!tr || !BUILDINGS[k]) return null; const st = tr.state, q = quote(k, st.families, g => tr.price(g));
+  offerTip: k => { const tr = tribeOf(); if (!tr || !BUILDINGS[k]) return null; const st = tr.state, q = quote(k, sellersOf(st), g => tr.price(g));
     const cost = Object.entries(BUILDINGS[k].cost).map(([g, n]) => `${n} ${g}`).join(', ');
     return [`The headman buys ${cost} from the families for about ${q.grain} grain; he has ${Math.floor(st.treasury.store['wheat:1'] || 0)}.`,
-      ...Object.keys(q.short).map(g => `The families have ${q.short[g]} ${g} too few to sell.`),
+      ...Object.keys(q.short).map(g => `The families are ${q.short[g]} ${g} short.`),
       BUILDINGS[k].toll ? `It is his: those who work there pay him one part in ${Math.round(1 / BUILDINGS[k].toll)}.` : 'It is his.'];
   },
   speed: v => setSpeed(v),

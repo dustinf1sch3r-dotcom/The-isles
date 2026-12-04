@@ -36,13 +36,12 @@ export function topClass(families) {
 }
 // Buildings on offer: those whose class (or a higher one) lives in the tribe.
 export function offered(families) {
-  const top = rank(topClass(families));
-  return Object.keys(BUILDINGS).filter(t => rank(BUILDINGS[t].cls) <= top);
+  // Dustin 2026-12-04: every shop may be raised from the start, before there are townsfolk to want its wares
+  return Object.keys(BUILDINGS);
 }
 export function whyLocked(type, families) {
   const b = BUILDINGS[type];
   if (!b) return 'No such building.';
-  if (rank(b.cls) > rank(topClass(families))) return `Wanted once there are ${b.cls === 'wealthy' ? 'wealthy families' : 'townsfolk'} in the tribe.`;
   return null;
 }
 
@@ -69,12 +68,12 @@ export function buyBuilding(type, families, treasury, price, spareOf) {
   if (why) return why;
   const q = quote(type, families, price, spareOf);
   const shortK = Object.keys(q.short);
-  if (shortK.length) return `The families have no ${shortK.map(k => `${q.short[k]} ${k}`).join(' or ')} to sell.`;
+  if (shortK.length) return `The families are ${shortK.map(k => `${q.short[k]} ${k}`).join(' and ')} short.`;
   if ((treasury.grain || 0) < q.grain) return `It needs ${q.grain} grain to buy the stuff; the headman has ${Math.floor(treasury.grain || 0)}.`;
   treasury.grain -= q.grain;
   for (const { f, key, q: n } of q.from) {
     f.store[key] -= n;
-    f.store['wheat:1'] = (f.store['wheat:1'] || 0) + n * price(key);
+    f.store['wheat:1'] = (f.store['wheat:1'] || 0) + Math.round(n * price(key));
   }
   return null;
 }
@@ -117,7 +116,7 @@ export function leaveLonghouse(families, price) {
     if (grain > spare) ok = false;
     if (!ok) continue;
     for (const [k, n] of Object.entries(OWN_HOUSE)) f.store[k] = Math.max(0, (f.store[k] || 0) - n);
-    f.store['wheat:1'] -= grain;
+    f.store['wheat:1'] -= Math.ceil(grain);
     f.house = 'own';
     moved.push(f);
   }

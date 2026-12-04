@@ -55,6 +55,7 @@ export function revampFamilies({ seed, kind, plots, saveAll }) {
     get headName() { return headmanFamily(state)?.head.name || null; },
     // the headman fell in the land: his family's heir by the families rule takes over
     falls() { const r = headmanFalls(state); both(); if (this.open) panel.refresh(); return r; },
+    refresh() { if (this.open) panel.refresh(); },
     step(n = 1) { sync(); for (let i = 0; i < n; i++) stepTribe(state); if (this.open) panel.refresh(); save(); },
   };
 }

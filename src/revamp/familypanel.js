@@ -2,7 +2,7 @@ import { TIERS } from './goods.js';
 // The families panel: the tribe, its clans and their families, in the wooden UI. No sim here: it reads
 // families.js and calls its few player actions (dues, work, gifts).
 import { PROFS, PROF_KEYS, tribeFolk, headmanFamily, tribeLoyalty, familiesOf, clanFocus, handsOf, helpersOf,
-  setProfession, setDues, giveGift, CLAN_BONUS, houseTier, nextHouse, holdHouse, grantNobility, HOUSE_WORD } from './families.js';
+  setProfession, SHOPS, shopFree, setDues, giveGift, CLAN_BONUS, houseTier, nextHouse, holdHouse, grantNobility, HOUSE_WORD } from './families.js';
 import { P } from '../woodui.js';
 import { bestCommon, buyField, fieldPrice, fieldsOf, commonShare, SHARE } from './land.js';
 
@@ -16,6 +16,7 @@ const FRACS = [[1/2,'half'],[1/3,'a third'],[1/4,'a quarter'],[1/5,'a fifth'],[1
 const fracWord = x => FRACS.reduce((b, f) => Math.abs(f[0] - x) < Math.abs(b[0] - x) ? f : b)[1];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const goodName = g => g.split(':')[0];
+const TIER_NAME = g => { const [k, t] = g.split(':'); return (TIERS[k] && TIERS[k][t - 1]) || k; };
 
 const CSS = `
 html body .fp { color: #f3e6c8; font: 15px/${P}px Georgia, serif; text-shadow: 0 1px 0 #000, 0 0 2px #000; }
@@ -122,6 +123,14 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
   });
 
   // the family's house: its tier, or the one going up; the headman may hold it back, or raise a wealthy family to noble
+  // a shop family: what it made last season of what it could, and why less (Dustin 2026-12-04)
+  function shopRow(f) {
+    const w = f.shop; if (!SHOPS[f.prof] || !w) return '';
+    const n = x => Math.floor(x);
+    const [kind] = w.good.split(':'), what = `${TIER_NAME(w.good)} ${kind === 'wheat' ? 'baking' : kind}`;
+    const why = w.made < w.could && w.why.length ? `<div class="ln dim">Why fewer:</div>` + w.why.map(r => `<div class="ln dim ind">${esc(cap(r))}</div>`).join('') : '';
+    return `<div class="row"><span class="g"><b class="lbl">${esc(SHOPS[f.prof].name)}</b> made ${n(w.made)} of ${n(w.could)} (${esc(what)})</span></div>${why}`;
+  }
   function houseRow(f) {
     const t = houseTier(f);
     const what = !t ? 'in your longhouse' : f.build ? `${HOUSE_WORD[t]}, building one of ${HOUSE_WORD[f.build.tier]}` : HOUSE_WORD[t];
@@ -146,7 +155,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
   }
 
   function famRow(f, head) {
-    const opts = PROF_KEYS.map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join('');
+    const opts = PROF_KEYS.filter(k => !SHOPS[k] || k === f.prof || shopFree(state, k)).map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join('');
     const goods = Object.entries(f.store).filter(([, n]) => n >= 1).sort((a, b) => b[1] - a[1]).slice(0, 3)
       .map(([g, n]) => `${esc(goodName(g))} ${Math.floor(n)}`).join(', ') || 'nothing in store';
     return `<div class="fam ind">
@@ -155,8 +164,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
       <div class="row"><span class="g">${f.size ?? 0} folk, ${handsOf(f)} hand${handsOf(f) === 1 ? '' : 's'}${helpersOf(f) ? `, ${helpersOf(f)} helping` : ''}${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</span>
         <span class="selw"><select class="btn" data-fam="${f.id}" title="The family's work">${opts}</select></span></div>
       <div class="ln"><span class="tip" data-tip="${esc(skillWhy(f))}"><b class="lbl">Skill</b> ${skillWord(f.skill)}</span>&ensp;<span class="tip" data-tip="${esc(moodWhy(f))}"><b class="lbl">Mood</b> ${happyWord(f.happy)}</span>&ensp;<span class="tip" data-tip="${esc(loyalWhy(state, f))}"><b class="lbl">Loyalty</b> ${loyalWord(f.loyal)}</span></div>
-      ${landRow(f)}
-      ${houseRow(f)}
+      ${f.unsold ? `<div class="ln red">${f.unsold === 'nothing to sell' ? 'Short of food, and nothing more to trade for it' : `Short of food: nobody will take their ${esc(f.unsold)}`}</div>` : ''}${shopRow(f)}${landRow(f)}${houseRow(f)}
       <div class="ln dim"><b class="lbl">Store</b> ${goods}</div></div>`;
   }
 
@@ -167,7 +175,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     let h = `<h3>The tribe</h3>
       <div class="ln">${tribeFolk(state)} folk in ${state.families.length} families, ${state.clans.length} clans</div>
       <div class="ln">Headman: ${esc(head ? head.head.name : 'none')}. The tribe is ${loyalWord(tribeLoyalty(state))}.</div>
-      <div class="ln">Treasury: ${Math.floor(state.treasury.store['wheat:1'] || 0)} grain</div>
+      <div class="ln">Headman's store (dues and tolls): ${Math.floor(state.treasury.store['wheat:1'] || 0)} grain</div>
       <div class="row"><span class="g">Dues: ${SHARES[pct] ?? pct + '%'} of grain (${pct}%)</span>
         <button class="btn" data-act="dues" data-d="-0.05" title="Lighter dues">&minus;</button><button class="btn" data-act="dues" data-d="0.05" title="Heavier dues">+</button></div>`;
     const fields = state.fields || [], common = fields.filter(fl => fl.owner == null).length, best = bestCommon(state), price = best ? fieldPrice(state, best) : 0;
@@ -178,7 +186,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
       const mine = c.id === head?.clan, foc = clanFocus(state, c);
       h += `<h3>${esc(cap(c.name))}${mine ? ' (your clan)' : ''}</h3>
         <div class="row"><span class="g">${cap(loyalWord(c.loyal))}${c.protest ? ', <span class="red">laid down work</span>' : ''}</span>
-          <button class="btn" data-act="gift" data-id="${c.id}" title="Give the clan 10 grain from the treasury">Give 10 grain</button></div>`;
+          <button class="btn" data-act="gift" data-id="${c.id}" title="Give the clan 10 grain from the headman's store">Give 10 grain</button></div>`;
       if (foc.prof) h += `<div class="ln dim">Mostly ${esc(PROFS[foc.prof].name)}: works ${fracWord(CLAN_BONUS)} better</div>`;
       for (const f of familiesOf(state, c)) h += famRow(f, f.id === head?.id);
     }
