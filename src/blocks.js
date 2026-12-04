@@ -142,7 +142,12 @@ function paintGable(D, hW, rise, salt, thatch, wash = 0, style = '') {
       if (!thatch && up > 0 && up < wallTop * 0.7 && Math.abs(x + 0.5 - half) < k * 0.6) col = POST_D;         // a king post
       const gp = !style && H - wallTop >= 24 * k ? Math.round(3 * k) : 0;   // a tall house: its plinth and a window round the gable too
       if (gp && y >= H - gp - pw && y < H - pw) { const c2 = Math.floor((y - (H - gp - pw)) / Math.max(1, Math.round(1.5 * k))), off = c2 & 1 ? 2 * k : 0; col = STONE[(hash(Math.floor((x + off) / (2 * k)), c2, salt + 9) * 4) | 0]; if ((x + off) % (2 * k) === 0) col = MORTAR; }
-      if (gp) { const gw = Math.round(4 * k), gh = Math.round(3 * k), gx = Math.round(half - gw / 2); for (const gy of [wallTop + Math.round(4 * k), wallTop + Math.round((H - wallTop) * 0.5) + Math.round(3 * k)]) if (x >= gx - 1 && x < gx + gw + 1 && y >= gy - 1 && y < gy + gh + 1) col = x < gx || x >= gx + gw || y < gy ? POST_D : y >= gy + gh ? SILL : (x - gx === gw >> 1 ? POST_D : GLASS); }
+      if (gp) {   // a centre post up the end wall and a window either side of it, on both floors
+        const gw = Math.round(4 * k), gh = Math.round(3 * k), mid = Math.floor(half);
+        if (y >= wallTop && y < H - gp - pw && x >= mid - (pw >> 1) && x < mid + pw - (pw >> 1)) col = x === mid - (pw >> 1) ? POST : POST_D;
+        for (const gx of [mid - pw - 2 * k - gw, mid + pw + 2 * k]) for (const gy of [wallTop + Math.round(4 * k), wallTop + Math.round((H - wallTop) * 0.5) + Math.round(3 * k)])
+          if (x >= gx - 1 && x < gx + gw + 1 && y >= gy - 1 && y < gy + gh + 1) col = x < gx || x >= gx + gw || y < gy ? POST_D : y >= gy + gh ? SILL : GLASS;
+      }
       if (style !== 'mud' && up > 3 * k && up < 6 * k && Math.abs(x + 0.5 - half) < 1.5 * k && Math.abs(x + 0.5 - half) > k * 0.6) col = GLASS;   // a vent under the ridge
       f(x, y, col);
     }
