@@ -13,7 +13,7 @@ export const LOOKS = {
 export const LOOK_KEYS = ['a', 'b', 'c'];
 export const CW = 64, CH = 76;           // a cell, fine px
 export const FOOT = 70;                  // the feet's row in a cell
-const SKIN = '#c99a72', EDGE = '#1c130c';
+const SKIN = '#c99a72', EDGE = '#3a2a1c';
 
 const sh = (h, a) => { const n = parseInt(h.slice(1), 16), c = v => Math.max(0, Math.min(255, v));
   return '#' + ((c((n >> 16) + a) << 16) | (c((n >> 8 & 255) + a) << 8) | c((n & 255) + a)).toString(16).padStart(6, '0'); };

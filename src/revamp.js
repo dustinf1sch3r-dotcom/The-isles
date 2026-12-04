@@ -8,6 +8,7 @@ import { makeRng, valueNoise } from './rand.js';
 import { W as RW, H as RH, T, RIVER_FLOW } from './region/gen.js';
 import { SCALE, WK } from './homeland.js';
 import { WATER, FOREST } from './world.js';
+import { standingHomes } from './sim.js';
 import { makeEncounters } from './revamp/encounters.js';
 
 export const RN = 384;              // revamp tiles a side
@@ -149,7 +150,7 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
   // --- the headman
   const man = { x: world.village.x, y: world.village.y + 10, path: [], tu: -1, tv: -1 };
   if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) { man.x = saved.x; man.y = saved.y; }
-  const HW = HCW / 4, HH = HCH / 4;   // a cell in world px (4 fine px each)
+  const HS = 0.75, HW = HCW / 4 * HS, HH = HCH / 4 * HS;   // a cell in world px (4 fine px each), a little under: the folk's height, a head more
   // his look (src/revamp/headman.js): picked on the start screen, kept with the game
   let lookKey = saved && saved.look; if (!LOOKS[lookKey]) { try { lookKey = localStorage.getItem('isles2.look'); } catch (e) { /* storage off */ } }
   if (!LOOKS[lookKey]) lookKey = 'a';
@@ -159,13 +160,13 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
   const footDepth = m => { m.onBeforeCompile = sh => { sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       { vec4 foot_ = projectionMatrix * modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0); gl_Position.z = foot_.z / foot_.w * gl_Position.w; }`); };
     m.customProgramCacheKey = () => 'headman-foot'; return m; };
-  const manGeo = new THREE.PlaneGeometry(HW, HH).translate(0, HH / 2 - (HCH - HFOOT) / 4, 0);
+  const manGeo = new THREE.PlaneGeometry(HW, HH).translate(0, HH / 2 - (HCH - HFOOT) / 4 * HS, 0);
   const manM = new THREE.Mesh(manGeo, footDepth(new THREE.MeshBasicMaterial({ map: manT, transparent: true, alphaTest: 0.5, depthTest: true, depthWrite: true, side: THREE.DoubleSide })));
   manM.renderOrder = 22; manM.frustumCulled = false; root.add(manM);
   const ghostM = new THREE.Mesh(manGeo, footDepth(new THREE.MeshBasicMaterial({ map: manT, color: 0x302018, transparent: true, opacity: 0.45, alphaTest: 0.5,
     depthTest: true, depthWrite: false, depthFunc: THREE.GreaterDepth, side: THREE.DoubleSide })));
   ghostM.renderOrder = 23; ghostM.frustumCulled = false; root.add(ghostM);
-  const shadow = new THREE.Mesh(new THREE.CircleGeometry(4, 12), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.3, depthTest: false, depthWrite: false }));
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(4, 12), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.3, depthTest: true, depthWrite: false }));
   shadow.scale.set(1.2, 0.6, 1); shadow.renderOrder = 21; root.add(shadow);
 
   const tileOf = (x, y) => [Math.floor(x / TILE) + OFF, Math.floor(y / TILE) + OFF];
@@ -208,6 +209,15 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
   const treasury = enc.state;   // rv.treasury.meat, .grain
   let face = 1, row = 0, walkT = 0;
 
+  // he walks round cottages, never through them: stepped back out of any he walks into
+  let homesKey = '', homes = [];
+  function keepOffHomes() {
+    const sim = getSim(); if (!sim || !sim.settlements) return;
+    const key = sim.year * 4 + sim.season + ':' + ((sim.settlements[0].homes || []).length);
+    if (key !== homesKey) { homesKey = key; try { homes = standingHomes(world, sim); } catch (e) { homes = []; } }
+    for (const h of homes) { const r = h.size * 0.5 + 2.5, dx = man.x - h.x, dy = man.y - h.y, d = Math.hypot(dx, dy);
+      if (d < r) { const k = d > 0.01 ? r / d : 0; man.x = d > 0.01 ? h.x + dx * k : h.x; man.y = d > 0.01 ? h.y + dy * k : h.y + r; } }
+  }
   function update(dt, camera, show) {
     root.visible = show;
     if (drawn < chunks.length) drawChunk(chunks[drawn++]);
@@ -221,6 +231,7 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
         if (dd <= sp * left) { man.x = p.x; man.y = p.y; man.path.shift(); left -= dd / sp; } else { man.x += dx / dd * sp * left; man.y += dy / dd * sp * left; left = 0; }
       }
     }
+    if (show) keepOffHomes();
     if (show) enc.update(Math.min(dt, 0.25), camera, seen, performance.now() / 1000);
     const [u, v] = tileOf(man.x, man.y);
     if (u !== man.tu || v !== man.tv) { man.tu = u; man.tv = v; sightFrom(u, v); }
