@@ -11,7 +11,8 @@ import { woodUI } from './woodui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { revampFamilies } from './revamp/hook.js';
-import { houseTier } from './revamp/families.js';
+import { houseTier, tribeFolk } from './revamp/families.js';
+import { SOIL_YIELD } from './homeland.js';
 import { makeFolk } from './folk.js';
 import { makeLivingMap } from './livingmap.js';
 import * as Know from './knowledge.js';
@@ -104,7 +105,9 @@ function saveSim() { if (rv) sim.revamp = rv.save(); try { localStorage.setItem(
 let sim = loadSim();
 // revamp (families, behind ?revamp=1): the tribe steps beside the sim, its panel opens with V (src/revamp/hook.js)
 let tribeOn = null;
-const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind] })) : null;
+// the home fields as the tribe's land (src/revamp/land.js): each plot with its soil's yield, on the home map
+const tribePlots = () => sim.settlements[0].plots.map(p => ({ id: p.id, soil: homeWorld.soil ? p.tiles.reduce((a, t) => a + SOIL_YIELD[homeWorld.soil[t]], 0) / p.tiles.length : 1 }));
+const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind], plots: tribePlots })) : null;
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
 const freshGame = !sim; // a new game waits, paused, until the player sets the clock going (Dustin 2026-12-02)
@@ -145,10 +148,11 @@ const coppiceKey = st => (st.coppices || []).map(c => c.id + ':' + Math.floor(c.
 const pastureKey = st => (st.pastures || []).map(p => p.id + ':' + Math.floor(p.hedged * 10) + ':' + (p.tended < 0.5 ? 'u' : '') + ':' + Math.min(4, Math.floor(p.flock / 2))).join(',');
 function refreshFields() {
   const sim = D();
-  const st = sim.settlements[0], key = sim.season + ':' + st.kind + ':' + st.fields.join(',') + '|' + coppiceKey(st) + '|' + pastureKey(st);
+  const owned = !VISIT && tribeOf() ? tribeOf().owned() : null;
+  const st = sim.settlements[0], key = sim.season + ':' + st.kind + ':' + st.fields.join(',') + '|' + coppiceKey(st) + '|' + pastureKey(st) + '|' + (owned ? [...owned].join(',') : '');
   if (key === fieldKey) return;
   const terr = st.kind === 'band' ? { x: world.village.x, y: world.village.y, r: (TERRITORY_R + 1.5) * world.TILE } : null;
-  const tex = oneShot(toTexture(drawFields(world, st.plots, sim.season, null, terr, st.coppices, st.pastures, { iso: ISO })));
+  const tex = oneShot(toTexture(drawFields(world, st.plots, sim.season, null, terr, st.coppices, st.pastures, { iso: ISO, owned })));
   if (fieldWasTex) fieldWasTex.dispose();
   if (fieldKey) { fieldWasTex = fieldTex; fieldWasMesh.material.map = fieldTex; fieldFadeAt = performance.now() / 1000; }
   else fieldTex.dispose();
@@ -1137,7 +1141,7 @@ window.addEventListener('blur', () => held.clear());
 const SPEED_FOR = { 1: 1, 2: 2, 3: 4, 4: 8 };
 
 // --- Seasons pass on a clock ---
-const ui = { speed: freshGame ? 0 : 1, worksOpen: false, works: null, menu: false, marksOpen: false, marking: null };
+const ui = { get tribeFolk() { const t = tribeOf(); return t ? tribeFolk(t.state) : undefined; }, speed: freshGame ? 0 : 1, worksOpen: false, works: null, menu: false, marksOpen: false, marking: null };
 let lastSpeed = 1, menuPrev = 1;
 function setSpeed(v) { ui.speed = v; if (v) lastSpeed = v; acc = 0; refresh(); }
 function setMenu(open) {
@@ -1472,7 +1476,12 @@ function tellAbout(tx, ty) {
       [world.moor[tile] ? 'Moor' : 'Thin and stony', world.moor[tile] ? 'Rough moor. Good for sheep; fields here bear a quarter less.' : 'Thin, stony ground. Fields here bear a quarter less.'],
       ['Wet ground', 'Sodden ground. Fields here bear half, until it is drained.']][so];
     [title, line] = words;
-    if (st.fields.includes(tile)) title = 'Field, ' + title[0].toLowerCase() + title.slice(1);
+    if (st.fields.includes(tile)) {
+      title = 'Field, ' + title[0].toLowerCase() + title.slice(1);
+      // revamp: whose field it is and who works it (src/revamp/land.js)
+      const p = st.plots.find(q => q.tiles.includes(tile)), lw = p && !VISIT && tribeOf()?.fieldWords(p.id);
+      if (lw) line = lw + ' ' + line;
+    }
   }
   if (title) bars.banner(title, line);
   else bars.hideBanner(); // a tap on open ground puts away what was said

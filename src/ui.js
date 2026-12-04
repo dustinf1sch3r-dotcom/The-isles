@@ -916,7 +916,7 @@ export function makeUI(view, on) {
       state = s; lastUI = ui;
       const st = s.settlements[0];
       const seasons = Math.floor(storeTotal(st) / Math.max(1, needOf(st)));
-      tFolk.textContent = `Folk ${folkOf(st)}`;
+      tFolk.textContent = `Folk ${ui.tribeFolk ?? folkOf(st)}`;   // the revamp counts the families' folk
       tStore.textContent = seasons ? `Stores: ${seasons} season${seasons === 1 ? '' : 's'}` : 'Stores: scant';
       tWhen.textContent = `${SEASONS[s.season]}, year ${s.year}`;
       tHeart.style.display = s.voices ? '' : 'none';

@@ -4,6 +4,7 @@ import { TIERS } from './goods.js';
 import { PROFS, PROF_KEYS, tribeFolk, headmanFamily, tribeLoyalty, familiesOf, clanFocus, handsOf, helpersOf,
   setProfession, setDues, giveGift, CLAN_BONUS, houseTier, nextHouse, holdHouse, grantNobility, HOUSE_WORD } from './families.js';
 import { P } from '../woodui.js';
+import { bestCommon, buyField, fieldPrice, fieldsOf, commonShare, SHARE } from './land.js';
 
 const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
@@ -109,6 +110,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     const fam = () => state.families.find(f => f.id === Number(b.dataset.id));
     if (b.dataset.act === 'hold') { const f = fam(); if (f) holdHouse(f); }
     if (b.dataset.act === 'noble') { const f = fam(); if (f) grantNobility(state, f); }
+    if (b.dataset.act === 'buyfield') buyField(state, bestCommon(state), 'headman');
     if (b.dataset.act === 'gift') { const c = state.clans.find(c => c.id === Number(b.dataset.id)); if (c) giveGift(state, c, 'wheat:1', 10); }
     changed();
   });
@@ -129,6 +131,20 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     return `<div class="row"><span class="g"><b class="lbl">House</b> ${what}${f.hold ? ' <span class="dim">(held back)</span>' : ''}</span>${hold}${noble}</div>`;
   }
 
+  // the family's land: fields it holds, and where its farmers work (land.js)
+  function landRow(f) {
+    const held = fieldsOf(state, f.id).length + (f.id === state.headman ? fieldsOf(state, 'headman').length : 0), L = f.land;
+    if (!held && !L) return '';
+    const parts = [];
+    if (held) parts.push(`holds ${held} field${held === 1 ? '' : 's'}`);
+    if (L) {
+      if (L.crop) parts.push(`${L.crop} hand${L.crop === 1 ? '' : 's'} sharecropping`);
+      if (L.fields && !L.crop) parts.push(`works ${L.fields} field${L.fields === 1 ? '' : 's'}`);
+      if (L.off) parts.push(`<span class="red">${L.off} with no field</span>`);
+    }
+    return `<div class="ln"><b class="lbl">Land</b> ${parts.join(', ')}</div>`;
+  }
+
   function famRow(f, head) {
     const opts = PROF_KEYS.map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join('');
     const goods = Object.entries(f.store).filter(([, n]) => n >= 1).sort((a, b) => b[1] - a[1]).slice(0, 3)
@@ -139,6 +155,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
       <div class="row"><span class="g">${f.size ?? 0} folk, ${handsOf(f)} hand${handsOf(f) === 1 ? '' : 's'}${helpersOf(f) ? `, ${helpersOf(f)} helping` : ''}${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</span>
         <span class="selw"><select class="btn" data-fam="${f.id}" title="The family's work">${opts}</select></span></div>
       <div class="ln"><span class="tip" data-tip="${esc(skillWhy(f))}"><b class="lbl">Skill</b> ${skillWord(f.skill)}</span>&ensp;<span class="tip" data-tip="${esc(moodWhy(f))}"><b class="lbl">Mood</b> ${happyWord(f.happy)}</span>&ensp;<span class="tip" data-tip="${esc(loyalWhy(state, f))}"><b class="lbl">Loyalty</b> ${loyalWord(f.loyal)}</span></div>
+      ${landRow(f)}
       ${houseRow(f)}
       <div class="ln dim"><b class="lbl">Store</b> ${goods}</div></div>`;
   }
@@ -153,6 +170,10 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
       <div class="ln">Treasury: ${Math.floor(state.treasury.store['wheat:1'] || 0)} grain</div>
       <div class="row"><span class="g">Dues: ${SHARES[pct] ?? pct + '%'} of grain (${pct}%)</span>
         <button class="btn" data-act="dues" data-d="-0.05" title="Lighter dues">&minus;</button><button class="btn" data-act="dues" data-d="0.05" title="Heavier dues">+</button></div>`;
+    const fields = state.fields || [], common = fields.filter(fl => fl.owner == null).length, best = bestCommon(state), price = best ? fieldPrice(state, best) : 0;
+    const can = best && (state.treasury.store['wheat:1'] || 0) >= price;
+    h += `<div class="row"><span class="g">Fields: ${fields.length}, ${common} common${fieldsOf(state, 'headman').length ? `, ${fieldsOf(state, 'headman').length} yours` : ''}${fields.length && commonShare(state) < 1 / 3 ? ' <span class="red">(the landless grumble)</span>' : ''}</span>
+      ${best ? `<button class="btn" data-act="buyfield" ${can ? '' : 'disabled'} title="Buy the best common field for ${price} grain from the treasury. Those who work it then give you ${SHARE === 0.5 ? 'half' : SHARE} the crop.">Buy a field (${price})</button>` : ''}</div>`;
     for (const c of clans) {
       const mine = c.id === head?.clan, foc = clanFocus(state, c);
       h += `<h3>${esc(cap(c.name))}${mine ? ' (your clan)' : ''}</h3>

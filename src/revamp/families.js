@@ -14,6 +14,7 @@
 import { makeRng } from '../rand.js';
 import { makeMarket } from './market.js';
 import { happinessFromGoods } from './goods.js';
+import { assignFields, reapFields, familiesBuy, landMood } from './land.js';
 import { longhouseGloom, leaveLonghouse, longhouseRoom, OWN_HOUSE } from './buildings.js';
 
 export const BANDS = ['Babes', 'Children', 'Grown', 'Older', 'Elders'];
@@ -305,9 +306,12 @@ export function stepTribe(state) {
   const s = state.season, rng = state.rng;
   for (const f of state.families) f.why = [];
 
+  // land: farming families to their fields (own, common, then others' as sharecroppers)
+  assignFields(state);
   // work: each family at its profession, unless its clan has stopped work in protest
   for (const f of state.families) {
     const y = yieldOf(state, f, s);
+    if (f.prof === 'farmer' && y['wheat:1']) y['wheat:1'] = reapFields(state, f, y['wheat:1']);
     f.made = y;
     f.idle = !!clanOf(state, f)?.protest;
     for (const g in y) give(f, g, y[g]);
@@ -355,6 +359,8 @@ export function stepTribe(state) {
 
   // houses: a season's building, and new houses begun
   stepHouses(state);
+  // after harvest, wealthy families with grain to spare buy common fields (land.js)
+  if (s === 2) familiesBuy(state, t => note(state, t));
 
   // happiness and loyalty
   for (const f of state.families) {
@@ -366,6 +372,7 @@ export function stepTribe(state) {
     if (state.market) { const v = withHome(f), g = happinessFromGoods(v, state.market); f.goodsWhy = v.goodsWhy; h += g; if (g < -5) f.why.push('wants goods'); }
     const lg = longhouseGloom(f); if (lg) { h += lg; f.why.push('in the longhouse'); }
     if (f.idle) h -= 5;
+    h += landMood(state, f);
     f.happy += (Math.max(0, Math.min(100, h)) - f.happy) / 3;
     const pull = f.happy - (state.dues - DUES) * 150 + (f.gift || 0);
     f.loyal += (Math.max(0, Math.min(100, pull)) - f.loyal) / 4;

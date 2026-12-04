@@ -8,7 +8,7 @@ You are the tribe's headman, inherited from your father; your child inherits aft
 they overthrow you (game over). The game centres on FAMILIES: individual -> family -> clan -> tribe -> nation (later).
 Design doc and phased roadmap: https://claude.ai/artifact/7k3gAdnwb2uEdpuHoBy5qA (Dustin 2026-12-03). The revamp is
 built behind `?revamp=1`; the old systems still in the code (see 'Legacy systems') run without it until replaced.
-Roadmap: 1 region, fog, headman (this branch); 2 families and clans with the family panel; 3 grain due, market, land;
+Roadmap: 1 region, fog, headman; 2 families and clans with the family panel; 3 grain due, market, land;
 4 needs and goods tiers; 5 loyalty and rule; 6 encounters and the horse; 7 satellites and trade; 8 town (reeve at 600,
 tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with stores and market) run in parallel threads.
 
@@ -155,6 +155,14 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   (HOUSE_WORTH, the tiers' costs) counts in `wealthOf`, so in class. withHome gives 'housing:<tier>'. main.js refreshHouses draws the
   families' houses (by id, nearest the plaza first) at their tier, a house going up as an addFrame by `f.build`; only as many homes
   (and footpaths, cottagesOf) as families with a house of their own (Dustin 2026-12-04).
+- Land (Dustin 2026-12-04, phase 3): `src/revamp/land.js`. `state.fields` [{id (plot id), soil, owner null|family id|'headman', hands}]:
+  main.js `tribePlots` syncs the map's plots (new ones common; headless the tribe keeps a field per FIELD_HANDS 4 farmer hands).
+  `assignFields` each season: farmers to their own fields, then common (smallest families first), then others' (sharecropping);
+  hands with no room reap OVERFLOW 0.5. `reapFields` spreads a farmer's grain by soil and gives SHARE 0.5 of what sharecroppers reap
+  to the owner (the headman's half to `state.treasury`). `buyField` (price FIELD_PRICE_YEARS 4 x a field's year, panel's 'Buy a field'
+  from the treasury); `familiesBuy` each autumn: wealthy families with BUY_SPARE 1.25 prices of spare grain and goods (`spareWorth`).
+  `landMood`: sharecropping -5, common under a third -4 to families holding none. Map: boundary stones at an owned plot's corners
+  (art.js `drawStones`, drawFields `opts.owned`); a field's tap names owner and workers (hook.js `fieldWords`). Top bar folk = tribe's.
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
