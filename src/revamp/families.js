@@ -89,6 +89,7 @@ export const START_MIN = 60;                            // a new tribe has at le
 export const LAND = { farm:  { farmer: 260, herder: 70, hunter: 35, fisher: 25, woodcutter: 90 },
                       fish:  { farmer: 110, herder: 45, hunter: 25, fisher: 130, woodcutter: 70 },
                       band:  { farmer: 80, herder: 70, hunter: 80, fisher: 15, woodcutter: 60 } };
+export const STONE_DEAR = 3;                            // stone worth (grain) at which a branching son takes up quarrying
 export const RICH_BRANCH = 9, RICH_FOOD = 8;             // a family with RICH_FOOD a head in store branches at 9 folk
 export const HOARD_YEARS = 2, HOARD_MIN = 6, HOARD_LOSS = 0.4;   // goods kept past two years' use (at least 6 a head) waste two fifths a season
 
@@ -123,6 +124,7 @@ export function wealthOf(state, f) { let w = houseWorth(f); for (const g in f.st
 // has twice the cost to spare. What it lacks of wood, stone and tile it buys with grain. The headman can hold a family
 // back (f.hold). Building takes HOUSE_SEASONS; the house's worth counts in the family's wealth (and so its clan's).
 export const HOUSE_COST = { 2: { wood: 20, 'wheat:1': 40 }, 3: { wood: 20, stone: 15, 'wheat:1': 80 }, 4: { wood: 25, stone: 20, tile: 15, 'wheat:1': 150 } };
+export const HOUSE_KEEP = 4;                            // seasons of food a family keeps back before building
 export const HOUSE_SEASONS = { 2: 1, 3: 2, 4: 2 };
 const HOUSE_PRICE = { wood: PRICE.wood, stone: 1, tile: 1.5, 'wheat:1': 1 };
 const costWorth = c => Object.entries(c).reduce((a, [g, n]) => a + n * HOUSE_PRICE[g], 0);
@@ -136,9 +138,7 @@ export const houseWorth = f => HOUSE_WORTH[houseTier(f)];
 export function nextHouse(f) {
   const t = houseTier(f) + 1;
   if (!houseTier(f) || t > 4 || f.build) return 0;
-  if (t === 4 && f.cls < 3) return 0;
-  if (t > f.cls + 2) return 0;                      // at most one tier above its class
-  return t;
+  return t;                                         // by saved wealth alone, not class (Dustin 2026-12-04)
 }
 // What the next tier costs this family in grain (grain, and what it lacks of the rest at today's price).
 export function houseCost(state, f, t) {
@@ -156,8 +156,10 @@ function stepHouses(state) {
     }
     const t = nextHouse(f);
     if (!t || f.hold) continue;
-    const g = houseCost(state, f, t), spare = has(f, 'wheat:1') - folkOf(f) * EAT * 2;
-    if (spare < (t <= f.cls + 1 ? g : 2 * g)) continue;
+    // builds once its grain covers the cost and a year's food besides (HOUSE_KEEP seasons)
+    const g = houseCost(state, f, t), spare = has(f, 'wheat:1') - folkOf(f) * EAT * HOUSE_KEEP;
+    f.houseWant = spare < g ? { tier: t, need: Math.ceil(g), has: Math.max(0, Math.floor(spare)) } : null;
+    if (spare < g) continue;
     // pay: its own wood, stone and tile first; what it lacks is bought from families who hold it, else got in for grain
     for (const [k, n] of Object.entries(HOUSE_COST[t])) {
       if (k === 'wheat:1') { take(f, k, n); continue; }
@@ -322,6 +324,7 @@ export function shopTier(f) {
 const DIG = { clay: 'Clay diggers', sand: 'Sand diggers', stone: 'Quarrymen', wool: 'Herders', 'dairy:1': 'Herders', 'meat:1': 'Hunters or Herders', wood: 'Woodcutters', 'wheat:1': 'Farmers' };
 // A shop family sells its wares to the other families for grain (its living): food wares to anyone with grain to
 // spare, other wares up to two seasons of a household's use. Whole pieces, at the market's worth.
+export const BUY_KEEP = 1;                              // seasons of food a buyer keeps back before buying wares
 function sellWares(state, f) {
   const sh = SHOPS[f.prof];
   const wares = Object.keys(f.store).filter(k => parseKey(k).kind === sh.kind || (sh.also && k in sh.also));
@@ -332,7 +335,7 @@ function sellWares(state, f) {
       const keep = food ? folkOf(f) * EAT * 2 : 0;
       const owned = Object.keys(b.store).filter(x => parseKey(x).kind === kind).reduce((a, x) => a + has(b, x), 0);
       const want = food ? Math.ceil(folkOf(b) * EAT) : Math.ceil(folkOf(b) * (USE[kind] || 0.05) * 2) - owned;
-      const purse = has(b, 'wheat:1') - folkOf(b) * EAT * 3;
+      const purse = has(b, 'wheat:1') - folkOf(b) * EAT * BUY_KEEP;
       const q = Math.floor(Math.min(has(f, k) - keep, want, purse / w));
       if (q <= 0) continue;
       give(f, 'wheat:1', take(b, 'wheat:1', Math.ceil(q * w))); give(b, k, take(f, k, q));
@@ -723,7 +726,9 @@ function yearEnd(state) {
     const take3 = i => { const n = Math.floor(f.bands[i] / 3); f.bands[i] -= n; return n; };
     const nb = [take3(0), take3(1), 2 + take3(2) - 0, 0, 0];
     f.bands[2] -= 2;
-    const d = newFamily(state, f.clan, nb, SHOPS[f.prof] ? 'farmer' : f.prof, true, rng.int(20, 30));   // one family to a shop: a shop family's son farms
+    // a son takes up quarrying when stone is dear and nobody digs it (Dustin 2026-12-04), else his father's work
+    const quarry = worthOf(state, 'stone') >= STONE_DEAR && !state.families.some(o => o.prof === 'quarryman');
+    const d = newFamily(state, f.clan, nb, quarry ? 'quarryman' : SHOPS[f.prof] ? 'farmer' : f.prof, true, rng.int(20, 30));   // one family to a shop: a shop family's son farms
     d.skill = f.skill * 0.8; d.happy = f.happy; d.loyal = f.loyal; d.cls = f.cls; d.from = f.id;
     for (const g of Object.keys(f.store)) give(d, g, take(f, g, f.store[g] * BRANCH_SHARE));
     // a house of its own if it can pay for one, else the headman's longhouse while there is room (Dustin 2026-12-04)

@@ -25,13 +25,14 @@ for (const kind of ['farm', 'fish', 'band']) for (const seed of [1, 2, 3]) {
 { const s = F.newTribe(1, 'farm'); const c = s.clans[0]; for (const f of F.familiesOf(s, c)) f.prof = 'farmer'; const f = F.familiesOf(s, c)[0]; const y1 = F.yieldOf(s, f, 2)['wheat:1']; F.familiesOf(s, c)[1].prof = 'smith'; F.familiesOf(s, c)[2] && (F.familiesOf(s, c)[2].prof = 'potter'); const y2 = F.yieldOf(s, f, 2)['wheat:1']; ok(Math.abs(y1 / y2 - 1.15) < 0.01, 'clan focus bonus 15%'); }
 // houses (Dustin 2026-12-04): families build up the tiers from their own stores, the house counts in wealth
 { let up = 0, top = 0; for (const kind of ['farm', 'fish']) for (const seed of [1, 2, 3]) { const s = run(seed, kind, 40); up += s.families.filter(f => (f.tier || 1) > 1).length; top = Math.max(top, ...s.families.map(f => f.tier || 0)); }
-  console.log(`houses: ${up} families above mud at y40, best tier ${top}`); ok(up > 0, 'families build better houses'); ok(top < 4, 'no stone and tile house without nobility'); }
+  console.log(`houses: ${up} families above mud at y40, best tier ${top}`); ok(up > 0, 'families build better houses'); ok(top >= 3, 'some families save up to a stone house by y40'); }
 { const s = F.newTribe(1, 'farm'); const f = s.families[1]; F.give(f, 'wheat:1', 500); f.cls = 1; F.stepTribe(s); ok(f.build && f.build.tier === 2, 'a townsfolk family with grain to spare begins a wood house');
   const w0 = F.houseWorth(f); for (let i = 0; i < 2; i++) F.stepTribe(s); ok(f.tier === 2 && F.houseWorth(f) > w0, 'the wood house is finished and adds to the family wealth');
   ok(F.wealthOf(s, f) >= F.HOUSE_WORTH[2], 'wealth counts the house'); }
 { const s = F.newTribe(1, 'farm'); const f = s.families[1]; F.give(f, 'wheat:1', 500); f.cls = 1; F.holdHouse(f, true); F.stepTribe(s); ok(!f.build && (f.tier || 1) === 1, 'a family held back does not build'); }
-{ const s = F.newTribe(1, 'farm'); const f = s.families[1]; f.cls = 2; f.tier = 3; F.give(f, 'wheat:1', 2000); F.stepTribe(s); ok(!f.build, 'the wealthy do not build stone and tile');
-  F.grantNobility(s, f); F.stepTribe(s); ok(f.build && f.build.tier === 4, 'a noble family builds in stone and tile'); }
+// house by saved wealth, not class (Dustin 2026-12-04)
+{ const s = F.newTribe(1, 'farm'); const f = s.families[1]; f.cls = 0; f.tier = 3; F.give(f, 'wheat:1', 2000); F.stepTribe(s); ok(f.build && f.build.tier === 4, 'a peasant family with grain to spare builds in stone and tile'); }
+{ const s = F.newTribe(1, 'farm'); const f = s.families[1]; f.cls = 2; f.tier = 1; F.take(f, 'wheat:1', 1e9); F.stepTribe(s); ok(!f.build && f.houseWant && f.houseWant.tier === 2, 'a family short of grain saves and says for what'); }
 { const s = run(3, 'farm', 20); const l = F.loadTribe(F.saveTribe(s)); ok(l.families.every(f => f.house !== 'own' || f.tier >= 1), 'saves keep house tiers'); }
 // shops (Dustin 2026-12-04): one family to a shop, only once raised; inputs used, tier by skill, the headman's toll
 { const s = F.newTribe(1, 'farm'); const [a, b, c] = s.families.slice(1);

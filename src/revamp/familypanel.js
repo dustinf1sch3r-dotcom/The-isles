@@ -2,7 +2,7 @@ import { TIERS } from './goods.js';
 // The families panel: the tribe, its clans and their families, in the wooden UI. No sim here: it reads
 // families.js and calls its few player actions (dues, work, gifts).
 import { PROFS, PROF_KEYS, tribeFolk, headmanFamily, tribeLoyalty, familiesOf, clanFocus, handsOf, helpersOf,
-  setProfession, SHOPS, shopFree, setDues, giveGift, CLAN_BONUS, houseTier, nextHouse, holdHouse, grantNobility, HOUSE_WORD } from './families.js';
+  setProfession, SHOPS, shopFree, setDues, giveGift, CLAN_BONUS, houseTier, nextHouse, holdHouse, grantNobility, HOUSE_WORD, wealthOf, folkOf, CLASS_AT, CLASSES } from './families.js';
 import { P } from '../woodui.js';
 import { bestCommon, buyField, fieldPrice, fieldsOf, commonShare, SHARE } from './land.js';
 
@@ -136,8 +136,11 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     const what = !t ? 'in your longhouse' : f.build ? `${HOUSE_WORD[t]}, building one of ${HOUSE_WORD[f.build.tier]}` : HOUSE_WORD[t];
     const hold = t && !f.build && (nextHouse(f) || f.hold)
       ? `<button class="btn" data-act="hold" data-id="${f.id}" title="${f.hold ? 'Let them build a better house when they can' : 'Keep them from building a better house for now'}">${f.hold ? 'Let build' : 'Hold back'}</button>` : '';
-    const noble = f.cls === 2 ? `<button class="btn" data-act="noble" data-id="${f.id}" title="Raise this wealthy family to the nobility: they may then build in stone and tile">Make noble</button>` : '';
-    return `<div class="row"><span class="g"><b class="lbl">House</b> ${what}${f.hold ? ' <span class="dim">(held back)</span>' : ''}</span>${hold}${noble}</div>`;
+    const noble = f.cls === 2 ? `<button class="btn" data-act="noble" data-id="${f.id}" title="Raise this wealthy family to the nobility: raised above all other families">Make noble</button>` : '';
+    // why it is not building yet (Dustin 2026-12-04): the grain it needs over a year's food, and what it has
+    const w = !f.build && !f.hold && f.houseWant;
+    const want = w ? `<div class="ln dim ind">Saving for ${HOUSE_WORD[w.tier]}: ${w.has} of ${w.need} grain to spare</div>` : '';
+    return `<div class="row"><span class="g"><b class="lbl">House</b> ${what}${f.hold ? ' <span class="dim">(held back)</span>' : ''}</span>${hold}${noble}</div>${want}`;
   }
 
   // the family's land: fields it holds, and where its farmers work (land.js)
@@ -154,6 +157,11 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     return `<div class="ln"><b class="lbl">Land</b> ${parts.join(', ')}</div>`;
   }
 
+  // the family's wealth a head and how far to the next class (Dustin 2026-12-04: the playtest found class invisible)
+  function wealthLine(f) {
+    const per = Math.floor(wealthOf(state, f) / Math.max(1, folkOf(f))), next = (f.cls || 0) + 1;
+    return `<b class="lbl">Worth</b> ${per} grain a head` + (next < CLASS_AT.length ? `, ${CLASSES[next]} at ${CLASS_AT[next]}` : '');
+  }
   function famRow(f, head) {
     const opts = PROF_KEYS.filter(k => !SHOPS[k] || k === f.prof || shopFree(state, k)).map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join('');
     const goods = Object.entries(f.store).filter(([, n]) => n >= 1).sort((a, b) => b[1] - a[1]).slice(0, 3)
@@ -164,6 +172,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
       <div class="row"><span class="g">${f.size ?? 0} folk, ${handsOf(f)} hand${handsOf(f) === 1 ? '' : 's'}${helpersOf(f) ? `, ${helpersOf(f)} helping` : ''}${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</span>
         <span class="selw"><select class="btn" data-fam="${f.id}" title="The family's work">${opts}</select></span></div>
       <div class="ln"><span class="tip" data-tip="${esc(skillWhy(f))}"><b class="lbl">Skill</b> ${skillWord(f.skill)}</span>&ensp;<span class="tip" data-tip="${esc(moodWhy(f))}"><b class="lbl">Mood</b> ${happyWord(f.happy)}</span>&ensp;<span class="tip" data-tip="${esc(loyalWhy(state, f))}"><b class="lbl">Loyalty</b> ${loyalWord(f.loyal)}</span></div>
+      <div class="ln dim">${wealthLine(f)}</div>
       ${f.unsold ? `<div class="ln red">${f.unsold === 'nothing to sell' ? 'Short of food, and nothing more to trade for it' : `Short of food: nobody will take their ${esc(f.unsold)}`}</div>` : ''}${shopRow(f)}${landRow(f)}${houseRow(f)}
       <div class="ln dim"><b class="lbl">Store</b> ${goods}</div></div>`;
   }

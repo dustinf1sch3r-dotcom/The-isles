@@ -150,8 +150,8 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   windows centred in the bays (only walls 12+ high get them, so the old cottages stay pixel-identical). Every chimney has a flue.
   `proto/houses/` shows them (`?nof=1` without the frames). families.js: `f.tier` (own house; longhouse 0), `HOUSE_COST` (2: 20 wood
   40 grain; 3: +15 stone, 80 grain; 4: 25 wood 20 stone 15 tile 150 grain), `HOUSE_SEASONS`, `stepHouses` each season: a family builds
-  its class's tier (townsfolk 2, wealthy 3), or one above with twice the cost spare; tier 4 only once noble (`grantNobility`, the panel's
-  Make noble); `holdHouse` (panel's Hold back). Lacking goods are bought from families holding them, else for grain. `houseWorth`
+  the next tier by saved wealth alone, not class (Dustin 2026-12-04): once its grain covers the cost plus HOUSE_KEEP 4 seasons of food
+  (`f.houseWant` {tier, need, has} for the panel's 'Saving for' line); `grantNobility` (Make noble) is now standing only; `holdHouse` (panel's Hold back). Lacking goods are bought from families holding them, else for grain. `houseWorth`
   (HOUSE_WORTH, the tiers' costs) counts in `wealthOf`, so in class. withHome gives 'housing:<tier>'. main.js refreshHouses draws the
   families' houses (by id, nearest the plaza first) at their tier, a house going up as an addFrame by `f.build`; only as many homes
   (and footpaths, cottagesOf) as families with a house of their own (Dustin 2026-12-04).
@@ -166,7 +166,7 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   (`linkTreasury`, one store: dues, tolls, gifts; old saves fold their treasury in). Pots wear: POT_WEAR a head, POT_BREAK of a store.
   Bread, cheese and the butcher's meat are eaten (`EATS`); a shop pays for stuff in its wares; a shop family's son farms. Food shops (baker, dairyman,
   butcher: `hire`) work for hire: families bring grain/milk/meat and take back the better food less HIRE_FEE (up to HIRE_MAX to feed
-  the shop's family). `sellWares` sells other wares for grain. `buyFood`: families that grow no food buy theirs first each season,
+  the shop's family). `sellWares` sells other wares for grain (buyers keep BUY_KEEP 1 season of food back). A branching son takes up quarrying when stone is worth STONE_DEAR 3+ and nobody quarries. The quarry costs the headman 15 wood (buildings.js `WORK_COST`, `costOf`), bought like a building's stuff. The panel shows 'Worth N grain a head' and the next class line. `buyFood`: families that grow no food buy theirs first each season,
   paying in their goods at CRAFT_MARKUP (1.5) over the market price (no floor); `f.unsold` puts 'Short of food' in the panel. Clothing of any tier wears
   CLOTH_WEAR 0.5 a head a year; hide clothing sewn at home. Farmers 16 grain a hand (was 12; Dustin's pick, a surplus for the trades). Quarrymen a third of before. `noteWant`: house builders' and shops' asks count as market wants (state.demand), so raw goods have a price; prices run 0.1-10x worth for craft wares and raw stuff, 0.4-3x for food, tier 1 and wood; a non-hire shop's ware is worth its stuff plus HAND_SEASON (10 grain: food cheap beside craft work) a piece's work, x1.5 a tier (setCraftWorth); the headman's building buys (and refusals) too. A non-food family short of food 4 seasons running takes up farming (or woodcutting when wood is dear).
 - Land (Dustin 2026-12-04, phase 3): `src/revamp/land.js`. `state.fields` [{id (plot id), soil, owner null|family id|'headman', hands}]:
