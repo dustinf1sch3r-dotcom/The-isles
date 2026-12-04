@@ -161,10 +161,10 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
     m.customProgramCacheKey = () => 'headman-foot'; return m; };
   const manGeo = new THREE.PlaneGeometry(HW, HH).translate(0, HH / 2 - (HCH - HFOOT) / 4 * HS, 0);
   const manM = new THREE.Mesh(manGeo, footDepth(new THREE.MeshBasicMaterial({ map: manT, transparent: true, alphaTest: 0.5, depthTest: true, depthWrite: true, side: THREE.DoubleSide })));
-  manM.renderOrder = 22; manM.frustumCulled = false; root.add(manM);
+  manM.renderOrder = 4.49; manM.frustumCulled = false; root.add(manM);
   const ghostM = new THREE.Mesh(manGeo, footDepth(new THREE.MeshBasicMaterial({ map: manT, color: 0x302018, transparent: true, opacity: 0.45, alphaTest: 0.5,
     depthTest: true, depthWrite: false, depthFunc: THREE.GreaterDepth, side: THREE.DoubleSide })));
-  ghostM.renderOrder = 23; ghostM.frustumCulled = false; root.add(ghostM);
+  ghostM.renderOrder = 4.495; ghostM.frustumCulled = false; root.add(ghostM);
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(4, 12), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.3, depthTest: true, depthWrite: false }));
   shadow.scale.set(1.2, 0.6, 1); shadow.renderOrder = 21; root.add(shadow);
 
