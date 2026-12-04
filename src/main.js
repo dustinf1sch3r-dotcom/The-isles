@@ -107,7 +107,7 @@ let sim = loadSim();
 let tribeOn = null;
 // the home fields as the tribe's land (src/revamp/land.js): each plot with its soil's yield, on the home map
 const tribePlots = () => sim.settlements[0].plots.map(p => ({ id: p.id, acres: p.tiles.length, soil: homeWorld.soil ? p.tiles.reduce((a, t) => a + SOIL_YIELD[homeWorld.soil[t]], 0) / p.tiles.length : 1 }));
-const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind], plots: tribePlots })) : null;
+const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind], plots: tribePlots, saveAll: () => saveSim() })) : null;
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
 const freshGame = !sim; // a new game waits, paused, until the player sets the clock going (Dustin 2026-12-02)
@@ -1279,6 +1279,8 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
         tr.save?.();
       }
     }
+    // a building the headman bought and then took down is no longer his (revamp/buildings.js reads the list)
+    if (tr && tr.state.buildings) { const up = new Set(st0.buildings.map(b => b.type + ':' + b.tile)); tr.state.buildings = tr.state.buildings.filter(b => up.has(b.type + ':' + b.tile)); tr.save?.(); }
     refreshWorks(); refreshFields(); saveSim(); refresh();
   };
   delete sim.why;

@@ -7,7 +7,7 @@ import { syncFields, ownerName, handsFor } from './land.js';
 const KEY = 'isles2.tribe';
 const GOOD = { meat: 'meat:1', grain: 'wheat:1' };   // encounters' words -> the families' goods
 
-export function revampFamilies({ seed, kind, plots }) {
+export function revampFamilies({ seed, kind, plots, saveAll }) {
   let state = null;
   try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && d.seed === seed) state = loadTribe(d.tribe); } catch (e) { state = null; }
   if (!state) state = newTribe(seed, kind || 'farm');
@@ -19,6 +19,8 @@ export function revampFamilies({ seed, kind, plots }) {
   el.style.cssText = 'position: fixed; top: 56px; right: 4px; bottom: 4px; width: 430px; z-index: 30; overflow-y: auto; padding: 0 16px; box-sizing: border-box; display: none;';
   document.body.appendChild(el);
   const panel = mountFamilyPanel(el, state, { onChange: save });
+  // the tribe and the game are saved together when the headman's store or line changes, so a reload can't undo half of it
+  const both = () => { save(); saveAll && saveAll(); };
   function save() { try { localStorage.setItem(KEY, JSON.stringify({ seed, tribe: saveTribe(state) })); } catch (e) { /* storage full or shut */ } }
   return {
     get state() { return state; },
@@ -35,8 +37,8 @@ export function revampFamilies({ seed, kind, plots }) {
     },
     // the headman's own store is his family's store (Dustin 2026-12-04): what he hunts and loots goes there
     purse: { get: k => Math.round(has(headmanFamily(state) || { store: {} }, GOOD[k]) * 10) / 10,
-      add: (k, n) => { const f = headmanFamily(state); if (f) { give(f, GOOD[k], n); save(); } },
-      take: (k, n) => { const f = headmanFamily(state); const t = f ? take(f, GOOD[k], n) : 0; save(); return t; } },
+      add: (k, n) => { const f = headmanFamily(state); if (f) { give(f, GOOD[k], n); both(); } },
+      take: (k, n) => { const f = headmanFamily(state); const t = f ? take(f, GOOD[k], n) : 0; both(); return t; } },
     // a field on the map (a plot id): who holds it and who works it, for the tap's banner
     fieldWords(id) {
       sync();
@@ -52,7 +54,7 @@ export function revampFamilies({ seed, kind, plots }) {
     owned() { return new Set((state.fields || []).filter(fl => fl.owner != null).map(fl => String(fl.id))); },
     get headName() { return headmanFamily(state)?.head.name || null; },
     // the headman fell in the land: his family's heir by the families rule takes over
-    falls() { const r = headmanFalls(state); save(); if (this.open) panel.refresh(); return r; },
+    falls() { const r = headmanFalls(state); both(); if (this.open) panel.refresh(); return r; },
     step(n = 1) { sync(); for (let i = 0; i < n; i++) stepTribe(state); if (this.open) panel.refresh(); save(); },
   };
 }
