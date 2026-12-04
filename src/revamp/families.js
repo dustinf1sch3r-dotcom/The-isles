@@ -315,7 +315,7 @@ function workShop(state, f) {
     let got = 0;
     for (const c of state.families) {
       if (c === f || got >= need) continue;
-      const q = Math.floor(Math.min(need - got, has(c, g) - folkOf(c) * EAT * (g === 'wheat:1' ? 4 : 1)));   // grain comes once a year: a year's bread kept back
+      const q = Math.floor(Math.min(need - got, has(c, g) - (EATS.includes(g) ? folkOf(c) * EAT * (g === 'wheat:1' ? 4 : 1) : 0)));   // grain comes once a year: a year's bread kept back
       if (q > 0) { give(f, g, take(c, g, q)); brought.push({ c, q }); got += q; }
     }
   }
@@ -459,13 +459,6 @@ function buyFood(state) {
         if (q > 0) { give(f, g, take(c, g, q)); need -= q; }
       }
     }
-    // forced to change (Dustin 2026-12-04): a trade that cannot feed its family a year long is given up for the land
-    f.lean = need > folkOf(f) * EAT * 0.5 ? (f.lean || 0) + 1 : 0;
-    if (f.lean >= 4) {
-      const to = worthOf(state, 'wood') * 5 > worthOf(state, 'wheat:1') * 4 ? 'woodcutter' : 'farmer';
-      note(state, `${f.head.name}'s family could not live as ${PROFS[f.prof].name.toLowerCase()} and has taken up ${to === 'farmer' ? 'farming' : 'woodcutting'}.`);
-      f.prof = to; f.skill = Math.min(f.skill, RETRAIN); f.lean = 0;
-    }
     if (need > 0 && !paidAny) f.unsold = goods.length ? goods.map(k => k.split(':')[0]).slice(0, 2).join(' or ') : 'nothing to sell';
   }
 }
@@ -542,6 +535,15 @@ export function stepTribe(state) {
     let ate = 0;
     for (const g of EATS) ate += take(f, g, need - ate);
     f.fed = need ? ate / need : 1;
+    // forced to change (Dustin 2026-12-04): a family that grows no food and goes hungry a year long gives its trade up for the land
+    if (!FOOD_PROFS.includes(f.prof)) {
+      f.lean = f.fed < 0.8 ? (f.lean || 0) + 1 : 0;
+      if (f.lean >= 4) {
+        const to = worthOf(state, 'wood') * 5 > worthOf(state, 'wheat:1') * 4 ? 'woodcutter' : 'farmer';
+        note(state, `${f.head.name}'s family could not live as ${PROFS[f.prof].name.toLowerCase()} and has taken up ${to === 'farmer' ? 'farming' : 'woodcutting'}.`);
+        f.prof = to; f.skill = Math.min(f.skill, RETRAIN); f.lean = 0;
+      }
+    }
     const wood = n * FIREWOOD[s];
     f.warm = wood ? take(f, 'wood', wood) / wood : 1;
     const cl = n * CLOTH_WEAR / 4;
