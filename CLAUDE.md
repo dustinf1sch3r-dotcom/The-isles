@@ -182,6 +182,12 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   open water and rivers within 24 (LAND_RATE, LAND_MIN); the old map keeps fixed LAND. New tribes have woodcutters, tanners and 60+ folk (START_MIN). Births slow past CROWD_AT 0.7 of what the food works' land feeds (FOLK_A_HAND 2.5 folk a hand of LAND caps), so craft families buying food can't grow the tribe past it.
   `landMood`: sharecropping -5, common under a third -4 to families holding none. Map: boundary stones at an owned plot's corners
   (art.js `drawStones`, drawFields `opts.owned`); a field's tap names owner and workers (hook.js `fieldWords`). Top bar folk = tribe's.
+- Band starts (Dustin 2026-12-04): dues are paid in each food (FOODS) at state.dues; the treasury sells food past 2 seasons
+  of its own eating to families with grain (sellFor), so where grain is ample it becomes grain. Buildings are paid in any
+  food (main.js `foodWorth`/`payFood`). Traders (`PROFS.trader`, `carryOut` each summer): CARRY 15 a hand of wool/hides
+  worth under GLUT 0.5 of PRICE, sold abroad at PRICE for grain (ABROAD_GRAIN 250 a summer all told), TRADER_CUT 0.2,
+  a day's food a carrier a day (TRADE_DAYS 4, `state.tradeDays`); a branching son turns trader when wool or hides fall under
+  TRADER_AT 0.3 of PRICE, one trader family a TRADER_PER 100 folk. A band's herders and hunters roam BAND_ROAM 36 (land.js).
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
