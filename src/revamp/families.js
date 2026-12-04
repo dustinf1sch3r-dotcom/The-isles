@@ -53,31 +53,37 @@ export const PROFS = {
 // under GLUT of their worth abroad) to a neighbour TRADE_DAYS away (state.tradeDays sets it), sold there at their worth
 // (PRICE) for grain. The owners get the grain back, less the trader's TRADER_CUT and the carriers' food on the road.
 export const TRADE_OUT = ['wool', 'hides'], CARRY = 60, GLUT = 0.5, TRADER_CUT = 0.2, TRADE_DAYS = 4, TRADER_PER = 100, TRADER_AT = 0.3;
-export const ABROAD_GRAIN = 250;   // grain the neighbours have to spare for our goods a summer, all traders together
+export const ABROAD_GRAIN = 250;   // grain the neighbours have to spare for our goods a season, all traders together
+// Barter (Dustin 2026-12-04): past their spare grain the neighbours pay in goods, up to ABROAD_GOODS grain's worth a
+// season, in whichever of BARTER fetches most at home beside its worth abroad.
+export const ABROAD_GOODS = 750, BARTER = ['tools:1', 'pottery:2', 'stone', 'clay', 'meat:1', 'clothing:1'];
 const DAY = 1 / 90;   // a season is 90 days
 function carryOut(state) {
   const days = state.tradeDays || TRADE_DAYS;
-  let spare = state.abroadGrain ?? ABROAD_GRAIN;
+  let spare = state.abroadGrain ?? ABROAD_GRAIN, goods = state.abroadGoods ?? ABROAD_GOODS;
+  const pay = () => spare >= 1 ? 'wheat:1' : BARTER.reduce((a, g) => worthOf(state, g) / baseWorth(g) > worthOf(state, a) / baseWorth(a) ? g : a);
   for (const t of state.families) {
     if (t.prof !== 'trader' || t.idle) continue;
-    let room = workOf(t) * CARRY * (t.toolX || 1), got = 0;
+    let room = workOf(t) * CARRY * (t.toolX || 1) * (state.season === 3 ? 0.5 : 1), got = 0;
     const road = workOf(t) * days * 2 * EAT * DAY;   // a day's food a carrier, there and back
     for (const k of TRADE_OUT) {
       const abroad = PRICE[k] || 1;
       if (worthOf(state, k) >= abroad * GLUT) continue;
       for (const f of state.families) {
         if (room <= 0) break;
-        const q = Math.floor(Math.min(room, spare / abroad, has(f, k) - (f === t ? 0 : 2)));
-        if (q <= 0) continue;
+        const by = pay(), left = by === 'wheat:1' ? spare : goods;
+        const q = Math.floor(Math.min(room, left / abroad, has(f, k) - (f === t ? 0 : 2)));
+        if (q <= 0) { if (by !== 'wheat:1') break; continue; }
         take(f, k, q); room -= q;
-        const g = q * abroad; got += g; spare -= g;
-        give(f, 'wheat:1', f === t ? g : g * (1 - TRADER_CUT));
-        if (f !== t) give(t, 'wheat:1', g * TRADER_CUT);
+        const g = q * abroad, n = g / baseWorth(by); got += g;
+        if (by === 'wheat:1') spare -= g; else goods -= g;
+        give(f, by, f === t ? n : n * (1 - TRADER_CUT));
+        if (f !== t) give(t, by, n * TRADER_CUT);
       }
     }
     take(t, 'wheat:1', got ? road : 0);
     t.trade = { got: Math.round(got), days };
-    if (got) note(state, `${t.head.name}'s traders came home with ${Math.round(got)} grain for wool and hides.`);
+    if (got) note(state, `${t.head.name}'s traders came home with ${Math.round(got)} grain's worth for wool and hides.`);
   }
 }
 // Shop work (Dustin 2026-12-04): one family to a shop, and only where the headman's shop stands. A hand makes `rate`
@@ -671,7 +677,7 @@ export function stepTribe(state) {
     state.duesLast = got;
   }
 
-  if (s === 1) carryOut(state);
+  carryOut(state);   // traders go out every season (Dustin 2026-12-04), winter at half load
 
   // home work: the plainest goods are made at the hearth from the family's own wood and hides
   for (const f of state.families) homeMade(f, s);
