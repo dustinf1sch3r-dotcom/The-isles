@@ -74,7 +74,7 @@ export function buyBuilding(type, families, treasury, price, spareOf) {
   treasury.grain -= q.grain;
   for (const { f, key, q: n } of q.from) {
     f.store[key] -= n;
-    f.store['wheat:1'] = (f.store['wheat:1'] || 0) + n * price(key);
+    f.store['wheat:1'] = (f.store['wheat:1'] || 0) + Math.round(n * price(key));
   }
   return null;
 }
@@ -117,7 +117,7 @@ export function leaveLonghouse(families, price) {
     if (grain > spare) ok = false;
     if (!ok) continue;
     for (const [k, n] of Object.entries(OWN_HOUSE)) f.store[k] = Math.max(0, (f.store[k] || 0) - n);
-    f.store['wheat:1'] -= grain;
+    f.store['wheat:1'] -= Math.ceil(grain);
     f.house = 'own';
     moved.push(f);
   }

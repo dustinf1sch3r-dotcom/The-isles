@@ -73,10 +73,22 @@ export const REEVE_AT = 600;
 // ---- store interface ----
 export const storeOf = f => f.store;
 export const has = (f, g) => f.store[g] || 0;
-export function give(f, g, n) { if (n > 0) f.store[g] = (f.store[g] || 0) + n; }
+// Whole pieces only (Dustin 2026-12-04): a store holds whole numbers. What is part made or part used is kept in
+// f.frac[g] (0 to 1): giving fills it and moves each whole piece into the store; taking uses it up first, then opens
+// whole pieces from the store and keeps what is left of the last one.
+export function give(f, g, n) {
+  if (!(n > 0)) return;
+  const fr = f.frac ||= {}, t = (fr[g] || 0) + n, w = Math.floor(t + 1e-9);
+  if (w) f.store[g] = (f.store[g] || 0) + w;
+  fr[g] = t - w; if (fr[g] < 1e-9) delete fr[g];
+}
 export function take(f, g, n) {
-  const t = Math.max(0, Math.min(n, f.store[g] || 0));
-  if (t) { f.store[g] -= t; if (f.store[g] < 1e-6) delete f.store[g]; }
+  if (!(n > 0)) return 0;
+  const fr = f.frac ||= {}, part = fr[g] || 0, inStore = Math.floor((f.store[g] || 0) + 1e-9);
+  const t = Math.min(n, part + inStore);
+  if (t <= part) { fr[g] = part - t; }
+  else { const w = Math.ceil(t - part - 1e-9); f.store[g] = inStore - w; fr[g] = part + w - t; if (f.store[g] <= 0) delete f.store[g]; }
+  if (fr[g] < 1e-9) delete fr[g];
   return t;
 }
 export const worthOf = (state, g) => (state.market && state.market.price ? state.market.price(g) : PRICE[g] ?? 1);
@@ -247,7 +259,7 @@ export function shopTier(f) {
 function workShop(state, f) {
   const sh = SHOPS[f.prof], out = {};
   // f.shop: what the shop made this season, what it could make (skilled hands, good tools, stuff enough) and why less
-  const could = workOf(f) * sh.rate * 1.3, why = [];
+  const could = Math.floor((f.part?.made || 0) + workOf(f) * sh.rate * 1.3 + 1e-9), why = [];
   f.shop = { made: 0, could, why, good: keyOf(sh.kind, shopTier(f)) };
   if (shopsOf(state, sh.shop) < 1) { why.push('the shop is not raised yet'); return out; }
   if (clanOf(state, f)?.protest) { why.push('their clan has stopped work'); return out; }
@@ -272,12 +284,15 @@ function workShop(state, f) {
     why.push(`they had no ${no.join(' or ')} and none to buy`); f.why?.push(`no ${no.join(' or ')} for the ${sh.shop}`); return out; }
   const short = Object.keys(sh.uses).filter(g => n < want * 0.98 && has(f, g) / sh.uses[g] <= n + 1e-9);
   if (short.length) why.push(`they ran short of ${short.map(g => g.split(':')[0]).join(' and ')}`);
-  f.shop.made = n;
+  // only whole pieces leave the shop: work on a piece not yet done carries to next season (Dustin 2026-12-04)
   for (const g in sh.uses) take(f, g, n * sh.uses[g]);
-  out[keyOf(sh.kind, shopTier(f))] = n;
-  for (const g in sh.also || {}) out[g] = n * sh.also[g];
+  const part = f.part ||= {}, whole = (k, x) => { const t = (part[k] || 0) + x, w = Math.floor(t + 1e-9); part[k] = t - w; return w; };
+  const key = keyOf(sh.kind, shopTier(f)), made = whole('made', n);
+  f.shop.made = made;
+  if (made) out[key] = made;
+  for (const g in sh.also || {}) { const a = whole(g, n * sh.also[g]); if (a) out[g] = a; }
   const toll = BUILDINGS[sh.shop].toll || 0;
-  for (const g in out) { give(f, g, out[g] * (1 - toll)); give(state.treasury, g, out[g] * toll); }
+  for (const g in out) { const t = whole('toll:' + g, out[g] * toll); give(f, g, out[g] - t); if (t) give(state.treasury, g, t); }
   return out;
 }
 
@@ -414,9 +429,7 @@ export function stepTribe(state) {
     const cl = n * CLOTH_WEAR / 4;
     f.clad = cl ? take(f, 'clothing:1', cl) / cl : 1;
     // what is not eaten spoils a little (milk and fish fast)
-    for (const g of ['dairy:1', 'fish:1']) if (has(f, g)) f.store[g] *= 0.5;
-    if (has(f, 'meat:1')) f.store['meat:1'] *= 0.85;
-    if (has(f, 'wheat:1')) f.store['wheat:1'] *= 0.98;
+    for (const [g, k] of [['dairy:1', 0.5], ['fish:1', 0.5], ['meat:1', 0.15], ['wheat:1', 0.02]]) take(f, g, has(f, g) * k);
     // hunger kills (a season's share of a year's hunger deaths)
     if (f.fed < 0.8) for (const i of [0, 4, 3, 1, 2]) f.bands[i] -= binom(rng, f.bands[i], (0.8 - f.fed) * 0.12);
   }

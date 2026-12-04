@@ -124,8 +124,8 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
   // a shop family: what it made last season of what it could, and why less (Dustin 2026-12-04)
   function shopRow(f) {
     const w = f.shop; if (!SHOPS[f.prof] || !w) return '';
-    const n = x => x >= 10 ? Math.round(x) : x.toFixed(1);
-    const why = w.made < w.could * 0.95 && w.why.length ? w.why.map((r, i) => `<div class="ln dim">${i ? 'and' : 'Less, as'} ${esc(r)}</div>`).join('') : '';
+    const n = x => Math.floor(x);
+    const why = w.made < w.could && w.why.length ? w.why.map((r, i) => `<div class="ln dim">${i ? 'and' : 'Less, as'} ${esc(r)}</div>`).join('') : '';
     return `<div class="row"><span class="g"><b class="lbl">${esc(cap(SHOPS[f.prof].shop))}</b> made ${n(w.made)} ${esc(TIER_NAME(w.good))} this season, of ${n(w.could)} it could</span></div>${why}`;
   }
   function houseRow(f) {

@@ -31,5 +31,5 @@ const poor = { house: 'longhouse', size: 5, store: { 'wheat:1': 12 } }, rich = {
 ok(longhouseGloom(poor) < 0 && longhouseGloom({ house: 'own' }) === 0, 'longhouse costs happiness');
 ok(longhouseRoom([{ type: 'longhouse' }], [poor, rich]) === 4, 'longhouse roofs six families');
 const mv = leaveLonghouse([poor, rich], price);
-ok(mv.length === 1 && rich.house === 'own' && poor.house === 'longhouse' && rich.store['wheat:1'] === 32.5, 'the family with means builds its own house and leaves');
+ok(mv.length === 1 && rich.house === 'own' && poor.house === 'longhouse' && rich.store['wheat:1'] === 32, 'the family with means builds its own house and leaves');
 process.exit(bad ? 1 : 0);
