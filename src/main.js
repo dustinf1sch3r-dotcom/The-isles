@@ -1172,7 +1172,7 @@ function loadSlot(n) {
   const d = readSlot(n);
   if (!d) return false;
   try { localStorage.setItem(SAVE, JSON.stringify(d.sim)); if (d.tribe) localStorage.setItem('isles2.tribe', d.tribe); else localStorage.removeItem('isles2.tribe'); } catch (e) { return false; }
-  location.search = '?seed=' + d.sim.seed + (d.sim.site != null ? '&site=' + d.sim.site : '');
+  location.search = '?seed=' + d.sim.seed + (d.sim.site != null ? '&site=' + d.sim.site : '') + ['revamp', 'view'].filter(k => params.get(k)).map(k => `&${k}=${params.get(k)}`).join('');   // stay in the same game mode
   return true;
 }
 // great events stop the clock, if the player wishes it
@@ -1257,7 +1257,7 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
         tr.state.treasury.store['wheat:1'] = t.grain;
         for (const [g, n] of Object.entries(BUILDINGS[mode].cost)) noteWant(tr.state, g, n);   // the headman's buying counts in the market (Dustin 2026-12-04)
         for (const b of st0.buildings.slice(before)) { b.paid = true; b.lord = 'headman'; (tr.state.buildings ||= []).push({ type: b.type, tile: b.tile, built: !!b.built }); }
-        tr.save?.();
+        tr.save?.(); if (tr.open) tr.refresh?.();
       }
     }
     refreshWorks(); refreshFields(); saveSim(); refresh();

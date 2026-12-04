@@ -12,7 +12,7 @@
 //   state.market          optional { price(good), settle(state) }; settle runs each season after work and before
 //                         eating, in place of the plain swap below (localSwap), which stands in until the market exists.
 import { makeRng } from '../rand.js';
-import { makeMarket, baseWorth } from './market.js';
+import { makeMarket, baseWorth, setCraftWorth } from './market.js';
 import { happinessFromGoods, parseKey, keyOf, USE } from './goods.js';
 import { BUILDINGS, longhouseGloom, leaveLonghouse, longhouseRoom, OWN_HOUSE } from './buildings.js';
 
@@ -36,7 +36,7 @@ export const PROFS = {
   farmer:     { name: 'Farmers',     makes: { 'wheat:1': [0, 0, 16, 0] } },   // 16 a hand (was 12; Dustin 2026-12-04: a surplus to feed the trades)
   herder:     { name: 'Herders',     makes: { 'dairy:1': [1.7, 1.7, 1.1, 0.5], 'meat:1': [0.4, 0.4, 1.2, 0.5], hides: [0, 0, 0.3, 0.05], wool: [0, 2, 0.5, 0] } },
   fisher:     { name: 'Fishers',     makes: { 'fish:1': [2.4, 2.8, 2.2, 0.9] } },
-  hunter:     { name: 'Hunters',     makes: { 'meat:1': [1.7, 1.5, 2.0, 1.1], hides: [0.25, 0.2, 0.35, 0.2] } },
+  hunter:     { name: 'Hunters',     makes: { 'meat:1': [1.7, 1.5, 2.0, 1.1], hides: [0.5, 0.4, 0.7, 0.4] } },
   woodcutter: { name: 'Woodcutters', makes: { wood: [5, 3, 5, 6] } },
   potter:     { name: 'Potters',     makes: { 'pottery:1': [1.2, 1.4, 1.2, 0.5] } },
   tanner:     { name: 'Hide-workers', makes: { 'clothing:1': [0.5, 0.5, 0.5, 0.6] } },
@@ -61,6 +61,15 @@ export const SHOPS = {
   forgesmith:  { name: 'Forge smiths',  shop: 'smithy',     kind: 'tools',     rate: 0.3,  uses: { stone: 0.5, wood: 2 }, also: { 'lighting:2': 0.5 } },
   chandler:    { name: 'Chandlers',     shop: 'chandler',   kind: 'lighting',  rate: 0.8,  uses: { 'meat:1': 0.5, wood: 0.2 } },
 };
+// A shop's ware is worth its stuff plus a hand's season (what a farmer's hand grows, a quarter of a year's harvest) over
+// what a hand makes in it, more for the finer tiers (each a half again on the last). Dustin 2026-12-04.
+export const HAND_SEASON = 10;   // a skilled hand's season, worth two and a half times a farmer's (Dustin 2026-12-04: food cheap beside craft work)
+setCraftWorth(key => {
+  const { kind, tier } = parseKey(key);
+  const sh = Object.values(SHOPS).find(x => x.kind === kind && !x.hire); if (!sh || !tier || tier < 2) return null;
+  const stuff = Object.entries(sh.uses).reduce((a, [g, n]) => a + n * baseWorth(g), 0);
+  return (stuff + HAND_SEASON / sh.rate) * Math.pow(1.5, tier - 2);
+});
 for (const k in SHOPS) PROFS[k] = { name: SHOPS[k].name, makes: {}, shop: SHOPS[k].shop };
 export const PROF_KEYS = Object.keys(PROFS);
 export const CLAN_FOCUS = 0.6, CLAN_BONUS = 0.15;       // a clan with 60% of its hands at one craft makes 15% more of it
@@ -271,7 +280,7 @@ export function linkTreasury(state) {
 export function setProfession(state, f, prof) {
   if (!PROFS[prof] || f.prof === prof) return false;
   if (SHOPS[prof] && !shopFree(state, prof)) return false;
-  f.prof = prof; f.skill = Math.min(f.skill, RETRAIN);
+  f.prof = prof; f.skill = Math.min(f.skill, RETRAIN); f.lean = 0; f.part = {}; f.shop = null;
   return true;
 }
 
@@ -319,11 +328,11 @@ function workShop(state, f) {
   // season's eating) and take back bread, cheese or the butcher's cuts; the shop keeps HIRE_FEE of what it makes
   const brought = [];
   if (sh.hire) {
-    const g = sh.hire, need = Math.ceil(want * sh.uses[g]);
+    const g = sh.hire, need = Math.ceil(want * sh.uses[g] - has(f, g));
     let got = 0;
     for (const c of state.families) {
       if (c === f || got >= need) continue;
-      const q = Math.floor(Math.min(need - got, has(c, g) - folkOf(c) * EAT * (g === 'wheat:1' ? 4 : 1)));   // grain comes once a year: a year's bread kept back
+      const q = Math.floor(Math.min(need - got, has(c, g) - (EATS.includes(g) ? folkOf(c) * EAT * (g === 'wheat:1' ? 4 : 1) : 0)));   // grain comes once a year: a year's bread kept back
       if (q > 0) { give(f, g, take(c, g, q)); brought.push({ c, q }); got += q; }
     }
   }
@@ -331,7 +340,7 @@ function workShop(state, f) {
   const wares = () => Object.keys(f.store).filter(k => parseKey(k).kind === sh.kind && k !== 'wheat:1' || (sh.also && sh.also[k] !== undefined));
   const purse = g => (g === 'wheat:1' ? 0 : Math.max(0, has(f, 'wheat:1') - folkOf(f) * EAT * 2)) + wares().reduce((a, k) => a + has(f, k) * worthOf(state, k), 0);
   for (const g in sh.uses) {
-    noteWant(state, g, want * sh.uses[g]);
+    noteWant(state, g, want * sh.uses[g] - has(f, g));   // only what it lacks
     for (const s of state.families) {
       const lack = Math.ceil(want * sh.uses[g] - has(f, g));
       if (lack <= 0) break;
@@ -347,7 +356,8 @@ function workShop(state, f) {
   }
   let n = want;
   for (const g in sh.uses) n = Math.min(n, has(f, g) / sh.uses[g]);
-  if (n <= 0.01) { if (want <= 0.01) { why.push('they have no hands to spare'); return out; }
+  const giveBack = () => { for (const b of brought) give(b.c, sh.hire, take(f, sh.hire, b.q)); };   // nothing made: the hired goods go home
+  if (n <= 0.01) { giveBack(); if (want <= 0.01) { why.push('they have no hands to spare'); return out; }
     const no = Object.keys(sh.uses).filter(g => has(f, g) < want * sh.uses[g]).map(g => g.split(':')[0]);
     why.push(`they had no ${no.join(' or ')} and none to buy`); const who = [...new Set(Object.keys(sh.uses).filter(g => has(f, g) < want * sh.uses[g]).map(g => DIG[g]).filter(Boolean))]; if (who.length) why.push(`set a family to work as ${who.join(' or ')}`); f.why?.push(`no ${no.join(' or ')} for the ${sh.shop}`); return out; }
   const short = Object.keys(sh.uses).filter(g => n < want * 0.98 && has(f, g) / sh.uses[g] <= n + 1e-9);
@@ -363,7 +373,7 @@ function workShop(state, f) {
   for (const g in out) { const t = whole('toll:' + g, out[g] * toll); give(f, g, out[g] - t); if (t) give(state.treasury, g, t); }
   if (brought.length) {                                   // the hired work goes home, less the fee; raw goods not used go back
     const all = brought.reduce((a, b) => a + b.q, 0), used = Math.min(all, n * sh.uses[sh.hire]), left = all - used;
-    const mine = key in out ? out[key] - Math.floor(out[key] * toll) : 0;
+    const mine = key in out ? Math.floor((out[key] - Math.floor(out[key] * toll)) * used / Math.max(used, n * sh.uses[sh.hire])) : 0;   // only the customers' part
     // the fee: HIRE_FEE, or more (up to HIRE_MAX) when that would not feed the shop's family a season and its firewood
     const fee = Math.min(HIRE_MAX, Math.max(HIRE_FEE, (folkOf(f) * EAT * 1.3 - foodOf(f) + mine) > 0 ? (folkOf(f) * EAT * 1.3) / Math.max(1, mine) : 0));
     const back = Math.floor(mine * (1 - fee));
@@ -484,13 +494,6 @@ function buyFood(state) {
         if (q > 0) { give(f, g, take(c, g, q)); need -= q; }
       }
     }
-    // forced to change (Dustin 2026-12-04): a trade that cannot feed its family a year long is given up for the land
-    f.lean = need > folkOf(f) * EAT * 0.5 ? (f.lean || 0) + 1 : 0;
-    if (f.lean >= 4) {
-      const to = worthOf(state, 'wood') * 5 > worthOf(state, 'wheat:1') * 4 ? 'woodcutter' : 'farmer';
-      note(state, `${f.head.name}'s family could not live as ${PROFS[f.prof].name.toLowerCase()} and has taken up ${to === 'farmer' ? 'farming' : 'woodcutting'}.`);
-      f.prof = to; f.skill = Math.min(f.skill, RETRAIN); f.lean = 0;
-    }
     if (need > 0 && !paidAny) f.unsold = goods.length ? goods.map(k => k.split(':')[0]).slice(0, 2).join(' or ') : 'nothing to sell';
   }
 }
@@ -568,6 +571,15 @@ export function stepTribe(state) {
     let ate = 0;
     for (const g of EATS) ate += take(f, g, need - ate);
     f.fed = need ? ate / need : 1;
+    // forced to change (Dustin 2026-12-04): a family that grows no food and goes hungry a year long gives its trade up for the land
+    if (!FOOD_PROFS.includes(f.prof)) {
+      f.lean = f.fed < 0.8 ? (f.lean || 0) + 1 : 0;
+      if (f.lean >= 4) {
+        const to = worthOf(state, 'wood') * 5 > worthOf(state, 'wheat:1') * 4 ? 'woodcutter' : 'farmer';
+        note(state, `${f.head.name}'s family could not live as ${PROFS[f.prof].name.toLowerCase()} and has taken up ${to === 'farmer' ? 'farming' : 'woodcutting'}.`);
+        f.prof = to; f.skill = Math.min(f.skill, RETRAIN); f.lean = 0; f.part = {}; f.shop = null;
+      }
+    }
     const wood = n * FIREWOOD[s];
     f.warm = wood ? take(f, 'wood', wood) / wood : 1;
     const cl = n * CLOTH_WEAR / 4;
