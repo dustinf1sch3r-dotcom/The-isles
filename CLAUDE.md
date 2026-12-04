@@ -144,6 +144,7 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   then not saved in sim.revamp, only in isles2.tribe), sets `rv.headman.name` from the family head, and on a fall calls families.js
   `headmanFalls` (the family heir by `headDies`; an emptied household passes to the biggest family of his clan, else the tribe), whose
   { name, rel } names the heir in the banner. The top bar 'Headman's store' reads `rv.treasury`.
+- `src/revamp/beasts.js` encounter art (Dustin 2026-12-04): deer, boar, wolf, bear, bare pony, three bandits (club, spear, axe) in the headman's 64x76 cells, 4 walk frames; camp and den 128x96 stills (BIG_FOOT). encounters.js draws them at the headman's scale (`HS`), one atlas a kind; still no depth test (a beast behind a house shows over it). Mockup: proto/beasts/.
 - Houses (Dustin 2026-12-04): four tiers, blocks.js `houseItems(tier, x, y, rot, tint)`: 1 bare mud under turf, 2 unwashed daub with
   corner posts under thatch (both wood chimneys; wall `style` 'mud' / 'plain' in paintLongWall/paintGable), 3 TODAY'S COTTAGE
   (`cottageKind(14, 9, tint, true)`, never change it) with a stone chimney, 4 the cottage a storey taller on its plinth under tile,
