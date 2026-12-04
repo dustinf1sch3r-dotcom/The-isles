@@ -11,6 +11,7 @@ import { woodUI } from './woodui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { revampFamilies } from './revamp/hook.js';
+import { landLimits } from './revamp/land.js';
 import { houseTier, noteWant, tribeFolk, tribeBar } from './revamp/families.js';
 import { SOIL_YIELD } from './homeland.js';
 import { makeFolk } from './folk.js';
@@ -110,7 +111,7 @@ const sellersOf = st => st.families.filter(f => f.id !== st.headman);
 let rvWoundKey = null;   // the headman's wound and line as last saved (main loop)
 // the home fields as the tribe's land (src/revamp/land.js): each plot with its soil's yield, on the home map
 const tribePlots = () => sim.settlements[0].plots.map(p => ({ id: p.id, acres: p.tiles.length, soil: homeWorld.soil ? p.tiles.reduce((a, t) => a + SOIL_YIELD[homeWorld.soil[t]], 0) / p.tiles.length : 1 }));
-const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind], plots: tribePlots, saveAll: () => saveSim() })) : null;
+const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind], plots: tribePlots, land: landLimits(homeWorld), saveAll: () => saveSim() })) : null;
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
 const freshGame = !sim; // a new game waits, paused, until the player sets the clock going (Dustin 2026-12-02)

@@ -82,9 +82,10 @@ export const PROTEST = 25, LEAVE = 12, OVERTHROW = 20;   // loyalty lines: clan 
 export const CLASSES = ['peasant', 'townsfolk', 'wealthy', 'noble'];
 export const CLASS_AT = [0, 60, 200];                    // wealth (grain worth a head) to rise to each class
 export const REEVE_AT = 600;
+export const START_MIN = 60;                            // a new tribe has at least this many folk (before the headman's own)
 // Land (Dustin 2026-12-04, balance): the land feeds only so many hands at each land work. Past LAND[work] hands
 // tribe-wide, each hand brings in less (cap / hands), so the tribe levels off at what its land can feed. Hands a start
-// begins with: farm ~10 farm hands; the caps let a farm start reach ~600-900 by year 100. state.land overrides (fields).
+// begins with: farm ~10 farm hands; the caps let a farm start reach ~600-900 by year 100. state.land overrides: on a region map, land.js landLimits from the ground round home.
 export const LAND = { farm:  { farmer: 260, herder: 70, hunter: 35, fisher: 25, woodcutter: 90 },
                       fish:  { farmer: 110, herder: 45, hunter: 25, fisher: 130, woodcutter: 70 },
                       band:  { farmer: 80, herder: 70, hunter: 80, fisher: 15, woodcutter: 60 } };
@@ -264,6 +265,17 @@ export function newTribe(seed, kind = 'farm') {
       if (i === 0) clan.head = f.id;
     }
     k += 2;
+  }
+  // every start has its woodcutters and, where it keeps beasts, tanners; and about 70 folk (a small roll was left
+  // at 48 with neither, and grew slowly for twenty years: fishing seed 5)
+  for (const need of kind === 'band' ? ['woodcutter'] : ['woodcutter', 'tanner']) {
+    if (state.families.some(f => f.prof === need)) continue;
+    const by = {}; for (const f of state.families) by[f.prof] = (by[f.prof] || 0) + 1;
+    const f = [...state.families].reverse().find(f => f.id !== state.clans[0].head && by[f.prof] > 1 && !state.clans.some(c => c.head === f.id));
+    if (f) f.prof = need;
+  }
+  for (let i = 0; folkOf({ bands: state.families.reduce((a, f) => a.map((n, j) => n + f.bands[j]), [0, 0, 0, 0, 0]) }) < START_MIN; i++) {
+    const f = state.families[i % state.families.length]; f.bands[2] += 1; give(f, 'wheat:1', 3); give(f, 'wood', 2);
   }
   // the player's family heads the first clan and the tribe
   state.headman = state.clans[0].head; state.headClan = state.clans[0].id;

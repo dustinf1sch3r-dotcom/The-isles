@@ -153,3 +153,32 @@ export function landMood(state, f) {
   return h;
 }
 export const headmanOwns = state => fieldsOf(state, 'headman').length + (headmanFamily(state) ? fieldsOf(state, state.headman).length : 0);
+
+// ---- how many hands the land round home feeds at each land work (Dustin 2026-12-04) ----
+// From the home map: farmers one hand per PLOUGH_TILES 3 tiles of ploughable ground (soil weighted, no woods, water,
+// crags or moor) within PLOUGH_REACH tiles of the village; herders from moor and the open grass beyond the plough;
+// hunters and woodcutters from the woods, fishers from open water (sea, lake) and rivers, all within ROAM tiles.
+// A world without soil (the old map) gives null: families.js keeps its fixed LAND numbers.
+export const PLOUGH_REACH = 16, ROAM = 24, PLOUGH_TILES = 3;
+export const LAND_RATE = { moor: 1 / 6, grass: 1 / 14, woodHunt: 1 / 4, moorHunt: 1 / 40, wood: 1 / 1.5, water: 1 / 8, river: 1 / 10 };
+export const LAND_MIN = { farmer: 10, herder: 25, hunter: 10, fisher: 0, woodcutter: 20 };
+const SOIL_X = [1, 1.25, 0.75, 0.5];    // homeland.js SOIL_YIELD
+export function landLimits(w) {
+  if (!w || !w.soil) return null;
+  const N = w.N, cx = w.village.x / w.TILE, cy = w.village.y / w.TILE, R = LAND_RATE;
+  let plough = 0, ring = 0, moor = 0, wood = 0, water = 0, river = 0;
+  for (let i = 0; i < N * N; i++) {
+    const d2 = (i % N + 0.5 - cx) ** 2 + (Math.floor(i / N) + 0.5 - cy) ** 2; if (d2 > ROAM * ROAM) continue;
+    const t = w.tiles[i];
+    if (t === 1) { if (w.wkind[i] === 3) river++; else water++; }
+    else if (t === 2) wood++;
+    else if (w.rock[i]) continue;
+    else if (w.moor[i]) moor++;
+    else if (d2 <= PLOUGH_REACH * PLOUGH_REACH) plough += SOIL_X[w.soil[i]] ?? 1;
+    else ring++;
+  }
+  const n = (v, p) => Math.max(LAND_MIN[p], Math.round(v));
+  return { farmer: n(plough / PLOUGH_TILES, 'farmer'), herder: n(moor * R.moor + ring * R.grass, 'herder'),
+    hunter: n(wood * R.woodHunt + moor * R.moorHunt, 'hunter'), fisher: n(water * R.water + river * R.river, 'fisher'),
+    woodcutter: n(wood * R.wood, 'woodcutter') };
+}
