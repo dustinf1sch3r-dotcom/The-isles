@@ -408,6 +408,25 @@ function yearEnd(state) {
   if (!state.reeve && tribeFolk(state) >= REEVE_AT) { state.reeve = true; note(state, 'The tribe is large enough to need a reeve.'); }
 }
 
+// The headman falls out in the land (revamp.js onHeadmanFalls): his family's head dies and the heir takes over by the
+// family rule (headDies); a household left empty passes the headship as the season's step would (biggest family of
+// his clan, else of the tribe). Returns { was, name, rel } for the banner, rel 'son', 'daughter' or 'kinsman'.
+export function headmanFalls(state) {
+  const f = headmanFamily(state);
+  if (!f) return null;
+  const was = f.head.name;
+  headDies(state, f);
+  if (folkOf(f) > 0) return { was, name: f.head.name, rel: f.head.male ? 'son' : 'daughter' };
+  state.families = state.families.filter(g => g !== f);
+  const kin = state.families.filter(g => g.clan === f.clan), pool = kin.length ? kin : state.families;
+  if (!pool.length) { endGame(state, 'The tribe is no more.'); return { was, name: null, rel: null }; }
+  const h = pool.reduce((a, g) => (folkOf(g) > folkOf(a) ? g : a), pool[0]);
+  for (const g in f.store) give(h, g, f.store[g]);
+  state.headman = h.id; state.headClan = h.clan;
+  note(state, `${was} is dead and his household gone. ${h.head.name}, of his kin, is headman now.`, true);
+  return { was, name: h.head.name, rel: 'kinsman' };
+}
+
 function headDies(state, f) {
   const was = f.head.name, b = f.bands;
   const band = b[2] > 0 ? 2 : b[3] > 0 ? 3 : b[1] > 0 ? 1 : b[4] > 0 ? 4 : -1;

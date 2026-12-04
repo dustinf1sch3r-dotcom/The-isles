@@ -197,7 +197,7 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
   }
 
   const enc = makeEncounters(THREE, root, { L, RN, OFF, TILE, idx, seed: g.seed * 31 + site, vil, man, wy, banner, getSim, saved: (saved && saved.enc) || {}, walkTo, vilSight: VILLAGE_SIGHT });
-  const treasury = enc.state;   // rv.treasury.meat, .grain
+  const treasury = enc.state;   // rv.treasury.meat, .grain: a view on the headman family's store once main.js links the tribe (linkTribe)
   let face = 1;
   function update(dt, camera, show) {
     root.visible = show;
@@ -242,6 +242,14 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
   const headman = { get name() { return enc.state.name; }, set name(n) { enc.state.name = n; },
     get heirs() { return enc.state.heirs; }, get gen() { return enc.state.heirs + 1; } };
   const onHeadmanFalls = cb => enc.onFalls(cb);
+  // the families sim (hook.js revampFamilies) holds the headman's store and his line: meat and grain go to his family's
+  // store, his name is the family head's, and when he falls the family's heir takes over
+  function linkTribe(tr) {
+    if (!tr) return;
+    enc.setPurse(tr.purse);
+    if (tr.headName) headman.name = tr.headName;
+    return onHeadmanFalls(() => tr.falls());
+  }
   const deliver = st => enc.deliver(st && st.store);
-  return { fogAt, headman, onHeadmanFalls, deliver, update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
+  return { fogAt, headman, onHeadmanFalls, linkTribe, deliver, update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
 }
