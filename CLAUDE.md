@@ -155,6 +155,11 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   (HOUSE_WORTH, the tiers' costs) counts in `wealthOf`, so in class. withHome gives 'housing:<tier>'. main.js refreshHouses draws the
   families' houses (by id, nearest the plaza first) at their tier, a house going up as an addFrame by `f.build`; only as many homes
   (and footpaths, cottagesOf) as families with a house of their own (Dustin 2026-12-04).
+- Shop work (Dustin 2026-12-04): families.js `SHOPS` adds a profession per shop (baker, weaver, dairyman, butcher, kilner,
+  joiner, glassblower, forgesmith, chandler), one family to a shop and only once the headman's shop is raised (`shopFree`,
+  `state.buildings` with `built`, synced by main.js before each tribe step; the panel lists only free shops). `workShop` buys the
+  lacking inputs (`uses`) from other families with grain, makes at `shopTier(f)` by skill (<0.4, <0.8, else best of the shop's
+  tiers) and gives the headman BUILDINGS' toll. Diggers: quarryman (stone), claydigger (clay), sanddigger (sand); herders give wool.
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the

@@ -1253,7 +1253,7 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
       const t = { grain: tr.state.treasury.store['wheat:1'] || 0 };
       if (buyBuilding(mode, tr.state.families, t, g => tr.price(g)) === null) {
         tr.state.treasury.store['wheat:1'] = t.grain;
-        for (const b of st0.buildings.slice(before)) { b.paid = true; b.lord = 'headman'; (tr.state.buildings ||= []).push({ type: b.type, tile: b.tile }); }
+        for (const b of st0.buildings.slice(before)) { b.paid = true; b.lord = 'headman'; (tr.state.buildings ||= []).push({ type: b.type, tile: b.tile, built: !!b.built }); }
         tr.save?.();
       }
     }
@@ -1500,6 +1500,7 @@ let cardWas = 1;   // the speed to go on at once a card is answered
 function runSeasons(n, onClock = false) {
   const said = [];
   for (let k = 0; k < n; k++) { said.push(...(step(sim, homeWorld) || [])); }
+  { const tr = tribeOf(); if (tr) for (const b of tr.state.buildings || []) { const o = sim.settlements[0].buildings.find(x => x.tile === b.tile && x.type === b.type); b.built = !!o?.built; } }   // shops work once raised
   tribeOf()?.step(n); if (rv && tribeOn?.headName) rv.headman.name = tribeOn.headName;
   resyncLook();
   saveSim();

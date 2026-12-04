@@ -8,7 +8,7 @@ export const KEEP = 2;                      // seasons of own use a family keeps
 export const TRADER_SHARE = 0.2;            // a trader keeps a fifth of what he carries
 const TIER_X = [1, 1, 2.5, 6, 15];          // worth by tier
 const BASE = { wheat: 1, clothing: 6, dairy: 1.5, meat: 2, pottery: 3, furniture: 8, glass: 10, tools: 6,
-  lighting: 2, housing: 40, wood: 0.5, hides: 2, wool: 2, clay: 0.5, coin: COIN_WHEAT };
+  lighting: 2, housing: 40, wood: 0.5, hides: 2, wool: 2, clay: 0.5, stone: 0.8, sand: 0.3, tile: 2, coin: COIN_WHEAT };
 const DRIFT = 1 / 3, LOW = 0.4, HIGH = 3;
 
 const add = (f, k, n, fx) => fx?.give ? fx.give(f, k, n) : (f.store[k] = (f.store[k] || 0) + n);

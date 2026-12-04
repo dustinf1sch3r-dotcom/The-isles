@@ -13,8 +13,8 @@
 //                         eating, in place of the plain swap below (localSwap), which stands in until the market exists.
 import { makeRng } from '../rand.js';
 import { makeMarket } from './market.js';
-import { happinessFromGoods } from './goods.js';
-import { longhouseGloom, leaveLonghouse, longhouseRoom, OWN_HOUSE } from './buildings.js';
+import { happinessFromGoods, parseKey, keyOf } from './goods.js';
+import { BUILDINGS, longhouseGloom, leaveLonghouse, longhouseRoom, OWN_HOUSE } from './buildings.js';
 
 export const BANDS = ['Babes', 'Children', 'Grown', 'Older', 'Elders'];
 export const LABOUR = [0, 0.3, 1, 1, 0.3];
@@ -31,14 +31,34 @@ export const PRICE = { 'wheat:1': 1, 'fish:1': 1, 'meat:1': 1.2, 'dairy:1': 0.8,
 // What a hand of each profession makes a season (before skill, season and clan bonus).
 export const PROFS = {
   farmer:     { name: 'Farmers',     makes: { 'wheat:1': [0, 0, 12, 0] } },
-  herder:     { name: 'Herders',     makes: { 'dairy:1': [1.7, 1.7, 1.1, 0.5], 'meat:1': [0.4, 0.4, 1.2, 0.5], hides: [0, 0, 0.3, 0.05] } },
+  herder:     { name: 'Herders',     makes: { 'dairy:1': [1.7, 1.7, 1.1, 0.5], 'meat:1': [0.4, 0.4, 1.2, 0.5], hides: [0, 0, 0.3, 0.05], wool: [0, 0.8, 0.2, 0] } },
   fisher:     { name: 'Fishers',     makes: { 'fish:1': [2.4, 2.8, 2.2, 0.9] } },
   hunter:     { name: 'Hunters',     makes: { 'meat:1': [1.7, 1.5, 2.0, 1.1], hides: [0.25, 0.2, 0.35, 0.2] } },
   woodcutter: { name: 'Woodcutters', makes: { wood: [5, 3, 5, 6] } },
   potter:     { name: 'Potters',     makes: { 'pottery:1': [1.2, 1.4, 1.2, 0.5] } },
   tanner:     { name: 'Hide-workers', makes: { 'clothing:1': [0.5, 0.5, 0.5, 0.6] } },
   smith:      { name: 'Smiths',      makes: { 'tools:1': [0.35, 0.35, 0.35, 0.35] } },
+  // diggers (Dustin 2026-12-04: clay, sand and stone each their own work)
+  quarryman:  { name: 'Quarrymen',    makes: { stone: [3, 3.5, 3, 1] } },
+  claydigger: { name: 'Clay diggers', makes: { clay: [3, 3.5, 3, 0.5] } },
+  sanddigger: { name: 'Sand diggers', makes: { sand: [3, 3.5, 3, 1] } },
 };
+// Shop work (Dustin 2026-12-04): one family to a shop, and only where the headman's shop stands. A hand makes `rate`
+// a season (before skill and tools) from `uses` (each per piece made) out of the family's own store, buying what it lacks
+// from other families. Its skill sets the tier: the shop's lowest below 0.4, the next below 0.8, the best above.
+// The headman takes the shop's toll (BUILDINGS[shop].toll) of what is made. `also`: made besides, per piece.
+export const SHOPS = {
+  baker:       { name: 'Bakers',        shop: 'bakehouse',  kind: 'wheat',     rate: 4,    uses: { 'wheat:1': 1.2, wood: 0.2 } },
+  weaver:      { name: 'Weavers',       shop: 'weaver',     kind: 'clothing',  rate: 0.4,  uses: { wool: 2 } },
+  dairyman:    { name: 'Cheesemakers',  shop: 'dairy',      kind: 'dairy',     rate: 1.5,  uses: { 'dairy:1': 2, wood: 0.1 } },
+  butcher:     { name: 'Butchers',      shop: 'butcher',    kind: 'meat',      rate: 1.5,  uses: { 'meat:1': 1.1 } },
+  kilner:      { name: 'Kiln potters',  shop: 'kiln',       kind: 'pottery',   rate: 0.8,  uses: { clay: 2, wood: 1 }, also: { tile: 0.5 } },
+  joiner:      { name: 'Joiners',       shop: 'joiner',     kind: 'furniture', rate: 0.25, uses: { wood: 3 } },
+  glassblower: { name: 'Glassblowers',  shop: 'glasshouse', kind: 'glass',     rate: 0.2,  uses: { sand: 2, wood: 2 } },
+  forgesmith:  { name: 'Forge smiths',  shop: 'smithy',     kind: 'tools',     rate: 0.3,  uses: { stone: 0.5, wood: 2 }, also: { 'lighting:2': 0.5 } },
+  chandler:    { name: 'Chandlers',     shop: 'chandler',   kind: 'lighting',  rate: 0.8,  uses: { 'meat:1': 0.5, wood: 0.2 } },
+};
+for (const k in SHOPS) PROFS[k] = { name: SHOPS[k].name, makes: {}, shop: SHOPS[k].shop };
 export const PROF_KEYS = Object.keys(PROFS);
 export const CLAN_FOCUS = 0.6, CLAN_BONUS = 0.15;       // a clan with 60% of its hands at one craft makes 15% more of it
 export const RETRAIN = 0.2;                              // skill a family keeps when moved to a new work
@@ -209,8 +229,46 @@ export function newTribe(seed, kind = 'farm') {
 // The player sets a family's work. A family keeps its skill only in its own work: a new one starts over (RETRAIN).
 export function setProfession(state, f, prof) {
   if (!PROFS[prof] || f.prof === prof) return false;
+  if (SHOPS[prof] && !shopFree(state, prof)) return false;
   f.prof = prof; f.skill = Math.min(f.skill, RETRAIN);
   return true;
+}
+
+// Shops the headman has raised (state.buildings, kept built by main.js), and whether one is free for a new family.
+export const shopsOf = (state, type) => (state.buildings || []).filter(b => b.type === type && b.built !== false).length;
+export const shopFree = (state, prof) => shopsOf(state, SHOPS[prof].shop) > state.families.filter(f => f.prof === prof).length;
+// The tier a shop family makes, by its skill, within what the shop can make.
+export function shopTier(f) {
+  const sh = SHOPS[f.prof]; if (!sh) return 0;
+  const tiers = BUILDINGS[sh.shop].makes.map(parseKey).filter(p => p.kind === sh.kind && p.tier).map(p => p.tier).sort();
+  return tiers[Math.min(tiers.length - 1, f.skill < 0.4 ? 0 : f.skill < 0.8 ? 1 : 2)];
+}
+// One season at a shop: buy the lacking stuff from other families with grain, make, pay the toll.
+function workShop(state, f) {
+  const sh = SHOPS[f.prof], out = {};
+  if (shopsOf(state, sh.shop) < 1 || clanOf(state, f)?.protest) return out;
+  const want = workOf(f) * sh.rate * (0.7 + 0.6 * f.skill) * (f.toolX ?? 1);
+  for (const g in sh.uses) {                              // buy what is lacking with grain (a baker bakes his own)
+    if (g === 'wheat:1') continue;
+    for (const s of state.families) {
+      const lack = want * sh.uses[g] - has(f, g);
+      if (lack <= 0.01) break;
+      if (s === f) continue;
+      const keep = g === 'wood' ? folkOf(s) * 1.6 : FOODS.includes(g) ? folkOf(s) * EAT * 2 : 0;
+      const q = Math.min(lack, Math.max(0, has(s, g) - keep),
+        Math.max(0, has(f, 'wheat:1') - folkOf(f) * EAT * 2 - (g === 'wheat:1' ? want * sh.uses[g] : 0)) / worthOf(state, g));
+      if (q > 0.01) { give(s, 'wheat:1', take(f, 'wheat:1', q * worthOf(state, g))); give(f, g, take(s, g, q)); }
+    }
+  }
+  let n = want;
+  for (const g in sh.uses) n = Math.min(n, has(f, g) / sh.uses[g]);
+  if (n <= 0.01) { f.why?.push(`no ${Object.keys(sh.uses).filter(g => has(f, g) < want * sh.uses[g]).join(' or ')} for the ${sh.shop}`); return out; }
+  for (const g in sh.uses) take(f, g, n * sh.uses[g]);
+  out[keyOf(sh.kind, shopTier(f))] = n;
+  for (const g in sh.also || {}) out[g] = n * sh.also[g];
+  const toll = BUILDINGS[sh.shop].toll || 0;
+  for (const g in out) { give(f, g, out[g] * (1 - toll)); give(state.treasury, g, out[g] * toll); }
+  return out;
 }
 
 // What share of a clan's hands work at each profession, and the clan's focus (its biggest, if 60%+).
@@ -307,10 +365,10 @@ export function stepTribe(state) {
 
   // work: each family at its profession, unless its clan has stopped work in protest
   for (const f of state.families) {
-    const y = yieldOf(state, f, s);
+    const y = SHOPS[f.prof] ? workShop(state, f) : yieldOf(state, f, s);
     f.made = y;
     f.idle = !!clanOf(state, f)?.protest;
-    for (const g in y) give(f, g, y[g]);
+    if (!SHOPS[f.prof]) for (const g in y) give(f, g, y[g]);
     // tools wear; without tools a family works at 3/4
     const tw = workOf(f) * 0.025;
     f.toolX = has(f, 'tools:1') >= tw ? 1 : 0.75;

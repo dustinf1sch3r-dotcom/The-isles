@@ -32,4 +32,23 @@ for (const kind of ['farm', 'fish', 'band']) for (const seed of [1, 2, 3]) {
 { const s = F.newTribe(1, 'farm'); const f = s.families[1]; f.cls = 2; f.tier = 3; F.give(f, 'wheat:1', 2000); F.stepTribe(s); ok(!f.build, 'the wealthy do not build stone and tile');
   F.grantNobility(s, f); F.stepTribe(s); ok(f.build && f.build.tier === 4, 'a noble family builds in stone and tile'); }
 { const s = run(3, 'farm', 20); const l = F.loadTribe(F.saveTribe(s)); ok(l.families.every(f => f.house !== 'own' || f.tier >= 1), 'saves keep house tiers'); }
+// shops (Dustin 2026-12-04): one family to a shop, only once raised; inputs used, tier by skill, the headman's toll
+{ const s = F.newTribe(1, 'farm'); const [a, b, c] = s.families.slice(1);
+  ok(!F.setProfession(s, a, 'joiner'), 'no joiners without a joiner\'s shop');
+  s.buildings.push({ type: 'joiner', tile: 1, built: false }); ok(!F.setProfession(s, a, 'joiner'), 'nor while it is going up');
+  s.buildings[s.buildings.length - 1].built = true; ok(F.setProfession(s, a, 'joiner'), 'a family takes the joiner\'s shop');
+  ok(!F.setProfession(s, b, 'joiner'), 'one family to a shop');
+  const t0 = s.treasury.store['furniture:2'] || 0; F.stepTribe(s);
+  ok((a.made['furniture:2'] || 0) > 0, 'the joiners make furniture: ' + (a.made['furniture:2'] || 0).toFixed(2));
+  ok((s.treasury.store['furniture:2'] || 0) > t0, 'the headman takes his toll');
+  a.skill = 0.9; F.stepTribe(s); ok(F.shopTier(a) === 4 && (a.made['furniture:4'] || 0) > 0, 'a master makes the best tier');
+  for (const [t, p, k] of [['kiln', 'kilner', 'pottery:2'], ['glasshouse', 'glassblower', 'glass:2'], ['dairy', 'dairyman', 'dairy:2'], ['butcher', 'butcher', 'meat:2'], ['chandler', 'chandler', 'lighting:3'], ['bakehouse', 'baker', 'wheat:2'], ['weaver', 'weaver', 'clothing:2'], ['smithy', 'forgesmith', 'tools:2']]) {
+    const s2 = F.newTribe(2, 'farm'); s2.buildings.push({ type: t, tile: 1, built: true }); const f = s2.families[1];
+    F.setProfession(s2, f, p); f.skill = 0.1;
+    for (const g of ['clay', 'sand', 'wool', 'stone']) F.give(s2.families[2], g, 50);
+    for (const g of ['dairy:1', 'meat:1']) F.give(s2.families[2], g, 80);
+    F.give(f, 'wheat:1', 100); F.stepTribe(s2); if (s2.season !== 1) {} F.stepTribe(s2);
+    ok((f.made[k] || 0) > 0, `${t}: ${p} make ${k} (${(f.made[k] || 0).toFixed(2)})`); }
+  for (const p of ['quarryman', 'claydigger', 'sanddigger']) { const s3 = F.newTribe(1, 'farm'); F.setProfession(s3, s3.families[1], p); F.stepTribe(s3); ok(Object.values(s3.families[1].made)[0] > 0, p + ' dig'); }
+}
 process.exit(bad ? 1 : 0);
