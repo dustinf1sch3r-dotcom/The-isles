@@ -1723,7 +1723,10 @@ function frame() {
   // a building rises through the season: the drawing climbs from progress toward what this season's crew should add by the turn
   // (last season's gain, `raised`, or a full crew's share in the first), so the roof is laid before the building stands
   if (!choosing) { let moved = false; for (const b of sim.settlements[0].buildings || []) if (!b.built) {
-    const v = shownPeek ?? Math.min(1, (b.progress || 0) + (b.paid ? (b.raised || 1 / (BUILD_SEASONS[b.type] || 2)) : 0) * Math.min(1, acc / PERIOD));
+    // no crew last season: none is drawn working (a frame never climbs then drops back); winter goes at half the pace
+    const wk = q => (q === 3 ? 0.5 : 1), pace = wk(sim.season) / wk((sim.season + 3) % 4);
+    const gain = !b.paid ? 0 : b.crew == null ? wk(sim.season) / (BUILD_SEASONS[b.type] || 2) : b.crew > 0 ? (b.raised || 0) * pace : 0;
+    const v = shownPeek ?? Math.min(0.97, (b.progress || 0) + gain * Math.min(1, acc / PERIOD));
     if (Math.round(v * 40) !== Math.round((b.shown ?? -1) * 40)) moved = true;
     Object.defineProperty(b, 'shown', { value: v, writable: true, configurable: true, enumerable: false });
   } if (moved) refreshWorks(); }
