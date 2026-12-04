@@ -61,7 +61,7 @@ export const SHOPS = {
   joiner:      { name: 'Joiners',       shop: 'joiner',     kind: 'furniture', rate: 0.25, uses: { wood: 3 } },
   glassblower: { name: 'Glassblowers',  shop: 'glasshouse', kind: 'glass',     rate: 0.2,  uses: { sand: 2, wood: 2 } },
   forgesmith:  { name: 'Forge smiths',  shop: 'smithy',     kind: 'tools',     rate: 0.3,  uses: { stone: 0.5, wood: 2 }, also: { 'lighting:2': 0.5 } },
-  brewer:      { name: 'Brewers',       shop: 'brewhouse',  kind: 'drink',     rate: 3,    uses: { 'wheat:1': 1, wood: 0.2 } },   // ale (rule.js)
+  brewer:      { name: 'Brewers',       shop: 'brewhouse',  kind: 'drink',     rate: 1.5,  uses: { 'wheat:1': 1, wood: 0.2 } },   // ale (rule.js): dear, so brewing pays better than farming (Dustin 2026-12-04)
   chandler:    { name: 'Chandlers',     shop: 'chandler',   kind: 'lighting',  rate: 0.8,  uses: { 'meat:1': 0.5, wood: 0.2 } },
 };
 // A shop's ware is worth its stuff plus a hand's season (what a farmer's hand grows, a quarter of a year's harvest) over
@@ -74,7 +74,7 @@ setCraftWorth(key => {
   return (stuff + HAND_SEASON / sh.rate) * Math.pow(1.5, tier - 2);
 });
 for (const k in SHOPS) PROFS[k] = { name: SHOPS[k].name, makes: {}, shop: SHOPS[k].shop };
-PROFS.priest = { name: 'Priests', makes: {} };            // one family, fed by the offering (rule.js)
+PROFS.priest = { name: 'Priests', makes: {} };            // one family, fed by the headman each autumn (rule.js)
 export const PROF_KEYS = Object.keys(PROFS);
 export const CLAN_FOCUS = 0.6, CLAN_BONUS = 0.15;       // a clan with 60% of its hands at one craft makes 15% more of it
 export const RETRAIN = 0.2;                              // skill a family keeps when moved to a new work

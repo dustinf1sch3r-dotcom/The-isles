@@ -11,12 +11,12 @@
 import { familiesOf, folkOf, clanOf, headmanFamily, tribeFolk, give, take, has, noteWant, shopsOf, setDues,
   headDies, endGame, note } from './families.js';
 
-export const FEAST_GRAIN = 1, FEAST_MEAT = 0.3;          // a feast's food a head
+export const FEAST_GRAIN = 0.5, FEAST_MEAT = 0.3;        // a feast's food a head: grain, and meat as far as the store has it (Dustin 2026-12-04)
 export const FEAST_LIFT = 15, FEAST_FADE = 0.9;          // loyalty a feast lends, fading a season (felt some three years)
 export const NO_FEAST = -4, SLIGHT_FADE = 0.8;           // the harvest feast not held by winter
 export const ALE = 0.25, ALE_GOOD = 2, ALE_LACK = -4;    // ale a head drinks a season; happiness with and without
 export const GODS = 3, GODS_AT = 100;                    // worship: + with shrine and priest, - without past GODS_AT folk
-export const OFFERING = 0.03;                            // grain share each family gives the priest each autumn
+export const PRIEST_YEARS = 1;                           // the headman gives the priest's family a year of food each autumn (Dustin 2026-12-04)
 export const GRUMBLE = 45, REFUSE = 35, PROTEST = 25, RISE = 20;   // clan loyalty steps
 export const RISE_SEASONS = 4;                           // a whole year at or under RISE and the clan rises
 export const GIVE_DUES = 0.05, GIVE_GRAIN = 2, GIVE_LIFT = 25;     // giving in: dues lighter, grain a head, loyalty
@@ -30,8 +30,8 @@ const R = state => (state.rule ||= { feastYear: -1, card: null, lastFeast: null 
 const others = state => state.families.filter(f => f.id !== state.headman && folkOf(f) > 0);
 
 // ---- feasts ----
-// target: a clan (object or id) or 'tribe'. The food comes from the headman's store; meat lacking is made up in grain,
-// two for one. The food is eaten by the guests (given to their families).
+// target: a clan (object or id) or 'tribe'. The food comes from the headman's store: half a grain a head, and meat
+// as far as the store has it. The food is eaten by the guests (given to their families).
 function guests(state, target) {
   if (target === 'tribe') return state.families.filter(f => folkOf(f) > 0);
   const c = typeof target === 'object' ? target : state.clans.find(x => x.id === target);
@@ -41,7 +41,7 @@ export function feastCost(state, target) {
   const heads = guests(state, target).reduce((a, f) => a + folkOf(f), 0);
   const grain = Math.ceil(heads * FEAST_GRAIN), meat = Math.ceil(heads * FEAST_MEAT);
   const t = state.treasury, haveMeat = Math.floor(has(t, 'meat:1'));
-  const useMeat = Math.min(meat, haveMeat), allGrain = grain + (meat - useMeat) * 2;
+  const useMeat = Math.min(meat, haveMeat), allGrain = grain;
   return { heads, grain, meat, useMeat, allGrain, can: heads > 0 && has(t, 'wheat:1') >= allGrain };
 }
 export function feast(state, target) {
@@ -75,12 +75,19 @@ export function ruleSeason(state) {
     const got = take(f, 'drink:1', need); f.ale = got / need;
     if (got < need) noteWant(state, 'drink:1', need - got);
   }
-  // the offering: each autumn every family gives the priest's family a share of its grain
+  // the priest (Dustin 2026-12-04): each autumn the headman feeds the priest's family a year of food from his store.
+  // An empty shrine is taken up by the smallest farming family; a priest unfed leaves the gods unkept that year.
+  if (shopsOf(state, 'shrine') > 0 && !state.families.some(f => f.prof === 'priest')) {
+    const f = others(state).filter(f => f.prof === 'farmer').sort((a, b) => folkOf(a) - folkOf(b))[0];
+    if (f) { f.prof = 'priest'; f.skill = Math.min(f.skill, 0.2); f.lean = 0; f.part = {}; f.shop = null; note(state, `${f.head.name}'s family has taken up the shrine.`); }
+  }
   const priest = state.families.find(f => f.prof === 'priest');
   if (s === 2 && priest) {
-    let got = 0;
-    for (const f of state.families) if (f !== priest) got += take(f, 'wheat:1', Math.floor(has(f, 'wheat:1') * OFFERING));
-    give(priest, 'wheat:1', got); r.offering = got;
+    const want = Math.ceil(folkOf(priest) * 4 * PRIEST_YEARS);
+    const got = priest.id === state.headman ? want : take(state.treasury, 'wheat:1', want);
+    if (priest.id !== state.headman) give(priest, 'wheat:1', got);
+    r.offering = got; r.priestFed = got >= want - 0.5;
+    if (!r.priestFed) note(state, `Your store could not feed the priests: ${Math.floor(got)} grain of ${want}. The gods go unkept.`);
   }
   // fading
   for (const f of state.families) {
@@ -99,8 +106,8 @@ export function ruleSeason(state) {
 const stamp = state => state.year * 4 + state.season;
 
 export function worship(state) {
-  const shrine = shopsOf(state, 'shrine') > 0, priest = state.families.some(f => f.prof === 'priest');
-  return { shrine, priest, ok: shrine && priest, counts: tribeFolk(state) > GODS_AT };
+  const shrine = shopsOf(state, 'shrine') > 0, priest = state.families.some(f => f.prof === 'priest'), fed = R(state).priestFed !== false;
+  return { shrine, priest, fed, ok: shrine && priest && fed, counts: tribeFolk(state) > GODS_AT };
 }
 export function ruleMood(state, f) {
   let h = 0;
@@ -108,7 +115,7 @@ export function ruleMood(state, f) {
   // ale is missed once the tribe is past GODS_AT folk or has a brewhouse (a start is not punished for what it cannot have)
   if ((f.ale ?? 0) >= 0.99) { h += ALE_GOOD; f.why.push('has ale'); }
   else if (w.counts || shopsOf(state, 'brewhouse') > 0) { h += ALE_LACK * (1 - (f.ale || 0)); f.why.push('no ale'); }
-  if (w.ok) { h += GODS; f.why.push('keeps the gods'); } else if (w.counts) { h -= GODS; f.why.push(w.shrine ? 'no priest' : 'no shrine'); }
+  if (w.ok) { h += GODS; f.why.push('keeps the gods'); } else if (w.counts) { h -= GODS; f.why.push(!w.shrine ? 'no shrine' : !w.priest ? 'no priest' : 'priests unfed'); }
   return h;
 }
 export const rulePull = (state, f) => (f.feast || 0) + (f.slight || 0) + (f.favour || 0);

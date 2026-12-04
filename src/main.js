@@ -1570,10 +1570,10 @@ function runSeasons(n, onClock = false) {
   const said = [];
   for (let k = 0; k < n; k++) { said.push(...(step(sim, homeWorld) || [])); }
   syncShops();   // shops work once raised
-  const tlog = tribeOf()?.state.log, tlast = tlog && tlog[tlog.length - 1];
+  const tlog = tribeOf()?.state.log, tseen = new Set(tlog || []);
   tribeOf()?.step(n); if (rv && tribeOn?.headName) rv.headman.name = tribeOn.headName;
   // the clans' warnings (rule.js) as a banner: grumbling, refusing dues, laying down work, the missed harvest feast
-  if (tlog) { const fresh = tlog.slice(tlog.indexOf(tlast) + 1).filter(l => /grumbling|refuse to pay|laid down their work|No harvest feast/.test(l.text));
+  if (tlog) { const fresh = [...new Map(tlog.filter(l => !tseen.has(l) && /grumbling|refuse to pay|laid down their work|No harvest feast/.test(l.text)).map(l => [l.text, l])).values()];
     if (fresh.length) bars.banner('Word from the clans', fresh.map(l => l.text).join(' ')); }
   resyncLook();
   saveSim();

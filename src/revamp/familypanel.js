@@ -193,7 +193,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     const tc = feastCost(state, 'tribe'), w = worship(state);
     const costWords = c => `${c.allGrain} grain${c.useMeat ? `, ${c.useMeat} meat` : ''}`;
     h += `<div class="row"><span class="g">Harvest feast: ${feastHeld(state) ? 'held this year' : `<span class="red">not yet held</span>`}</span>
-      <button class="btn" data-act="feast" data-id="tribe" ${tc.can ? '' : 'disabled'} title="Feast the whole tribe from your store: ${costWords(tc)} (meat lacking is made up in grain, two for one). The folk look for a feast by winter.">Feast all (${tc.allGrain})</button></div>
+      <button class="btn" data-act="feast" data-id="tribe" ${tc.can ? '' : 'disabled'} title="Feast the whole tribe from your store: ${costWords(tc)} (half a grain a head, and meat as far as your store has it). The folk look for a feast by winter.">Feast all (${tc.allGrain})</button></div>
       <div class="ln dim">Worship: ${w.ok ? 'shrine and priest, the gods are kept' : !w.shrine ? 'no shrine raised' : 'a shrine, but no priest'}</div>`;
     const card = openRuleCard(state);
     if (card) h += `<div class="ln gold">Waiting on you: ${esc(card.title)}</div>`;
