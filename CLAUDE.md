@@ -8,7 +8,7 @@ You are the tribe's headman, inherited from your father; your child inherits aft
 they overthrow you (game over). The game centres on FAMILIES: individual -> family -> clan -> tribe -> nation (later).
 Design doc and phased roadmap: https://claude.ai/artifact/7k3gAdnwb2uEdpuHoBy5qA (Dustin 2026-12-03). The revamp is
 built behind `?revamp=1`; the old systems still in the code (see 'Legacy systems') run without it until replaced.
-Roadmap: 1 region, fog, headman (this branch); 2 families and clans with the family panel; 3 grain due, market, land;
+Roadmap: 1 region, fog, headman; 2 families and clans with the family panel; 3 grain due, market, land;
 4 needs and goods tiers; 5 loyalty and rule; 6 encounters and the horse; 7 satellites and trade; 8 town (reeve at 600,
 tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with stores and market) run in parallel threads.
 
@@ -169,6 +169,16 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   the shop's family). `sellWares` sells other wares for grain. `buyFood`: families that grow no food buy theirs first each season,
   paying in their goods at CRAFT_MARKUP (1.5) over the market price (no floor); `f.unsold` puts 'Short of food' in the panel. Clothing of any tier wears
   CLOTH_WEAR 0.5 a head a year; hide clothing sewn at home. Farmers 16 grain a hand (was 12; Dustin's pick, a surplus for the trades). Quarrymen a third of before. `noteWant`: house builders' and shops' asks count as market wants (state.demand), so raw goods have a price; prices run 0.1-10x worth for craft wares and raw stuff, 0.4-3x for food, tier 1 and wood; a non-hire shop's ware is worth its stuff plus HAND_SEASON (10 grain: food cheap beside craft work) a piece's work, x1.5 a tier (setCraftWorth); the headman's building buys (and refusals) too. A non-food family short of food 4 seasons running takes up farming (or woodcutting when wood is dear).
+- Land (Dustin 2026-12-04, phase 3): `src/revamp/land.js`. `state.fields` [{id (plot id), soil, owner null|family id|'headman', hands}]:
+  main.js `tribePlots` syncs the map's plots (new ones common; headless the tribe keeps a field per FIELD_HANDS 4 farmer hands).
+  `assignFields` each season: farmers to their own fields, then common (smallest families first), then others' (sharecropping);
+  hands with no room reap OVERFLOW 0.5. `reapFields` spreads a farmer's grain by soil and gives SHARE 0.5 of what sharecroppers reap
+  to the owner (the headman's half to `state.treasury`). `buyField` (price FIELD_PRICE_YEARS 4 x a field's year, panel's 'Buy a field'
+  from the treasury); `familiesBuy` each autumn: wealthy families with BUY_SPARE 1.25 prices of spare grain and goods (`spareWorth`).
+  Fields of any size (Dustin 2026-12-04): drag with the field tool (main.js `fieldDrag`, sim.js `rectPlot`/`layFieldRect`, 4-48 acres);
+  a field takes a hand per ACRES_A_HAND 3 acres (`handsFor`), price and yield follow; families buy the biggest they can afford (`biggestFor`).
+  `landMood`: sharecropping -5, common under a third -4 to families holding none. Map: boundary stones at an owned plot's corners
+  (art.js `drawStones`, drawFields `opts.owned`); a field's tap names owner and workers (hook.js `fieldWords`). Top bar folk = tribe's.
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the

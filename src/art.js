@@ -1040,6 +1040,8 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
   }
   if (coppices) for (const cp of coppices) drawCoppice(d, W, cp, season);
   if (pastures) for (const pa of pastures) drawPasture(d, W, pa, season);
+  // boundary stones (revamp land, Dustin 2026-12-04): a field someone holds has a grey stone at each outer corner
+  if (opts.owned && opts.owned.size) for (const p of plots) if (opts.owned.has(String(p.id))) drawStones(d, W, p, put, shade);
   g.putImageData(img, 0, 0);
   return c;
 }
@@ -1047,6 +1049,27 @@ export function drawFields(world, plots, season, c0, territory, coppices, pastur
 // One fine pixel of crop in the iso view. Rows every 2 world px (4 fine) along one tile axis; across a row:
 // trough, the face turned from the light, the crest, the face turned to it. The light comes from the screen's
 // left, which is world -x (west) and +y (south): rows along x show their +y face lit, rows along y their -x face.
+// A field's boundary stones: one at each outer corner of the plot, set in from the hedge, lit top-left with a shadow down-right.
+const STONE_PAL = [hex('#d4d0c4'), hex('#aaa699'), hex('#85816f'), hex('#5f5c4f')];
+function drawStones(d, W, p, put, shade) {
+  const R = RES, own = new Set(p.tiles), r = 1.7 * R, IN = 4.2;
+  for (const tile of p.tiles) {
+    const tx = tile % N, ty = Math.floor(tile / N);
+    for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      if (own.has(tile + dx) || own.has(tile + dy * N)) continue;   // only where both sides of the corner are open
+      const cx = ((tx + (dx > 0 ? 1 : 0)) * TILE - dx * IN) * R, cy = ((ty + (dy > 0 ? 1 : 0)) * TILE - dy * IN) * R;
+      for (let y = -r - 2; y <= r + 4; y++) for (let x = -r - 2; x <= r + 4; x++) {
+        const X = Math.round(cx + x), Y = Math.round(cy + y);
+        if (X < 0 || Y < 0 || X >= W || Y >= W) continue;
+        const i = (Y * W + X) * 4, q = Math.hypot(x / r, y / (r * 1.25)) + (hash(X, Y, 41) - 0.5) * 0.15;
+        if (q > 1) { if (Math.hypot((x - 2.5) / r, (y - 2.5) / (r * 1.25)) <= 1 && d[i + 3]) shade(i, 0.66); continue; }
+        const t = (x + y) / r;
+        const col = q > 0.85 ? STONE_PAL[3] : t < -0.7 ? STONE_PAL[0] : t < 0.3 ? STONE_PAL[1] : STONE_PAL[2];
+        put(i, col[0], col[1], col[2]);
+      }
+    }
+  }
+}
 function isoCrop(d, i, p, alongX, wx, wy, FX, FY, season, tones, row, fleck, hi, shift, reapedP, inside, stooks, plants) {
   const R = RES, v = alongX ? wy : wx, u = alongX ? wx : wy;
   const vf = Math.floor(v * R), uf = Math.floor(u * R);
