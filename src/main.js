@@ -105,6 +105,7 @@ function saveSim() { if (rv) sim.revamp = rv.save(); try { localStorage.setItem(
 let sim = loadSim();
 // revamp (families, behind ?revamp=1): the tribe steps beside the sim, its panel opens with V (src/revamp/hook.js)
 let tribeOn = null;
+let rvWoundKey = null;   // the headman's wound and line as last saved (main loop)
 // the home fields as the tribe's land (src/revamp/land.js): each plot with its soil's yield, on the home map
 const tribePlots = () => sim.settlements[0].plots.map(p => ({ id: p.id, acres: p.tiles.length, soil: homeWorld.soil ? p.tiles.reduce((a, t) => a + SOIL_YIELD[homeWorld.soil[t]], 0) / p.tiles.length : 1 }));
 const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind], plots: tribePlots, saveAll: () => saveSim() })) : null;
@@ -1865,7 +1866,9 @@ function frame() {
   if (rv) { const tr = rv.treasury, w = `${innerWidth < 1400 ? 'His store' : "Headman's store"}: ${tr.meat} meat, ${tr.grain} grain`;
     if (!rvStore) { rvStore = document.createElement('span'); rvStore.className = 'cell'; rvStore.title = "The headman's own store, kept by his family: what he hunts and takes"; const c = document.querySelector('.bar.top .cells'); if (c) c.append(rvStore); }
     if (rvStore.textContent !== w) rvStore.textContent = w;
-    rv.update(dt, camera, !choosing); if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }
+    rv.update(dt, camera, !choosing);
+    // a wound (or its healing) is saved at once, so a reload can't undo it
+    { const wk = (rv.treasury.wounded ? 1 : 0) + ':' + rv.headman.heirs; if (wk !== rvWoundKey) { if (rvWoundKey !== null) saveSim(); rvWoundKey = wk; } } if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }
   markLay.mesh.visible = marksShown() && markLay.any;
   if (rv && folk.avoid) { const m = rv.man, ride = rv.treasury.horse; Object.assign(folk.avoid, { x: m.x, y: m.y, w: ride ? 12 : 9, d: ride ? 26 : 24 }); }
   folk.update(D(), t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
