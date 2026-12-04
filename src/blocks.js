@@ -76,7 +76,7 @@ function paintLongWall(L, hW, front, salt, paintDoor = false, wash = 0, style = 
     // a tall house's windows sit in the middle of its bays, clear of the posts (and it has no braces to cross)
     const bays = []; for (let bx0 = 0; bx0 + bayW <= W; bx0 += bayW) bays.push(bx0 + Math.round((bayW - Math.round(4 * k)) / 2) + 1);
     const wins = style === 'mud' ? [] : H >= 24 * k && !style ? bays : front ? [Math.floor(W * 0.16), Math.floor(W * 0.68)] : [Math.floor(W * 0.16), Math.floor(W * 0.74)];
-    const tall = H >= 24 * k && !style, wy1 = Math.round(H * 0.5) + Math.round(3 * k);   // only tier 4 (wall 12+); today's cottages are untouched   // a tall house: a second row of windows below the rail
+    const tall = H >= 24 * k && !style, wy1 = Math.round(H * 0.5) + Math.round(3 * k), wyU = Math.round(H * 0.25 - 1.5 * k) + k;   // upper windows mid-storey, clear of the eaves   // only tier 4 (wall 12+); today's cottages are untouched   // a tall house: a second row of windows below the rail
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       let col = y < pw ? WALL_D : y < pw + Math.max(1, k >> 1) ? WALL_L : WALL;
       // daub: a soft mottle, a few cracks and stains
@@ -108,7 +108,7 @@ function paintLongWall(L, hW, front, salt, paintDoor = false, wash = 0, style = 
         col = (dx === 0 || dx === dw - 1 || dy === 0) ? DOOR_D : (dx % k === 0 ? sh(DOOR, -10) : dx % 2 ? DOOR : sh(DOOR, 8));
         if (k > 1 && (dy === Math.round(dh * 0.25) || dy === Math.round(dh * 0.75)) && dx > 0 && dx < dw - 2) col = hex('#2a2018');   // strap hinges
       }
-      for (const wx of wins) for (const w0 of tall ? (wx + ww > door - 2 && wx < door + dw + 2 ? [wy0] : [wy0, wy1]) : [wy0]) if (x >= wx - 1 && x < wx + ww + 1 && y >= w0 - 1 && y < w0 + wh + 1) {
+      for (const wx of wins) for (const w0 of tall ? (wx + ww > door - 2 && wx < door + dw + 2 ? [wyU] : [wyU, wy1]) : [wy0]) if (x >= wx - 1 && x < wx + ww + 1 && y >= w0 - 1 && y < w0 + wh + 1) {
         const ix = x - wx, iy = y - w0;
         if (ix < 0 || ix >= ww || iy < 0) col = POST_D;                       // the frame
         else if (iy >= wh) col = SILL;
@@ -145,7 +145,7 @@ function paintGable(D, hW, rise, salt, thatch, wash = 0, style = '') {
       if (gp) {   // a centre post up the end wall and a window either side of it, on both floors
         const gw = Math.round(4 * k), gh = Math.round(3 * k), mid = Math.floor(half);
         if (y >= wallTop && y < H - gp - pw && x >= mid - (pw >> 1) && x < mid + pw - (pw >> 1)) col = x === mid - (pw >> 1) ? POST : POST_D;
-        for (const gx of [mid - pw - 2 * k - gw, mid + pw + 2 * k]) for (const gy of [wallTop + Math.round(4 * k), wallTop + Math.round((H - wallTop) * 0.5) + Math.round(3 * k)])
+        for (const gx of [mid - pw - 2 * k - gw, mid + pw + 2 * k]) for (const gy of [wallTop + Math.round((H - wallTop) * 0.25 - 1.5 * k) + k, wallTop + Math.round((H - wallTop) * 0.5) + Math.round(3 * k)])
           if (x >= gx - 1 && x < gx + gw + 1 && y >= gy - 1 && y < gy + gh + 1) col = x < gx || x >= gx + gw || y < gy ? POST_D : y >= gy + gh ? SILL : GLASS;
       }
       if (style !== 'mud' && up > 3 * k && up < 6 * k && Math.abs(x + 0.5 - half) < 1.5 * k && Math.abs(x + 0.5 - half) > k * 0.6) col = GLASS;   // a vent under the ridge
