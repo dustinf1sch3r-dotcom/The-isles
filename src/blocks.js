@@ -933,42 +933,73 @@ function shopBodies(b, world, shop) {
     return out;
   }
   const pal = roof === 'thatch' ? ROOF_THATCH[b.tile % 3] : roof === 'slate' ? ROOF_SLATE : ROOF_TILE[b.tile % 3];
-  const [hx, hy] = at(dx, dy);
-  out.push({ x: hx, y: hy, rot: a, kind: { L, D, wall, rise, pal, thatch: roof === 'thatch', chimney: false, walls: walls === 'daub' ? undefined : walls, wash: 1 } });
-  if (shop === 'dairy') {           // churns and a cooling trough by the cool stone wall, a cheese shelf under a lean-to
-    for (const [x, y] of [[4, 4], [6.3, 4.6], [5, 6.6]]) { box(x, y, { L: 1.6, D: 1.6, H: 2.6, mat: 'staves', top: '#d8d0b8' }); box(x, y, { L: 0.5, D: 0.5, H: 1.4, z0: 2.6, mat: 'timber', shadow: false }); }
-    box(-4, 4, { L: 6, D: 1.8, H: 1.2, mat: 'stone', top: 'tubWater' });
-    box(-11, 2, { L: 3, D: 5, H: 3, mat: 'timber', top: '#8a8f94' });
-    for (const z of [0.8, 1.9]) box(-11, 2, { L: 2.4, D: 4, H: 0.7, z0: z, mat: '#e2c46a', shadow: false });
-  } else if (shop === 'butcher') {  // a carcass rail on two posts, a block and a salting tub
-    for (const x of [-1, 10]) box(x, 4, { L: 0.8, D: 0.8, H: 6.5, mat: 'timber' });
-    box(4.5, 4, { L: 11, D: 0.6, H: 0.6, z0: 6, mat: 'timber', shadow: false });
-    card(4.5, 4, { W: 10, H: 5.5, z0: 0.6, key: 'carcass', paint: paintCarcass });
-    box(-6, 6, { L: 2.2, D: 2.2, H: 2, mat: 'timber', top: '#8c5a40' });
-    box(-9.5, 5, { L: 2.6, D: 2.6, H: 1.8, mat: 'staves', top: '#e8e4dc' });
-  } else if (shop === 'kiln') {     // the beehive kiln, its stoke hole, a stack of pots and a clay heap
-    cone(8, -4, { r0: 5, r1: 1.6, H: 7, mat: 'clay', n: 14 });
-    box(8, 0.8, { L: 2, D: 0.6, H: 1.8, mat: 'soot', shadow: false });
-    for (const [x, y, r] of [[-1, 5, 1.4], [1.6, 5.3, 1.3], [0.3, 7.4, 1.4], [0.4, 6, 1.2]]) cone(x, y, { r0: r, r1: r * 0.6, H: r * 1.3, z0: x === 0.4 ? 1.8 : 0, mat: '#b8703e', n: 8 });
-    cone(-8, 6, { r0: 2.6, r1: 0.8, H: 1.4, mat: '#9a7a5a', n: 10 });
-  } else if (shop === 'joiner') {   // a sawpit with a log on trestles, stacked planks, a bench
-    box(5, 5, { L: 9, D: 3, H: 0.25, mat: '#3a2c20', shadow: false });
-    for (const x of [1.5, 8.5]) box(x, 5, { L: 0.8, D: 3.4, H: 1.5, mat: 'timber' });
-    box(5, 5, { L: 11, D: 1.4, H: 1.4, z0: 1.5, mat: 'timber', top: '#c8a676' });
-    for (let k = 0; k < 4; k++) box(-8, 4 + k * 0.1, { L: 8, D: 2.6, H: 0.45, z0: k * 0.45, mat: 'plank', top: '#c9a878', shadow: k === 0 });
-    box(-1, 8.5, { L: 4, D: 1.2, H: 1.6, mat: 'timber', top: '#b39a6c' });
-  } else if (shop === 'glasshouse') { // the round furnace, glowing at its mouths, a sand heap, cullet
+  const house = (x, y, k) => { const [X, Y] = at(x, y); out.push({ x: X, y: Y, rot: a, kind: { pal, thatch: roof === 'thatch', chimney: false, wash: 1, ...k } }); };
+  const thatch = ROOF_THATCH[(b.tile + 1) % 3];
+  // an open shed: four posts and a roof on them (a house kind of one-px walls lifted up)
+  const shed = (x, y, l, d, h, k = {}) => {
+    for (const [px, py] of [[-l / 2 + 0.5, -d / 2 + 0.5], [l / 2 - 0.5, -d / 2 + 0.5], [-l / 2 + 0.5, d / 2 - 0.5], [l / 2 - 0.5, d / 2 - 0.5]]) box(x + px, y + py, { L: 0.8, D: 0.8, H: h, mat: 'timber' });
+    house(x, y, { L: l, D: d, wall: 1, rise: Math.round(d * 0.45), lift: h - 1, walls: 'board', pal: thatch, thatch: true, ...k });
+  };
+  const chimney = (x, y, h, w = 2.2) => box(x, y, { L: w, D: w, H: h, mat: 'stone', top: 'soot' });
+  const barrel = (x, y, h = 2) => box(x, y, { L: 1.8, D: 1.8, H: h, mat: 'staves', top: '#6e5034' });
+  const logs = (x, y, n = 3, l = 5) => { for (let k = 0; k < n; k++) box(x, y + k * 1.1, { L: l, D: 1, H: 1, mat: 'timber', top: '#c8a676', shadow: k === 0 }); if (n > 1) box(x, y + 0.55, { L: l, D: 1, H: 1, z0: 1, mat: 'timber', top: '#c8a676', shadow: false }); };
+  const W = walls === 'daub' ? undefined : walls;
+  if (shop === 'dairy') {       // the cool stone dairy, a thatched byre lean-to, churns, the trough, cheeses on a shelf
+    house(dx, dy, { L, D, wall, rise, walls: W });
+    chimney(dx + 4, dy - 1, wall + rise + 2, 1.8);
+    for (const [x, y] of [[4, 4], [6.3, 4.6], [5, 6.6], [2.6, 6.2]]) { box(x, y, { L: 1.6, D: 1.6, H: 2.6, mat: 'staves', top: '#ece6d4' }); box(x, y, { L: 0.4, D: 0.4, H: 1.4, z0: 2.6, mat: 'timber', shadow: false }); }
+    box(-4, 4.5, { L: 6, D: 1.8, H: 1.2, mat: 'stone', top: 'tubWater' });
+    box(-12, 4.5, { L: 2.4, D: 4, H: 3, mat: 'timber', top: '#6e5a40' });
+    for (const z of [0.6, 1.7]) for (const y of [3.2, 4.6, 5.9]) cone(-12, y, { r0: 0.8, r1: 0.8, H: 0.7, z0: z, mat: '#e2c46a', n: 8 });
+  } else if (shop === 'butcher') { // half-timbered shop, an open shed in front with the sides hung under it, block, tub, a smoke-house
+    house(dx, dy, { L, D, wall, rise, walls: W, wash: 2 });
+    for (const x of [-0.5, 9.5]) box(x, 5.5, { L: 0.8, D: 0.8, H: 6.5, mat: 'timber' });
+    box(4.5, 5.5, { L: 10.8, D: 0.5, H: 0.5, z0: 6, mat: 'timber', shadow: false });
+    card(4.5, 5.5, { W: 9, H: 5.2, z0: 0.4, key: 'carcass', paint: paintCarcass });
+    box(-5, 6, { L: 2.2, D: 2.2, H: 2, mat: 'timber', top: '#8c5a40' });
+    box(-8.5, 5, { L: 2.6, D: 2.6, H: 1.8, mat: 'staves', top: '#e8e4dc' });
+    logs(-11, 2, 2, 4);
+  } else if (shop === 'kiln') {  // a clay workshop, two beehive kilns, a drying shed with ware on boards, clay heap and kindling
+    house(dx, dy, { L, D, wall, rise, walls: W });
+    cone(8, -5, { r0: 5, r1: 1.8, H: 7.5, mat: 'clay', n: 16 });
+    cone(8, -5, { r0: 1.8, r1: 1.2, H: 1.2, z0: 7.5, mat: 'soot', n: 10 });
+    box(8, 0.2, { L: 2, D: 0.6, H: 1.8, mat: 'soot', shadow: false });
+    box(3, 7, { L: 8, D: 2, H: 1.2, mat: 'plank', top: '#a8865a' });
+    for (const [x, r] of [[0.5, 0.9], [2.4, 0.8], [4.2, 1], [6, 0.75]]) cone(x, 7, { z0: 1.2, r0: r, r1: r * 0.55, H: r * 1.5, mat: '#b8703e', n: 8 });
+    cone(-10, 6, { r0: 2.8, r1: 0.9, H: 1.6, mat: '#9a7a5a', n: 10 });
+    logs(-5, 7, 2, 4);
+  } else if (shop === 'joiner') { // the shop, a long open shed over the sawpit, planks seasoning in a stack, a finished chest and stools
+    house(dx, dy, { L, D, wall, rise, walls: W });
+    box(8, 4.5, { L: 7, D: 2.2, H: 0.25, mat: '#2e241a', shadow: false });
+    for (const x of [5, 11]) box(x, 4.5, { L: 0.8, D: 3, H: 1.6, mat: 'timber' });
+    box(8, 4.5, { L: 9, D: 1.3, H: 1.3, z0: 1.6, mat: 'timber', top: '#c8a676' });
+    box(8, 4.5, { L: 0.3, D: 1.6, H: 3, z0: 2.9, mat: 'iron', shadow: false });   // the pit saw
+    for (let k = 0; k < 5; k++) box(-6, 5, { L: 9, D: 3, H: 0.4, z0: k * 0.65, mat: 'plank', top: '#c9a878', shadow: k === 0 });
+    for (let k = 0; k < 4; k++) box(-6 + (k - 1.5) * 2.6, 5, { L: 0.6, D: 3.2, H: 0.25, z0: k * 0.65 + 0.4, mat: 'timber', shadow: false });
+    box(1, 7.5, { L: 3, D: 2, H: 1.8, mat: 'plank', top: '#7a5a36' });
+    for (const x of [3.5, 5.2]) box(x, 8, { L: 1.2, D: 1.2, H: 1.3, mat: 'timber', top: '#b39a6c' });
+    logs(-14, 1, 3, 5);
+  } else if (shop === 'glasshouse') { // the hall, a tall cone over the furnace glowing at its arches, sand, ash and cullet
+    house(dx, dy, { L, D, wall, rise, walls: W });
     cone(9, -3, { r0: 4, r1: 3, H: 6, mat: 'stone', n: 14 });
     cone(9, -3, { r0: 3, r1: 1.2, H: 2, z0: 6, mat: 'soot', n: 12 });
     card(9, 1.05, { W: 2.4, H: 2, z0: 1, key: 'glowmouth', paint: paintGlow });
-    card(dx + 1, dy + D / 2 + 0.05, { W: 3, H: 4.5, key: 'glowdoor', paint: paintGlow });
-    cone(-8, 6, { r0: 2.8, r1: 0.8, H: 1.6, mat: '#d9c89a', n: 10 });
-    box(-3, 7, { L: 2, D: 2, H: 1.4, mat: 'staves', top: '#7fb0a0' });
-  } else if (shop === 'chandler') { // candles hung in rows on a rack, the tallow vat over a fire
-    for (const x of [0, 9]) box(x, 4, { L: 0.8, D: 0.8, H: 5, mat: 'timber' });
-    card(4.5, 4, { W: 8.6, H: 4.6, z0: 0.2, key: 'candles', paint: paintCandles });
-    box(-6, 6, { L: 3, D: 3, H: 2, mat: 'iron', top: '#e6dcb4' });
+    card(dx + 1, dy + D / 2 + 0.05, { W: 2.6, H: 4.5, key: 'glowdoor', paint: paintGlow });
+    cone(-9, 6, { r0: 2.8, r1: 0.8, H: 1.6, mat: '#d9c89a', n: 10 });
+    cone(-4.5, 7, { r0: 1.8, r1: 0.6, H: 1, mat: '#6a6660', n: 10 });
+    for (const [x, y, c] of [[1, 6, '#7fb0a0'], [2.4, 6.6, '#9cc4b0'], [1.6, 7.6, '#6e9e8a']]) box(x, y, { L: 1, D: 1, H: 0.8, mat: c, shadow: false });
+    logs(13, 4, 3, 5);
+    for (const x of [-1.5, 0]) box(x, 9, { L: 0.5, D: 0.5, H: 3.2, mat: 'iron', shadow: false });   // blowpipes leant on a rest
+    box(-0.7, 9, { L: 2.4, D: 0.5, H: 0.5, z0: 2.6, mat: 'timber', shadow: false });
+  } else if (shop === 'chandler') { // a narrow shop with a tall chimney, a lean-to with candle racks, the tallow vat on its fire
+    house(dx, dy, { L, D, wall, rise, walls: W });
+    chimney(dx + 3, dy - 1.5, wall + rise + 5, 2);
+    for (const x of [1, 10]) box(x, 5.5, { L: 0.8, D: 0.8, H: 5.2, mat: 'timber' });
+    box(5.5, 5.5, { L: 9.8, D: 0.5, H: 0.5, z0: 4.9, mat: 'timber', shadow: false });
+    card(5.5, 5.5, { W: 8.6, H: 4.6, z0: 0.3, key: 'candles', paint: paintCandles });
     box(-6, 6, { L: 3.6, D: 3.6, H: 0.5, mat: 'soot', shadow: false });
+    box(-6, 6, { L: 3, D: 3, H: 2.2, mat: 'iron', top: '#e6dcb4' });
+    barrel(-10, 4); barrel(-10, 6.4, 1.8);
   }
   return out;
 }
