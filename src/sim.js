@@ -1178,7 +1178,7 @@ function placeAt(st, world, x, y) {
   st.x = x; st.y = y; st.woods = a.woods; st.woods0 = a.woods; st.pasture = a.pasture;
 }
 
-export function newSim(seed, world, start = 'farm') {
+export function newSim(seed, world, start = 'farm', opt = {}) {   // opt.revamp: the families revamp's start (the windmill alone stands)
   const base = {
     x: 0, y: 0, woods: 0, pasture: 0, fields: [], plots: [], sown: 0, weather: 1,
     last: { births: 0, deaths: { age: 0, childbirth: 0, sickness: 0, hunger: 0, cold: 0 }, harvest: 0, fed: 1 },
@@ -1202,7 +1202,7 @@ export function newSim(seed, world, start = 'farm') {
   } else {
     st = { ...base, kind: 'village', name: 'The village', bands: [9, 14, 25, 14, 8],
       store: { grain: 180, fish: 0, meat: 0, milk: 0, wild: 0, ...mats(40, 6, 10, 70, 20) }, herd: 30, dockHands: world.dock ? 12 : 0,
-      houses: 19, pots: 10, windmill: 1, oldOven: 1 };
+      houses: 19, pots: 10, windmill: 1, oldOven: opt.revamp ? 0 : 1 };
     st.plots = startFields(world); st.fields = st.plots.flatMap(p => p.tiles);
     placeAt(st, world, world.village.x, world.village.y);
   }
