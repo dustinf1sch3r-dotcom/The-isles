@@ -5,6 +5,7 @@ import { PROFS, PROF_KEYS, tribeFolk, headmanFamily, tribeLoyalty, familiesOf, c
   setProfession, SHOPS, shopFree, priestFree, setDues, giveGift, CLAN_BONUS, houseTier, nextHouse, holdHouse, grantNobility, HOUSE_WORD, wealthOf, folkOf, CLASS_AT, CLASSES } from './families.js';
 import { P } from '../woodui.js';
 import { feast, feastCost, feastHeld, STEP_WORDS, stepOf, clanWhy, worship, openRuleCard } from './rule.js';
+import { liveSats, satsOf, satWords, sendFamilies, setOrder, removeOrder, giftTo, ORDER_GOODS, MAIN_WORKS, goodWord } from './satellites.js';
 import { bestCommon, buyField, fieldPrice, fieldsOf, commonShare, SHARE } from './land.js';
 
 const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
@@ -86,7 +87,8 @@ function loyalWhy(state, f) {
   return tipList('Drawing them to you', up, 'up') + tipList('Pulling them away', down, 'down') + '<div class="dim">Loyalty moves slowly toward their mood.</div>';
 }
 
-export function mountFamilyPanel(el, state, { onChange } = {}) {
+export function mountFamilyPanel(el, state, { onChange, places, landFor } = {}) {
+  let sending = null;   // the family whose 'Send to settle' row is open
   if (!styled) { const s = document.createElement('style'); s.textContent = CSS; document.head.appendChild(s); styled = true; }
   el.classList.add('fp');
   // a slow tooltip: shown after the pointer rests 3 s on a word that carries data-tip
@@ -113,17 +115,27 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
 
   el.addEventListener('click', e => {
     const b = e.target.closest('button[data-act]'); if (!b) return;
-    if (b.dataset.act === 'dues') setDues(state, Math.round((state.dues + Number(b.dataset.d)) * 100) / 100);
     const fam = () => state.families.find(f => f.id === Number(b.dataset.id));
+    if (b.dataset.act === 'dues') setDues(state, Math.round((state.dues + Number(b.dataset.d)) * 100) / 100);
     if (b.dataset.act === 'hold') { const f = fam(); if (f) holdHouse(f); }
     if (b.dataset.act === 'noble') { const f = fam(); if (f) grantNobility(state, f); }
     if (b.dataset.act === 'buyfield') buyField(state, bestCommon(state), 'headman');
     if (b.dataset.act === 'feast') feast(state, b.dataset.id === 'tribe' ? 'tribe' : Number(b.dataset.id));
+    const sat = () => satsOf(state).find(x => x.id === Number(b.dataset.sat));
+    if (b.dataset.act === 'settle') sending = sending === Number(b.dataset.id) ? null : Number(b.dataset.id);
+    if (b.dataset.act === 'go') {
+      const f = fam(), row = b.closest('.row'), list = places ? places() : [];
+      const pl = list.find(p => p.key === row.querySelector('[data-pick=place]').value), main = row.querySelector('[data-pick=main]').value;
+      if (f && pl) { const r = sendFamilies(state, [f], pl, main, landFor ? landFor(pl) : null); if (r.ok) sending = null; }
+    }
+    if (b.dataset.act === 'order') { const x = sat(), row = b.closest('.row'); if (x) setOrder(state, x, row.querySelector('[data-pick=good]').value, Number(row.querySelector('[data-pick=n]').value), row.querySelector('[data-pick=dir]').value); }
+    if (b.dataset.act === 'unorder') { const x = sat(); if (x) removeOrder(x, Number(b.dataset.i)); }
+    if (b.dataset.act === 'satgift') { const x = sat(); if (x) giftTo(state, x, 'wheat:1', 20); }
     if (b.dataset.act === 'gift') { const c = state.clans.find(c => c.id === Number(b.dataset.id)); if (c) giveGift(state, c, 'wheat:1', 10); }
     changed();
   });
   el.addEventListener('change', e => {
-    const s = e.target.closest('select[data-fam]'); if (!s) return;
+    const s = e.target.closest('select[data-fam]'); if (!s) return;   // (the send and order pickers wait for their button)
     const f = state.families.find(f => f.id === Number(s.dataset.fam));
     if (f) setProfession(state, f, s.value);
     changed();
@@ -169,6 +181,35 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     const per = Math.floor(wealthOf(state, f) / Math.max(1, folkOf(f))), next = (f.cls || 0) + 1;
     return `<b class="lbl">Worth</b> ${per} grain a head` + (next < CLASS_AT.length ? `, ${CLASSES[next]} at ${CLASS_AT[next]}` : '');
   }
+  // send a family to found a village of ours on known land (satellites.js)
+  const sel = (pick, opts) => `<span class="selw"><select class="btn" data-pick="${pick}">${opts}</select></span>`;
+  function settleRow(f, head) {
+    if (head || !places) return '';
+    if (sending !== f.id) return `<div class="row"><span class="g"></span><button class="btn" data-act="settle" data-id="${f.id}" title="Send this family to found a village of ours">Send to settle</button></div>`;
+    const list = places();
+    if (!list.length) return `<div class="row"><span class="g dim">No empty place known within reach.</span><button class="btn" data-act="settle" data-id="${f.id}">Stay</button></div>`;
+    return `<div class="row">${sel('place', list.map(p => `<option value="${esc(p.key)}">${esc(p.name)}, ${p.days} day${p.days === 1 ? '' : 's'}</option>`).join(''))}
+      ${sel('main', MAIN_WORKS.map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join(''))}
+      <button class="btn" data-act="go" data-id="${f.id}" title="They go, with all they hold, and live by the work chosen">Go</button></div>`;
+  }
+  // our villages: folk, main work, loyalty, standing orders and gifts
+  function villagesRows() {
+    const sats = liveSats(state).filter(x => !x.independent);
+    let h = `<h3>Villages</h3>`;
+    if (!sats.length) return h + `<div class="ln dim">None yet. Send a family to settle.</div>`;
+    for (const x of sats) {
+      const w = satWords(state, x);
+      h += `<div class="ln"><b class="lbl">${esc(w.name)}</b>, ${w.folk} folk, ${esc(w.main)}, ${esc(w.road)}</div>
+        <div class="row"><span class="g">${cap(w.loyal)}${w.leader ? `, led by ${esc(w.leader)}` : ''}</span>
+          <button class="btn" data-act="satgift" data-sat="${x.id}" title="Send 20 grain from your store as a gift; the porters eat on the road">Gift 20</button></div>`;
+      x.orders.forEach((o, i) => { h += `<div class="row ind"><span class="g dim">${esc(w.orders[i])}</span><button class="btn" data-act="unorder" data-sat="${x.id}" data-i="${i}" title="Stop this order">Stop</button></div>`; });
+      h += `<div class="row ind">${sel('n', [5, 10, 20, 40].map(n => `<option value="${n}">${n}</option>`).join(''))}
+        ${sel('good', ORDER_GOODS.map(g => `<option value="${g}">${esc(goodWord(g))}</option>`).join(''))}
+        ${sel('dir', '<option value="home">home</option><option value="out">out to them</option>')}
+        <button class="btn" data-act="order" data-sat="${x.id}" title="Each season, carried by porters fed by the sender (half in winter)">Order</button></div>`;
+    }
+    return h;
+  }
   function famRow(f, head) {
     const opts = PROF_KEYS.filter(k => k === f.prof || (k === 'priest' ? priestFree(state) : !SHOPS[k] || shopFree(state, k))).map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join('');
     const goods = Object.entries(f.store).filter(([, n]) => n >= 1).sort((a, b) => b[1] - a[1]).slice(0, 3)
@@ -181,7 +222,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
       <div class="ln"><span class="tip" data-tip="${esc(skillWhy(f))}"><b class="lbl">Skill</b> ${skillWord(f.skill)}</span>&ensp;<span class="tip" data-tip="${esc(moodWhy(f))}"><b class="lbl">Mood</b> ${happyWord(f.happy)}</span>&ensp;<span class="tip" data-tip="${esc(loyalWhy(state, f))}"><b class="lbl">Loyalty</b> ${loyalWord(f.loyal)}</span></div>
       <div class="ln dim">${wealthLine(f)}</div>
       ${f.unsold ? `<div class="ln red">${f.unsold === 'nothing to sell' ? 'Short of food, and nothing more to trade for it' : `Short of food: nobody will take their ${esc(f.unsold)}`}</div>` : ''}${shopRow(f)}${landRow(f)}${houseRow(f)}
-      <div class="ln dim"><b class="lbl">Store</b> ${goods}</div></div>`;
+      <div class="ln dim"><b class="lbl">Store</b> ${goods}</div>${settleRow(f, head)}</div>`;
   }
 
   function refresh() {
@@ -215,6 +256,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
       if (foc.prof) h += `<div class="ln dim">Mostly ${esc(PROFS[foc.prof].name)}: works ${fracWord(CLAN_BONUS)} better</div>`;
       for (const f of familiesOf(state, c)) h += famRow(f, f.id === head?.id);
     }
+    h += villagesRows();
     h += `<h3>Of late</h3>`;
     const log = state.log.slice(-6).reverse();
     if (!log.length) h += `<div class="ln dim">Nothing of note yet.</div>`;
