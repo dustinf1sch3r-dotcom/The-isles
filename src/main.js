@@ -1447,7 +1447,7 @@ function pastureWords(p) {
 let cardWas = 1;   // the speed to go on at once a card is answered
 function runSeasons(n, onClock = false) {
   const said = [];
-  for (let k = 0; k < n; k++) { if (rv) rv.deliver(sim.settlements[0]); said.push(...(step(sim, homeWorld) || [])); }
+  for (let k = 0; k < n; k++) { said.push(...(step(sim, homeWorld) || [])); }
   tribeOf()?.step(n);
   resyncLook();
   saveSim();
