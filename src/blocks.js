@@ -425,30 +425,75 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
     }
     if (shadows) { const ring = []; for (let i = 0; i < 12; i++) ring.push(at(r0, i / 12 * Math.PI * 2, 0)); shadows.push(throwShadow(ring, z1 + capH * 0.6)); }
   }
-  // a timber frame being raised: corner and wall posts, then the wall plate, then rafters to a ridge pole, by progress 0..1
+  // a building being raised, by progress 0..1 (Dustin 2026-12-04): the plot pegged and corded, a stone sill laid,
+  // the timber frame stood up, walls filled in between the posts, then rafters and the roof laid up from the eaves.
+  // Scaffold poles and a plank walk stand along the long sides while the work is above head height. Snow lies on
+  // whatever faces up (sills, plates, planks, rafters) through the usual 'thing' patch; an open frame holds none inside.
+  const ROOFS = {};
   function addFrame(b, it) {
-    const { x, y, rot = 0, L, D, H, progress = 0, rise = D * 0.5 } = it, c = Math.cos(rot), s = Math.sin(rot);
-    const box = (lx, ly, w, d, h, z0 = 0, r = rot) => addBox(b, { x: x + c * lx - s * ly, y: y + s * lx + c * ly, rot: r, L: w, D: d, H: h, z0, mat: 'timber', shadow: false });
-    const hL = L / 2, hD = D / 2, ph = Math.min(1, progress * 2);
-    const posts = [];
-    for (let lx = -hL; lx <= hL + 0.01; lx += Math.max(3, L / Math.round(L / 5))) posts.push([lx, -hD], [lx, hD]);
-    posts.forEach(([lx, ly], i) => { if (i / posts.length <= ph + 0.01) box(lx, ly, 0.8, 0.8, H * Math.min(1, ph * 1.5)); });
-    if (progress > 0.4) { box(0, -hD, L, 0.8, 0.8, H); box(0, hD, L, 0.8, 0.8, H); box(-hL, 0, 0.8, D, 0.8, H); box(hL, 0, 0.8, D, 0.8, H); }
-    if (progress > 0.6) {
-      const k = Math.min(1, (progress - 0.6) / 0.35), slope = Math.hypot(hD, rise), ang = Math.atan2(rise, hD);
-      for (let lx = -hL; lx <= -hL + L * k + 0.01; lx += 3) for (const sg of [1, -1]) {
-        // a rafter: a thin box tilted up to the ridge
-        const p0 = [lx, sg * hD, H], g0 = new THREE.BoxGeometry(0.7, slope, 0.7);
-        const m = new THREE.Matrix4().makeRotationX(sg * ang).premultiply(new THREE.Matrix4().makeRotationZ(-rot)).setPosition(x + c * lx - s * (sg * hD / 2), wy(y + s * lx + c * (sg * hD / 2)), H + rise / 2);
-        g0.applyMatrix4(m); pushGeo(b, g0);
-      }
-      if (progress > 0.8) box(0, 0, L, 0.8, 0.8, H + rise);
+    const { x, y, rot = 0, L, D, H, progress = 0, rise = D * 0.5, wall = '#c2ad84', roof = 'thatch' } = it, c = Math.cos(rot), s = Math.sin(rot);
+    const box = (lx, ly, w, d, h, z0 = 0, mat = 'timber', top) => addBox(b, { x: x + c * lx - s * ly, y: y + s * lx + c * ly, rot, L: w, D: d, H: h, z0, mat, top, shadow: false });
+    const k = (a, z) => Math.max(0, Math.min(1, (progress - a) / (z - a)));
+    const hL = L / 2, hD = D / 2, p = progress, SILL = 1.2;
+    const fnd = k(0.04, 0.22), frm = k(0.22, 0.48), wal = k(0.48, 0.78), raf = k(0.78, 0.86), rf = k(0.86, 1);
+    // pegs at the corners and cord between, till the frame stands
+    for (const [lx, ly] of [[-hL, -hD], [hL, -hD], [hL, hD], [-hL, hD]]) box(lx, ly, 0.5, 0.5, 2.2);
+    if (frm < 1) { box(0, -hD, L, 0.15, 0.15, 1.6, '#d8cfae'); box(0, hD, L, 0.15, 0.15, 1.6, '#d8cfae'); box(-hL, 0, 0.15, D, 0.15, 1.6, '#d8cfae'); box(hL, 0, 0.15, D, 0.15, 1.6, '#d8cfae'); }
+    // the sill: dressed stone laid round the walls' line
+    if (fnd > 0) { const h = SILL * fnd; box(0, -hD, L + 1, 1.2, h, 0, 'stone'); box(0, hD, L + 1, 1.2, h, 0, 'stone'); box(-hL, 0, 1.2, D - 1.2, h, 0, 'stone'); box(hL, 0, 1.2, D - 1.2, h, 0, 'stone'); }
+    // posts, then the wall plate once they all stand
+    const step = Math.max(3, L / Math.round(L / 5)), posts = [];
+    for (let lx = -hL; lx <= hL + 0.01; lx += step) posts.push([lx, -hD], [lx, hD]);
+    const nE = Math.max(2, Math.round(D / 4)); for (let i = 1; i < nE; i++) posts.push([-hL, -hD + i * D / nE], [hL, -hD + i * D / nE]);
+    const PH = H - SILL;
+    if (frm > 0) posts.forEach(([lx, ly], i) => { const t = Math.max(0, Math.min(1, frm * 1.6 - i / posts.length * 0.6)); if (t > 0) box(lx, ly, 0.8, 0.8, PH * t, SILL); });
+    if (frm >= 1) { box(0, -hD, L + 0.8, 0.9, 0.8, H); box(0, hD, L + 0.8, 0.9, 0.8, H); box(-hL, 0, 0.9, D, 0.8, H); box(hL, 0, 0.9, D, 0.8, H); }
+    // walls filled in course by course between the posts (wattle and daub, or stone), the near side last
+    if (wal > 0) {
+      const far = Math.min(1, wal * 1.5), near = Math.max(0, wal * 1.5 - 0.5), mat = it.stone ? 'stone' : wall;
+      if (far > 0) { box(0, -hD, L - 0.4, 0.6, PH * far, SILL, mat); box(-hL, 0, 0.6, D - 0.4, PH * far, SILL, mat); }
+      if (near > 0) { box(0, hD, L - 0.4, 0.6, PH * near, SILL, mat); box(hL, 0, 0.6, D - 0.4, PH * near, SILL, mat); }
+    }
+    // rafters climbing along, the ridge pole, then the roof laid up from the eaves on both sides
+    const slope = Math.hypot(hD, rise), ang = Math.atan2(rise, hD);
+    const tilted = (lx, ly, w, len, th, z, sg, mat) => {
+      const g0 = new THREE.BoxGeometry(w, len, th);
+      const m = new THREE.Matrix4().makeRotationX(sg * ang).premultiply(new THREE.Matrix4().makeRotationZ(-rot)).setPosition(x + c * lx - s * ly, wy(y + s * lx + c * ly), z);
+      g0.applyMatrix4(m); pushGeo(b, g0, mat);
+    };
+    if (raf > 0) {
+      for (let lx = -hL; lx <= -hL + L * raf + 0.01; lx += 3) for (const sg of [1, -1]) tilted(lx, sg * hD / 2, 0.7, slope, 0.7, H + rise / 2, sg, 'timber');
+      if (raf >= 1) box(0, 0, L, 0.8, 0.8, H + rise);
+    }
+    if (rf > 0) for (const sg of [1, -1]) {
+      const q = Math.min(1, rf * (sg > 0 ? 1.4 : 1.8)), len = slope * q;  // the far side is laid first
+      tilted(0, sg * (hD - hD * q / 2), L + 1, len + 0.6, 0.5, H + 0.4 + rise * q / 2, sg, ROOFS[roof] || (ROOFS[roof] = atlas.rect(48, 24, paintRoof(roof === 'tile' ? ROOF_TILE[0] : ROOF_THATCH[0], roof !== 'tile', 7, true))));
+    }
+    // scaffold along both long sides: poles and a plank walk at the height the work has reached
+    const workZ = rf > 0.9 ? 0 : raf > 0 || rf > 0 ? H - 1 : wal > 0 ? SILL + PH * Math.min(1, wal * 1.5) - 1.5 : frm >= 0.6 ? H - 2 : 0;
+    if (workZ > 2.5) for (const sg of [1, -1]) {
+      const ly = sg * (hD + 2.2);
+      for (let lx = -hL; lx <= hL + 0.01; lx += Math.max(4, L / Math.round(L / 6))) box(lx, ly, 0.5, 0.5, workZ + 2.5);
+      box(0, ly - sg * 0.8, L + 1, 2, 0.3, workZ, 'plank');
+      box(0, ly, L + 1, 0.3, 0.3, workZ + 2.2);   // the guard rail
+    }
+    if (workZ > 2.5) { // a ladder up to the walk at the east end
+      const lx = hL + 1.6;
+      box(lx, hD + 1.2, 0.3, 0.3, workZ + 2); box(lx, hD + 2.6, 0.3, 0.3, workZ + 2);
+      for (let z = 1; z < workZ + 1.5; z += 1.3) box(lx, hD + 1.9, 0.25, 1.6, 0.2, z);
     }
   }
-  function pushGeo(b, g) {
-    const R = matRect('timber'), [u0, v0, u1, v1] = R.uv(), p = g.toNonIndexed(), P = p.attributes.position.array, Nn = p.attributes.normal.array;
-    for (let i = 0; i < P.length / 3; i++) { b.pos.push(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]); b.uv.push(u0 + (u1 - u0) * 0.1, v0 + (v1 - v0) * 0.1); const sv = shadeOf([Nn[i * 3], Nn[i * 3 + 1], Nn[i * 3 + 2]]); b.col.push(sv, sv, sv); }
+  function pushGeo(b, g, mat = 'timber') {
+    const R = typeof mat === 'string' ? matRect(mat) : mat, [u0, v0, u1, v1] = R.uv(), p = g.toNonIndexed(), P = p.attributes.position.array, Nn = p.attributes.normal.array, U = p.attributes.uv.array;
+    const tex = typeof mat !== 'string';   // a painted rect is laid across each face; plain timber takes one texel
+    for (let i = 0; i < P.length / 3; i++) {
+      b.pos.push(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+      b.uv.push(u0 + (u1 - u0) * (tex ? U[i * 2] : 0.1), v0 + (v1 - v0) * (tex ? 1 - U[i * 2 + 1] : 0.1));
+      const n = [Nn[i * 3], Nn[i * 3 + 1], Nn[i * 3 + 2]], sv = shadeOf(n); b.col.push(sv, sv, sv);
+      b.up.push(n[2] / (Math.hypot(n[0], n[1], n[2]) || 1));   // snow on what faces up (was missing: rafters left the snow out of step)
+    }
   }
+
   // a card: an upright painted panel (sails, hide racks, fleece lines). Centre (x, y) on the ground, turned by rot,
   // W wide along its turned x, H tall from z0; paint(f, Wpx, Hpx) as for the atlas (clear pixels see through).
   // key names the painting so cards of one kind share it. Lit as a wall facing its turned +y (both sides drawn).
@@ -789,7 +834,8 @@ export function bodiesOf(b, world) {
   const box = (dx, dy, it) => { const [x, y] = at(dx, dy); out.push({ shape: 'box', rot: a, ...it, x, y }); };
   const frame = (dx, dy, L, D, H, rise) => {
     if (!b.paid && !(b.progress > 0)) return;
-    const [x, y] = at(dx, dy); out.push({ shape: 'frame', x, y, rot: a, L, D, H, rise, progress: b.progress > 0 ? b.progress : 0.15 });
+    const [x, y] = at(dx, dy); const stone = b.type === 'granary' || b.type === 'smithy';
+    out.push({ shape: 'frame', x, y, rot: a, L, D, H, rise, stone, roof: stone || b.type === 'bakehouse' ? 'tile' : 'thatch', progress: b.shown ?? (b.progress > 0 ? b.progress : 0.02) });
   };
   const S = { // per type: the body's centre (about ox, oy), size, wall and roof rise
     // walls tall enough that the folk stand about two thirds of them (Dustin 2026-12-02: bigger buildings, same folk)
@@ -807,7 +853,8 @@ export function bodiesOf(b, world) {
       const stone = b.type === 'granary' || b.type === 'smithy';
       const [X0, Y0, LL] = { granary: [-6, -6, 13], mill: [-5, -5, 10], bakehouse: [-7, -5, 9], longhouse: [-19, -7, 38],
         tannery: [-11, -9, 11], weaver: [-9, -9, 13], smithy: [-8, -9, 12] }[b.type];
-      for (let k = 0; k < 3; k++) box(X0 + LL + 5, Y0 + 3.75 + k * 2, { L: 6, D: 1.5, H: stone ? 1.2 : 1.4, mat: stone ? 'stone' : 'timber', top: stone ? '#b4b0a4' : '#a8865a' });
+      const left = Math.ceil(3 * (1 - (b.shown ?? b.progress ?? 0)) - 0.01);
+      for (let k = 0; k < left; k++) box(X0 + LL + 5, Y0 + 3.75 + k * 2, { L: 6, D: 1.5, H: stone ? 1.2 : 1.4, mat: stone ? 'stone' : 'timber', top: stone ? '#b4b0a4' : '#a8865a' });
     }
     return out;
   }

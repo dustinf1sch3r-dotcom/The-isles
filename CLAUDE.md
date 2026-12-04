@@ -133,6 +133,12 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   paints only the yards and track; the buildings stand as see-through blocks (`ghostBlocks`, makeBlocks `{ ghost: true }`:
   a depth-only pass first, so only the nearest faces show). `tileUnder` goes through `dataAt`.
   shot.js asks for `view=flat` on every page that names no view (its checks were written for flat); the z-* checks are iso.
+- Construction (Dustin 2026-12-04): blocks.js `addFrame` draws a building being raised by progress: plot pegged and corded,
+  stone sill, posts and plate, walls (far side first), rafters and ridge, roof laid from the eaves (thatch, or tile for
+  granary, smithy, bakehouse), scaffold walk and ladder at the work's height; piles shrink as used. sim.js `BUILD_SEASONS`
+  (granary, bakehouse, workshops 2; mill, longhouse 3; bloomery 1) at a crew of BUILD_HANDS / seasons, all year, winter at
+  half pace; `bd.raised` (last season's gain) and `bd.crew`. main.js sets a non-saved `b.shown` each frame so the drawing climbs
+  through the season (`__isles.shown(p)` holds it for checks); folk.js stands `crew` builders round the frame.
 - `src/revamp.js` + `src/revamp/encounters.js` (?revamp=1): region, fog, headman, beasts, camps, wounds. Heir hook for the families sim: `rv.onHeadmanFalls(cb)` (cb gets {why, gen, heirs, name}; returns an unsubscribe), `rv.headman` {name (settable), heirs, gen}; `rv.treasury` meat/grain are the headman's own store (Dustin 2026-12-04: not the tribe's; to join the headman family's store when families land).
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.

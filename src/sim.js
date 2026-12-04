@@ -112,6 +112,8 @@ export const COLD_DEATH = [0.006, 0.002, 0.006, 0.025]; // per season at no fuel
 export const HOUSE_ROOM = 4.5, LONGHOUSE_ROOM = 25;
 export const HOUSE_WOOD = 12, HUT_WOOD = 8;
 const BUILD_HANDS = 8;
+// seasons a full crew takes to raise each building (Dustin 2026-12-04); winter goes at half pace
+export const BUILD_SEASONS = { granary: 2, longhouse: 3, mill: 3, bakehouse: 2, tannery: 2, weaver: 2, smithy: 2, bloomery: 1 };
 const WORK_FAR = 24, WORK_MAX = 40;
 // The jobs board: one row for each kind of job, in the order hands are given out, each with a crew
 // (per site) and a lock. Stewards are villagers set to run the board: while there are any, they send
@@ -1417,13 +1419,13 @@ function stepSettlement(state, st, world) {
   for (const bd0 of st.buildings) {
     // a smithy's bloomery is raised like a building of its own
     const bd = bd0.built && bd0.bloom ? bd0.bloom : bd0;
-    bd.raised = 0;
+    bd.raised = 0; bd.crew = 0;
     if (bd.built) continue;
     const cost = BUILD_COST[bd.type];
     // a winter's firewood is never spent on building
     if (!bd.paid && Object.keys(cost).every(k => st.store[k] >= cost[k] + (k === 'wood' ? woodKeep(st, folk * FUEL[3]) : 0))) { for (const k in cost) st.store[k] -= cost[k]; bd.paid = true; st.year.builtWood = (st.year.builtWood || 0) + (cost.wood || 0); }
-    if (!bd.paid || season > 1) continue;
-    raising.push(site('build', bd, lim('build'), MAX_CREW));
+    if (!bd.paid) continue;   // raised all year now, winter at half pace (Dustin 2026-12-04)
+    { const c = BUILD_HANDS / (BUILD_SEASONS[bd.type] || 1); raising.push(site('build', bd, Math.min(lim('build'), Math.ceil(c)), Math.ceil(c * 1.5))); }
   }
 
   // Workshops take only as many hands as they have work for.
@@ -1603,8 +1605,9 @@ function stepSettlement(state, st, world) {
 
   // Raising the big works.
   for (const x of raising) {
-    const bd = x.ref, got = eff(x.h, BUILD_HANDS) / BUILD_HANDS;
-    bd.progress += got; bd.raised = Math.min(1, got);
+    const bd = x.ref, S = BUILD_SEASONS[bd.type] || 1, crew = BUILD_HANDS / S,
+      got = eff(x.h, crew) / crew / S * (season === 3 ? 0.5 : 1);   // a smaller crew for longer: the work in a building is as before
+    bd.progress += got; bd.raised = Math.min(1, got); bd.crew = Math.round(x.h);
     if (bd.progress >= 0.999) { bd.built = true; bd.progress = 1; const more = st.buildings.some(q => q !== bd && q.type === bd.type && q.built); say(s, `${when}. ${more ? 'Another' : 'The'} ${SHOP_WORDS[bd.type] || bd.type} is raised.`); }
   }
 

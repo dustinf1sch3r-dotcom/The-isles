@@ -164,7 +164,7 @@ function refreshWorks() {
   const felled = Object.entries(st.felled || {}).map(([k, y]) => k + ':' + stage(sim.year - y)).join(',');
   const key = [st.kind, felled,
     (st.works || []).map(w => w.type + w.tile + ':' + (w.type === 'wood' ? '' : Math.round(Math.sqrt(w.taken) * 2))).join(','),
-    (st.buildings || []).map(b => b.type + b.tile + (b.built ? 'B' : b.paid ? 'P' : '') + (b.progress > 0 ? 'r' : '')
+    (st.buildings || []).map(b => b.type + b.tile + (b.built ? 'B' : b.paid ? 'P' : '') + (b.progress > 0 ? 'r' : '') + (b.built ? '' : Math.round((b.shown ?? 0) * 40))
       + (b.bloom ? 'f' + (b.bloom.built ? 'B' : b.bloom.paid ? 'P' : '') + (b.bloom.progress > 0 ? 'r' : '') : '')).join(','), (sim.neighbours || []).map(n => (n.edge ? n.edge.x + ',' + n.edge.y : '') + (n.dead ? 'd' : '')).join(',')].join('|');
   if (key === worksKey) return;
   worksKey = key;
@@ -1543,6 +1543,7 @@ window.__isles = {
   regionData: (rx, ry) => living.toData(rx, ry),
   movers: () => living.movers(),
   phase: v => { phasePeek = v; },
+  shown: v => { shownPeek = v; },
   centre: (x, y) => { cam.cx = x; cam.cy = y; applyCamera(); },
   dataScreen: (x, y) => { const [a, b] = offScreen(x - snap.cx, y - snap.cy); return [VX + a, VY + b]; },
   regionHome: () => [region.sites[world.site].x, region.sites[world.site].y],
@@ -1688,6 +1689,7 @@ function regionTap(x, y) {
 // --- Loop ---
 const clock = new THREE.Clock();
 let yearPeek = null;
+let shownPeek = null; // for the checks: hold every building's raising at a set point
 let phasePeek = null; // for the checks: hold the season's progress (the living map's walkers) // for the checks: hold the year at a set point
 const ambient = makeAmbient(THREE, scene, world, wy, material, { iso: ISO });
 let lastT = 0;
@@ -1710,6 +1712,13 @@ function frame() {
   for (const m of marks) m.material.opacity = 0.6 + 0.4 * Math.sin(t * 5); // the marked cottages pulse
   for (const m of ghost.marks) m.material.opacity = 0.65 + 0.3 * Math.sin(t * 5);
   if (ghost.mesh) ghost.mesh.material.opacity = 0.68 + 0.12 * Math.sin(t * 3);
+  // a building rises through the season: what this season's crew will add is shown coming on bit by bit (the sim adds it at the turn,
+  // and `raised` is what the last season added, so the drawing climbs from progress - raised to progress)
+  if (!choosing) { let moved = false; for (const b of sim.settlements[0].buildings || []) if (!b.built) {
+    const v = shownPeek ?? Math.max(0, (b.progress || 0) - (b.raised || 0) * (1 - Math.min(1, acc / PERIOD)));
+    if (Math.round(v * 40) !== Math.round((b.shown ?? -1) * 40)) moved = true;
+    Object.defineProperty(b, 'shown', { value: v, writable: true, configurable: true, enumerable: false });
+  } if (moved) refreshWorks(); }
   // the year drifts on through the season, not all at once at its turn
   seasons.set(yearPeek ?? sim.season + (choosing ? 0 : Math.min(1, acc / PERIOD)));
   const fade = (performance.now() / 1000 - fieldFadeAt) / FIELD_FADE;
