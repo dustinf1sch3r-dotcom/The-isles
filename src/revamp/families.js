@@ -52,7 +52,7 @@ export const PROFS = {
 // Trade out (Dustin 2026-12-04): each summer a trader's hands carry CARRY pieces each of goods that glut at home (worth
 // under GLUT of their worth abroad) to a neighbour TRADE_DAYS away (state.tradeDays sets it), sold there at their worth
 // (PRICE) for grain. The owners get the grain back, less the trader's TRADER_CUT and the carriers' food on the road.
-export const TRADE_OUT = ['wool', 'hides'], CARRY = 15, GLUT = 0.5, TRADER_CUT = 0.2, TRADE_DAYS = 4, TRADER_PER = 100, TRADER_AT = 0.3;
+export const TRADE_OUT = ['wool', 'hides'], CARRY = 60, GLUT = 0.5, TRADER_CUT = 0.2, TRADE_DAYS = 4, TRADER_PER = 100, TRADER_AT = 0.3;
 export const ABROAD_GRAIN = 250;   // grain the neighbours have to spare for our goods a summer, all traders together
 const DAY = 1 / 90;   // a season is 90 days
 function carryOut(state) {

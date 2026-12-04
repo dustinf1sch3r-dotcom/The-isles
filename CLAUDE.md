@@ -184,7 +184,7 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   (art.js `drawStones`, drawFields `opts.owned`); a field's tap names owner and workers (hook.js `fieldWords`). Top bar folk = tribe's.
 - Band starts (Dustin 2026-12-04): dues are paid in each food (FOODS) at state.dues; the treasury sells food past 2 seasons
   of its own eating to families with grain (sellFor), so where grain is ample it becomes grain. Buildings are paid in any
-  food (main.js `foodWorth`/`payFood`). Traders (`PROFS.trader`, `carryOut` each summer): CARRY 15 a hand of wool/hides
+  food (main.js `foodWorth`/`payFood`). Traders (`PROFS.trader`, `carryOut` each summer): CARRY 60 a hand of wool/hides (light to carry, Dustin 2026-12-04)
   worth under GLUT 0.5 of PRICE, sold abroad at PRICE for grain (ABROAD_GRAIN 250 a summer all told), TRADER_CUT 0.2,
   a day's food a carrier a day (TRADE_DAYS 4, `state.tradeDays`); a branching son turns trader when wool or hides fall under
   TRADER_AT 0.3 of PRICE, one trader family a TRADER_PER 100 folk. A band's herders and hunters roam BAND_ROAM 36 (land.js).
