@@ -5,7 +5,8 @@
 // runs on underneath unchanged. No sim state here beyond `sim.revamp` {ex, x, y}.
 import { drawHeadman, LOOKS, CW as HCW, CH as HCH, FOOT as HFOOT } from './revamp/headman.js';
 import { makeRng, valueNoise } from './rand.js';
-import { W as RW, H as RH, T, RIVER_FLOW } from './region/gen.js';
+import { W as RW, H as RH, T, RIVER_FLOW, namer } from './region/gen.js';
+import { landLimitsGrid } from './revamp/land.js';
 import { SCALE, WK } from './homeland.js';
 import { WATER, FOREST } from './world.js';
 import { makeEncounters } from './revamp/encounters.js';
@@ -15,6 +16,9 @@ const HN = 96, OFF = (RN - HN) / 2; // the home map's 96 in the middle
 const TILE = 16, CH = 64, PX = 4;   // chunk tiles, canvas px a tile
 const SIGHT = 6, HILL_SIGHT = 3, PACE = 2; // tiles; tiles a second on open ground
 const VILLAGE_SIGHT = 18;
+// satellites (revamp/satellites.js) are settled out in the region: SAT_OUT tiles past the home map's edge, SAT_GAP from
+// each other, a day's road a ROAD_TILES; a clan that leaves goes FREE_OUT tiles out at least
+export const SAT_OUT = 20, SAT_GAP = 30, ROAD_TILES = 24, FREE_OUT = 40;
 const G = { LAND: 0, SEA: 1, LAKE: 2, RIVER: 3 };
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
@@ -280,5 +284,88 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
     return onHeadmanFalls(() => tr.falls());
   }
   const deliver = st => enc.deliver(st && st.store);
-  return { fogAt, headman, onHeadmanFalls, linkTribe, deliver, update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
+
+  // --- satellites in the region: where one may be settled, its land, its road, and its huts on the ground
+  const HC = OFF + HN / 2;
+  const outOfHome = (u, v) => Math.max(OFF - 1 - u, u - (OFF + HN), OFF - 1 - v, v - (OFF + HN));   // tiles past the home map's edge
+  const days = (u, v) => Math.max(1, Math.ceil(Math.hypot(u + 0.5 - HC, v + 0.5 - HC) / ROAD_TILES));
+  const landOk = (u, v) => u >= 0 && v >= 0 && u < RN && v < RN && !L.wk[idx(u, v)] && L.gr[idx(u, v)] !== 4;
+  // others: [{u, v}] of the villages already out there. Returns { ok, why }
+  function placeCheck(u, v, others = []) {
+    if (u < 0 || v < 0 || u >= RN || v >= RN) return { ok: false, why: 'That is beyond our land.' };
+    if (!explored[idx(u, v)]) return { ok: false, why: 'No one of ours has walked that land.' };
+    if (L.wk[idx(u, v)]) return { ok: false, why: 'No village can stand on water.' };
+    if (L.gr[idx(u, v)] === 4) return { ok: false, why: 'Bare rock: no village can stand here.' };
+    if (outOfHome(u, v) < SAT_OUT) return { ok: false, why: 'Too near home: walk further out to settle.' };
+    if (others.some(o => o.u != null && Math.hypot(o.u - u, o.v - v) < SAT_GAP)) return { ok: false, why: 'Too near another village of ours.' };
+    return { ok: true };
+  }
+  const landAt = (u, v, kind) => landLimitsGrid({ wk: L.wk, gr: L.gr, N: RN }, u, v, kind);
+  const nameAt = (u, v, taken = []) => namer(makeRng(g.seed * 131 + u * 389 + v * 7), [...g.sites.map(x => x.name), ...taken])();
+  const placeAt = (u, v, taken) => ({ key: `land${u},${v}`, u, v, name: nameAt(u, v, taken), days: days(u, v), by: 'land' });
+  const manTile = () => tileOf(man.x, man.y);
+  // where the headman stands now: { ok, why, place }
+  function placeHere(sats = []) {
+    const [u, v] = manTile(), c = placeCheck(u, v, sats.filter(s => !s.gone));
+    return c.ok ? { ok: true, place: placeAt(u, v, sats.map(s => s.name)) } : c;
+  }
+  // a free spot for a clan that leaves: the nearest land FREE_OUT past home, explored or not, clear of the others
+  function freeSpot(sats = []) {
+    let best = -1, bd = Infinity;
+    const others = sats.filter(s => !s.gone && s.u != null);
+    for (let i = 0; i < RN * RN; i++) {
+      const u = i % RN, v = (i / RN) | 0; if (outOfHome(u, v) < FREE_OUT || !landOk(u, v)) continue;
+      const d = (u - HC) ** 2 + (v - HC) ** 2; if (d >= bd) continue;
+      if (others.some(o => Math.hypot(o.u - u, o.v - v) < SAT_GAP)) continue;
+      best = i; bd = d;
+    }
+    return best < 0 ? null : placeAt(best % RN, (best / RN) | 0, sats.map(s => s.name));
+  }
+  // drawn: a patch of fields and huts (folk/10, 1..8) on the ground, its name on a card that faces the view; only where explored
+  const satMeshes = new Map();
+  function satArt(n, seed, broke) {
+    const S = 12, c = document.createElement('canvas'); c.width = c.height = S * PX * 2;
+    const x2 = c.getContext('2d'), r = makeRng(seed), k = PX * 2;
+    for (let j = 0; j < 2 + (n > 4 ? 1 : 0); j++) {   // fields: furrowed strips
+      const fx = r.int(0, 6) + j * 0.5, fy = j % 2 ? 0.5 : 3, fw = 3 + r.int(0, 2), fh = 2 + r.int(0, 1);
+      x2.fillStyle = broke ? '#8a7a52' : '#a08848'; x2.fillRect(fx * k, fy * k, fw * k, fh * k);
+      x2.fillStyle = 'rgba(70,52,28,0.35)'; for (let t = 0; t < fh * 2; t++) x2.fillRect(fx * k, (fy + t / 2) * k, fw * k, 2);
+    }
+    for (let j = 0; j < n; j++) {   // huts: a shadow, daub walls, a turf or thatch roof with its ridge and a smoke hole
+      const hx = 0.5 + (j % 4) * 2.8 + r.range(0, 0.4), hy = 6 + Math.floor(j / 4) * 2.8 + r.range(0, 0.6), w = k * 2.4, d = k * 2;
+      x2.fillStyle = 'rgba(0,0,0,0.35)'; x2.fillRect(hx * k + k * 0.4, hy * k + k * 0.5, w, d);
+      x2.fillStyle = '#7a6448'; x2.fillRect(hx * k, hy * k + d * 0.55, w, d * 0.45);
+      x2.fillStyle = broke ? '#6e5a3c' : '#a8843e'; x2.fillRect(hx * k - 2, hy * k, w + 4, d * 0.62);
+      x2.fillStyle = broke ? '#4e3e28' : '#6a5028'; x2.fillRect(hx * k - 2, hy * k + d * 0.28, w + 4, 3);
+      x2.fillStyle = '#2a2018'; x2.fillRect(hx * k + w * 0.4, hy * k + d * 0.7, w * 0.18, d * 0.3);
+    }
+    return c;
+  }
+  function labelCard(text) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 48;
+    const x2 = c.getContext('2d'); x2.font = 'bold 26px Georgia'; x2.textAlign = 'center'; x2.textBaseline = 'middle';
+    x2.lineWidth = 6; x2.strokeStyle = 'rgba(30,20,10,0.9)'; x2.strokeText(text, 128, 24); x2.fillStyle = '#f0e2c0'; x2.fillText(text, 128, 24);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex(c), transparent: true, depthTest: false, depthWrite: false }));
+    sp.scale.set(192, 36, 1); sp.renderOrder = 19; return sp;
+  }
+  // sats: satellites.js's list ({ id, u, v, name, broke, tribe }), folk: a satellite's folk
+  function syncSats(sats, folk = () => 10) {
+    const live = new Set();
+    for (const s of sats) {
+      if (s.u == null || s.gone) continue;
+      const n = Math.max(1, Math.min(8, Math.ceil(folk(s) / 10))), key = `${n}${s.broke ? 'b' : ''}${s.name}`;
+      live.add(s.id);
+      let m = satMeshes.get(s.id);
+      if (!m || m.key !== key) {
+        if (m) { root.remove(m.ground); root.remove(m.label); }
+        const x = (s.u - OFF + 0.5) * TILE, y = (s.v - OFF + 0.5) * TILE;
+        const ground = plane(12 * TILE, 12 * TILE, x, y, tex(satArt(n, g.seed * 17 + s.id, s.broke)), -8.4, true);
+        const label = labelCard(s.name + (s.broke ? ' (free)' : '')); label.position.set(x, wy(y + 9 * TILE), 40); root.add(label);
+        m = { key, ground, label, i: idx(s.u, s.v) }; satMeshes.set(s.id, m);
+      }
+      m.ground.visible = m.label.visible = !!explored[m.i];
+    }
+    for (const [id, m] of satMeshes) if (!live.has(id)) { root.remove(m.ground); root.remove(m.label); satMeshes.delete(id); }
+  }
+  return { placeCheck, placeHere, landAt, freeSpot, manTile, syncSats, satDays: days, fogAt, headman, onHeadmanFalls, linkTribe, deliver, update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
 }

@@ -19,6 +19,7 @@ import { makeLivingMap } from './livingmap.js';
 import * as Know from './knowledge.js';
 import * as Found from './daughters.js';
 import { regionFor, wayAt, seaHome, settleParty } from './villages.js';
+import { satsOf } from './revamp/satellites.js';
 import { openCard, answerCard, setReeve } from './voices.js';
 import { openRuleCard, answerRule } from './revamp/rule.js';
 import { makeSeasons } from './seasons.js';
@@ -114,16 +115,13 @@ let rvWoundKey = null;   // the headman's wound and line as last saved (main loo
 // the home fields as the tribe's land (src/revamp/land.js): each plot with its soil's yield, on the home map
 const tribePlots = () => sim.settlements[0].plots.map(p => ({ id: p.id, acres: p.tiles.length, soil: homeWorld.soil ? p.tiles.reduce((a, t) => a + SOIL_YIELD[homeWorld.soil[t]], 0) / p.tiles.length : 1 }));
 const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind], plots: tribePlots, land: landLimits(homeWorld, sim.settlements[0].kind === 'band' ? 'band' : null), saveAll: () => saveSim(), ...satHooks() })) : null;
-// satellites (revamp/satellites.js): free places on known land with their road, their land's limits, and a broken-away
-// satellite settled as a living village
+// satellites (revamp/satellites.js): settled out in the home region where the headman stands (revamp.js placeHere),
+// their land from the region grid round the spot (landAt), and a free spot for a clan that leaves (freeSpot)
 function satHooks() {
-  const g = () => regionFor(homeWorld);
   return {
-    places: () => { if (!g() || !sim.living) return []; return Found.freeKnown(sim, homeWorld, Know.seenMask(sim)).map(c => {
-      const w = wayAt(g(), { site: homeWorld.site }, c.P, seaHome(homeWorld));
-      return w && w.days <= Found.FOUND_DAYS ? { key: c.key, name: c.p.name, days: Math.max(1, Math.round(w.days)), by: w.by, P: c.P } : null; }).filter(Boolean); },
-    landFor: pl => { try { return landLimits(generateWorld(seed, homeLand(g(), pl.P.spare != null ? { spare: pl.P.spare } : pl.P.site ?? pl.P)), null); } catch (e) { return null; } },
-    settle: (P, party) => (g() && sim.living ? settleParty(g(), sim, homeWorld, P, null, party) : null),
+    here: st => (rv ? rv.placeHere(satsOf(st)) : { ok: false, why: 'There is no land out there to settle.' }),
+    landFor: pl => (rv && pl && pl.u != null ? rv.landAt(pl.u, pl.v) : null),
+    freeSpot: sats => (rv ? rv.freeSpot(sats) : null),
   };
 }
 // No save: start as asked in the address, or show the start screen over a farming village for now.
@@ -1916,6 +1914,7 @@ function frame() {
     if (!rvStore) { rvStore = document.createElement('span'); rvStore.className = 'cell'; rvStore.title = "The headman's own store, kept by his family: what he hunts and takes"; const c = document.querySelector('.bar.top .cells'); if (c) c.append(rvStore); }
     if (rvStore.textContent !== w) rvStore.textContent = w;
     rv.update(dt, camera, !choosing);
+    if (tribeOn) rv.syncSats(satsOf(tribeOn.state), x => (x.tribe ? tribeFolk(x.tribe) : 0));
     // a wound (or its healing) is saved at once, so a reload can't undo it
     { const wk = (rv.treasury.wounded ? 1 : 0) + ':' + rv.headman.heirs; if (wk !== rvWoundKey) { if (rvWoundKey !== null) saveSim(); rvWoundKey = wk; } } if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }
   markLay.mesh.visible = marksShown() && markLay.any;

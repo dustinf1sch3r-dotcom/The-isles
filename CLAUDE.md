@@ -197,16 +197,22 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   worth under GLUT 0.5 of PRICE, sold abroad at PRICE for grain (ABROAD_GRAIN 250 a season all told, then barter: ABROAD_GOODS 750 worth in the BARTER good dearest at home), TRADER_CUT 0.2,
   a day's food a carrier a day (TRADE_DAYS 4, `state.tradeDays`); a branching son turns trader when wool or hides fall under
   TRADER_AT 0.3 of PRICE, one trader family a TRADER_PER 100 folk. A band's herders and hunters roam BAND_ROAM 36 (land.js).
-- Satellites (Dustin 2026-12-04): `src/revamp/satellites.js` (no DOM). `sendFamilies(home, fams, place {key, name, days, by, P}, main, land)` moves
+- Satellites (Dustin 2026-12-04): `src/revamp/satellites.js` (no DOM). `sendFamilies(home, fams, place {key, u, v, name, days, by}, main, land)` moves
   families (store, clan, skill) into a nested tribe (`newTribe` seeded from home's seed + id, own counted rngs; the largest family leads and its
   store is the village's treasury; all take the MAIN work, the leader keeps a food work, and feeds main-work families as their wage).
   Kept in `home.satellites` (non-enumerable, `satsOf`), saved beside the tribe in isles2.tribe (`sats`, saveSatellites/loadSatellites).
-  `stepSatellites(home, { settle })` after stepTribe (hook.js): harvest feast by the leader, stepTribe, orders {good, n, dir home|out} carried
+  `stepSatellites(home, { freeSpot, landFor })` after stepTribe (hook.js): harvest feast by the leader, stepTribe, orders {good, n, dir home|out} carried
   between home.treasury and the leader's store (the leader buys the goods from his families; porters ceil(n/CARRY) eat days x2 x EAT/90, paid by the
   sender with payFood; winter half), loyalty = tribeLoyalty - (days-2) + gifts (`giftTo`, lift fades 0.9) - heavy taking; under 35 refuses, under 20
-  two years breaks away (`breakAway`: a rough village via main.js `settle` = villages.js settleParty, else just gone). A clan leaving home
-  (families.js yearEnd puts it in `state.leaving`) founds a free village (`clanLeaves`, independent). Panel: 'Villages' and 'Send to settle'
-  (main.js `satHooks`: places from Found.freeKnown + wayAt within FOUND_DAYS, `landFor` by landLimits). `tools/satcheck.mjs`.
+  two years breaks away (`breakAway`: stays where it stands, `broke` + `independent`, stepped on, no orders). Places are tiles of the 384
+  home region (Dustin 2026-12-04): the headman stands on explored land SAT_OUT 20+ tiles past the home 96 and SAT_GAP 30 from other
+  satellites; revamp.js `placeHere(sats)` ({ok, why} or {ok, place {key, u, v, name (gen.js `namer`, seeded by the tile), days =
+  ceil(tiles from home's centre / ROAD_TILES 24), by 'land'}}), `placeCheck(u, v, others)`, `landAt(u, v)` (land.js `landLimitsGrid` on
+  wk/gr: plough plain 1, wet 0.5, sand 0.75 within 16; same rates as landLimits), `freeSpot(sats)` (nearest land FREE_OUT 40+ past home,
+  explored or not), `syncSats` (main loop: a painted patch of fields and huts, ceil(folk/10) up to 8, and a name card, only where explored;
+  broken-away ones too, '(free)'). A clan leaving home (families.js yearEnd puts it in `state.leaving`) founds a free village at
+  ctx.freeSpot (`clanLeaves`, independent). Panel's Villages: 'Where you stand' (fit, or why not); each family's 'Send to settle' picks the
+  main work and 'Settle here'. main.js `satHooks` {here, landFor, freeSpot}. `tools/satcheck.mjs`; `tools/satshot.js <dir>` (server on :8000).
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the

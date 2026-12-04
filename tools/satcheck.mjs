@@ -1,10 +1,14 @@
 // Satellite villages (satellites.js): founding, growth, orders, porters, determinism, save/resume, breaking away.
 import * as F from '../src/revamp/families.js';
 import * as S from '../src/revamp/satellites.js';
+import { landLimitsGrid } from '../src/revamp/land.js';
 
 let bad = 0; const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
 const LAND = { farmer: 40, herder: 20, hunter: 15, fisher: 0, woodcutter: 20, quarryman: 12 };
-const PLACE = { key: 'p7', name: 'Stonyford', days: 4, by: 'land' };
+const PLACE = { key: 'land40,200', u: 40, v: 200, name: 'Stonyford', days: 4, by: 'land' };
+// a fake region grid: plain land, a wood to the east, a lake to the south
+const N = 384, GRID = { N, wk: new Uint8Array(N * N), gr: new Uint8Array(N * N) };
+for (let v = 0; v < N; v++) for (let u = 0; u < N; u++) { const i = v * N + u; if (u > 310) GRID.gr[i] = 1; if (v > 75 && v < 85) GRID.wk[i] = 2; if (u < 290 && u > 286) GRID.gr[i] = 4; }
 const season = h => { F.stepTribe(h); S.stepSatellites(h); };
 
 function setup(seed = 2) {
@@ -52,18 +56,32 @@ ok(key(a) === key(c), 'saved and loaded at season 50, the same after');
   const { h, r } = setup(3); const sat = r.sat;
   for (let i = 0; i < 16 && !sat.gone; i++) { sat.lift = -300; season(h); }
   ok(sat.refusing || sat.gone, 'refuses when loyalty is low');
-  ok(sat.gone === 'broke', `broke away (${sat.gone}, low ${sat.low})`);
-  ok(!S.liveSats(h).includes(sat), 'no longer among our villages');
+  ok(sat.broke && sat.independent && !sat.gone, `broke away, still standing (broke ${sat.broke}, low ${sat.low})`);
+  ok(sat.u === 40 && sat.v === 200, 'it stays where it was settled');
+  const f0 = F.tribeFolk(sat.tribe), y0 = sat.tribe.year;
+  for (let i = 0; i < 8; i++) season(h);
+  ok(sat.gone || sat.tribe.year > y0, `the broken-away village is stepped on (${f0} -> ${F.tribeFolk(sat.tribe)} folk)`);
+  ok(S.setOrder(h, sat, 'stone', 5) === null && !sat.orders.length, 'no orders to it');
+  ok(S.satWords(h, sat).loyal === 'broken away', 'named broken away');
 }
 // a clan that leaves home founds a free village
 {
   const h = F.newTribe(4, 'farm'); for (let i = 0; i < 8; i++) season(h);
   const c = h.clans.find(c => c.id !== h.headClan), fams = h.families.filter(f => f.clan === c.id);
   h.families = h.families.filter(f => f.clan !== c.id); h.leaving = [{ clan: c, families: fams }];
-  S.stepSatellites(h);
+  const spot = { key: 'land300,60', u: 300, v: 60, name: 'Thornhope', days: 7, by: 'land' };
+  S.stepSatellites(h, { freeSpot: () => spot, landFor: pl => landLimitsGrid(GRID, pl.u, pl.v) });
   const s = S.satsOf(h).find(x => x.independent);
   ok(!!s && s.tribe.families.length === fams.length, 'a leaving clan founds its own free village');
+  ok(s && s.u === 300 && s.v === 60 && s.days === 7 && s.tribe.land && s.tribe.land.farmer >= 10, `at the free spot, with land from the grid (${JSON.stringify(s && s.tribe.land)})`);
   for (let i = 0; i < 20; i++) season(h);
   ok(s && s.orders.length === 0 && (s.gone || F.tribeFolk(s.tribe) > 0), 'the free village lives on its own');
+}
+// the land round a spot on the grid
+{
+  const l = landLimitsGrid(GRID, 300, 60), m = landLimitsGrid(GRID, 200, 200);
+  console.log('  land at 300,60', JSON.stringify(l), 'at 200,200', JSON.stringify(m));
+  ok(l.woodcutter > m.woodcutter && l.fisher > m.fisher, 'woods and water near the spot count');
+  ok(m.farmer > l.farmer, 'open plain gives more plough land');
 }
 process.exit(bad ? 1 : 0);

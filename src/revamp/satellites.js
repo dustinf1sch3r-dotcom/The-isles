@@ -3,8 +3,10 @@
 // tribe, leaning on one MAIN work chosen at founding. Standing orders move goods each season between the headman's
 // store at home and the satellite leader's store, carried by porters fed like traders' carriers. A satellite's
 // loyalty is its own tribe's loyalty, less the road, plus gifts, less heavy taking; low, it refuses to send; under
-// BREAK two whole years, it breaks away (a living rough village where the region runs, else only marked gone).
-// A clan that leaves home (families.js yearEnd puts it in state.leaving) founds a free village of its own (clanLeaves).
+// BREAK two whole years, it breaks away: it stays where it stands in the home region, its own village (independent,
+// broke), stepped on, no orders. A clan that leaves home (families.js yearEnd puts it in state.leaving) founds a free
+// village of its own (clanLeaves) at ctx.freeSpot (revamp.js: the nearest land FREE_OUT tiles past home).
+// Places are tiles of the 384 home region: { key, u, v, name, days, by: 'land' } (revamp.js placeHere).
 // No DOM; runs under node. Satellite tribes draw on their own counted rngs, seeded from home's seed and the satellite
 // id, so home's rolls never move.
 import { newTribe, stepTribe, saveTribe, loadTribe, tribeFolk, tribeLoyalty, folkOf, wealthOf, worthOf, has, give, take,
@@ -73,7 +75,7 @@ export function newSatellite(home, families, place, main = 'farmer', land = null
     if (f === lead && families.length > 1 && !FOOD.includes(main)) { if (!FOOD.includes(f.prof)) f.prof = 'farmer'; continue; }
     if (f.prof !== main) { f.prof = main; f.skill = Math.min(f.skill, 0.3); f.part = {}; f.shop = null; }
   }
-  const sat = { id, key: place.key, name: place.name, days: place.days || 1, by: place.by || 'land', P: place.P || null, main,
+  const sat = { id, key: place.key, name: place.name, u: place.u ?? null, v: place.v ?? null, days: place.days || 1, by: place.by || 'land', main,
     orders: [], lift: 0, took: 0, gave: 0, loyal: tribeLoyalty(t), refusing: false, low: 0, gone: null, independent: !!independent,
     founded: home.year, log: [], tribe: t };
   sats.push(sat);
@@ -89,11 +91,11 @@ export function sendFamilies(home, families, place, main, land) {
 }
 
 // A clan that has left the tribe founds a free village of its own (not ours: no orders, no loyalty to us).
-export function clanLeaves(home, clan, families, place = null) {
+export function clanLeaves(home, clan, families, place = null, land = null) {
   if (!families || !families.length) return null;
   for (const f of families) if (!home.families.includes(f)) home.families.push(f);   // yearEnd has already taken them out
   const P = place || { key: 'free' + clan.id, name: `${cap(clan.name)}'s steading`, days: 5, by: 'land' };
-  const sat = newSatellite(home, families, P, families[0].prof, null, true);
+  const sat = newSatellite(home, families, P, families[0].prof, land, true);
   say(home, `${cap(clan.name)} have gone off and founded ${P.name}, beholden to no one.`);
   return sat;
 }
@@ -147,7 +149,10 @@ export function giftTo(home, sat, good = 'wheat:1', n = 20) {
 
 // --- each season, after home's stepTribe ---
 export function stepSatellites(home, ctx = {}) {
-  for (const L of home.leaving || []) clanLeaves(home, L.clan, L.families);
+  for (const L of home.leaving || []) {
+    const P = ctx.freeSpot ? ctx.freeSpot(satsOf(home)) : null;
+    clanLeaves(home, L.clan, L.families, P, P && ctx.landFor ? ctx.landFor(P) : null);
+  }
   home.leaving = [];
   for (const sat of satsOf(home)) {
     if (sat.gone) continue;
@@ -185,18 +190,13 @@ export function stepSatellites(home, ctx = {}) {
     if (sat.refusing && !was) say(home, `${sat.name} will send us nothing more.`);
     if (!sat.refusing && was) say(home, `${sat.name} sends to us again.`);
     sat.low = sat.loyal < BREAK_AT ? sat.low + 1 : 0;
-    if (sat.low >= BREAK_SEASONS) breakAway(home, sat, ctx);
+    if (sat.low >= BREAK_SEASONS) breakAway(home, sat);
   }
 }
 
-// It breaks away: out of our villages, and, where the region runs, a living rough village with its folk and goods.
-const ROUGH = { 'wheat:1': 'grain', 'fish:1': 'fish', 'meat:1': 'meat', wood: 'wood', stone: 'stone', clay: 'clay', hides: 'hides', wool: 'wool', 'tools:1': 'tools', 'clothing:1': 'clothing' };
-export function breakAway(home, sat, ctx = {}) {
-  sat.gone = 'broke'; sat.orders = [];
-  const t = sat.tribe, bands = [0, 0, 0, 0, 0], store = {};
-  for (const f of t.families) { f.bands.forEach((n, i) => { bands[i] += n; }); for (const g in f.store) if (ROUGH[g]) store[ROUGH[g]] = Math.floor((store[ROUGH[g]] || 0) + f.store[g]); }
-  sat.party = { bands, store, acres: 2, herd: 0, flock: 0, houses: Math.max(1, t.families.length), from: 0 };
-  if (ctx.settle && sat.P) { try { sat.village = ctx.settle(sat.P, sat.party)?.id ?? null; } catch (e) { sat.village = null; } }
+// It breaks away: out of our villages, but it stays where it stands in the region, a village of its own, stepped on.
+export function breakAway(home, sat) {
+  sat.broke = true; sat.independent = true; sat.orders = []; sat.refusing = true;
   say(home, `${sat.name} has broken away and keeps its own counsel now.`);
 }
 
@@ -216,7 +216,7 @@ export function satWords(home, sat) {
   const t = sat.tribe;
   return {
     name: sat.name, folk: t ? tribeFolk(t) : 0, families: t ? t.families.length : 0,
-    main: PROFS[sat.main]?.name || sat.main, loyal: sat.gone ? (sat.gone === 'broke' ? 'broken away' : 'gone') : loyalWord(sat.loyal),
+    main: PROFS[sat.main]?.name || sat.main, loyal: sat.gone ? 'gone' : sat.broke ? 'broken away' : sat.independent ? 'beholden to no one' : loyalWord(sat.loyal),
     road: `${sat.days} day${sat.days === 1 ? '' : 's'} ${sat.by === 'sea' ? 'sail' : 'walk'}`,
     leader: t && headmanFamily(t) ? headmanFamily(t).head.name : null,
     store: t ? Math.floor(has(t.treasury, 'wheat:1')) : 0,

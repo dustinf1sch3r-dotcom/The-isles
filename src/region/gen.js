@@ -133,7 +133,7 @@ const BLOCK = new Set(['Ashby', 'Ashford', 'Ashton', 'Ashwell', 'Longford', 'Lon
   'Elmton', 'Otterburn', 'Stonedale', 'Blackden', 'Thornhope', 'Brackenden', 'Ravensthwaite', 'Hareby',
   'Elmdale', 'Rookby', 'Gorseby', 'Redwick', 'Hounddale', 'Hareshaw', 'Wrenby', 'Hazelby']);
 
-function namer(rng, taken) {
+export function namer(rng, taken) {
   const used = new Set(taken);
   return () => {
     for (let n = 0; n < 200; n++) {

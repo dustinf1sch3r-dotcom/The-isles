@@ -87,7 +87,7 @@ function loyalWhy(state, f) {
   return tipList('Drawing them to you', up, 'up') + tipList('Pulling them away', down, 'down') + '<div class="dim">Loyalty moves slowly toward their mood.</div>';
 }
 
-export function mountFamilyPanel(el, state, { onChange, places, landFor } = {}) {
+export function mountFamilyPanel(el, state, { onChange, here, landFor } = {}) {
   let sending = null;   // the family whose 'Send to settle' row is open
   if (!styled) { const s = document.createElement('style'); s.textContent = CSS; document.head.appendChild(s); styled = true; }
   el.classList.add('fp');
@@ -124,8 +124,7 @@ export function mountFamilyPanel(el, state, { onChange, places, landFor } = {}) 
     const sat = () => satsOf(state).find(x => x.id === Number(b.dataset.sat));
     if (b.dataset.act === 'settle') sending = sending === Number(b.dataset.id) ? null : Number(b.dataset.id);
     if (b.dataset.act === 'go') {
-      const f = fam(), row = b.closest('.row'), list = places ? places() : [];
-      const pl = list.find(p => p.key === row.querySelector('[data-pick=place]').value), main = row.querySelector('[data-pick=main]').value;
+      const f = fam(), row = b.closest('.row'), h = here ? here(state) : null, pl = h && h.ok ? h.place : null, main = row.querySelector('[data-pick=main]').value;
       if (f && pl) { const r = sendFamilies(state, [f], pl, main, landFor ? landFor(pl) : null); if (r.ok) sending = null; }
     }
     if (b.dataset.act === 'order') { const x = sat(), row = b.closest('.row'); if (x) setOrder(state, x, row.querySelector('[data-pick=good]').value, Number(row.querySelector('[data-pick=n]').value), row.querySelector('[data-pick=dir]').value); }
@@ -181,22 +180,28 @@ export function mountFamilyPanel(el, state, { onChange, places, landFor } = {}) 
     const per = Math.floor(wealthOf(state, f) / Math.max(1, folkOf(f))), next = (f.cls || 0) + 1;
     return `<b class="lbl">Worth</b> ${per} grain a head` + (next < CLASS_AT.length ? `, ${CLASSES[next]} at ${CLASS_AT[next]}` : '');
   }
-  // send a family to found a village of ours on known land (satellites.js)
+  // send a family to found a village of ours where the headman stands, out in the region (satellites.js, revamp.js placeHere)
   const sel = (pick, opts) => `<span class="selw"><select class="btn" data-pick="${pick}">${opts}</select></span>`;
   function settleRow(f, head) {
-    if (head || !places) return '';
-    if (sending !== f.id) return `<div class="row"><span class="g"></span><button class="btn" data-act="settle" data-id="${f.id}" title="Send this family to found a village of ours">Send to settle</button></div>`;
-    const list = places();
-    if (!list.length) return `<div class="row"><span class="g dim">No empty place known within reach.</span><button class="btn" data-act="settle" data-id="${f.id}">Stay</button></div>`;
-    return `<div class="row">${sel('place', list.map(p => `<option value="${esc(p.key)}">${esc(p.name)}, ${p.days} day${p.days === 1 ? '' : 's'}</option>`).join(''))}
-      ${sel('main', MAIN_WORKS.map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join(''))}
-      <button class="btn" data-act="go" data-id="${f.id}" title="They go, with all they hold, and live by the work chosen">Go</button></div>`;
+    if (head || !here) return '';
+    if (sending !== f.id) return `<div class="row"><span class="g"></span><button class="btn" data-act="settle" data-id="${f.id}" title="Send this family to found a village of ours where you stand">Send to settle</button></div>`;
+    const h = here(state);
+    if (!h.ok) return `<div class="row"><span class="g dim">${esc(h.why)}</span><button class="btn" data-act="settle" data-id="${f.id}">Stay</button></div>`;
+    return `<div class="row">${sel('main', MAIN_WORKS.map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join(''))}
+      <button class="btn" data-act="go" data-id="${f.id}" title="They go to ${esc(h.place.name)}, ${h.place.days} day${h.place.days === 1 ? '' : 's'} from home, with all they hold, and live by the work chosen">Settle here</button></div>`;
+  }
+  // where the headman stands: fit to settle, or why not
+  function hereLine() {
+    if (!here) return '';
+    const h = here(state);
+    return h.ok ? `<div class="ln">Where you stand: fit to settle, ${h.place.days} day${h.place.days === 1 ? '' : 's'} from home. Settle here with a family below.</div>`
+      : `<div class="ln dim">Where you stand: ${esc(h.why)}</div>`;
   }
   // our villages: folk, main work, loyalty, standing orders and gifts
   function villagesRows() {
     const sats = liveSats(state).filter(x => !x.independent);
-    let h = `<h3>Villages</h3>`;
-    if (!sats.length) return h + `<div class="ln dim">None yet. Send a family to settle.</div>`;
+    let h = `<h3>Villages</h3>` + hereLine();
+    if (!sats.length) return h + `<div class="ln dim">None yet. Walk out to good land and send a family to settle.</div>`;
     for (const x of sats) {
       const w = satWords(state, x);
       h += `<div class="ln"><b class="lbl">${esc(w.name)}</b>, ${w.folk} folk, ${esc(w.main)}, ${esc(w.road)}</div>

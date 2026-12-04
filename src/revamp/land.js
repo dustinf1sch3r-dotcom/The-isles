@@ -190,3 +190,27 @@ export function landLimits(w, kind) {
     hunter: n((wood + wideWood) * R.woodHunt + (moor + wideMoor) * R.moorHunt, 'hunter'), fisher: n(water * R.water + river * R.river, 'fisher'),
     woodcutter: n(wood * R.wood, 'woodcutter') };
 }
+
+// The same limits for a satellite's spot on the revamp's home region grid (revamp.js buildLand): wk water kind
+// (1 sea, 2 lake, 3 river), gr ground (0 plain, 1 woods, 2 moor, 3 wet, 4 crag, 5 sand), N tiles a side, (u, v) the spot.
+// Plough ground is plain, wet or sand land within PLOUGH_REACH, weighted by GRID_SOIL; the rest as landLimits.
+export const GRID_SOIL = { 0: 1, 3: 0.5, 5: 0.75 };
+export function landLimitsGrid({ wk, gr, N }, u, v, kind) {
+  const R = LAND_RATE, far = kind === 'band' ? BAND_ROAM : ROAM;
+  let plough = 0, ring = 0, moor = 0, wood = 0, water = 0, river = 0, wide = 0, wideMoor = 0, wideWood = 0;
+  for (let y = Math.max(0, v - far); y <= Math.min(N - 1, v + far); y++) for (let x = Math.max(0, u - far); x <= Math.min(N - 1, u + far); x++) {
+    const d2 = (x - u) ** 2 + (y - v) ** 2; if (d2 > far * far) continue;
+    const i = y * N + x, w = wk[i], g = gr[i];
+    if (d2 > ROAM * ROAM) { if (w) continue; if (g === 1) wideWood++; else if (g === 2) wideMoor++; else if (g !== 4) wide++; continue; }
+    if (w) { if (w === 3) river++; else water++; }
+    else if (g === 1) wood++;
+    else if (g === 4) continue;
+    else if (g === 2) moor++;
+    else if (d2 <= PLOUGH_REACH * PLOUGH_REACH) plough += GRID_SOIL[g] ?? 1;
+    else ring++;
+  }
+  const n = (val, p) => Math.max(LAND_MIN[p], Math.round(val));
+  return { farmer: n(plough / PLOUGH_TILES, 'farmer'), herder: n((moor + wideMoor) * R.moor + (ring + wide) * R.grass, 'herder'),
+    hunter: n((wood + wideWood) * R.woodHunt + (moor + wideMoor) * R.moorHunt, 'hunter'), fisher: n(water * R.water + river * R.river, 'fisher'),
+    woodcutter: n(wood * R.wood, 'woodcutter') };
+}

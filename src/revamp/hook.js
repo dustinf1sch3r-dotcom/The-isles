@@ -8,7 +8,7 @@ import { stepSatellites, saveSatellites, loadSatellites } from './satellites.js'
 const KEY = 'isles2.tribe';
 const GOOD = { meat: 'meat:1', grain: 'wheat:1' };   // encounters' words -> the families' goods
 
-export function revampFamilies({ seed, kind, plots, land, saveAll, places, landFor, settle }) {
+export function revampFamilies({ seed, kind, plots, land, saveAll, here, landFor, freeSpot }) {
   let state = null;
   try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && d.seed === seed) { state = loadTribe(d.tribe); loadSatellites(state, d.sats); } } catch (e) { state = null; }
   if (!state) state = newTribe(seed, kind || 'farm');
@@ -21,7 +21,7 @@ export function revampFamilies({ seed, kind, plots, land, saveAll, places, landF
   el.className = 'panel fpanel';
   el.style.cssText = 'position: fixed; top: 56px; right: 4px; bottom: 4px; width: 430px; z-index: 30; overflow-y: auto; padding: 0 16px; box-sizing: border-box; display: none;';
   document.body.appendChild(el);
-  const panel = mountFamilyPanel(el, state, { onChange: save, places, landFor });
+  const panel = mountFamilyPanel(el, state, { onChange: save, here, landFor });
   // the tribe and the game are saved together when the headman's store or line changes, so a reload can't undo half of it
   const both = () => { save(); saveAll && saveAll(); };
   function save() { try { localStorage.setItem(KEY, JSON.stringify({ seed, tribe: saveTribe(state), sats: saveSatellites(state) })); } catch (e) { /* storage full or shut */ } }
@@ -59,6 +59,6 @@ export function revampFamilies({ seed, kind, plots, land, saveAll, places, landF
     // the headman fell in the land: his family's heir by the families rule takes over
     falls() { const r = headmanFalls(state); both(); if (this.open) panel.refresh(); return r; },
     refresh() { if (this.open) panel.refresh(); },
-    step(n = 1) { sync(); for (let i = 0; i < n; i++) { stepTribe(state); stepSatellites(state, { settle }); } if (this.open) panel.refresh(); save(); },
+    step(n = 1) { sync(); for (let i = 0; i < n; i++) { stepTribe(state); stepSatellites(state, { freeSpot, landFor }); } if (this.open) panel.refresh(); save(); },
   };
 }
