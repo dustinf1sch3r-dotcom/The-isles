@@ -30,12 +30,13 @@ export function ownerName(state, fl) {
   return f ? `${f.head.name}'s family` : null;
 }
 
-// The map's fields: plots [{ id, soil }]. New plots come in common; a plot taken up goes with its owner's claim.
+// The map's fields: plots [{ id, soil }]. The fields the tribe starts with are common; every field laid after is the
+// headman's own (Dustin 2026-12-04), worked by sharecroppers who give him half. A plot taken up goes with its owner's claim.
 export function syncFields(state, plots) {
   const was = new Map((state.fields || []).map(fl => [String(fl.id), fl]));
   state.fields = plots.map(p => {
     const o = was.get(String(p.id));
-    return o ? Object.assign(o, { soil: p.soil ?? 1, acres: p.acres }) : { id: p.id, soil: p.soil ?? 1, acres: p.acres, owner: null, hands: {} };
+    return o ? Object.assign(o, { soil: p.soil ?? 1, acres: p.acres }) : { id: p.id, soil: p.soil ?? 1, acres: p.acres, owner: state.mapFields ? 'headman' : null, hands: {} };
   });
   state.mapFields = true;
 }
