@@ -36,13 +36,12 @@ export function topClass(families) {
 }
 // Buildings on offer: those whose class (or a higher one) lives in the tribe.
 export function offered(families) {
-  const top = rank(topClass(families));
-  return Object.keys(BUILDINGS).filter(t => rank(BUILDINGS[t].cls) <= top);
+  // Dustin 2026-12-04: every shop may be raised from the start, before there are townsfolk to want its wares
+  return Object.keys(BUILDINGS);
 }
 export function whyLocked(type, families) {
   const b = BUILDINGS[type];
   if (!b) return 'No such building.';
-  if (rank(b.cls) > rank(topClass(families))) return `Wanted once there are ${b.cls === 'wealthy' ? 'wealthy families' : 'townsfolk'} in the tribe.`;
   return null;
 }
 

@@ -159,14 +159,14 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     let h = `<h3>The tribe</h3>
       <div class="ln">${tribeFolk(state)} folk in ${state.families.length} families, ${state.clans.length} clans</div>
       <div class="ln">Headman: ${esc(head ? head.head.name : 'none')}. The tribe is ${loyalWord(tribeLoyalty(state))}.</div>
-      <div class="ln">Treasury: ${Math.floor(state.treasury.store['wheat:1'] || 0)} grain</div>
+      <div class="ln">Headman's store (dues and tolls): ${Math.floor(state.treasury.store['wheat:1'] || 0)} grain</div>
       <div class="row"><span class="g">Dues: ${SHARES[pct] ?? pct + '%'} of grain (${pct}%)</span>
         <button class="btn" data-act="dues" data-d="-0.05" title="Lighter dues">&minus;</button><button class="btn" data-act="dues" data-d="0.05" title="Heavier dues">+</button></div>`;
     for (const c of clans) {
       const mine = c.id === head?.clan, foc = clanFocus(state, c);
       h += `<h3>${esc(cap(c.name))}${mine ? ' (your clan)' : ''}</h3>
         <div class="row"><span class="g">${cap(loyalWord(c.loyal))}${c.protest ? ', <span class="red">laid down work</span>' : ''}</span>
-          <button class="btn" data-act="gift" data-id="${c.id}" title="Give the clan 10 grain from the treasury">Give 10 grain</button></div>`;
+          <button class="btn" data-act="gift" data-id="${c.id}" title="Give the clan 10 grain from the headman's store">Give 10 grain</button></div>`;
       if (foc.prof) h += `<div class="ln dim">Mostly ${esc(PROFS[foc.prof].name)}: works ${fracWord(CLAN_BONUS)} better</div>`;
       for (const f of familiesOf(state, c)) h += famRow(f, f.id === head?.id);
     }

@@ -27,7 +27,8 @@ export const FOODS = ['wheat:1', 'fish:1', 'meat:1', 'dairy:1'];
 export const EATS = ['dairy:1', 'fish:1', 'meat:1', 'wheat:1', 'dairy:2', 'meat:2', 'wheat:2', 'meat:3', 'wheat:3', 'meat:4', 'wheat:4'];
 export const EAT = 1;                                    // food a head eats a season
 export const FIREWOOD = [0.3, 0.2, 0.4, 1.0];             // wood a head burns a season
-export const CLOTH_WEAR = 0.1;                           // clothing a head wears out a year
+export const CLOTH_WEAR = 0.1;
+export const POT_WEAR = 0.05, POT_BREAK = 0.02;            // pots a head breaks a season; share of a store broken a season                           // clothing a head wears out a year
 export const PRICE = { 'wheat:1': 1, 'fish:1': 1, 'meat:1': 1.2, 'dairy:1': 0.8, wood: 0.4, hides: 1.5, 'clothing:1': 3, 'pottery:2': 1.5, 'tools:1': 4, wool: 1 };
 
 // What a hand of each profession makes a season (before skill, season and clan bonus).
@@ -237,7 +238,16 @@ export function newTribe(seed, kind = 'farm') {
   headmanFamily(state).head.age = 34;
   state.families.forEach(f => { f.house = 'own'; f.tier = 1; f.wealth = wealthOf(state, f); f.size = folkOf(f); f.class = CLASSES[f.cls]; });
   state.market = makeMarket(state, { give, take });
+  linkTreasury(state);
   return state;
+}
+// The treasury is the headman's own family store (Dustin 2026-12-04: one store, not two): dues, tolls and gifts go
+// through it. state.treasury is a view on whichever family heads the tribe now, never saved by itself.
+export function linkTreasury(state) {
+  const old = Object.getOwnPropertyDescriptor(state, 'treasury');
+  const was = old && 'value' in old ? old.value : null;
+  Object.defineProperty(state, 'treasury', { get: () => headmanFamily(state) || { store: {}, frac: {} }, enumerable: false, configurable: true });
+  if (was && was.store) for (const g in was.store) give(state.treasury, g, was.store[g]);   // older saves: fold the old treasury in
 }
 
 // The player sets a family's work. A family keeps its skill only in its own work: a new one starts over (RETRAIN).
@@ -437,6 +447,9 @@ export function stepTribe(state) {
     f.warm = wood ? take(f, 'wood', wood) / wood : 1;
     const cl = n * CLOTH_WEAR / 4;
     f.clad = cl ? take(f, 'clothing:1', cl) / cl : 1;
+    // pots wear like tools (Dustin 2026-12-04): each head breaks POT_WEAR a season, plainest first, and a store breaks a little
+    let pw = n * POT_WEAR;
+    for (const k of ['pottery:1', 'pottery:2', 'pottery:3', 'pottery:4']) { pw -= take(f, k, pw); take(f, k, has(f, k) * POT_BREAK); }
     // what is not eaten spoils a little (milk and fish fast)
     for (const [g, k] of [['dairy:1', 0.5], ['fish:1', 0.5], ['meat:1', 0.15], ['wheat:1', 0.02]]) take(f, g, has(f, g) * k);
     // hunger kills (a season's share of a year's hunger deaths)
@@ -647,5 +660,6 @@ export function loadTribe(data) {
   s.rng = makeRng(s.seedNow); s.nameRng = makeRng(s.seedNow + 1);
   s.market = makeMarket(s, { give, take });
   for (const f of s.families) if (f.house === 'own') f.tier ||= 1;   // saves from before houses had tiers
+  linkTreasury(s);
   return s;
 }

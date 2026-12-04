@@ -6,11 +6,11 @@ const fam = (cls, store) => ({ class: cls, store: { ...store } });
 const price = k => ({ wood: 0.5, stone: 1, clay: 0.5 }[k] || 1);
 
 let fs = [fam('peasant', { wood: 50, stone: 40 }), fam('peasant', {})];
-ok(offered(fs).sort().join() === 'granary,longhouse,mill', 'peasants: mill, granary, longhouse');
+ok(['mill', 'granary', 'longhouse', 'joiner', 'kiln', 'chandler'].every(x => offered(fs).includes(x)), 'peasants may raise every shop (Dustin 2026-12-04)');
 ok(offered(fs).includes('longhouse'), 'longhouse buildable');
 fs.push(fam('townsfolk', { clay: 20 }));
 const t = offered(fs);
-ok(['bakehouse', 'weaver', 'tannery', 'dairy', 'butcher', 'kiln', 'joiner', 'glasshouse', 'smithy'].every(x => t.includes(x)) && !t.includes('chandler'), 'townsfolk open tier-2 shops');
+ok(['bakehouse', 'weaver', 'tannery', 'dairy', 'butcher', 'kiln', 'joiner', 'glasshouse', 'smithy'].every(x => t.includes(x)), 'townsfolk: every shop');
 fs.push(fam('wealthy', {}));
 ok(offered(fs).includes('chandler'), 'wealthy open chandler');
 
