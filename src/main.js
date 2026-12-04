@@ -253,6 +253,7 @@ function pool(name, cv, cap, order = 3) {
 // iso: homes stand up as blocks (src/blocks.js); the flat pictures of them are hidden
 const blocks = ISO ? makeBlocks(THREE, scene, wy, m => seasons.patch(m, 'thing')) : null;
 const ghostBlocks = ISO ? makeBlocks(THREE, scene, wy, m => seasons.patch(m, 'thing'), { ghost: true }) : null;
+let homeBoxes = [];
 let homeBlocks = [], workBlocks = [], lastFoot = [];   // iso: the blocks standing for homes (and the windmill), and for works' buildings
 const MAX_HOMES = 45;
 [0, 1, 2].forEach(v => pool('hut' + v, drawHut(v), MAX_HOMES));
@@ -705,6 +706,8 @@ function refreshHouses() {
     for (const o of show) { const [L, D] = HOUSE_SIZES[o.variant] || [o.size, Math.round(o.size * 0.75)]; const [dx, dy] = coreSpot(o); list.push({ x: dx, y: dy, rot: houseFace.get('c' + houseRank.indexOf(o)) ?? snapTurn(o.rot), door: doorOf('c' + houseRank.indexOf(o)), kind: cottageKind(L, D, o.tint, THATCHED(o.variant)) }); }
     list.push(...propBlocks);
     if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) list.push({ x: homeSpot(h)[0], y: homeSpot(h)[1], rot: houseFace.get('g' + h.x + ',' + h.y) ?? snapTurn(h.rot), door: doorOf('g' + h.x + ',' + h.y), kind: cottageKind(...HOUSE_SIZES[h.v], h.t, THATCHED(h.v)) });
+    // the cottages as drawn, for the headman to walk round (revamp.js)
+    homeBoxes = list.filter(o => o.kind && o.kind.L).map(o => ({ x: o.x, y: o.y, rot: o.rot || 0, L: o.kind.L, D: o.kind.D }));
     if (farm) list.push(...millBlocks);
     if (dock && st.kind !== 'band') list.push(...dockItems(dock, dockShore, DIR));
     homeBlocks = list;
@@ -839,7 +842,7 @@ const folk = makeFolk(THREE, scene, world, { dockZ: ISO ? DOCK_Z : 0, homes: () 
 // browser blows it up with whole pixels (canvas image-rendering: pixelated), so the pixels stay crisp squares.
 // the living map: the region round home, its villages and the fog, seen by zooming out past the whole home map (M)
 const living = ISO && region && world.site != null && !VISIT ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view, revamp: REVAMP }) : null;
-if (REVAMP) { rv = makeRevamp(THREE, scene, { g: region, site, world, wy, saved: sim.revamp, banner: (t, l) => bars.banner(t, l), getSim: () => sim }); console.log('revamp land', Math.round(rv.buildMs), 'ms'); window.__rv = rv; window.__tribe = tribeOf(); rv.linkTribe(window.__tribe); }
+if (REVAMP) { rv = makeRevamp(THREE, scene, { g: region, site, world, wy, saved: sim.revamp, banner: (t, l) => bars.banner(t, l), getSim: () => sim, homeBoxes: () => homeBoxes }); console.log('revamp land', Math.round(rv.buildMs), 'ms'); window.__rv = rv; window.__tribe = tribeOf(); rv.linkTribe(window.__tribe); }
 let follow = false;   // K: the camera keeps the headman in view
 const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
 let W = 1, H = 1;
@@ -1488,7 +1491,7 @@ function runSeasons(n, onClock = false) {
 function refresh() { refreshMarks(); refreshFields(); refreshHouses(); refreshWorks(); bars.update(sim, { ...ui, canSettle: canSettle(sim.settlements[0]), choosing }); if (visitCell) visitCell.textContent = visitWords().short; setCursor(); updateGhost(); startScreen().set(choosing); }
 // The start screen: the region map, where the player picks a village site and how to begin there.
 let startMap = null;
-const startScreen = () => startMap || (startMap = makeStartMap({ seed, site, region: () => region || regionOf(seed), homeLand, begin,
+const startScreen = () => startMap || (startMap = makeStartMap({ revamp: REVAMP, seed, site, region: () => region || regionOf(seed), homeLand, begin,
   clearSave: () => { try { localStorage.removeItem(SAVE); localStorage.removeItem('isles2.tribe'); } catch (e) { /* */ } tribeOn?.close?.(); tribeOn = null; } }));
 function begin(start) {
   sim = newSim(seed, homeWorld, start, { revamp: REVAMP }); sim.site = site; choosing = false; ui.speed = 0; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
@@ -1772,6 +1775,7 @@ function frame() {
     if (rvStore.textContent !== w) rvStore.textContent = w;
     rv.update(dt, camera, !choosing); if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }
   markLay.mesh.visible = marksShown() && markLay.any;
+  if (rv && folk.avoid) { const m = rv.man, ride = rv.treasury.horse; Object.assign(folk.avoid, { x: m.x, y: m.y, w: ride ? 12 : 9, d: ride ? 26 : 24 }); }
   folk.update(D(), t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
   const [hw, hh] = halfSeen();
   ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value, settings.flakes === false ? 0 : seasons.uniforms.uSnow.value);
