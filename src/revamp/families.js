@@ -36,7 +36,7 @@ export const PROFS = {
   farmer:     { name: 'Farmers',     makes: { 'wheat:1': [0, 0, 16, 0] } },   // 16 a hand (was 12; Dustin 2026-12-04: a surplus to feed the trades)
   herder:     { name: 'Herders',     makes: { 'dairy:1': [1.7, 1.7, 1.1, 0.5], 'meat:1': [0.4, 0.4, 1.2, 0.5], hides: [0, 0, 0.3, 0.05], wool: [0, 2, 0.5, 0] } },
   fisher:     { name: 'Fishers',     makes: { 'fish:1': [2.4, 2.8, 2.2, 0.9] } },
-  hunter:     { name: 'Hunters',     makes: { 'meat:1': [1.7, 1.5, 2.0, 1.1], hides: [0.25, 0.2, 0.35, 0.2] } },
+  hunter:     { name: 'Hunters',     makes: { 'meat:1': [1.7, 1.5, 2.0, 1.1], hides: [0.5, 0.4, 0.7, 0.4] } },
   woodcutter: { name: 'Woodcutters', makes: { wood: [5, 3, 5, 6] } },
   potter:     { name: 'Potters',     makes: { 'pottery:1': [1.2, 1.4, 1.2, 0.5] } },
   tanner:     { name: 'Hide-workers', makes: { 'clothing:1': [0.5, 0.5, 0.5, 0.6] } },
@@ -63,7 +63,7 @@ export const SHOPS = {
 };
 // A shop's ware is worth its stuff plus a hand's season (what a farmer's hand grows, a quarter of a year's harvest) over
 // what a hand makes in it, more for the finer tiers (each a half again on the last). Dustin 2026-12-04.
-export const HAND_SEASON = 4;
+export const HAND_SEASON = 10;   // a skilled hand's season, worth two and a half times a farmer's (Dustin 2026-12-04: food cheap beside craft work)
 setCraftWorth(key => {
   const { kind, tier } = parseKey(key);
   const sh = Object.values(SHOPS).find(x => x.kind === kind && !x.hire); if (!sh || !tier || tier < 2) return null;
