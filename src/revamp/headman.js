@@ -138,8 +138,8 @@ function edge(px) {   // a dark rim round the whole figure
 
 export function headmanCell(look, row, fr) {
   const L = LOOKS[look] || LOOKS.a, P = painter(), back = row % 2 === 1;
-  if (row < 2) man(P, L, back, fr, false, 14, FOOT - 38 - 1);
-  else { pony(P, fr, 2, FOOT - 40); man(P, L, back, 0, true, 12, FOOT - 40 - 15 + (fr % 2 ? 1 : 0)); }
+  if (row < 2) man(P, L, back, fr, false, 14, FOOT - 37);
+  else { pony(P, fr, 2, FOOT - 35); man(P, L, back, 0, true, 12, FOOT - 35 - 15 + (fr % 2 ? 1 : 0)); }
   return edge(P.px);
 }
 

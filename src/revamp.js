@@ -238,9 +238,11 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
     const moving = man.path.length > 0; if (moving) walkT += dt * (man.speed || 1); else walkT = 0;
     const mounted = enc.dress(manM, face), fr = moving ? Math.floor(walkT * (mounted ? 6 : 7)) % 4 : 0;
     manT.offset.set(fr / 4, 1 - ((mounted ? 2 : 0) + row + 1) / 4);
-    manM.position.set(man.x, wy(man.y), 1); manM.quaternion.copy(camera.quaternion); manM.scale.x = face;
-    ghostM.position.copy(manM.position); ghostM.quaternion.copy(manM.quaternion); ghostM.scale.x = face; ghostM.visible = root.visible;
-    shadow.position.set(man.x + 1, wy(man.y) - 1, 0.5);
+    // stood upright on his feet like the folk (folk.js place): across the view, up the z axis, feet on the ground point
+    const R = Math.SQRT1_2, UP = 1 / Math.cos(Math.PI / 6);
+    for (const m of [manM, ghostM]) { m.matrixAutoUpdate = false; m.matrix.set(face * R, 0, R, man.x, face * R, 0, -R, wy(man.y), 0, UP, 0, 0, 0, 0, 0, 1); m.matrixWorldNeedsUpdate = true; }
+    ghostM.visible = root.visible;
+    shadow.position.set(man.x + 0.5, wy(man.y), 0.2); shadow.scale.set(mounted ? 2.4 : 0.9, mounted ? 0.9 : 0.5, 1);
   }
 
   function save() {
