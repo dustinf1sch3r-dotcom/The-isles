@@ -177,6 +177,9 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   from the treasury); `familiesBuy` each autumn: wealthy families with BUY_SPARE 1.25 prices of spare grain and goods (`spareWorth`).
   Fields of any size (Dustin 2026-12-04): drag with the field tool (main.js `fieldDrag`, sim.js `rectPlot`/`layFieldRect`, 4-48 acres);
   a field takes a hand per ACRES_A_HAND 3 acres (`handsFor`), price and yield follow; families buy the biggest they can afford (`biggestFor`).
+  Land limits (Dustin 2026-12-04): `landLimits(world)` sets `state.land` (families.js landX caps each land work) from the home map:
+  farmers 1 hand / 3 soil-weighted plough tiles within 16 of the village, herders moor + grass beyond, hunters and woodcutters woods, fishers
+  open water and rivers within 24 (LAND_RATE, LAND_MIN); the old map keeps fixed LAND. New tribes have woodcutters, tanners and 60+ folk (START_MIN).
   `landMood`: sharecropping -5, common under a third -4 to families holding none. Map: boundary stones at an owned plot's corners
   (art.js `drawStones`, drawFields `opts.owned`); a field's tap names owner and workers (hook.js `fieldWords`). Top bar folk = tribe's.
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and

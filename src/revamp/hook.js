@@ -7,10 +7,12 @@ import { syncFields, ownerName, handsFor } from './land.js';
 const KEY = 'isles2.tribe';
 const GOOD = { meat: 'meat:1', grain: 'wheat:1' };   // encounters' words -> the families' goods
 
-export function revampFamilies({ seed, kind, plots, saveAll }) {
+export function revampFamilies({ seed, kind, plots, land, saveAll }) {
   let state = null;
   try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && d.seed === seed) state = loadTribe(d.tribe); } catch (e) { state = null; }
   if (!state) state = newTribe(seed, kind || 'farm');
+  // the land round home sets how many hands each land work feeds (land.js landLimits); the old map keeps LAND
+  if (land) state.land = land;
   // the map's fields are the tribe's fields (land.js): new ones come in common
   const sync = () => { if (plots) syncFields(state, plots()); };
   sync();
