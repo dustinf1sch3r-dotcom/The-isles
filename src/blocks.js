@@ -397,6 +397,8 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
           P(cx + ax * w - ux * w, cy + ay * w - uy * w, zb), P(cx + ax * w + ux * w, cy + ay * w + uy * w, zb)], [[0, 0], [1, 0], [1, 1], [0, 1]], K.chim, N3(nx, ny, 0));
       }
       b.face([P(cx - w, cy - w, zt), P(cx + w, cy - w, zt), P(cx + w, cy + w, zt), P(cx - w, cy + w, zt)], [[0, 0], [1, 0], [1, 0.3], [0, 0.3]], K.chim, [0, 0, 1], 0.5);
+      const fw = w * 0.55;   // the flue: a dark opening in the top
+      b.face([P(cx - fw, cy - fw, zt + 0.02), P(cx + fw, cy - fw, zt + 0.02), P(cx + fw, cy + fw, zt + 0.02), P(cx - fw, cy + fw, zt + 0.02)], [[0, 0], [1, 0], [1, 1], [0, 1]], matRect('soot'), [0, 0, 1], 0.5);
     }
     // the shadow on the ground: the footprint and the roof's corners thrown along the light
     const k = 1 / LIGHT[2], t = [];
