@@ -1739,7 +1739,7 @@ function frame() {
     if (rvStore.textContent !== w) rvStore.textContent = w;
     rv.update(dt, camera, !choosing); if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }
   markLay.mesh.visible = marksShown() && markLay.any;
-  if (rv && folk.avoid) { const m = rv.man, ride = rv.treasury.horse; Object.assign(folk.avoid, { x: m.x + (ride ? 1 : 0), y: m.y, r: ride ? 14 : 9 }); }
+  if (rv && folk.avoid) { const m = rv.man, ride = rv.treasury.horse; Object.assign(folk.avoid, { x: m.x, y: m.y, w: ride ? 12 : 9, d: ride ? 26 : 24 }); }
   folk.update(D(), t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
   const [hw, hh] = halfSeen();
   ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value, settings.flakes === false ? 0 : seasons.uniforms.uSnow.value);

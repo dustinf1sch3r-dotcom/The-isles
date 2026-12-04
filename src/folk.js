@@ -670,13 +670,14 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     A[0] = p[back ? 0 : n - 1][0]; A[1] = p[back ? 0 : n - 1][1]; return A;
   }
 
-  // someone the folk step aside for (the headman, revamp.js): within r they are drawn pushed out to its edge, so
-  // they part round him as they pass
-  const avoid = { x: 0, y: 0, r: 0 };
+  // someone the folk step aside for (the headman, revamp.js): measured across the screen (a) and into it (b), anyone
+  // whose figure would cross his is drawn moved sideways till the two stand clear, so neither is drawn over the other
+  const avoid = { x: 0, y: 0, w: 0, d: 28 };
   function place(i, x, y, face, col, row) {
     const o = i * 16;
-    if (avoid.r) { const dx = x - avoid.x, dy = y - avoid.y, d = Math.hypot(dx, dy);
-      if (d < avoid.r) { const k = d > 0.01 ? avoid.r / d : 0; x = d > 0.01 ? avoid.x + dx * k : avoid.x + avoid.r * 0.7; y = d > 0.01 ? avoid.y + dy * k : avoid.y + avoid.r * 0.7; } }
+    if (avoid.w) { const dx = x - avoid.x, dy = y - avoid.y, a = (dx - dy) * Math.SQRT1_2, b = (dx + dy) * Math.SQRT1_2;
+      if (Math.abs(b) < avoid.d && Math.abs(a) < avoid.w) { const na = a < 0 ? -avoid.w : avoid.w, s2 = Math.SQRT1_2;
+        x = avoid.x + (na + b) * s2; y = avoid.y + (b - na) * s2; } }
     if (ISO) {
       // iso: the figure stands up on its feet, square to the view (across the screen, up the screen), drawn
       // a little taller so the tilted camera shows it in its true shape; the feet stay on the ground point
