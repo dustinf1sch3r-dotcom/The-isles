@@ -125,9 +125,9 @@ export function makeSeasons(THREE) {
               float capT = smoothstep(0.15, 0.5, uSnow);
               float cap = 0.0;
               for (int k = 1; k <= 6; k++) {
-                vec4 a_ = texture2D(map, vMapUv + vec2(0.0, tx.y * float(k) * 2.0));
+                vec4 a_ = textureLod(map, vMapUv - vec2(0.0, tx.y * float(k) * 2.0), 0.0);
                 float la = dot(a_.rgb, vec3(0.3, 0.55, 0.15));
-                float open_ = a_.a < 0.5 ? 1.0 : smoothstep(0.03, 0.08, lum - la);
+                float open_ = a_.a < 0.5 ? 1.0 : smoothstep(0.7, 0.5, la / max(lum, 0.01));
                 cap = max(cap, open_ * (1.0 - float(k - 1) / (1.5 + uSnow * 4.0)));
               }
               cap = step(0.5 - grain * 0.2, cap * capT);
@@ -140,7 +140,11 @@ export function makeSeasons(THREE) {
             // roofs and lids: an even blanket once the snow comes, the courses of tile or thatch faintly under it,
             // a few bare patches early and late; walls only a little on their sills
             float cover = smoothstep(0.12, 0.45, uSnow) * (1.0 - step(drift, 0.42 - uSnow) * 0.8);
-            vec3 roofSnow = mix(vec3(0.72, 0.77, 0.86), vec3(0.96, 0.95, 0.9), clamp(lum * 2.2, 0.0, 1.0)) * (0.94 + 0.12 * lum);
+            // the blanket in soft lumps, lit side white, shade side blue, the face's own light deciding which (lum of the art)
+            float lump = vnoise(vWp * 0.6) * 0.6 + vnoise(vWp * 1.7) * 0.4;
+            float rl = clamp(lum * 2.4 + (lump - 0.5) * 0.5, 0.0, 1.0);
+            vec3 roofSnow = rl > 0.62 ? vec3(0.96, 0.96, 0.93) : rl > 0.38 ? vec3(0.84, 0.87, 0.93) : vec3(0.66, 0.72, 0.86);
+            if (grain > 0.985 && rl > 0.62) roofSnow = vec3(1.0);
             float upF = smoothstep(0.35, 0.7, vUp);
             if (diffuseColor.a > 0.7) c = mix(c, roofSnow, cover * upF * 0.95 + (1.0 - step(0.35, vUp)) * step(0.93, grain) * uSnow * 0.3);` : `
             if (diffuseColor.a > 0.7 && lum > 0.07) c = mix(c, snowy, smoothstep(drift - 0.05, drift + 0.05, uSnow * 0.9 - 0.08) * 0.8);`) : ''}
