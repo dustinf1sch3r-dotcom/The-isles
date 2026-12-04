@@ -4,7 +4,7 @@ import { makeGrade } from './grade.js';
 import { generateWorld, SIZE, N, TILE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, drawGhost, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
-import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX } from './sim.js';
+import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX, BUILD_SEASONS } from './sim.js';
 import { makeUI } from './ui.js';
 import { offered, quote, buyBuilding, BUILDINGS, WORKS as RV_WORKS } from './revamp/buildings.js';
 import { woodUI } from './woodui.js';
@@ -169,7 +169,7 @@ function refreshWorks() {
   const felled = Object.entries(st.felled || {}).map(([k, y]) => k + ':' + stage(sim.year - y)).join(',');
   const key = [st.kind, felled,
     (st.works || []).map(w => w.type + w.tile + ':' + (w.type === 'wood' ? '' : Math.round(Math.sqrt(w.taken) * 2))).join(','),
-    (st.buildings || []).map(b => b.type + b.tile + (b.built ? 'B' : b.paid ? 'P' : '') + (b.progress > 0 ? 'r' : '')
+    (st.buildings || []).map(b => b.type + b.tile + (b.built ? 'B' : b.paid ? 'P' : '') + (b.progress > 0 ? 'r' : '') + (b.built ? '' : Math.round((b.shown ?? 0) * 40))
       + (b.bloom ? 'f' + (b.bloom.built ? 'B' : b.bloom.paid ? 'P' : '') + (b.bloom.progress > 0 ? 'r' : '') : '')).join(','), (sim.neighbours || []).map(n => (n.edge ? n.edge.x + ',' + n.edge.y : '') + (n.dead ? 'd' : '')).join(',')].join('|');
   if (key === worksKey) return;
   worksKey = key;
@@ -1582,6 +1582,7 @@ window.__isles = {
   regionData: (rx, ry) => living.toData(rx, ry),
   movers: () => living.movers(),
   phase: v => { phasePeek = v; },
+  shown: v => { shownPeek = v; },
   centre: (x, y) => { cam.cx = x; cam.cy = y; applyCamera(); },
   dataScreen: (x, y) => { const [a, b] = offScreen(x - snap.cx, y - snap.cy); return [VX + a, VY + b]; },
   regionHome: () => [region.sites[world.site].x, region.sites[world.site].y],
@@ -1727,6 +1728,7 @@ function regionTap(x, y) {
 // --- Loop ---
 const clock = new THREE.Clock();
 let yearPeek = null;
+let shownPeek = null; // for the checks: hold every building's raising at a set point
 let phasePeek = null; // for the checks: hold the season's progress (the living map's walkers) // for the checks: hold the year at a set point
 const ambient = makeAmbient(THREE, scene, world, wy, material, { iso: ISO });
 let lastT = 0;
@@ -1749,6 +1751,16 @@ function frame() {
   for (const m of marks) m.material.opacity = 0.6 + 0.4 * Math.sin(t * 5); // the marked cottages pulse
   for (const m of ghost.marks) m.material.opacity = 0.65 + 0.3 * Math.sin(t * 5);
   if (ghost.mesh) ghost.mesh.material.opacity = 0.68 + 0.12 * Math.sin(t * 3);
+  // a building rises through the season: the drawing climbs from progress toward what this season's crew should add by the turn
+  // (last season's gain, `raised`, or a full crew's share in the first), so the roof is laid before the building stands
+  if (!choosing) { let moved = false; for (const b of sim.settlements[0].buildings || []) if (!b.built) {
+    // no crew last season: none is drawn working (a frame never climbs then drops back); winter goes at half the pace
+    const wk = q => (q === 3 ? 0.5 : 1), pace = wk(sim.season) / wk((sim.season + 3) % 4);
+    const gain = !b.paid ? 0 : b.crew == null ? wk(sim.season) / (BUILD_SEASONS[b.type] || 2) : b.crew > 0 ? (b.raised || 0) * pace : 0;
+    const v = shownPeek ?? Math.min(0.97, (b.progress || 0) + gain * Math.min(1, acc / PERIOD));
+    if (Math.round(v * 40) !== Math.round((b.shown ?? -1) * 40)) moved = true;
+    Object.defineProperty(b, 'shown', { value: v, writable: true, configurable: true, enumerable: false });
+  } if (moved) refreshWorks(); }
   // the year drifts on through the season, not all at once at its turn
   seasons.set(yearPeek ?? sim.season + (choosing ? 0 : Math.min(1, acc / PERIOD)));
   const fade = (performance.now() / 1000 - fieldFadeAt) / FIELD_FADE;

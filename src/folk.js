@@ -439,6 +439,19 @@ export function makeFolk(THREE, scene, world, opts = {}) {
           return { pose, x, y, face };
         });
       }
+      // the builders: round the frame of a building being raised, hammering and carrying (Dustin 2026-12-04)
+      for (const b of st.buildings || []) {
+        const r = b.built && b.bloom ? null : b;
+        if (!r || r.built || !(r.crew > 0)) continue;
+        const bx = boxOf(world, r), ca = Math.cos(bx.rot || 0), sa = Math.sin(bx.rot || 0), n = Math.min(r.crew, 12);
+        add('build', n, i => {
+          // along the near long side, then the ends, then the far side, each a step out from the wall
+          const side = [1, 0, 2, -1][i % 4], k = Math.floor(i / 4), t = ((k * 0.37 + i * 0.13) % 1) * 1.6 - 0.8;
+          const [ux, uy] = side === 1 ? [t * bx.hx, bx.hy + 4] : side === -1 ? [t * bx.hx, -bx.hy - 4] : side === 0 ? [-bx.hx - 4, t * bx.hy] : [bx.hx + 4, t * bx.hy];
+          const x = bx.x + ca * ux - sa * uy, y = bx.y + sa * ux + ca * uy;
+          return { pose: i % 3 === 1 ? 'reap' : 'hammer', x, y, face: ux > 0 ? -1 : 1 };
+        });
+      }
       // fishing: one rows the boat, the rest mend gear on the shore by the dock
       // (the rest out along the dock at the nets and the catch, then a few at the dock's foot)
       if (st.dockHands > 0 && dockObj && boatObj) {
