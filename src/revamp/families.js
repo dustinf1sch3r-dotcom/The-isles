@@ -246,7 +246,13 @@ export function shopTier(f) {
 // One season at a shop: buy the lacking stuff from other families with grain, make, pay the toll.
 function workShop(state, f) {
   const sh = SHOPS[f.prof], out = {};
-  if (shopsOf(state, sh.shop) < 1 || clanOf(state, f)?.protest) return out;
+  // f.shop: what the shop made this season, what it could make (skilled hands, good tools, stuff enough) and why less
+  const could = workOf(f) * sh.rate * 1.3, why = [];
+  f.shop = { made: 0, could, why, good: keyOf(sh.kind, shopTier(f)) };
+  if (shopsOf(state, sh.shop) < 1) { why.push('the shop is not raised yet'); return out; }
+  if (clanOf(state, f)?.protest) { why.push('their clan has stopped work'); return out; }
+  if (f.skill < 0.95) why.push(`they are still learning the craft`);
+  if ((f.toolX ?? 1) < 1) why.push('their tools are worn');
   const want = workOf(f) * sh.rate * (0.7 + 0.6 * f.skill) * (f.toolX ?? 1);
   for (const g in sh.uses) {                              // buy what is lacking with grain (a baker bakes his own)
     if (g === 'wheat:1') continue;
@@ -262,7 +268,11 @@ function workShop(state, f) {
   }
   let n = want;
   for (const g in sh.uses) n = Math.min(n, has(f, g) / sh.uses[g]);
-  if (n <= 0.01) { f.why?.push(`no ${Object.keys(sh.uses).filter(g => has(f, g) < want * sh.uses[g]).join(' or ')} for the ${sh.shop}`); return out; }
+  if (n <= 0.01) { const no = Object.keys(sh.uses).filter(g => has(f, g) < want * sh.uses[g]).map(g => g.split(':')[0]);
+    why.push(`they had no ${no.join(' or ')} and none to buy`); f.why?.push(`no ${no.join(' or ')} for the ${sh.shop}`); return out; }
+  const short = Object.keys(sh.uses).filter(g => n < want * 0.98 && has(f, g) / sh.uses[g] <= n + 1e-9);
+  if (short.length) why.push(`they ran short of ${short.map(g => g.split(':')[0]).join(' and ')}`);
+  f.shop.made = n;
   for (const g in sh.uses) take(f, g, n * sh.uses[g]);
   out[keyOf(sh.kind, shopTier(f))] = n;
   for (const g in sh.also || {}) out[g] = n * sh.also[g];

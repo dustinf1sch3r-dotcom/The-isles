@@ -15,6 +15,7 @@ const FRACS = [[1/2,'half'],[1/3,'a third'],[1/4,'a quarter'],[1/5,'a fifth'],[1
 const fracWord = x => FRACS.reduce((b, f) => Math.abs(f[0] - x) < Math.abs(b[0] - x) ? f : b)[1];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const goodName = g => g.split(':')[0];
+const TIER_NAME = g => { const [k, t] = g.split(':'); return (TIERS[k] && TIERS[k][t - 1]) || k; };
 
 const CSS = `
 html body .fp { color: #f3e6c8; font: 15px/${P}px Georgia, serif; text-shadow: 0 1px 0 #000, 0 0 2px #000; }
@@ -120,6 +121,13 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
   });
 
   // the family's house: its tier, or the one going up; the headman may hold it back, or raise a wealthy family to noble
+  // a shop family: what it made last season of what it could, and why less (Dustin 2026-12-04)
+  function shopRow(f) {
+    const w = f.shop; if (!SHOPS[f.prof] || !w) return '';
+    const n = x => x >= 10 ? Math.round(x) : x.toFixed(1);
+    const why = w.made < w.could * 0.95 && w.why.length ? w.why.map((r, i) => `<div class="ln dim">${i ? 'and' : 'Less, as'} ${esc(r)}</div>`).join('') : '';
+    return `<div class="row"><span class="g"><b class="lbl">${esc(cap(SHOPS[f.prof].shop))}</b> made ${n(w.made)} ${esc(TIER_NAME(w.good))} this season, of ${n(w.could)} it could</span></div>${why}`;
+  }
   function houseRow(f) {
     const t = houseTier(f);
     const what = !t ? 'in your longhouse' : f.build ? `${HOUSE_WORD[t]}, building one of ${HOUSE_WORD[f.build.tier]}` : HOUSE_WORD[t];
@@ -139,7 +147,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
       <div class="row"><span class="g">${f.size ?? 0} folk, ${handsOf(f)} hand${handsOf(f) === 1 ? '' : 's'}${helpersOf(f) ? `, ${helpersOf(f)} helping` : ''}${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</span>
         <span class="selw"><select class="btn" data-fam="${f.id}" title="The family's work">${opts}</select></span></div>
       <div class="ln"><span class="tip" data-tip="${esc(skillWhy(f))}"><b class="lbl">Skill</b> ${skillWord(f.skill)}</span>&ensp;<span class="tip" data-tip="${esc(moodWhy(f))}"><b class="lbl">Mood</b> ${happyWord(f.happy)}</span>&ensp;<span class="tip" data-tip="${esc(loyalWhy(state, f))}"><b class="lbl">Loyalty</b> ${loyalWord(f.loyal)}</span></div>
-      ${houseRow(f)}
+      ${shopRow(f)}${houseRow(f)}
       <div class="ln dim"><b class="lbl">Store</b> ${goods}</div></div>`;
   }
 

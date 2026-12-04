@@ -159,7 +159,8 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   joiner, glassblower, forgesmith, chandler), one family to a shop and only once the headman's shop is raised (`shopFree`,
   `state.buildings` with `built`, synced by main.js before each tribe step; the panel lists only free shops). `workShop` buys the
   lacking inputs (`uses`) from other families with grain, makes at `shopTier(f)` by skill (<0.4, <0.8, else best of the shop's
-  tiers) and gives the headman BUILDINGS' toll. Diggers: quarryman (stone), claydigger (clay), sanddigger (sand); herders give wool.
+  tiers) and gives the headman BUILDINGS' toll. `f.shop` {made, could (skilled, good tools, stuff enough), why[]}: the panel's
+  shop line and its reasons for making less. Diggers: quarryman (stone), claydigger (clay), sanddigger (sand); herders give wool.
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the
