@@ -426,7 +426,7 @@ export function localSwap(state, needs = ['food', 'wood', 'clothing', 'tools']) 
 // Families that grow no food buy theirs first each season (Dustin 2026-12-04), from families with food past what they
 // need until their next harvest, paying with what they make at its worth. f.unsold names what nobody would take.
 const FOOD_PROFS = ['farmer', 'herder', 'fisher', 'hunter'];
-// a skilled trade sells to the food growers above its plain worth, never below it (Dustin 2026-12-04: craftsmen are better off than farmers)
+// a skilled trade sells to the food growers at a markup on the market price, which may fall below a good's plain worth (Dustin 2026-12-04)
 export const CRAFT_MARKUP = 1.5;
 function buyFood(state) {
   const s = state.season, toHarvest = ((2 - s + 4) % 4) + 1;          // seasons to eat before the next harvest is in
@@ -448,7 +448,7 @@ function buyFood(state) {
         let cost = q * worthOf(state, g);
         for (const k of goods) {
           if (cost <= 0) break;
-          const w = Math.max(worthOf(state, k), baseWorth(k)) * CRAFT_MARKUP, n = Math.min(has(f, k), Math.ceil(cost / w));
+          const w = Math.max(0.01, worthOf(state, k)) * CRAFT_MARKUP, n = Math.min(has(f, k), Math.ceil(cost / w));
           if (n > 0) { give(c, k, take(f, k, n)); cost -= n * w; paidAny = true; }
         }
         if (cost > 0) q = Math.floor(q - cost / worthOf(state, g));
