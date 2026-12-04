@@ -714,7 +714,7 @@ function refreshHouses() {
     const list = [];
     // a door where each cottage's footpath leaves it (the first point of the path outside its walls)
     const doorOf = key => { const f = lastFoot.find(p => p.k === key); return f && f.pts.length > 1 ? f.pts[1] : null; };
-    for (const o of show) { const [L, D] = HOUSE_SIZES[o.variant] || [o.size, Math.round(o.size * 0.75)]; const [dx, dy] = coreSpot(o); list.push({ x: dx, y: dy, rot: houseFace.get('c' + houseRank.indexOf(o)) ?? snapTurn(o.rot), door: doorOf('c' + houseRank.indexOf(o)), kind: cottageKind(L, D, o.tint, THATCHED(o.variant)) }); }
+    for (const o of show) { const [L, D] = HOUSE_SIZES[o.variant] || [o.size, Math.round(o.size * 0.75)]; const [dx, dy] = coreSpot(o); list.push({ rank: houseRank.indexOf(o), x: dx, y: dy, rot: houseFace.get('c' + houseRank.indexOf(o)) ?? snapTurn(o.rot), door: doorOf('c' + houseRank.indexOf(o)), kind: cottageKind(L, D, o.tint, THATCHED(o.variant)) }); }
     list.push(...propBlocks);
     if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) list.push({ x: homeSpot(h)[0], y: homeSpot(h)[1], rot: houseFace.get('g' + h.x + ',' + h.y) ?? snapTurn(h.rot), door: doorOf('g' + h.x + ',' + h.y), kind: cottageKind(...HOUSE_SIZES[h.v], h.t, THATCHED(h.v)) });
     // revamp: each family with a house of its own lives in one of the homes, nearest the plaza first, drawn at its
@@ -739,6 +739,10 @@ function refreshHouses() {
         const kept = list.filter(it => it.kind && it.kind.L);
         for (let k = ambientHouses.length - 1; k >= 0; k--) { const a = ambientHouses[k]; if (!kept.some(it => Math.hypot(it.x - a.x, it.y - a.y) < 12)) ambientHouses.splice(k, 1); }
       }
+      // placement keeps off only the homes standing: a slot no family lives in is open ground (sim.js groundFree, homeNear)
+      const keptCore = list.filter(it => it.rank != null && it.kind && it.kind.L);
+      world.shownHomes = new Set(keptCore.map(it => it.rank));
+      world.homesKept = Math.max(0, fams.length - keptCore.length);
     }
     // the cottages as drawn, for the headman to walk round (revamp.js)
     homeBoxes = list.filter(o => o.kind && o.kind.L).map(o => ({ x: o.x, y: o.y, rot: o.rot || 0, L: o.kind.L, D: o.kind.D }));
@@ -1553,10 +1557,16 @@ function pastureWords(p) {
   return `${of}. ${p.flock} beasts${p.flock < bears * 0.75 ? `, filling toward ${bears}` : ''}.`;
 }
 let cardWas = 1;   // the speed to go on at once a card is answered
+// The tribe's shops follow the headman's buildings on the map: built once raised, gone once taken off before it was raised.
+function syncShops() {
+  const tr = tribeOf(); if (!tr || !tr.state.buildings) return;
+  const on = sim.settlements[0].buildings;
+  tr.state.buildings = tr.state.buildings.filter(b => { const o = on.find(x => x.tile === b.tile && x.type === b.type); b.built = !!o?.built; return !!o; });
+}
 function runSeasons(n, onClock = false) {
   const said = [];
   for (let k = 0; k < n; k++) { said.push(...(step(sim, homeWorld) || [])); }
-  { const tr = tribeOf(); if (tr) for (const b of tr.state.buildings || []) { const o = sim.settlements[0].buildings.find(x => x.tile === b.tile && x.type === b.type); b.built = !!o?.built; } }   // shops work once raised
+  syncShops();   // shops work once raised
   tribeOf()?.step(n); if (rv && tribeOn?.headName) rv.headman.name = tribeOn.headName;
   resyncLook();
   saveSim();
