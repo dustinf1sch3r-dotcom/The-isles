@@ -2,6 +2,7 @@
 // answer cards as a player would, 30 years; prints a yearly line and the log; shots to <outdir>.
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path');
+const FARM = process.env.MODE === 'farm';   // farm-first: no shops, a new field each spring the farmers have hands for
 const root = path.join(__dirname, '..'), out = process.argv[2] || '/tmp/shots', YEARS = +(process.env.YEARS || 30);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/json' };
 const server = http.createServer((req, res) => { let p = decodeURIComponent(req.url.split('?')[0]); if (p.endsWith('/')) p += 'index.html';
@@ -15,7 +16,7 @@ const server = http.createServer((req, res) => { let p = decodeURIComponent(req.
   await page.goto(url); await page.evaluate(() => localStorage.clear()); await page.goto(url); await page.waitForTimeout(12000);
   // a player's opening: lay a quarry on the nearest stone, and set a woodcutter and a quarryman family
   const F = '/src/revamp/families.js', R = '/src/revamp/rule.js';
-  const opening = await page.evaluate(async F => { const fam = await import(F), I = window.__isles, w = I.theWorld(), st = window.__tribe.state;
+  const opening = FARM ? 'farm first' : await page.evaluate(async F => { const fam = await import(F), I = window.__isles, w = I.theWorld(), st = window.__tribe.state;
     const d = w.deposits.find(d => d.kind === 'stone'); let q = false;
     if (d) for (const j of d.tiles) if (!q && I.placeAt('quarry', j % w.N, Math.floor(j / w.N), false)) q = true;
     const fs = st.families.filter(f => f.id !== st.headman && (f.prof === 'farmer' || f.prof === 'herder')).sort((a, b) => fam.folkOf(a) - fam.folkOf(b));
@@ -30,7 +31,12 @@ const server = http.createServer((req, res) => { let p = decodeURIComponent(req.
     return got; });
   const rows = [];
   for (let y = 0; y < YEARS; y++) {
-    { const g = await tryRaise(); if (g.length) console.log(`  y${y}: raised ${g.join(', ')}`); }
+    if (FARM) { const g = await page.evaluate(() => { const I = window.__isles, w = I.theWorld(), st = window.__tribe.state, v = { x: Math.floor(w.village.x / 16), y: Math.floor(w.village.y / 16) };
+        const hands = st.families.filter(f => f.prof === 'farmer').reduce((a, f) => a + f.bands[2] + f.bands[3], 0), fields = I.sim().settlements[0].plots.length;
+        if (hands <= fields * 4) return 0; let n = 0;
+        for (let r = 5; r < 26 && n < Math.ceil((hands - fields * 4) / 4); r++) for (let a = 0; a < 24 && n < 3; a++) if (I.placeAt('field', Math.round(v.x + r * Math.cos(a * Math.PI / 12)), Math.round(v.y + r * Math.sin(a * Math.PI / 12)), false)) n++;
+        return n; }); if (g) console.log(`  y${y}: laid ${g} fields`); }
+    else { const g = await tryRaise(); if (g.length) console.log(`  y${y}: raised ${g.join(', ')}`); }
     for (let s = 0; s < 4; s++) {
       const r = await page.evaluate(async ([F, R]) => { const fam = await import(F), rule = await import(R);
         const tr = window.__tribe, st = tr.state, I = window.__isles, said = [];
@@ -49,7 +55,8 @@ const server = http.createServer((req, res) => { let p = decodeURIComponent(req.
       if (r.length) console.log(`  y${y} s${s}: ${r.join('; ')}`);
     }
     const row = await page.evaluate(async F => { const fam = await import(F); const st = window.__tribe.state;
-      return { y: st.year, folk: fam.tribeFolk(st), fams: st.families.length, loyal: Math.round(fam.tribeLoyalty(st)), dues: st.dues,
+      const hm = st.families.find(f => f.id === st.headman);
+      return { y: st.year, head: Math.round(fam.wealthOf(st, hm)), headPer: Math.round(fam.wealthOf(st, hm) / fam.folkOf(hm)), headCls: hm.cls, rich: Math.round(Math.max(...st.families.map(f => fam.wealthOf(st, f) / fam.folkOf(f)))), fields: window.__isles.sim().settlements[0].plots.length, folk: fam.tribeFolk(st), fams: st.families.length, loyal: Math.round(fam.tribeLoyalty(st)), dues: st.dues,
         store: Math.round(st.treasury.store['wheat:1'] || 0), meat: Math.round(st.treasury.store['meat:1'] || 0),
         clans: st.clans.map(c => `${c.name}:${Math.round(c.loyal)}${c.step ? '/' + c.step : ''}`).join(' '),
         stone: Math.round(st.families.reduce((a, f) => a + (f.store.stone || 0), 0)), wood: Math.round(st.families.reduce((a, f) => a + (f.store.wood || 0), 0)), gods: st.families.some(f => f.prof === 'priest'), ale: st.families.reduce((a, f) => a + (f.store['drink:1'] || 0), 0), over: st.over || '' }; }, F);

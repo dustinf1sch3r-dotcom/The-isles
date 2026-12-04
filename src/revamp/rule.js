@@ -8,7 +8,7 @@
 // steps (headless) takes its default answer. All rolls are the tribe's own rng; everything lives in state.rule and on
 // the families and clans as plain numbers, so saveTribe/loadTribe carry it, and old saves start from nothing.
 // Never use a families.js import at the top level here (the two files import each other).
-import { familiesOf, folkOf, clanOf, headmanFamily, tribeFolk, give, take, has, noteWant, shopsOf, setDues,
+import { worthOf, familiesOf, folkOf, clanOf, headmanFamily, tribeFolk, give, take, has, noteWant, shopsOf, setDues,
   headDies, endGame, note } from './families.js';
 
 export const FEAST_GRAIN = 0.5, FEAST_MEAT = 0.3;        // a feast's food a head: grain, and meat as far as the store has it (Dustin 2026-12-04)
@@ -69,11 +69,31 @@ export function ruleSeason(state) {
   const r = R(state), s = state.season, rng = state.rng;
   // a card left waiting a whole season takes its default answer (headless runs; the game stops the clock for it)
   if (r.card && r.card.at !== stamp(state)) answerRule(state, defaultOf(state, r.card));
-  // ale: a little a head each season; the brewers sell it to the families (families.js sellWares)
+  // ale: a little a head each season. Ale paid for last season comes first from the brewer (Dustin 2026-12-04: the
+  // brewer is paid up front), then whatever the family holds.
+  const brewers = state.families.filter(f => f.prof === 'brewer');
+  const owed = r.aleOwed || {};
+  for (const f of state.families) {
+    const o = owed[f.id]; if (!o) continue;
+    for (const b of brewers) { const q = take(b, 'drink:1', Math.min(o.n, has(b, 'drink:1'))); give(f, 'drink:1', q); o.n -= q; }
+    if (o.n > 0.01 && o.by && state.families.some(b => b.id === o.by)) give(f, 'wheat:1', take(state.families.find(b => b.id === o.by), 'wheat:1', o.n * o.at));   // not brewed: the grain back
+  }
+  r.aleOwed = {};
   for (const f of state.families) {
     const need = folkOf(f) * ALE; if (!need) { f.ale = 1; continue; }
     const got = take(f, 'drink:1', need); f.ale = got / need;
     if (got < need) noteWant(state, 'drink:1', need - got);
+  }
+  // next season's ale is paid for now, in grain, to the brewer with most in hand (so the brewer eats while brewing)
+  if (brewers.length) {
+    const w = worthOf(state, 'drink:1');
+    for (const f of state.families) {
+      if (f.prof === 'brewer') continue;
+      const spare = has(f, 'wheat:1') - folkOf(f) * 2, n = Math.floor(Math.min(folkOf(f) * ALE, spare / w));
+      if (n <= 0) continue;
+      const b = brewers[0]; give(b, 'wheat:1', take(f, 'wheat:1', n * w));
+      r.aleOwed[f.id] = { n, at: w, by: b.id };
+    }
   }
   // the priest (Dustin 2026-12-04): each autumn the headman feeds the priest's family a year of food from his store.
   // An empty shrine is taken up by the smallest farming family; a priest unfed leaves the gods unkept that year.

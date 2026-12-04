@@ -80,7 +80,8 @@ export const CLAN_FOCUS = 0.6, CLAN_BONUS = 0.15;       // a clan with 60% of it
 export const RETRAIN = 0.2;                              // skill a family keeps when moved to a new work
 export const BRANCH_AT = 12, BRANCH_SHARE = 0.25;        // a family of 12+ sends off a son's family with a quarter of the store
 export const SPLIT_AT = 8;                               // a clan of more than 8 families splits
-export const DUES = 0.1;                                 // grain due to the headman each autumn
+export const DUES = 0.1, START_DUES = 8;   // START_DUES: a year's due a family, given the headman at the start
+export const _DUES_NOTE = 0;                                 // grain due to the headman each autumn
 export const PROTEST = 25, LEAVE = 12, OVERTHROW = 20;   // loyalty lines: clan stops work, clan leaves, tribe overthrows
 export const CLASSES = ['peasant', 'townsfolk', 'wealthy', 'noble'];
 export const CLASS_AT = [0, 60, 200];                    // wealth (grain worth a head) to rise to each class
@@ -333,6 +334,8 @@ export function newTribe(seed, kind = 'farm') {
   state.families.forEach(f => { f.house = 'own'; f.tier = 1; f.wealth = wealthOf(state, f); f.size = folkOf(f); f.class = CLASSES[f.cls]; });
   state.market = makeMarket(state, { give, take });
   linkTreasury(state);
+  // the headman starts with a year's dues in hand (Dustin 2026-12-04): START_DUES grain for each family of the tribe
+  give(state.treasury, 'wheat:1', START_DUES * state.families.filter(f => f.id !== state.headman).length);
   return state;
 }
 // The treasury is the headman's own family store (Dustin 2026-12-04: one store, not two): dues, tolls and gifts go
