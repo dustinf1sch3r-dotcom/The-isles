@@ -886,6 +886,8 @@ function yearEnd(state) {
     c.lowYears = c.loyal < LEAVE ? (c.lowYears || 0) + 1 : 0;
     if (c.lowYears >= 2) {
       note(state, `${cap(c.name)} have left the tribe.`);
+      // satellites.js clanLeaves picks them up (stepSatellites) and makes them a free village of their own
+      (state.leaving ||= []).push({ clan: c, families: state.families.filter(f => f.clan === c.id) }); state.leaving = state.leaving.slice(-4);
       state.families = state.families.filter(f => f.clan !== c.id);
       state.clans = state.clans.filter(x => x !== c);
       state.left = (state.left || 0) + 1;
