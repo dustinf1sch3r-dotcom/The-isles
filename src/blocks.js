@@ -73,8 +73,10 @@ function paintLongWall(L, hW, front, salt, paintDoor = false, wash = 0, style = 
     // a door on both long walls (the cross passage), so whichever side faces the way has one
     const dw = Math.round(5 * k), dh = Math.min(H - pw, Math.round(10 * k)), door = front ? Math.floor(W * 0.38) : Math.floor(W * 0.62) - dw;
     const ww = Math.round(4 * k), wh = Math.round(3 * k), wy0 = Math.round(4 * k);
-    const wins = style === 'mud' ? [] : front ? [Math.floor(W * 0.16), Math.floor(W * 0.68)] : [Math.floor(W * 0.16), Math.floor(W * 0.74)];
-    const tall = H >= 15 * k && !style, wy1 = Math.round(H * 0.5) + Math.round(3 * k);   // a tall house: a second row of windows below the rail
+    // a tall house's windows sit in the middle of its bays, clear of the posts (and it has no braces to cross)
+    const bays = []; for (let bx0 = 0; bx0 + bayW <= W; bx0 += bayW) bays.push(bx0 + Math.round((bayW - Math.round(4 * k)) / 2) + 1);
+    const wins = style === 'mud' ? [] : H >= 24 * k && !style ? bays : front ? [Math.floor(W * 0.16), Math.floor(W * 0.68)] : [Math.floor(W * 0.16), Math.floor(W * 0.74)];
+    const tall = H >= 24 * k && !style, wy1 = Math.round(H * 0.5) + Math.round(3 * k);   // only tier 4 (wall 12+); today's cottages are untouched   // a tall house: a second row of windows below the rail
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       let col = y < pw ? WALL_D : y < pw + Math.max(1, k >> 1) ? WALL_L : WALL;
       // daub: a soft mottle, a few cracks and stains
@@ -92,7 +94,7 @@ function paintLongWall(L, hW, front, salt, paintDoor = false, wash = 0, style = 
         // half-timbering: a rail across the middle, a brace in every other bay
         if (y >= rail && y < rail + pw) col = y === rail ? POST : POST_D;
         const bay = Math.floor(x / bayW), t = (bx - pw) / (bayW - pw);
-        if (((bay + salt) & 1) === 0 && y < rail && y >= pw && Math.abs(t * (rail - pw) - (rail - 1 - y)) < pw * 0.6) col = Math.abs(t * (rail - pw) - (rail - 1 - y)) < pw * 0.2 ? POST : POST_D;
+        if (!tall && ((bay + salt) & 1) === 0 && y < rail && y >= pw && Math.abs(t * (rail - pw) - (rail - 1 - y)) < pw * 0.6) col = Math.abs(t * (rail - pw) - (rail - 1 - y)) < pw * 0.2 ? POST : POST_D;
       }
       if (plinth && y >= H - plinth - pw && y < H - pw) {
         const c2 = Math.floor((y - (H - plinth - pw)) / Math.max(1, Math.round(1.5 * k))), off = c2 & 1 ? 2 * k : 0;
@@ -106,7 +108,7 @@ function paintLongWall(L, hW, front, salt, paintDoor = false, wash = 0, style = 
         col = (dx === 0 || dx === dw - 1 || dy === 0) ? DOOR_D : (dx % k === 0 ? sh(DOOR, -10) : dx % 2 ? DOOR : sh(DOOR, 8));
         if (k > 1 && (dy === Math.round(dh * 0.25) || dy === Math.round(dh * 0.75)) && dx > 0 && dx < dw - 2) col = hex('#2a2018');   // strap hinges
       }
-      for (const wx of wins) for (const w0 of tall && !(paintDoor && Math.abs(wx - door) < dw + ww) ? [wy0, wy1] : [wy0]) if (x >= wx - 1 && x < wx + ww + 1 && y >= w0 - 1 && y < w0 + wh + 1) {
+      for (const wx of wins) for (const w0 of tall ? (wx + ww > door - 2 && wx < door + dw + 2 ? [wy0] : [wy0, wy1]) : [wy0]) if (x >= wx - 1 && x < wx + ww + 1 && y >= w0 - 1 && y < w0 + wh + 1) {
         const ix = x - wx, iy = y - w0;
         if (ix < 0 || ix >= ww || iy < 0) col = POST_D;                       // the frame
         else if (iy >= wh) col = SILL;
@@ -138,7 +140,7 @@ function paintGable(D, hW, rise, salt, thatch, wash = 0, style = '') {
       if (up > 0 && Math.abs(x + 0.5 - half) > half * (1 - up / wallTop) - 1.5 * k) col = thatch ? sh(WALL_D, -10) : POST;   // the rake
       if (y >= wallTop && y < wallTop + pw) col = thatch ? sh(WALL_D, -20) : (y === wallTop ? POST : POST_D);   // the tie beam
       if (!thatch && up > 0 && up < wallTop * 0.7 && Math.abs(x + 0.5 - half) < k * 0.6) col = POST_D;         // a king post
-      const gp = !style && H - wallTop >= 14 * k ? Math.round(3 * k) : 0;   // a tall house: its plinth and a window round the gable too
+      const gp = !style && H - wallTop >= 24 * k ? Math.round(3 * k) : 0;   // a tall house: its plinth and a window round the gable too
       if (gp && y >= H - gp - pw && y < H - pw) { const c2 = Math.floor((y - (H - gp - pw)) / Math.max(1, Math.round(1.5 * k))), off = c2 & 1 ? 2 * k : 0; col = STONE[(hash(Math.floor((x + off) / (2 * k)), c2, salt + 9) * 4) | 0]; if ((x + off) % (2 * k) === 0) col = MORTAR; }
       if (gp) { const gw = Math.round(4 * k), gh = Math.round(3 * k), gx = Math.round(half - gw / 2); for (const gy of [wallTop + Math.round(4 * k), wallTop + Math.round((H - wallTop) * 0.5) + Math.round(3 * k)]) if (x >= gx - 1 && x < gx + gw + 1 && y >= gy - 1 && y < gy + gh + 1) col = x < gx || x >= gx + gw || y < gy ? POST_D : y >= gy + gh ? SILL : (x - gx === gw >> 1 ? POST_D : GLASS); }
       if (style !== 'mud' && up > 3 * k && up < 6 * k && Math.abs(x + 0.5 - half) < 1.5 * k && Math.abs(x + 0.5 - half) > k * 0.6) col = GLASS;   // a vent under the ridge
@@ -336,7 +338,7 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
       gable: atlas.rect(k.D, k.wall + k.rise, wk !== 'daub' ? gabled(walls, k.rise) : paintGable(k.D, k.wall, k.rise, salt, k.thatch, k.wash || 0, k.style)),
       roofA: atlas.rect(k.L + 2 * o, slope, paintRoof(k.pal, k.thatch, salt, true)),
       roofB: atlas.rect(k.L + 2 * o, slope, paintRoof(k.pal, k.thatch, salt + 1, false)),
-      chim: k.chimney ? atlas.rect(2, 6, paintStone(salt + 4)) : null,
+      chim: k.chimney ? atlas.rect(2, 6, k.chimney === 'wood' ? paintTimber : paintStone(salt + 4)) : null,
     };
     kinds.set(key, K);
     return K;
@@ -1044,8 +1046,8 @@ export function dockItems(d, shore, dir = 1) {
 // Returns block items about (x, y) turned by rot; tint as cottageKind's.
 export const HOUSE_TIERS = ['mud', 'wood', 'wood and stone', 'stone and tile'];
 export function houseItems(tier, x, y, rot = 0, tint = 0) {
-  if (tier <= 1) return [{ x, y, rot, kind: { L: 12, D: 8, wall: 4, rise: 5, pal: ROOF_TURF, thatch: true, chimney: true, style: 'mud' } }];
-  if (tier === 2) return [{ x, y, rot, kind: { L: 13, D: 9, wall: 6, rise: 5, pal: ROOF_THATCH[2], thatch: true, chimney: true, style: 'plain' } }];
-  if (tier === 3) return [{ x, y, rot, kind: cottageKind(14, 9, tint, true) }];
+  if (tier <= 1) return [{ x, y, rot, kind: { L: 12, D: 8, wall: 4, rise: 5, pal: ROOF_TURF, thatch: true, chimney: 'wood', style: 'mud' } }];
+  if (tier === 2) return [{ x, y, rot, kind: { L: 13, D: 9, wall: 6, rise: 5, pal: ROOF_THATCH[2], thatch: true, chimney: 'wood', style: 'plain' } }];
+  if (tier === 3) return [{ x, y, rot, kind: { ...cottageKind(14, 9, tint, true), chimney: true } }];   // Dustin's cottage, as it is, with a stone chimney
   return [{ x, y, rot, kind: { ...cottageKind(20, 11, tint, false), wall: 15, rise: 7, pal: ROOF_TILE[tint % 3] } }];
 }
