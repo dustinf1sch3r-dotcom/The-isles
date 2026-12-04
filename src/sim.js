@@ -1965,8 +1965,38 @@ export function toggleField(state, world, tile, only = null) {
   const have = new Set(st.fields);
   const q = layPlot(world, tile, j => !have.has(j) && canFarm(state, world, j) && (!only || only(j)));
   if (!q) return false;
-  st.plots.push(q); st.fields.push(...q.tiles);
+  q.id = nextPlotId(st, world); st.plots.push(q); st.fields.push(...q.tiles);
   if (st.homes && st.homes.length) { const T = world.TILE, gone = new Set(q.tiles); st.homes = st.homes.filter(h => ![[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]].some(([a, b]) => gone.has(Math.floor((h.y + b) / T) * world.N + Math.floor((h.x + a) / T)))); }
+  return true;
+}
+// Every new plot gets an id never used before (above any tile number), so a field laid again where one was taken up
+// is a new field: its land (revamp land.js) is common, not the old owner's.
+function nextPlotId(st, world) {
+  const top = Math.max(world.N * world.N, st.plotSeq || 0, ...st.plots.map(p => (typeof p.id === 'number' ? p.id : 0)));
+  return (st.plotSeq = top + 1);
+}
+// A field dragged out as a rectangle (Dustin 2026-12-04): corners a and b (tiles), FIELD_MIN to FIELD_MAX tiles; past the
+// most it is cut back from the far corner. Only ground a field may take counts; at least FIELD_FILL of the box must be.
+export const FIELD_MIN = 4, FIELD_MAX = 48, FIELD_FILL = 0.7;
+export function rectPlot(state, world, a, b) {
+  const { N } = world, st = state.settlements[0];
+  const ax = a % N, ay = Math.floor(a / N);
+  let bx = b % N, by = Math.floor(b / N);
+  const sx = Math.sign(bx - ax) || 1, sy = Math.sign(by - ay) || 1;
+  let w = Math.abs(bx - ax) + 1, h = Math.abs(by - ay) + 1;
+  while (w * h > FIELD_MAX) { if (w >= h) w--; else h--; }
+  const x0 = Math.min(ax, ax + sx * (w - 1)), y0 = Math.min(ay, ay + sy * (h - 1));
+  const have = new Set(st.fields), tiles = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const j = (y0 + y) * N + x0 + x; if (!have.has(j) && canFarm(state, world, j)) tiles.push(j); }
+  const why = w * h < FIELD_MIN ? `A field needs at least ${FIELD_MIN} acres.` : tiles.length < FIELD_MIN || tiles.length < w * h * FIELD_FILL ? 'Too much stands in the way for a field there.' : null;
+  const ids = new Set(st.plots.map(q => q.id));
+  return { tiles, w, h, why, plot: why ? null : { id: tiles.find(t => !ids.has(t)), ang: w >= h ? 0 : Math.PI / 2, box: true, tiles } };
+}
+export function layFieldRect(state, world, a, b) {
+  const st = state.settlements[0], r = rectPlot(state, world, a, b);
+  if (!r.plot) { state.why = r.why; return false; }
+  r.plot.id = nextPlotId(st, world); st.plots.push(r.plot); st.fields.push(...r.plot.tiles);
+  if (st.homes && st.homes.length) { const T = world.TILE, gone = new Set(r.plot.tiles); st.homes = st.homes.filter(h => ![[-5, -5], [5, -5], [-5, 5], [5, 5], [0, 0]].some(([a, b]) => gone.has(Math.floor((h.y + b) / T) * world.N + Math.floor((h.x + a) / T)))); }
   return true;
 }
 // A wandering season: move to the best ground, then hunt, gather and fish there.

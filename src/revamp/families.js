@@ -14,6 +14,7 @@
 import { makeRng } from '../rand.js';
 import { makeMarket } from './market.js';
 import { happinessFromGoods } from './goods.js';
+import { assignFields, reapFields, familiesBuy, landMood } from './land.js';
 import { longhouseGloom, leaveLonghouse, longhouseRoom, OWN_HOUSE } from './buildings.js';
 
 export const BANDS = ['Babes', 'Children', 'Grown', 'Older', 'Elders'];
@@ -131,6 +132,18 @@ export function grantNobility(state, f) {
   return true;
 }
 
+// A seeded rng that counts its draws, so a save can note where it stands and a load can draw up to the same place:
+// saving never moves the running game's rolls, and a reload carries on exactly (the playtest found saves shifted them).
+function countedRng(seed, skip = 0) {
+  const r = makeRng(seed); let n = 0;
+  const f = () => { n++; return r(); };
+  for (let i = 0; i < skip; i++) f();
+  f.range = (a, b) => a + (b - a) * f(); f.int = (a, b) => a + Math.floor((b - a + 1) * f());
+  f.pick = arr => arr[Math.floor(f() * arr.length)]; f.chance = p => f() < p;
+  f.mark = () => ({ seed, n });
+  return f;
+}
+
 // ---- names (own rng, so the tribe's rolls do not move when a name is drawn) ----
 const NA = ['Al', 'Bran', 'Cad', 'Dun', 'Ed', 'Gar', 'Hal', 'Ith', 'Kel', 'Leof', 'Mor', 'Os', 'Rhod', 'Sig', 'Tam', 'Wul', 'Ead', 'Cyn', 'Beor', 'Ten'];
 const NB = ['ric', 'oc', 'win', 'mund', 'ard', 'wald', 'an', 'el', 'bert', 'wy', 'stan', 'ulf', 'ion', 'gar', 'red'];
@@ -173,8 +186,8 @@ function newFamily(state, clan, bands, prof, male = true, age) {
 
 // A new tribe: about 70 folk in 3-4 clans of 2-3 families. `kind` 'farm' | 'fish:1' | 'band' sets the mix of work.
 export function newTribe(seed, kind = 'farm') {
-  const rng = makeRng(seed * 7 + 3);
-  const state = { year: 0, season: 0, rng, nameRng: makeRng(seed * 13 + 5), families: [], clans: [], nextId: 1,
+  const rng = countedRng(seed * 7 + 3);
+  const state = { year: 0, season: 0, rng, nameRng: countedRng(seed * 13 + 5), families: [], clans: [], nextId: 1,
     treasury: { store: { 'wheat:1': 20 } }, dues: DUES, headman: 0, over: null, low: 0, log: [], kind, reeve: false, buildings: [] };
   const nClans = rng.int(3, 4);
   const mixes = { farm: ['farmer', 'farmer', 'herder', 'woodcutter', 'potter', 'farmer', 'hunter', 'tanner', 'farmer'],
@@ -305,9 +318,12 @@ export function stepTribe(state) {
   const s = state.season, rng = state.rng;
   for (const f of state.families) f.why = [];
 
+  // land: farming families to their fields (own, common, then others' as sharecroppers)
+  assignFields(state);
   // work: each family at its profession, unless its clan has stopped work in protest
   for (const f of state.families) {
     const y = yieldOf(state, f, s);
+    if (f.prof === 'farmer' && y['wheat:1']) y['wheat:1'] = reapFields(state, f, y['wheat:1']);
     f.made = y;
     f.idle = !!clanOf(state, f)?.protest;
     for (const g in y) give(f, g, y[g]);
@@ -355,6 +371,8 @@ export function stepTribe(state) {
 
   // houses: a season's building, and new houses begun
   stepHouses(state);
+  // after harvest, wealthy families with grain to spare buy common fields (land.js)
+  if (s === 2) familiesBuy(state, t => note(state, t));
 
   // happiness and loyalty
   for (const f of state.families) {
@@ -366,6 +384,7 @@ export function stepTribe(state) {
     if (state.market) { const v = withHome(f), g = happinessFromGoods(v, state.market); f.goodsWhy = v.goodsWhy; h += g; if (g < -5) f.why.push('wants goods'); }
     const lg = longhouseGloom(f); if (lg) { h += lg; f.why.push('in the longhouse'); }
     if (f.idle) h -= 5;
+    h += landMood(state, f);
     f.happy += (Math.max(0, Math.min(100, h)) - f.happy) / 3;
     const pull = f.happy - (state.dues - DUES) * 150 + (f.gift || 0);
     f.loyal += (Math.max(0, Math.min(100, pull)) - f.loyal) / 4;
@@ -383,10 +402,33 @@ export function stepTribe(state) {
 
   // the year turns in winter
   if (s === 3) yearEnd(state);
+  else if (!state.over) pruneEmpty(state);
   for (const f of state.families) { f.size = folkOf(f); f.class = CLASSES[f.cls]; }
   state.season = (s + 1) % 4;
   if (state.season === 0) state.year++;
   return state;
+}
+
+// Families with no one left are gone (their store to kin), and an emptied headman's household passes the headship on.
+// Run each season, not only at the year's end, so no empty family stands between steps. True if the tribe is no more.
+function pruneEmpty(state) {
+  for (const f of state.families.filter(f => folkOf(f) <= 0)) {
+    note(state, `The family of ${f.head.name} has died out.`);
+    const kin = state.families.find(g => g !== f && g.clan === f.clan && folkOf(g) > 0);
+    if (kin) for (const g in f.store) give(kin, g, f.store[g]);
+  }
+  state.families = state.families.filter(f => folkOf(f) > 0);
+  if (!headmanFamily(state)) {
+    // the headman's household is gone: the headship passes to the biggest family of his clan, else of the tribe
+    const clanFams = state.families.filter(f => f.clan === state.headClan);
+    const pool = clanFams.length ? clanFams : state.families;
+    if (!pool.length) { endGame(state, 'The tribe is no more.'); return true; }
+    const h = pool.reduce((a, f) => (folkOf(f) > folkOf(a) ? f : a), pool[0]);
+    state.headman = h.id;
+    note(state, `Your household is gone. ${h.head.name}, of your kin, is headman now.`, true);
+  }
+  state.headClan = headmanFamily(state).clan;
+  return false;
 }
 
 function yearEnd(state) {
@@ -413,22 +455,7 @@ function yearEnd(state) {
     if (f.cls < 3) f.cls = per >= CLASS_AT[2] ? 2 : per >= CLASS_AT[1] ? 1 : 0;
   }
   // families with no one left are gone
-  for (const f of state.families.filter(f => folkOf(f) <= 0)) {
-    note(state, `The family of ${f.head.name} has died out.`);
-    const kin = state.families.find(g => g !== f && g.clan === f.clan && folkOf(g) > 0);
-    if (kin) for (const g in f.store) give(kin, g, f.store[g]);
-  }
-  state.families = state.families.filter(f => folkOf(f) > 0);
-  if (!headmanFamily(state)) {
-    // the headman's household is gone: the headship passes to the biggest family of his clan, else of the tribe
-    const clanFams = state.families.filter(f => f.clan === state.headClan);
-    const pool = clanFams.length ? clanFams : state.families;
-    if (!pool.length) return endGame(state, 'The tribe is no more.');
-    const h = pool.reduce((a, f) => (folkOf(f) > folkOf(a) ? f : a), pool[0]);
-    state.headman = h.id;
-    note(state, `Your household is gone. ${h.head.name}, of your kin, is headman now.`, true);
-  }
-  state.headClan = headmanFamily(state).clan;
+  if (pruneEmpty(state)) return;
 
   // branching: a grown son leaves with his own household and a quarter of the store
   for (const f of [...state.families]) {
@@ -494,7 +521,7 @@ function yearEnd(state) {
 // his clan, else of the tribe). Returns { was, name, rel } for the banner, rel 'son', 'daughter' or 'kinsman'.
 export function headmanFalls(state) {
   const f = headmanFamily(state);
-  if (!f) return null;
+  if (!f || state.over) return null;
   const was = f.head.name;
   headDies(state, f);
   if (folkOf(f) > 0) return { was, name: f.head.name, rel: f.head.male ? 'son' : 'daughter' };
@@ -529,8 +556,9 @@ export function tribeLoyalty(state) {
 
 // The headman gives from his treasury to a family or a whole clan: loyalty by the gift's worth a head.
 export function giveGift(state, to, good, n) {
+  const fams = (to.bands ? [to] : familiesOf(state, to)).filter(f => folkOf(f) > 0);
+  if (!fams.length) return 0;   // no one to give to: the grain stays in the treasury
   const got = take(state.treasury, good, n); if (!got) return 0;
-  const fams = to.bands ? [to] : familiesOf(state, to);
   const w = fams.reduce((a, f) => a + folkOf(f), 0) || 1;
   for (const f of fams) {
     const share = got * folkOf(f) / w;
@@ -540,7 +568,7 @@ export function giveGift(state, to, good, n) {
   return got;
 }
 
-export function setDues(state, share) { state.dues = Math.max(0, Math.min(0.4, share)); }
+export function setDues(state, share) { if (Number.isFinite(share)) state.dues = Math.max(0, Math.min(0.4, share)); }
 
 function endGame(state, why) { state.over = why; note(state, why, true); }
 function note(state, text, great = false) { state.log.push({ year: state.year, season: state.season, text, great }); if (state.log.length > 200) state.log.shift(); }
@@ -550,11 +578,14 @@ const cap = s => s[0].toUpperCase() + s.slice(1);
 // is saved whole minus the rngs, with a fresh rng drawn from the year (deterministic, not identical to an unbroken run).
 export function saveTribe(state) {
   const { rng, nameRng, market, ...rest } = state;
-  return JSON.parse(JSON.stringify({ ...rest, seedNow: Math.floor(state.rng() * 1e9) }));
+  const marks = rng.mark && nameRng.mark ? { rngAt: rng.mark(), nameAt: nameRng.mark() } : { seedNow: Math.floor(state.rng() * 1e9) };
+  return JSON.parse(JSON.stringify({ ...rest, ...marks }));
 }
 export function loadTribe(data) {
   const s = JSON.parse(JSON.stringify(data));
-  s.rng = makeRng(s.seedNow); s.nameRng = makeRng(s.seedNow + 1);
+  if (s.rngAt) { s.rng = countedRng(s.rngAt.seed, s.rngAt.n); s.nameRng = countedRng(s.nameAt.seed, s.nameAt.n); }
+  else { s.rng = countedRng(s.seedNow); s.nameRng = countedRng(s.seedNow + 1); }   // saves from before the counted rng
+  delete s.rngAt; delete s.nameAt; delete s.seedNow;
   s.market = makeMarket(s, { give, take });
   for (const f of s.families) if (f.house === 'own') f.tier ||= 1;   // saves from before houses had tiers
   return s;

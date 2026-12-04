@@ -70,7 +70,7 @@ export const cladWords = c => c >= 0.85 ? 'Well clad' : c >= 0.6 ? 'Decently cla
 export const toolWords = st => st.ironShare >= 0.3 ? 'Iron tools' : st.copperShare >= 0.3 ? 'Copper tools' : st.tooled >= 0.9 ? 'Good tools' : st.tooled >= 0.45 ? 'Worn tools' : 'Few tools';
 const costWords = t => Object.entries(BUILD_COST[t]).map(([k, n]) => `${n} ${k}`).join(' and ');
 const HINTS = {
-  field: 'Click open grass near the village to break a field; click a field to let it go.',
+  field: 'Click open grass to break a field, or drag out one of any size; click a field to let it go.',
   pasture: 'Click open grass to hedge a pasture. Lambs from the herd stock it; it keeps a flock of about eight for wool, hides and meat. Click a pasture to give it up.',
   coppice: 'Click open grass to plant a coppice of hazel and willow. Tended, it bears poles in 8 years and every 10 after. Click a coppice to grub it up.',
   wood: "Click the edge of a wood to set a woodcutters' camp; click a camp to close it.",
@@ -916,7 +916,7 @@ export function makeUI(view, on) {
       state = s; lastUI = ui;
       const st = s.settlements[0];
       const seasons = Math.floor(storeTotal(st) / Math.max(1, needOf(st)));
-      tFolk.textContent = `Folk ${folkOf(st)}`;
+      tFolk.textContent = `Folk ${ui.tribeFolk ?? folkOf(st)}`;   // the revamp counts the families' folk
       tStore.textContent = seasons ? `Stores: ${seasons} season${seasons === 1 ? '' : 's'}` : 'Stores: scant';
       tWhen.textContent = `${SEASONS[s.season]}, year ${s.year}`;
       tHeart.style.display = s.voices ? '' : 'none';

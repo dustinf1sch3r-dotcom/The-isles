@@ -1,5 +1,6 @@
 // Headless check of the family and clan sim (src/revamp/families.js). Exits non-zero on a failed check.
 import * as F from '../src/revamp/families.js';
+import * as L from '../src/revamp/land.js';
 let bad = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) bad++; };
 const run = (seed, kind, years, each) => { const s = F.newTribe(seed, kind); for (let i = 0; i < years * 4; i++) { F.stepTribe(s); each && each(s); } return s; };
 for (const kind of ['farm', 'fish', 'band']) for (const seed of [1, 2, 3]) {
@@ -32,4 +33,28 @@ for (const kind of ['farm', 'fish', 'band']) for (const seed of [1, 2, 3]) {
 { const s = F.newTribe(1, 'farm'); const f = s.families[1]; f.cls = 2; f.tier = 3; F.give(f, 'wheat:1', 2000); F.stepTribe(s); ok(!f.build, 'the wealthy do not build stone and tile');
   F.grantNobility(s, f); F.stepTribe(s); ok(f.build && f.build.tier === 4, 'a noble family builds in stone and tile'); }
 { const s = run(3, 'farm', 20); const l = F.loadTribe(F.saveTribe(s)); ok(l.families.every(f => f.house !== 'own' || f.tier >= 1), 'saves keep house tiers'); }
+// land (Dustin 2026-12-04): common fields, buying, sharecroppers' half, mood
+
+{ const s = run(1, 'farm', 1); ok(s.fields.length > 0 && s.fields.every(fl => fl.owner == null), 'fields start common');
+  const fl = L.bestCommon(s), price = L.fieldPrice(s, fl); s.treasury.store['wheat:1'] = price + 5;
+  ok(L.buyField(s, fl, 'headman') === price && fl.owner === 'headman', 'the headman buys a field from the treasury');
+  ok(L.buyField(s, fl, 'headman') === 0, 'a bought field is not for sale');
+  // put a farming family on it alone and reap: half to the treasury
+  const f = s.families.find(x => x.prof === 'farmer' && x.id !== s.headman);
+  for (const o of s.families) if (o !== f && o.prof === 'farmer') o.prof = 'potter';
+  s.fields = [fl]; s.mapFields = true; L.assignFields(s);
+  const t0 = s.treasury.store['wheat:1'] || 0, kept = L.reapFields(s, f, 100), per = 100 / F.handsOf(f), on = fl.hands[f.id];
+  ok(Math.abs((s.treasury.store['wheat:1'] - t0) - on * per * L.SHARE) < 1e-6 && Math.abs(kept - (on * per * (1 - L.SHARE) + (F.handsOf(f) - on) * per * L.OVERFLOW)) < 1e-6, 'sharecroppers give half, hands off the fields reap half');
+  f.why = []; ok(L.landMood(s, f) <= -L.SHARECROP_GLOOM && f.why.includes('sharecropping'), 'sharecropping makes a family less happy'); }
+{ let bought = 0, low = 0; for (const seed of [1, 2, 3]) { const s = run(seed, 'farm', 60); bought += s.fields.filter(fl => fl.owner != null).length; low += s.log.some(l => l.text.includes('common land')) ? 1 : 0; }
+  console.log(`land: ${bought} fields bought by families over 3 farm tribes by y60, ${low} grumbled`); ok(bought > 0, 'wealthy families buy fields'); }
+// heir when no child is grown: a child of the household heads it, the headship stays in the family
+{ const s = F.newTribe(1, 'farm'); const h = F.headmanFamily(s); h.bands = [1, 2, 1, 0, 0]; const r = F.headmanFalls(s);
+  ok(r && r.name && F.headmanFamily(s) === h && F.folkOf(h) === 3 && h.head.age < 20, 'no grown child: the eldest child is headman (' + (r && r.name) + ', ' + h.head.age + ')'); }
+{ const s = F.newTribe(1, 'farm'); const h = F.headmanFamily(s); h.bands = [0, 0, 1, 0, 0]; const r = F.headmanFalls(s);
+  ok(r && r.rel === 'kinsman' && F.headmanFamily(s) && F.headmanFamily(s) !== h, 'an emptied household passes to kin'); }
+{ const s = F.newTribe(1, 'farm'); L.syncFields(s, [{ id: 1, acres: 30, soil: 1 }, { id: 2, acres: 12, soil: 1 }, { id: 3, acres: 4, soil: 1 }]);
+  const [a, b, c] = s.fields; ok(L.handsFor(a) === 10 && L.handsFor(b) === 4 && L.handsFor(c) === 1, 'hands follow a field\'s size (30, 12, 4 acres -> 10, 4, 1)');
+  ok(Math.abs(L.fieldPrice(s, a) / L.fieldPrice(s, b) - 2.5) < 0.01, 'price follows size');
+  ok(L.biggestFor(s, L.fieldPrice(s, b) + 1) === b, 'a buyer takes the biggest field it can afford'); }
 process.exit(bad ? 1 : 0);
