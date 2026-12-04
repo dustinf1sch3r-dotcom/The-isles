@@ -150,8 +150,8 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   windows centred in the bays (only walls 12+ high get them, so the old cottages stay pixel-identical). Every chimney has a flue.
   `proto/houses/` shows them (`?nof=1` without the frames). families.js: `f.tier` (own house; longhouse 0), `HOUSE_COST` (2: 20 wood
   40 grain; 3: +15 stone, 80 grain; 4: 25 wood 20 stone 15 tile 150 grain), `HOUSE_SEASONS`, `stepHouses` each season: a family builds
-  its class's tier (townsfolk 2, wealthy 3), or one above with twice the cost spare; tier 4 only once noble (`grantNobility`, the panel's
-  Make noble); `holdHouse` (panel's Hold back). Lacking goods are bought from families holding them, else for grain. `houseWorth`
+  the next tier by saved wealth alone, not class (Dustin 2026-12-04): once it can pay the cost and keep HOUSE_KEEP 4 seasons of food; the grain part may be paid in any food (`payFood`), and spare goods are sold to other families for grain (`spareGoods`, `sellFor`; Dustin 2026-12-04: any goods count)
+  (`f.houseWant` {tier, need, has} for the panel's 'Saving for' line); `grantNobility` (Make noble) is now standing only; `holdHouse` (panel's Hold back). Lacking goods are bought from families holding them, else for grain. `houseWorth`
   (HOUSE_WORTH, the tiers' costs) counts in `wealthOf`, so in class. withHome gives 'housing:<tier>'. main.js refreshHouses draws the
   families' houses (by id, nearest the plaza first) at their tier, a house going up as an addFrame by `f.build`; only as many homes
   (and footpaths, cottagesOf) as families with a house of their own (Dustin 2026-12-04).
@@ -166,7 +166,7 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   (`linkTreasury`, one store: dues, tolls, gifts; old saves fold their treasury in). Pots wear: POT_WEAR a head, POT_BREAK of a store.
   Bread, cheese and the butcher's meat are eaten (`EATS`); a shop pays for stuff in its wares; a shop family's son farms. Food shops (baker, dairyman,
   butcher: `hire`) work for hire: families bring grain/milk/meat and take back the better food less HIRE_FEE (up to HIRE_MAX to feed
-  the shop's family). `sellWares` sells other wares for grain. `buyFood`: families that grow no food buy theirs first each season,
+  the shop's family). `sellWares` sells other wares for grain (buyers keep BUY_KEEP 1 season of food back). A branching son takes up quarrying when stone is worth STONE_DEAR 3+, nobody quarries and none tried in QUARRY_GAP 10 years (`state.quarryTried`). The quarry costs the headman 15 wood (buildings.js `WORK_COST`, `costOf`), bought like a building's stuff. The panel shows 'Worth N grain a head' and the next class line. `buyFood`: families that grow no food buy theirs first each season,
   paying in their goods at CRAFT_MARKUP (1.5) over the market price (no floor); `f.unsold` puts 'Short of food' in the panel. Clothing of any tier wears
   CLOTH_WEAR 0.5 a head a year; hide clothing sewn at home. Farmers 16 grain a hand (was 12; Dustin's pick, a surplus for the trades). Quarrymen a third of before. `noteWant`: house builders' and shops' asks count as market wants (state.demand), so raw goods have a price; prices run 0.1-10x worth for craft wares and raw stuff, 0.4-3x for food, tier 1 and wood; a non-hire shop's ware is worth its stuff plus HAND_SEASON (10 grain: food cheap beside craft work) a piece's work, x1.5 a tier (setCraftWorth); the headman's building buys (and refusals) too. A non-food family short of food 4 seasons running takes up farming (or woodcutting when wood is dear).
 - Land (Dustin 2026-12-04, phase 3): `src/revamp/land.js`. `state.fields` [{id (plot id), soil, owner null|family id|'headman', hands}]:
@@ -179,7 +179,7 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   a field takes a hand per ACRES_A_HAND 3 acres (`handsFor`), price and yield follow; families buy the biggest they can afford (`biggestFor`).
   Land limits (Dustin 2026-12-04): `landLimits(world)` sets `state.land` (families.js landX caps each land work) from the home map:
   farmers 1 hand / 3 soil-weighted plough tiles within 16 of the village, herders moor + grass beyond, hunters and woodcutters woods, fishers
-  open water and rivers within 24 (LAND_RATE, LAND_MIN); the old map keeps fixed LAND. New tribes have woodcutters, tanners and 60+ folk (START_MIN).
+  open water and rivers within 24 (LAND_RATE, LAND_MIN); the old map keeps fixed LAND. New tribes have woodcutters, tanners and 60+ folk (START_MIN). Births slow past CROWD_AT 0.7 of what the food works' land feeds (FOLK_A_HAND 2.5 folk a hand of LAND caps), so craft families buying food can't grow the tribe past it.
   `landMood`: sharecropping -5, common under a third -4 to families holding none. Map: boundary stones at an owned plot's corners
   (art.js `drawStones`, drawFields `opts.owned`); a field's tap names owner and workers (hook.js `fieldWords`). Top bar folk = tribe's.
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
