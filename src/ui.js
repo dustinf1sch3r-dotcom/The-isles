@@ -183,7 +183,7 @@ const HELP = [
   ['C', 'Plant a coppice.'],
   ['P', 'Hedge a pasture.'],
   ['G', 'Growth marks: show the reeve where the village should grow.'],
-  ['R', 'Change the rations.'],
+  ['R', 'Change the rations (while placing a building: turn it).'],
   ['Esc', 'This menu.'],
 ];
 

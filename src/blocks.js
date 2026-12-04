@@ -4,6 +4,7 @@
 // Every building goes into one merged mesh over one texture atlas, rebuilt when the buildings shown change.
 import { RES } from './art.js';
 import { ART_AS } from './world.js';
+import { pivotOf } from './tracks.js';
 
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
@@ -780,7 +781,7 @@ paintBellows.hi = true;
 const MILL_ROOF = ['#7a6e60', '#8d8070', '#5e5448', '#4e4438'];
 export function bodiesOf(b, world) {
   if (ART_AS[b.type]) b = { ...b, type: ART_AS[b.type] };
-  const N = world.N, T = world.TILE || 16, cx = (b.tile % N) * T + 8, cy = Math.floor(b.tile / N) * T + 8;
+  const N = world.N, T = world.TILE || 16, [cx, cy] = pivotOf({ N, TILE: T }, b);
   const a = snapTurn(b.rot || 0), c = Math.cos(a), s = Math.sin(a);
   const shop = b.type === 'tannery' || b.type === 'weaver' || b.type === 'smithy';
   const ox = cx, oy = shop ? cy - 8 : cy;
