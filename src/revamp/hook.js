@@ -18,6 +18,8 @@ export function revampFamilies({ seed, kind }) {
   function save() { try { localStorage.setItem(KEY, JSON.stringify({ seed, tribe: saveTribe(state) })); } catch (e) { /* storage full or shut */ } }
   return {
     get state() { return state; },
+    close() { el.remove(); },
+    save,
     price: g => worthOf(state, g),
     get open() { return el.style.display !== 'none'; },
     toggle(on = !this.open) {

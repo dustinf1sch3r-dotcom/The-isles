@@ -541,3 +541,6 @@ function finishDeposits(deposits, farmable, objects, mix) {
   for (const o of objects) if (o.type === 'tree') { const j = Math.floor(o.y / TILE) * N + Math.floor(o.x / TILE); if (j >= 0 && j < N * N && depositAt[j] >= 0) o.onDeposit = true; }
   return { deposits, depositAt, mix };
 }
+
+// The revamp's new shops stand in the art of an older one until they get their own (src/revamp/buildings.js).
+export const ART_AS = { dairy: 'weaver', joiner: 'weaver', kiln: 'smithy', glasshouse: 'smithy', butcher: 'tannery', chandler: 'tannery' };

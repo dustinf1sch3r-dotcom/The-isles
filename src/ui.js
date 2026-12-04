@@ -1,7 +1,7 @@
 // The bars and the ledger, drawn over the map.
 import { climateLines } from './region/climate.js';
 import { CAMP_THIN, SEASONS, RATIONS, GOODS, BAND_NAMES, BUILD_COST, WORKSHOPS, folkOf, needOf, storeTotal, leftWords, bloomeryAllowed, hasBloomery, ironMineAllowed,
-  boardOf, yearYield, COPPICE_FIRST, moveJob, setCrew, toggleLock, setStewards, setAim, asNeeded, maxCrew, stewardsNeeded, FOLK_PER_STEWARD } from './sim.js';
+  boardOf, yearYield, COPPICE_FIRST, moveJob, setCrew, toggleLock, setStewards, setAim, asNeeded, maxCrew, stewardsNeeded, FOLK_PER_STEWARD, NEW_SHOPS } from './sim.js';
 import { knownVillages, trendOf, LINK_DAYS } from './villages.js';
 import { knownOf } from './knowledge.js';
 import { GOOD_NAMES as TGOOD, BASE, STEPS, about as aboutRun, addRun, stopRun, setRun, toggleKeep, bearingWord, carriersFor, plentyShort, roughFolk, wayWords, waitWords } from './trade.js';
@@ -59,9 +59,11 @@ const MAT_NAMES = [['wood', 'Wood'], ['peat', 'Peat'], ['stone', 'Stone'], ['cla
   ['leather', 'Leather'], ['cloth', 'Cloth'], ['clothing', 'Clothing'], ['tools', 'Tools'], ['coppertools', 'Copper tools'], ['charcoal', 'Charcoal'], ['copperbar', 'Copper'],
   ['ironore', 'Iron ore'], ['ironbar', 'Iron'], ['irontools', 'Iron tools']];
 export const WORK_NAMES = { field: 'Field', coppice: 'Coppice', pasture: 'Pasture', wood: 'Woodcutters', peatbank: 'Peat bank', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse', mill: 'Mill', bakehouse: 'Bakehouse',
-  tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine' };
+  tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine',
+  dairy: 'Dairy', butcher: 'Butcher', kiln: 'Kiln', joiner: 'Joiner', glasshouse: 'Glasshouse', chandler: 'Chandler' };
 const WORK_LONG = { wood: "Woodcutters' camp", peatbank: 'Peat bank', quarry: 'Quarry', claypit: 'Clay pit', mine: 'Copper mine', granary: 'Granary', longhouse: 'Longhouse', mill: 'Mill', bakehouse: 'Bakehouse',
-  tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine' };
+  tannery: 'Tannery', weaver: 'Weaving shed', smithy: 'Smithy', bloomery: 'Bloomery', bogpit: 'Bog pit', ironmine: 'Iron mine',
+  dairy: 'Dairy', butcher: 'Butcher', kiln: 'Kiln', joiner: 'Joiner', glasshouse: 'Glasshouse', chandler: 'Chandler' };
 // choices that show only once the smith has come so far
 const LATER = { bloomery: st => bloomeryAllowed(st), bogpit: st => bloomeryAllowed(st) || hasBloomery(st), ironmine: st => ironMineAllowed(st) };
 export const cladWords = c => c >= 0.85 ? 'Well clad' : c >= 0.6 ? 'Decently clad' : c >= 0.35 ? 'Thin' : 'Ragged';
@@ -86,6 +88,7 @@ const HINTS = {
   bloomery: `Click the smithy to build a bloomery by it. It costs ${costWords('bloomery')}.`,
   bogpit: 'Click rusty bog ground to dig for bog iron; click a pit to close it.',
   ironmine: 'Click red-streaked rock to sink an iron mine; click a mine to close it.',
+  ...Object.fromEntries(['dairy', 'butcher', 'kiln', 'joiner', 'glasshouse', 'chandler'].map(k => [k, `Click open ground to raise a ${k}. The headman buys its stuff from the families.`])),
 };
 // The Works tab: a line under each work, and a fuller word on hover with what it costs and roughly yields.
 const ABOUT = {
@@ -94,6 +97,8 @@ const ABOUT = {
   mine: 'Copper ore for the smith.', granary: 'Keeps grain dry and from the rats.', longhouse: 'A great hall that roofs many.',
   mill: 'Grinds grain to flour.', bakehouse: 'Bakes flour into bread.', tannery: 'Tans hides into leather.', weaver: 'Weaves wool into cloth.',
   smithy: 'Tools, charcoal and copper.', bloomery: 'Smelts iron from ore.', bogpit: 'Bog iron from wet ground.', ironmine: 'Iron ore from red rock.',
+  dairy: 'Milk made into cheese.', butcher: 'Meat cut and cured for sale.', kiln: 'Fires clay pots and roof tiles.',
+  joiner: 'Tables, chests and stools.', glasshouse: 'Glass from sand and fire.', chandler: 'Tallow candles and lamps.',
 };
 const KEYS = { field: 'F', coppice: 'C', pasture: 'P' };
 // Growth marks: where the reeve should lay things as the village grows
@@ -888,7 +893,7 @@ export function makeUI(view, on) {
     ledger.style.display = tab === 'ledger' ? '' : 'none';
     jobs.style.display = tab === 'jobs' ? '' : 'none';
     folkPane.style.display = tab === 'folk' ? '' : 'none';
-    for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); const offer = on.offer && on.offer(); b.style.display = (band || (LATER[k] && !LATER[k](st)) || (offer && !offer.has(k))) ? 'none' : ''; }
+    for (const [k, b] of pickBtns) { b.classList.toggle('on', ui.works === k); const offer = on.offer && on.offer(); b.style.display = (band || (LATER[k] && !LATER[k](st)) || (offer ? !offer.has(k) : NEW_SHOPS.includes(k))) ? 'none' : ''; }
     row.style.display = band ? 'none' : '';
     marksBox.style.display = band ? 'none' : '';
     bandNote.style.display = band ? '' : 'none';

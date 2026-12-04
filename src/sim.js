@@ -31,7 +31,9 @@ export const GOODS = ['grain', 'fish', 'meat', 'milk', 'wild'];
 export const MATERIALS = ['wood', 'stone', 'clay', 'copper', 'hides', 'wool', 'leather', 'cloth', 'clothing', 'tools', 'coppertools', 'charcoal', 'copperbar', 'ironore', 'ironbar', 'irontools'];
 export const WORK_TYPES = ['wood', 'peatbank', 'quarry', 'claypit', 'mine', 'bogpit', 'ironmine'];
 export const WORKSHOPS = ['tannery', 'weaver', 'smithy'];
-export const BUILD_TYPES = ['granary', 'longhouse', 'mill', 'bakehouse', ...WORKSHOPS];
+// the revamp's shops (dairy ... chandler) are raised like any building; their work runs in the families sim
+export const NEW_SHOPS = ['dairy', 'butcher', 'kiln', 'joiner', 'glasshouse', 'chandler'];
+export const BUILD_TYPES = ['granary', 'longhouse', 'mill', 'bakehouse', ...WORKSHOPS, ...NEW_SHOPS];
 // Bread: grain the millers grind and the bakers bake feeds in full; grain eaten unground, as pottage, feeds three parts in four.
 // A mill takes up to MILL_CREW millers, a bakehouse up to BAKE_CREW bakers; there may be several of each. The farm village's
 // windmill and its old village oven stand from the start. The ovens burn a good deal of wood.
@@ -48,7 +50,9 @@ export const WORK_STORE = { wood: 'wood', quarry: 'stone', claypit: 'clay', mine
 export const BLOOMERY_AFTER = 20, IRONMINE_AFTER = 20;
 export const BUILD_COST = { granary: { stone: 30, wood: 10 }, longhouse: { wood: 40, stone: 10 },
   mill: { wood: 35 }, bakehouse: { wood: 25 }, // a timber post mill; a bakehouse with an oven of cob
-  tannery: { wood: 15, stone: 5 }, weaver: { wood: 20 }, smithy: { stone: 15, wood: 10, clay: 5 }, bloomery: { stone: 20, clay: 15 } };
+  tannery: { wood: 15, stone: 5 }, weaver: { wood: 20 },
+  dairy: { wood: 20, stone: 5 }, butcher: { wood: 15, stone: 5 }, kiln: { stone: 15, clay: 15 }, joiner: { wood: 25 },
+  glasshouse: { stone: 20, clay: 10, wood: 10 }, chandler: { wood: 15, stone: 5 }, smithy: { stone: 15, wood: 10, clay: 5 }, bloomery: { stone: 20, clay: 15 } };
 // Workshops: crew, and the season's pace (winter is spinning time).
 export const SHOP_CREW = { tannery: 4, weaver: 6, smithy: 4 };
 export const SHOP_SEASON = { tannery: [1, 1, 1, 0.5], weaver: [0.8, 0.8, 1, 1.2], smithy: [1, 1, 1, 1] };
