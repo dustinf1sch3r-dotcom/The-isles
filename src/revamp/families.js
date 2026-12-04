@@ -243,6 +243,12 @@ export function newTribe(seed, kind = 'farm') {
 }
 // The treasury is the headman's own family store (Dustin 2026-12-04: one store, not two): dues, tolls and gifts go
 // through it. state.treasury is a view on whichever family heads the tribe now, never saved by itself.
+// Everything a household holds, whole and part made, passes to another.
+export function moveAll(from, to) {
+  for (const g in from.store) give(to, g, from.store[g]);
+  for (const g in from.frac || {}) give(to, g, from.frac[g]);
+  from.store = {}; from.frac = {};
+}
 export function linkTreasury(state) {
   const old = Object.getOwnPropertyDescriptor(state, 'treasury');
   const was = old && 'value' in old ? old.value : null;
@@ -519,7 +525,7 @@ function yearEnd(state) {
   for (const f of state.families.filter(f => folkOf(f) <= 0)) {
     note(state, `The family of ${f.head.name} has died out.`);
     const kin = state.families.find(g => g !== f && g.clan === f.clan && folkOf(g) > 0);
-    if (kin) for (const g in f.store) give(kin, g, f.store[g]);
+    if (kin) moveAll(f, kin);
   }
   state.families = state.families.filter(f => folkOf(f) > 0);
   if (!headmanFamily(state)) {
@@ -605,7 +611,7 @@ export function headmanFalls(state) {
   const kin = state.families.filter(g => g.clan === f.clan), pool = kin.length ? kin : state.families;
   if (!pool.length) { endGame(state, 'The tribe is no more.'); return { was, name: null, rel: null }; }
   const h = pool.reduce((a, g) => (folkOf(g) > folkOf(a) ? g : a), pool[0]);
-  for (const g in f.store) give(h, g, f.store[g]);
+  moveAll(f, h);
   state.headman = h.id; state.headClan = h.clan;
   note(state, `${was} is dead and his household gone. ${h.head.name}, of his kin, is headman now.`, true);
   return { was, name: h.head.name, rel: 'kinsman' };
@@ -633,7 +639,8 @@ export function tribeLoyalty(state) {
 // The headman gives from his treasury to a family or a whole clan: loyalty by the gift's worth a head.
 export function giveGift(state, to, good, n) {
   const got = take(state.treasury, good, n); if (!got) return 0;
-  const fams = to.bands ? [to] : familiesOf(state, to);
+  const fams = (to.bands ? [to] : familiesOf(state, to)).filter(f => f.id !== state.headman);   // never back to himself
+  if (!fams.length) { give(state.treasury, good, got); return 0; }
   const w = fams.reduce((a, f) => a + folkOf(f), 0) || 1;
   for (const f of fams) {
     const share = got * folkOf(f) / w;

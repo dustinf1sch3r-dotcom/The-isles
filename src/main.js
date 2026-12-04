@@ -104,6 +104,8 @@ function saveSim() { if (rv) sim.revamp = rv.save(); try { localStorage.setItem(
 let sim = loadSim();
 // revamp (families, behind ?revamp=1): the tribe steps beside the sim, its panel opens with V (src/revamp/hook.js)
 let tribeOn = null;
+// the headman buys his buildings' stuff from the other families (his own store is the treasury he pays from)
+const sellersOf = st => st.families.filter(f => f.id !== st.headman);
 const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind] })) : null;
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
@@ -1243,7 +1245,7 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
   // the revamp: the headman buys a new building's stuff from the families with his grain, and it is his (src/revamp/buildings.js)
   const tr = tribeOf(), st0 = sim.settlements[0], before = st0.buildings.length;
   if (tr && BUILDINGS[mode] && !(standing && standing.type === mode)) {
-    const q = quote(mode, tr.state.families, g => tr.price(g)), purse = tr.state.treasury.store['wheat:1'] || 0;
+    const q = quote(mode, sellersOf(tr.state), g => tr.price(g)), purse = tr.state.treasury.store['wheat:1'] || 0;
     const why = Object.keys(q.short).length ? `The families are ${Object.entries(q.short).map(([g, n]) => `${n} ${g}`).join(' and ')} short.`
       : purse < q.grain ? `It needs ${q.grain} grain to buy the stuff; the headman has ${Math.floor(purse)}.` : null;
     if (why) { if (say) refuse(mode, why); return false; }
@@ -1251,7 +1253,7 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
   const done = () => {
     if (tr && BUILDINGS[mode] && st0.buildings.length > before) {
       const t = { grain: tr.state.treasury.store['wheat:1'] || 0 };
-      if (buyBuilding(mode, tr.state.families, t, g => tr.price(g)) === null) {
+      if (buyBuilding(mode, sellersOf(tr.state), t, g => tr.price(g)) === null) {
         tr.state.treasury.store['wheat:1'] = t.grain;
         for (const b of st0.buildings.slice(before)) { b.paid = true; b.lord = 'headman'; (tr.state.buildings ||= []).push({ type: b.type, tile: b.tile, built: !!b.built }); }
         tr.save?.();
@@ -1531,7 +1533,7 @@ const bars = makeUI(view, {
   climate: () => world.climate || null,
   // the revamp: only the works and the headman's buildings the tribe's classes need (src/revamp/buildings.js)
   offer: () => { const tr = tribeOf(); return tr ? new Set([...RV_WORKS, ...offered(tr.state.families)]) : null; },
-  offerTip: k => { const tr = tribeOf(); if (!tr || !BUILDINGS[k]) return null; const st = tr.state, q = quote(k, st.families, g => tr.price(g));
+  offerTip: k => { const tr = tribeOf(); if (!tr || !BUILDINGS[k]) return null; const st = tr.state, q = quote(k, sellersOf(st), g => tr.price(g));
     const cost = Object.entries(BUILDINGS[k].cost).map(([g, n]) => `${n} ${g}`).join(', ');
     return [`The headman buys ${cost} from the families for about ${q.grain} grain; he has ${Math.floor(st.treasury.store['wheat:1'] || 0)}.`,
       ...Object.keys(q.short).map(g => `The families are ${q.short[g]} ${g} short.`),
