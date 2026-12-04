@@ -60,7 +60,76 @@ export function take(f, g, n) {
   return t;
 }
 export const worthOf = (state, g) => (state.market && state.market.price ? state.market.price(g) : PRICE[g] ?? 1);
-export function wealthOf(state, f) { let w = 0; for (const g in f.store) w += f.store[g] * worthOf(state, g); return w; }
+export function wealthOf(state, f) { let w = houseWorth(f); for (const g in f.store) w += f.store[g] * worthOf(state, g); return w; }
+
+// ---- houses (Dustin 2026-12-04) ----
+// Four tiers, as the goods table's housing: 1 mud, 2 wood, 3 wood and stone, 4 wood, stone and clay tile. Every family
+// with a house of its own starts in mud. A family builds the next tier from its own store once its class wants it
+// (townsfolk 2, wealthy 3; tier 4 only for a family the headman has made noble), or one tier above its class when it
+// has twice the cost to spare. What it lacks of wood, stone and tile it buys with grain. The headman can hold a family
+// back (f.hold). Building takes HOUSE_SEASONS; the house's worth counts in the family's wealth (and so its clan's).
+export const HOUSE_COST = { 2: { wood: 20, 'wheat:1': 40 }, 3: { wood: 20, stone: 15, 'wheat:1': 80 }, 4: { wood: 25, stone: 20, tile: 15, 'wheat:1': 150 } };
+export const HOUSE_SEASONS = { 2: 1, 3: 2, 4: 2 };
+const HOUSE_PRICE = { wood: PRICE.wood, stone: 1, tile: 1.5, 'wheat:1': 1 };
+const costWorth = c => Object.entries(c).reduce((a, [g, n]) => a + n * HOUSE_PRICE[g], 0);
+// a house's worth in grain: what its tiers cost to raise, one on another (the mud house is OWN_HOUSE's wood)
+export const HOUSE_WORTH = [0, 0, 0, 0, 0];
+HOUSE_WORTH[1] = Object.entries(OWN_HOUSE).reduce((a, [g, n]) => a + n * (HOUSE_PRICE[g] ?? 1), 0);
+for (let t = 2; t <= 4; t++) HOUSE_WORTH[t] = HOUSE_WORTH[t - 1] + costWorth(HOUSE_COST[t]);
+export const houseTier = f => (f.house === 'own' ? f.tier || 1 : 0);
+export const houseWorth = f => HOUSE_WORTH[houseTier(f)];
+// The tier a family may build next, or 0: the class's own tier, or one above it with twice the cost to spare.
+export function nextHouse(f) {
+  const t = houseTier(f) + 1;
+  if (!houseTier(f) || t > 4 || f.build) return 0;
+  if (t === 4 && f.cls < 3) return 0;
+  if (t > f.cls + 2) return 0;                      // at most one tier above its class
+  return t;
+}
+// What the next tier costs this family in grain (grain, and what it lacks of the rest at today's price).
+export function houseCost(state, f, t) {
+  let g = 0;
+  for (const [k, n] of Object.entries(HOUSE_COST[t] || {})) g += k === 'wheat:1' ? n : Math.max(0, n - has(f, k)) * worthOf(state, k);
+  return g;
+}
+function stepHouses(state) {
+  for (const f of state.families) {
+    if (f.house !== 'own') { f.build = null; continue; }
+    f.tier ||= 1;
+    if (f.build) {
+      if (++f.build.done >= f.build.of) { f.tier = f.build.tier; f.build = null; note(state, `${f.head.name}'s family has finished its new house (${HOUSE_WORD[f.tier]}).`); }
+      continue;
+    }
+    const t = nextHouse(f);
+    if (!t || f.hold) continue;
+    const g = houseCost(state, f, t), spare = has(f, 'wheat:1') - folkOf(f) * EAT * 2;
+    if (spare < (t <= f.cls + 1 ? g : 2 * g)) continue;
+    // pay: its own wood, stone and tile first; what it lacks is bought from families who hold it, else got in for grain
+    for (const [k, n] of Object.entries(HOUSE_COST[t])) {
+      if (k === 'wheat:1') { take(f, k, n); continue; }
+      let need = n - take(f, k, n);
+      for (const o of state.families) {
+        if (need <= 0) break;
+        if (o === f) continue;
+        const q = take(o, k, Math.min(need, Math.max(0, has(o, k) - folkOf(o) * 2)));
+        if (q > 0) { give(o, 'wheat:1', take(f, 'wheat:1', q * worthOf(state, k))); need -= q; }
+      }
+      if (need > 0) take(f, 'wheat:1', need * worthOf(state, k));
+    }
+    f.build = { tier: t, done: 0, of: HOUSE_SEASONS[t] };
+    note(state, `${f.head.name}'s family is building a house of ${HOUSE_WORD[t]}.`);
+  }
+}
+export const HOUSE_WORD = ['', 'mud', 'wood', 'wood and stone', 'stone and tile'];
+// The headman holds a family back from building (or lets it go on).
+export function holdHouse(f, on = !f.hold) { f.hold = !!on; return f.hold; }
+// The headman raises a wealthy family to the nobility (the only way to it); it may then build in stone and tile.
+export function grantNobility(state, f) {
+  if (f.cls !== 2) return false;
+  f.cls = 3; f.class = CLASSES[3];
+  note(state, `${f.head.name}'s family is raised to the nobility.`);
+  return true;
+}
 
 // ---- names (own rng, so the tribe's rolls do not move when a name is drawn) ----
 const NA = ['Al', 'Bran', 'Cad', 'Dun', 'Ed', 'Gar', 'Hal', 'Ith', 'Kel', 'Leof', 'Mor', 'Os', 'Rhod', 'Sig', 'Tam', 'Wul', 'Ead', 'Cyn', 'Beor', 'Ten'];
@@ -132,7 +201,7 @@ export function newTribe(seed, kind = 'farm') {
   state.headman = state.clans[0].head; state.headClan = state.clans[0].id;
   headmanFamily(state).bands[2] += 2; headmanFamily(state).bands[1] += 1;
   headmanFamily(state).head.age = 34;
-  state.families.forEach(f => { f.house = 'own'; f.wealth = wealthOf(state, f); f.size = folkOf(f); f.class = CLASSES[f.cls]; });
+  state.families.forEach(f => { f.house = 'own'; f.tier = 1; f.wealth = wealthOf(state, f); f.size = folkOf(f); f.class = CLASSES[f.cls]; });
   state.market = makeMarket(state, { give, take });
   return state;
 }
@@ -223,7 +292,8 @@ function homeMade(f, season) {
 // for tools and bowls, hides for clothes, meat or fish to butcher, milk, firewood for light.
 const BASIC = { 'tools:1': ['wood'], 'pottery:1': ['wood', 'clay'], 'clothing:1': ['hides'], 'meat:1': ['fish:1'] };
 function withHome(f) {
-  const store = { ...f.store, 'housing:1': 1 };
+  const store = { ...f.store };
+  if (houseTier(f)) store['housing:' + houseTier(f)] = 1;   // its house, at its tier (the longhouse gives none)
   for (const k in BASIC) if (!(store[k] > 0) && BASIC[k].some(g => has(f, g) >= 1)) store[k] = 1;
   if ((f.warm ?? 1) >= 0.5) store['lighting:1'] = 1;     // a fire at all, even a mean one, gives light
   return { ...f, store };
@@ -282,6 +352,9 @@ export function stepTribe(state) {
     // hunger kills (a season's share of a year's hunger deaths)
     if (f.fed < 0.8) for (const i of [0, 4, 3, 1, 2]) f.bands[i] -= binom(rng, f.bands[i], (0.8 - f.fed) * 0.12);
   }
+
+  // houses: a season's building, and new houses begun
+  stepHouses(state);
 
   // happiness and loyalty
   for (const f of state.families) {
@@ -483,5 +556,6 @@ export function loadTribe(data) {
   const s = JSON.parse(JSON.stringify(data));
   s.rng = makeRng(s.seedNow); s.nameRng = makeRng(s.seedNow + 1);
   s.market = makeMarket(s, { give, take });
+  for (const f of s.families) if (f.house === 'own') f.tier ||= 1;   // saves from before houses had tiers
   return s;
 }

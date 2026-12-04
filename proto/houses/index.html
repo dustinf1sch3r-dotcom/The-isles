@@ -1,0 +1,26 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>House tiers</title>
+<style>body{margin:0;background:#7f9a5a;overflow:hidden}canvas{image-rendering:pixelated}</style>
+<script type="importmap">{ "imports": { "three": "../../lib/three.module.js" } }</script></head><body>
+<script type="module">
+import * as THREE from 'three';
+import { makeBlocks, houseItems, cottageKind } from '../../src/blocks.js';
+const P = new URLSearchParams(location.search), Z = +(P.get('px') || 2), W = innerWidth, H = innerHeight, SIZE = 400;
+const r = new THREE.WebGLRenderer({ antialias: false }); r.setPixelRatio(1); r.setSize(Math.ceil(W / Z), Math.ceil(H / Z), false);
+r.domElement.style.width = W + 'px'; r.domElement.style.height = H + 'px'; r.setClearColor(0x86a05e); document.body.appendChild(r.domElement);
+const scene = new THREE.Scene(), wy = y => SIZE - y;
+const b = makeBlocks(THREE, scene, wy, () => {});
+const rot = 0, items = [], gap = 34, cx = 200, cy = 200;
+// top row: the four tiers; bottom row: today's cottage, then tier 2 and 4 being raised
+[1, 2, 3, 4].forEach((t, i) => items.push(...houseItems(t, cx - 51 + i * gap, cy - 40 , rot, 0)));
+const st = P.get('stage'); if (P.get('nof')) { b.set(items); } else
+if (st) items.push({ shape: 'frame', x: cx + 10, y: cy, rot, L: 16, D: 10, H: 8, rise: 5, progress: +st, wall: '#8c6a44' });
+else items.push({ shape: 'frame', x: cx - 17, y: cy + 8, rot, L: 13, D: 9, H: 6, rise: 5, progress: 0.6, wall: '#b8a07c' },
+  { shape: 'frame', x: cx + 51, y: cy + 8, rot, L: 20, D: 11, H: 15, rise: 7, progress: 0.88, roof: 'tile' });
+b.set(items);
+const u = 4 * Math.SQRT2 / Z * +(P.get('zoom') || 2);
+const cam = new THREE.OrthographicCamera(-W / Z / 2 / u * Z, W / Z / 2 / u * Z, H / Z / 2 / u * Z, -H / Z / 2 / u * Z, -4000, 4000);
+const look = new THREE.Vector3(cx - 2, wy(cy - 24), 0);
+cam.up.set(0, 0, 1); cam.position.copy(look).addScaledVector(new THREE.Vector3(Math.cos(Math.PI / 6) / Math.SQRT2, -Math.cos(Math.PI / 6) / Math.SQRT2, Math.sin(Math.PI / 6)), 1000);
+cam.lookAt(look); cam.updateProjectionMatrix();
+r.render(scene, cam); window.done = true;
+</script></body></html>

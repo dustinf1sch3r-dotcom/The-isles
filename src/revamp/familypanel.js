@@ -2,7 +2,7 @@ import { TIERS } from './goods.js';
 // The families panel: the tribe, its clans and their families, in the wooden UI. No sim here: it reads
 // families.js and calls its few player actions (dues, work, gifts).
 import { PROFS, PROF_KEYS, tribeFolk, headmanFamily, tribeLoyalty, familiesOf, clanFocus, handsOf, helpersOf,
-  setProfession, setDues, giveGift, CLAN_BONUS } from './families.js';
+  setProfession, setDues, giveGift, CLAN_BONUS, houseTier, nextHouse, holdHouse, grantNobility, HOUSE_WORD } from './families.js';
 import { P } from '../woodui.js';
 
 const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
@@ -106,6 +106,9 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
   el.addEventListener('click', e => {
     const b = e.target.closest('button[data-act]'); if (!b) return;
     if (b.dataset.act === 'dues') setDues(state, Math.round((state.dues + Number(b.dataset.d)) * 100) / 100);
+    const fam = () => state.families.find(f => f.id === Number(b.dataset.id));
+    if (b.dataset.act === 'hold') { const f = fam(); if (f) holdHouse(f); }
+    if (b.dataset.act === 'noble') { const f = fam(); if (f) grantNobility(state, f); }
     if (b.dataset.act === 'gift') { const c = state.clans.find(c => c.id === Number(b.dataset.id)); if (c) giveGift(state, c, 'wheat:1', 10); }
     changed();
   });
@@ -115,6 +118,16 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     if (f) setProfession(state, f, s.value);
     changed();
   });
+
+  // the family's house: its tier, or the one going up; the headman may hold it back, or raise a wealthy family to noble
+  function houseRow(f) {
+    const t = houseTier(f);
+    const what = !t ? 'in your longhouse' : f.build ? `${HOUSE_WORD[t]}, building one of ${HOUSE_WORD[f.build.tier]}` : HOUSE_WORD[t];
+    const hold = t && !f.build && (nextHouse(f) || f.hold)
+      ? `<button class="btn" data-act="hold" data-id="${f.id}" title="${f.hold ? 'Let them build a better house when they can' : 'Keep them from building a better house for now'}">${f.hold ? 'Let build' : 'Hold back'}</button>` : '';
+    const noble = f.cls === 2 ? `<button class="btn" data-act="noble" data-id="${f.id}" title="Raise this wealthy family to the nobility: they may then build in stone and tile">Make noble</button>` : '';
+    return `<div class="row"><span class="g"><b class="lbl">House</b> ${what}${f.hold ? ' <span class="dim">(held back)</span>' : ''}</span>${hold}${noble}</div>`;
+  }
 
   function famRow(f, head) {
     const opts = PROF_KEYS.map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join('');
@@ -126,6 +139,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
       <div class="row"><span class="g">${f.size ?? 0} folk, ${handsOf(f)} hand${handsOf(f) === 1 ? '' : 's'}${helpersOf(f) ? `, ${helpersOf(f)} helping` : ''}${f.fed < 0.95 ? ', <span class="red">hungry</span>' : ''}</span>
         <span class="selw"><select class="btn" data-fam="${f.id}" title="The family's work">${opts}</select></span></div>
       <div class="ln"><span class="tip" data-tip="${esc(skillWhy(f))}"><b class="lbl">Skill</b> ${skillWord(f.skill)}</span>&ensp;<span class="tip" data-tip="${esc(moodWhy(f))}"><b class="lbl">Mood</b> ${happyWord(f.happy)}</span>&ensp;<span class="tip" data-tip="${esc(loyalWhy(state, f))}"><b class="lbl">Loyalty</b> ${loyalWord(f.loyal)}</span></div>
+      ${houseRow(f)}
       <div class="ln dim"><b class="lbl">Store</b> ${goods}</div></div>`;
   }
 
