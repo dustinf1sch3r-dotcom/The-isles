@@ -14,6 +14,7 @@
 import { makeRng } from '../rand.js';
 import { makeMarket } from './market.js';
 import { happinessFromGoods } from './goods.js';
+import { longhouseGloom, leaveLonghouse, longhouseRoom, OWN_HOUSE } from './buildings.js';
 
 export const BANDS = ['Babes', 'Children', 'Grown', 'Older', 'Elders'];
 export const LABOUR = [0, 0.3, 1, 1, 0.3];
@@ -105,7 +106,7 @@ function newFamily(state, clan, bands, prof, male = true, age) {
 export function newTribe(seed, kind = 'farm') {
   const rng = makeRng(seed * 7 + 3);
   const state = { year: 0, season: 0, rng, nameRng: makeRng(seed * 13 + 5), families: [], clans: [], nextId: 1,
-    treasury: { store: { 'wheat:1': 20 } }, dues: DUES, headman: 0, over: null, low: 0, log: [], kind, reeve: false };
+    treasury: { store: { 'wheat:1': 20 } }, dues: DUES, headman: 0, over: null, low: 0, log: [], kind, reeve: false, buildings: [] };
   const nClans = rng.int(3, 4);
   const mixes = { farm: ['farmer', 'farmer', 'herder', 'woodcutter', 'potter', 'farmer', 'hunter', 'tanner', 'farmer'],
     fish: ['fisher', 'fisher', 'farmer', 'woodcutter', 'fisher', 'herder', 'potter', 'tanner', 'fisher'],
@@ -131,7 +132,7 @@ export function newTribe(seed, kind = 'farm') {
   state.headman = state.clans[0].head; state.headClan = state.clans[0].id;
   headmanFamily(state).bands[2] += 2; headmanFamily(state).bands[1] += 1;
   headmanFamily(state).head.age = 34;
-  state.families.forEach(f => { f.wealth = wealthOf(state, f); f.size = folkOf(f); f.class = CLASSES[f.cls]; });
+  state.families.forEach(f => { f.house = 'own'; f.wealth = wealthOf(state, f); f.size = folkOf(f); f.class = CLASSES[f.cls]; });
   state.market = makeMarket(state, { give, take });
   return state;
 }
@@ -290,6 +291,7 @@ export function stepTribe(state) {
     if (f.clad < 1) { h -= (1 - f.clad) * 15; f.why.push('in rags'); }
     h += f.cls * 3;
     if (state.market) { const v = withHome(f), g = happinessFromGoods(v, state.market); f.goodsWhy = v.goodsWhy; h += g; if (g < -5) f.why.push('wants goods'); }
+    const lg = longhouseGloom(f); if (lg) { h += lg; f.why.push('in the longhouse'); }
     if (f.idle) h -= 5;
     f.happy += (Math.max(0, Math.min(100, h)) - f.happy) / 3;
     const pull = f.happy - (state.dues - DUES) * 150 + (f.gift || 0);
@@ -364,8 +366,14 @@ function yearEnd(state) {
     const d = newFamily(state, f.clan, nb, f.prof, true, rng.int(20, 30));
     d.skill = f.skill * 0.8; d.happy = f.happy; d.loyal = f.loyal; d.cls = f.cls; d.from = f.id;
     for (const g of Object.keys(f.store)) give(d, g, take(f, g, f.store[g] * BRANCH_SHARE));
+    // a house of its own if it can pay for one, else the headman's longhouse while there is room (Dustin 2026-12-04)
+    const houseCost = Object.entries(OWN_HOUSE).reduce((a, [g, n]) => a + Math.max(0, n - (d.store[g] || 0)) * worthOf(state, g), 0);
+    d.house = houseCost > (d.store['wheat:1'] || 0) - folkOf(d) * 2 && longhouseRoom(state.buildings, state.families) > 0 ? 'longhouse' : 'own';
     note(state, `${d.head.name}, son of ${f.head.name}, has set up his own household.`);
   }
+
+  // families in the longhouse leave once they can build their own house
+  for (const f of leaveLonghouse(state.families, g => worthOf(state, g))) note(state, `${f.head.name}'s family has left the longhouse for a house of its own.`);
 
   // clans split when too big: the newer half goes under its eldest head
   for (const c of [...state.clans]) {

@@ -1,6 +1,6 @@
 // All pixel art, drawn in code onto small canvases. Original art for The Isles.
 import * as THREE from 'three';
-import { TILE, N, SIZE, WATER, FOREST, HOUSE_SIZES } from './world.js';
+import { TILE, N, SIZE, WATER, FOREST, HOUSE_SIZES, ART_AS } from './world.js';
 import { makeRng } from './rand.js';
 import { pivotOf } from './tracks.js';
 
@@ -1833,6 +1833,7 @@ function makeTurned(put, fine) {
 }
 // One building, at its tile, turned.
 function drawBuilding(turned, b, still) {
+    if (ART_AS[b.type]) b = { ...b, type: ART_AS[b.type] };
     const [cx, cy] = pivotOf({ N, TILE }, b), a = ISO_BODY ? Math.round((b.rot || 0) / (Math.PI / 2)) * (Math.PI / 2) : b.rot || 0;
     if (b.type === 'granary') turned(a, cx, cy, p => granary(p, cx, cy, b));
     else if (b.type === 'longhouse') turned(a, cx, cy, p => longhouse(p, cx, cy, b));

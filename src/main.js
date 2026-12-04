@@ -6,6 +6,7 @@ import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, drawGhost, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
 import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX } from './sim.js';
 import { makeUI } from './ui.js';
+import { offered, quote, buyBuilding, BUILDINGS, WORKS as RV_WORKS } from './revamp/buildings.js';
 import { woodUI } from './woodui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
@@ -1209,7 +1210,25 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
   const tile = ty * world.N + tx;
   const standing = !STRIPS.includes(mode) && siteAt(sim.settlements[0], world, tile);
   const apply = s => placeOn(s, world, mode, tile, exact);
-  const done = () => { refreshWorks(); refreshFields(); saveSim(); refresh(); };
+  // the revamp: the headman buys a new building's stuff from the families with his grain, and it is his (src/revamp/buildings.js)
+  const tr = tribeOf(), st0 = sim.settlements[0], before = st0.buildings.length;
+  if (tr && BUILDINGS[mode] && !(standing && standing.type === mode)) {
+    const q = quote(mode, tr.state.families, g => tr.price(g)), purse = tr.state.treasury.store['wheat:1'] || 0;
+    const why = Object.keys(q.short).length ? `The families have no ${Object.entries(q.short).map(([g, n]) => `${n} ${g}`).join(' or ')} to sell.`
+      : purse < q.grain ? `It needs ${q.grain} grain to buy the stuff; the headman has ${Math.floor(purse)}.` : null;
+    if (why) { if (say) refuse(mode, why); return false; }
+  }
+  const done = () => {
+    if (tr && BUILDINGS[mode] && st0.buildings.length > before) {
+      const t = { grain: tr.state.treasury.store['wheat:1'] || 0 };
+      if (buyBuilding(mode, tr.state.families, t, g => tr.price(g)) === null) {
+        tr.state.treasury.store['wheat:1'] = t.grain;
+        for (const b of st0.buildings.slice(before)) { b.paid = true; b.lord = 'headman'; (tr.state.buildings ||= []).push({ type: b.type, tile: b.tile }); }
+        tr.save?.();
+      }
+    }
+    refreshWorks(); refreshFields(); saveSim(); refresh();
+  };
   delete sim.why;
   const turned = sim.turnPick;
   const ok = say && !(standing && (standing.type === mode || mode === 'bloomery')) ? withCottages(apply, SAY_WHAT[mode] || 'this', done, mode) : (apply(sim) && (done(), true));
@@ -1470,7 +1489,7 @@ function refresh() { refreshMarks(); refreshFields(); refreshHouses(); refreshWo
 // The start screen: the region map, where the player picks a village site and how to begin there.
 let startMap = null;
 const startScreen = () => startMap || (startMap = makeStartMap({ seed, site, region: () => region || regionOf(seed), homeLand, begin,
-  clearSave: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } } }));
+  clearSave: () => { try { localStorage.removeItem(SAVE); localStorage.removeItem('isles2.tribe'); } catch (e) { /* */ } tribeOn?.close?.(); tribeOn = null; } }));
 function begin(start) {
   sim = newSim(seed, homeWorld, start, { revamp: REVAMP }); sim.site = site; choosing = false; ui.speed = 0; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
@@ -1479,6 +1498,14 @@ woodUI();
 const bars = makeUI(view, {
   visit: id => goVisit(id),
   climate: () => world.climate || null,
+  // the revamp: only the works and the headman's buildings the tribe's classes need (src/revamp/buildings.js)
+  offer: () => { const tr = tribeOf(); return tr ? new Set([...RV_WORKS, ...offered(tr.state.families)]) : null; },
+  offerTip: k => { const tr = tribeOf(); if (!tr || !BUILDINGS[k]) return null; const st = tr.state, q = quote(k, st.families, g => tr.price(g));
+    const cost = Object.entries(BUILDINGS[k].cost).map(([g, n]) => `${n} ${g}`).join(', ');
+    return [`The headman buys ${cost} from the families for about ${q.grain} grain; he has ${Math.floor(st.treasury.store['wheat:1'] || 0)}.`,
+      ...Object.keys(q.short).map(g => `The families have ${q.short[g]} ${g} too few to sell.`),
+      BUILDINGS[k].toll ? `It is his: those who work there pay him one part in ${Math.round(1 / BUILDINGS[k].toll)}.` : 'It is his.'];
+  },
   speed: v => setSpeed(v),
   marks: () => toggleMarks(),
   mark: k => { if (ui.marking === k) ui.marking = null; else { ui.marking = k; ui.works = null; ui.worksOpen = false; } refresh(); },
@@ -1498,7 +1525,7 @@ const bars = makeUI(view, {
   answerCard: i => { const c = openCard(sim), t = answerCard(sim, i); saveSim(); if (c && t) bars.banner(c.title, t); setSpeed(cardWas || 1); },
   setReeve: on => { setReeve(sim, on); saveSim(); refresh(); },
   ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
-  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } if (VISIT) { location.search = visitUrl(null); return; } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
+  reset: () => { try { localStorage.removeItem(SAVE); localStorage.removeItem('isles2.tribe'); } catch (e) { /* */ } tribeOn?.close?.(); tribeOn = null; if (VISIT) { location.search = visitUrl(null); return; } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
   begin,
   settle: () => {
     if (!canSettle(sim.settlements[0])) return;
@@ -1541,6 +1568,7 @@ if (VISIT) { const v = visitWords(); bars.banner(v.title, v.text); }
 
 // For the test script: read and set the camera, and drive the settlement.
 window.__isles = {
+  placeAt: (mode, tx, ty, say = true) => placeAt(mode, tx, ty, say),
   grade: (mix, edge) => { grade.mat.uniforms.uMix.value = mix; if (edge != null) grade.mat.uniforms.uEdge.value = edge; },
   theWorld: () => world,
   region: () => inRegion(),
