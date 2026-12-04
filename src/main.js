@@ -6,9 +6,11 @@ import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, drawGhost, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
 import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX } from './sim.js';
 import { makeUI } from './ui.js';
+import { offered, quote, buyBuilding, BUILDINGS, WORKS as RV_WORKS } from './revamp/buildings.js';
 import { woodUI } from './woodui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
+import { revampFamilies } from './revamp/hook.js';
 import { makeFolk } from './folk.js';
 import { makeLivingMap } from './livingmap.js';
 import * as Know from './knowledge.js';
@@ -17,7 +19,7 @@ import { openCard, answerCard, setReeve } from './voices.js';
 import { makeSeasons } from './seasons.js';
 import { makeAmbient } from './ambient.js';
 import { paintMarks, brushTiles, setReeveBuilds } from './marks.js';
-import { placeOn, refusal, preview, STRIPS } from './place.js';
+import { placeOn, refusal, preview, STRIPS, BUILDS } from './place.js';
 import { drawTreeIso, drawTreeShadow } from './isoart.js';
 import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf, windmillTower, WINDMILL_TOP, dockItems, DOCK_Z } from './blocks.js';
 import { syncLook, visitWorld } from './look.js';
@@ -99,6 +101,9 @@ function loadSim() {
 let rv = null, rvStore = null;   // the revamp's region, fog and headman (?revamp=1)
 function saveSim() { if (rv) sim.revamp = rv.save(); try { localStorage.setItem(SAVE, JSON.stringify(sim)); } catch (e) { /* storage off */ } }
 let sim = loadSim();
+// revamp (families, behind ?revamp=1): the tribe steps beside the sim, its panel opens with V (src/revamp/hook.js)
+let tribeOn = null;
+const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind] })) : null;
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
 const freshGame = !sim; // a new game waits, paused, until the player sets the clock going (Dustin 2026-12-02)
@@ -837,7 +842,7 @@ const folk = makeFolk(THREE, scene, world, { dockZ: ISO ? DOCK_Z : 0, homes: () 
 // browser blows it up with whole pixels (canvas image-rendering: pixelated), so the pixels stay crisp squares.
 // the living map: the region round home, its villages and the fog, seen by zooming out past the whole home map (M)
 const living = ISO && region && world.site != null && !VISIT ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view, revamp: REVAMP }) : null;
-if (REVAMP) { rv = makeRevamp(THREE, scene, { g: region, site, world, wy, saved: sim.revamp, banner: (t, l) => bars.banner(t, l), getSim: () => sim, homeBoxes: () => homeBoxes }); console.log('revamp land', Math.round(rv.buildMs), 'ms'); window.__rv = rv; }
+if (REVAMP) { rv = makeRevamp(THREE, scene, { g: region, site, world, wy, saved: sim.revamp, banner: (t, l) => bars.banner(t, l), getSim: () => sim, homeBoxes: () => homeBoxes }); console.log('revamp land', Math.round(rv.buildMs), 'ms'); window.__rv = rv; window.__tribe = tribeOf(); rv.linkTribe(window.__tribe); }
 let follow = false;   // K: the camera keeps the headman in view
 const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
 let W = 1, H = 1;
@@ -1088,13 +1093,14 @@ window.addEventListener('keydown', e => {
   else if (k === 't') bars.tab('trade');
   else if (k === 'm') toggleRegion();
   else if (k === 'k') { if (rv) follow = !follow; }
-  else if (k === 'v') bars.tab('folk');
+  else if (k === 'v') { const tr = tribeOf(); if (tr) tr.toggle(); else bars.tab('folk'); }
   else if (k === 'h') { if (VISIT) goHome(); }
   else if (VISIT && 'fcpg'.includes(k)) { /* only looking */ }
   else if (k === 'f') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'field'; ui.marking = null; refresh(); } }
   else if (k === 'c') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'coppice'; ui.marking = null; refresh(); } }
   else if (k === 'p') { if (sim.settlements[0].kind !== 'band') { bars.tab('works'); ui.worksOpen = true; ui.works = 'pasture'; ui.marking = null; refresh(); } }
   else if (k === 'g') toggleMarks();
+  else if (k === 'r' && ui.worksOpen && BUILDS.includes(ui.works)) { sim.turnPick = ((sim.turnPick || 0) + 1) % 4; refresh(); } // turn the building being placed a quarter
   else if (k === 'r') { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); }
   else if (k === '+' || k === '=') zoomAt(W / 2, H / 2, 1.25);
   else if (k === '-' || k === '_') zoomAt(W / 2, H / 2, 1 / 1.25);
@@ -1131,12 +1137,12 @@ function readSlot(n) {
 function saveSlot(n) {
   if (choosing) return false;
   if (rv) sim.revamp = rv.save();
-  try { localStorage.setItem(SLOT(n), JSON.stringify({ savedAt: Date.now(), label: labelOf(sim), sim })); return true; } catch (e) { return false; }
+  try { localStorage.setItem(SLOT(n), JSON.stringify({ savedAt: Date.now(), label: labelOf(sim), sim, tribe: localStorage.getItem('isles2.tribe') })); return true; } catch (e) { return false; }
 }
 function loadSlot(n) {
   const d = readSlot(n);
   if (!d) return false;
-  try { localStorage.setItem(SAVE, JSON.stringify(d.sim)); } catch (e) { return false; }
+  try { localStorage.setItem(SAVE, JSON.stringify(d.sim)); if (d.tribe) localStorage.setItem('isles2.tribe', d.tribe); else localStorage.removeItem('isles2.tribe'); } catch (e) { return false; }
   location.search = '?seed=' + d.sim.seed + (d.sim.site != null ? '&site=' + d.sim.site : '');
   return true;
 }
@@ -1207,11 +1213,31 @@ function placeAt(mode, tx, ty, say = false, exact = false) {
   const tile = ty * world.N + tx;
   const standing = !STRIPS.includes(mode) && siteAt(sim.settlements[0], world, tile);
   const apply = s => placeOn(s, world, mode, tile, exact);
-  const done = () => { refreshWorks(); refreshFields(); saveSim(); refresh(); };
+  // the revamp: the headman buys a new building's stuff from the families with his grain, and it is his (src/revamp/buildings.js)
+  const tr = tribeOf(), st0 = sim.settlements[0], before = st0.buildings.length;
+  if (tr && BUILDINGS[mode] && !(standing && standing.type === mode)) {
+    const q = quote(mode, tr.state.families, g => tr.price(g)), purse = tr.state.treasury.store['wheat:1'] || 0;
+    const why = Object.keys(q.short).length ? `The families have no ${Object.entries(q.short).map(([g, n]) => `${n} ${g}`).join(' or ')} to sell.`
+      : purse < q.grain ? `It needs ${q.grain} grain to buy the stuff; the headman has ${Math.floor(purse)}.` : null;
+    if (why) { if (say) refuse(mode, why); return false; }
+  }
+  const done = () => {
+    if (tr && BUILDINGS[mode] && st0.buildings.length > before) {
+      const t = { grain: tr.state.treasury.store['wheat:1'] || 0 };
+      if (buyBuilding(mode, tr.state.families, t, g => tr.price(g)) === null) {
+        tr.state.treasury.store['wheat:1'] = t.grain;
+        for (const b of st0.buildings.slice(before)) { b.paid = true; b.lord = 'headman'; (tr.state.buildings ||= []).push({ type: b.type, tile: b.tile }); }
+        tr.save?.();
+      }
+    }
+    refreshWorks(); refreshFields(); saveSim(); refresh();
+  };
   delete sim.why;
+  const turned = sim.turnPick;
   const ok = say && !(standing && (standing.type === mode || mode === 'bloomery')) ? withCottages(apply, SAY_WHAT[mode] || 'this', done, mode) : (apply(sim) && (done(), true));
   const why = sim.why; delete sim.why;
   if (!ok && say) refuse(mode, refusal(sim, world, mode, tile, why));
+  if (ok && turned) sim.turnPick = 0; // R turns the next building only
   return ok;
 }
 const toggleFieldAt = (tx, ty, say) => placeAt('field', tx, ty, say);
@@ -1248,7 +1274,7 @@ function updateGhost(soon = true) {
   if (VISIT || !mode || choosing || ui.menu || !ghost.at || bars.asking() || pointers.size || sim.settlements[0].kind === 'band') { clearGhost(); return; }
   const tile = tileUnder(ghost.at[0], ghost.at[1]);
   if (tile < 0) { clearGhost(); return; }
-  const key = mode + ':' + tile + ':' + sim.year + ':' + sim.season + ':' + worksKey + ':' + fieldKey;
+  const key = mode + ':' + tile + ':' + (sim.turnPick || 0) + ':' + sim.year + ':' + sim.season + ':' + worksKey + ':' + fieldKey;
   if (key === ghost.key) { placeTip(); return; }
   clearTimeout(ghost.timer);
   const run = () => showGhost(mode, tile, key);
@@ -1447,6 +1473,7 @@ let cardWas = 1;   // the speed to go on at once a card is answered
 function runSeasons(n, onClock = false) {
   const said = [];
   for (let k = 0; k < n; k++) { said.push(...(step(sim, homeWorld) || [])); }
+  tribeOf()?.step(n); if (rv && tribeOn?.headName) rv.headman.name = tribeOn.headName;
   resyncLook();
   saveSim();
   // a petition or a happening waits for the player's answer: the clock stops until it is given (voices.js)
@@ -1465,7 +1492,7 @@ function refresh() { refreshMarks(); refreshFields(); refreshHouses(); refreshWo
 // The start screen: the region map, where the player picks a village site and how to begin there.
 let startMap = null;
 const startScreen = () => startMap || (startMap = makeStartMap({ revamp: REVAMP, seed, site, region: () => region || regionOf(seed), homeLand, begin,
-  clearSave: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } } }));
+  clearSave: () => { try { localStorage.removeItem(SAVE); localStorage.removeItem('isles2.tribe'); } catch (e) { /* */ } tribeOn?.close?.(); tribeOn = null; } }));
 function begin(start) {
   sim = newSim(seed, homeWorld, start, { revamp: REVAMP }); sim.site = site; choosing = false; ui.speed = 0; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
@@ -1474,6 +1501,14 @@ woodUI();
 const bars = makeUI(view, {
   visit: id => goVisit(id),
   climate: () => world.climate || null,
+  // the revamp: only the works and the headman's buildings the tribe's classes need (src/revamp/buildings.js)
+  offer: () => { const tr = tribeOf(); return tr ? new Set([...RV_WORKS, ...offered(tr.state.families)]) : null; },
+  offerTip: k => { const tr = tribeOf(); if (!tr || !BUILDINGS[k]) return null; const st = tr.state, q = quote(k, st.families, g => tr.price(g));
+    const cost = Object.entries(BUILDINGS[k].cost).map(([g, n]) => `${n} ${g}`).join(', ');
+    return [`The headman buys ${cost} from the families for about ${q.grain} grain; he has ${Math.floor(st.treasury.store['wheat:1'] || 0)}.`,
+      ...Object.keys(q.short).map(g => `The families have ${q.short[g]} ${g} too few to sell.`),
+      BUILDINGS[k].toll ? `It is his: those who work there pay him one part in ${Math.round(1 / BUILDINGS[k].toll)}.` : 'It is his.'];
+  },
   speed: v => setSpeed(v),
   marks: () => toggleMarks(),
   mark: k => { if (ui.marking === k) ui.marking = null; else { ui.marking = k; ui.works = null; ui.worksOpen = false; } refresh(); },
@@ -1493,7 +1528,7 @@ const bars = makeUI(view, {
   answerCard: i => { const c = openCard(sim), t = answerCard(sim, i); saveSim(); if (c && t) bars.banner(c.title, t); setSpeed(cardWas || 1); },
   setReeve: on => { setReeve(sim, on); saveSim(); refresh(); },
   ration: () => { sim.ration = (sim.ration + 2) % 3; saveSim(); refresh(); },
-  reset: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } if (VISIT) { location.search = visitUrl(null); return; } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
+  reset: () => { try { localStorage.removeItem(SAVE); localStorage.removeItem('isles2.tribe'); } catch (e) { /* */ } tribeOn?.close?.(); tribeOn = null; if (VISIT) { location.search = visitUrl(null); return; } ui.menu = false; choosing = true; ui.worksOpen = false; ui.works = null; acc = 0; bars.hideBanner(); refresh(); },
   begin,
   settle: () => {
     if (!canSettle(sim.settlements[0])) return;
@@ -1536,6 +1571,7 @@ if (VISIT) { const v = visitWords(); bars.banner(v.title, v.text); }
 
 // For the test script: read and set the camera, and drive the settlement.
 window.__isles = {
+  placeAt: (mode, tx, ty, say = true) => placeAt(mode, tx, ty, say),
   grade: (mix, edge) => { grade.mat.uniforms.uMix.value = mix; if (edge != null) grade.mat.uniforms.uEdge.value = edge; },
   theWorld: () => world,
   region: () => inRegion(),
@@ -1735,7 +1771,7 @@ function frame() {
     });
   }
   if (rv) { const tr = rv.treasury, w = `Headman's store: ${tr.meat} meat, ${tr.grain} grain`;
-    if (!rvStore) { rvStore = document.createElement('span'); rvStore.className = 'cell'; rvStore.title = 'What the headman has brought in; it goes to the village store when the season turns'; const c = document.querySelector('.bar.top .cells'); if (c) c.append(rvStore); }
+    if (!rvStore) { rvStore = document.createElement('span'); rvStore.className = 'cell'; rvStore.title = "The headman's own store, kept by his family: what he hunts and takes"; const c = document.querySelector('.bar.top .cells'); if (c) c.append(rvStore); }
     if (rvStore.textContent !== w) rvStore.textContent = w;
     rv.update(dt, camera, !choosing); if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }
   markLay.mesh.visible = marksShown() && markLay.any;

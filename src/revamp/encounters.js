@@ -83,6 +83,12 @@ export function makeEncounters(THREE, root, o) {
   const placeName = c => `the ${c.u < RN / 3 ? 'west' : c.u > RN * 2 / 3 ? 'east' : ''}${c.v < RN / 3 ? (c.u < RN / 3 || c.u > RN * 2 / 3 ? '-north' : 'north') : c.v > RN * 2 / 3 ? (c.u < RN / 3 || c.u > RN * 2 / 3 ? '-south' : 'south') : ''} ${L.gr[idx(c.u, c.v)] === 1 ? 'woods' : L.gr[idx(c.u, c.v)] === 2 ? 'moor' : 'hills'}`.replace('the  ', 'the middle ').replace('the -', 'the ');
   const state = { meat: 0, grain: 0, wounded: 0, healFrom: -1, heirs: 0, horse: 0, rolls: 0, name: null, gaveMeat: 0, gaveGrain: 0 };
   Object.assign(state, saved.st || {});
+  // meat and grain live in the headman's family store once a purse is set (setPurse, from main.js): { get, add, take }
+  let purse = null; const loose = { meat: state.meat || 0, grain: state.grain || 0 };
+  for (const k of ['meat', 'grain']) Object.defineProperty(state, k, { enumerable: true,
+    get: () => (purse ? purse.get(k) : loose[k]),
+    set: v => { if (!purse) { loose[k] = v; return; } const d = v - purse.get(k); if (d > 0) purse.add(k, d); else if (d < 0) purse.take(k, -d); } });
+  function setPurse(p) { purse = p; for (const k in loose) { if (loose[k] > 0) p.add(k, loose[k]); loose[k] = 0; } }
   if (saved.an) saved.an.forEach((a, j) => { const b = beasts[j]; if (b && a) { b.x = a[0]; b.y = a[1]; b.tx = b.x; b.ty = b.y; b.dead = a[2] || 0; } });
   if (saved.cf) saved.cf.forEach((f, j) => { if (camps[j]) { camps[j].found = f & 1; camps[j].gone = f >> 1 & 1; if (f & 8) camps[j].armed = f >> 2 & 1; } });
   { const now0 = performance.now() / 1000; if (saved.calm) saved.calm.forEach((c, j) => { if (beasts[j] && c > 0) beasts[j].calm = now0 + c; }); }
@@ -101,9 +107,11 @@ export function makeEncounters(THREE, root, o) {
     if (state.wounded) {
       const was = state.name; state.heirs++; state.wounded = 0; state.healFrom = -1; hunt = null; state.name = null;
       man.x = toX(vil.u); man.y = toX(vil.v) + 10; man.path = []; man.tu = -1;
-      banner('The headman is dead', `${why} His heir takes the seat.`);
       const ev = { why, gen: state.heirs + 1, heirs: state.heirs, name: was, season: seasonNo() };
-      for (const cb of falls) { try { cb(ev); } catch (e) { console.error(e); } }
+      let next = null;   // a listener may name the heir: { name, rel }
+      for (const cb of falls) { try { const r = cb(ev); if (r && r.name) next = r; } catch (e) { console.error(e); } }
+      if (next) state.name = next.name;
+      banner('The headman is dead', next && was ? `${why} ${was} is dead. His ${next.rel} ${next.name} takes the seat.` : `${why} His heir takes the seat.`);
       return;
     }
     state.wounded = 1; state.healFrom = -1; man.tu = -1;
@@ -199,16 +207,17 @@ export function makeEncounters(THREE, root, o) {
   function dress() { horseM.visible = false; return !!state.horse; }
   function save() {
     const now = performance.now() / 1000;
-    return { st: { ...state }, an: beasts.map(b => [Math.round(b.x), Math.round(b.y), b.dead]), cf: camps.map(c => c.found | c.gone << 1 | c.armed << 2 | 8),
+    const st = { ...state }; if (purse) { delete st.meat; delete st.grain; }   // kept in the family store then
+    return { st, an: beasts.map(b => [Math.round(b.x), Math.round(b.y), b.dead]), cf: camps.map(c => c.found | c.gone << 1 | c.armed << 2 | 8),
       calm: beasts.map(b => Math.max(0, Math.round((b.calm - now) * 10) / 10)) };
   }
   const clear = () => { hunt = null; raid = null; };
-  // at the season's turn: what the headman brought in goes into the village's store, where the folk eat it
+  // unused since the headman keeps his own store (Dustin 2026-12-04); kept for the old village store path
   function deliver(store) {
     if (!store) return;
     if (state.meat) { store.meat = (store.meat || 0) + state.meat; state.gaveMeat += state.meat; state.meat = 0; }
     if (state.grain) { store.grain = (store.grain || 0) + state.grain; state.gaveGrain += state.grain; state.grain = 0; }
   }
   const onFalls = cb => { falls.push(cb); return () => { const i = falls.indexOf(cb); if (i >= 0) falls.splice(i, 1); }; };
-  return { update, pick, clear, dress, save, deliver, onFalls, state, beasts, camps };
+  return { update, pick, clear, dress, save, deliver, onFalls, setPurse, state, beasts, camps };
 }
