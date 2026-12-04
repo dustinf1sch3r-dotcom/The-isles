@@ -314,7 +314,7 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
     const salt = kinds.size * 13 + 5, o = 1;               // o: the roof's overhang past the walls
     const halfD = k.D / 2 + o, slope = Math.hypot(halfD, k.rise);
     const wk = k.walls || (k.stone ? 'stone' : 'daub');
-    const walls = wk === 'stone' ? paintStone(salt) : wk === 'board' ? paintBoards(salt) : wk === 'plank' ? paintPlanks(salt) : wk === 'clay' ? paintClay(salt) : null;
+    const walls = wk === 'stone' ? paintStone(salt) : wk === 'board' ? paintBoards(salt) : wk === 'plank' ? paintPlanks(salt) : wk === 'clay' ? paintClay(salt) : wk === 'mud' ? paintClay(salt, ['#9a7e5c', '#8f7354', '#7e644a', '#6a533c']) : null;
     const K = {
       ...k, o, slope,
       front: atlas.rect(k.L, k.wall, walls || paintLongWall(k.L, k.wall, true, salt, false, k.wash || 0)),
@@ -1022,4 +1022,17 @@ export function dockItems(d, shore, dir = 1) {
   const barrel = (cx, cy) => out.push({ shape: 'cone', x: X(cx + 2.5), y: d.y - 7 + cy + 2.5, r0: 2, r1: 1.8, H: 3.2, z0: Z, n: 8, mat: 'barrel' });
   crate(6, 3); crate(11, 5); barrel(18, 3); barrel(len - 10, 6);
   return out;
+}
+
+// Family homes by goods tier (Dustin 2026-12-04): 1 mud and turf, 2 timber boards under thatch, 3 stone under thatch with
+// a chimney, 4 stone under clay tile with a chimney and a lean-to wing. Returns block items about (x, y) turned by rot.
+export const HOUSE_TIERS = ['mud', 'wood', 'wood and stone', 'stone and tile'];
+export function houseItems(tier, x, y, rot = 0, tint = 0) {
+  const c = Math.cos(rot), s = Math.sin(rot), at = (lx, ly) => [x + c * lx - s * ly, y + s * lx + c * ly];
+  if (tier <= 1) return [{ x, y, rot, kind: { L: 12, D: 9, wall: 5, rise: 5, pal: tint % 2 ? ROOF_TURF : ROOF_THATCH[2], thatch: true, chimney: false, walls: 'mud' } }];
+  if (tier === 2) return [{ x, y, rot, kind: { L: 16, D: 10, wall: 8, rise: 5, pal: ROOF_THATCH[tint % 3], thatch: true, chimney: false, walls: 'board' } }];
+  if (tier === 3) return [{ x, y, rot, kind: { L: 18, D: 11, wall: 9, rise: 6, pal: ROOF_THATCH[(tint + 1) % 3], thatch: true, chimney: true, walls: 'stone' } }];
+  const [wx, wy2] = at(-3, 9);
+  return [{ x, y, rot, kind: { L: 22, D: 12, wall: 11, rise: 6, pal: ROOF_TILE[tint % 3], thatch: false, chimney: true, walls: 'stone' } },
+    { x: wx, y: wy2, rot: rot + Math.PI / 2, kind: { L: 9, D: 8, wall: 7, rise: 4, pal: ROOF_TILE[tint % 3], thatch: false, chimney: false, walls: 'plank', noDoor: true } }];
 }
