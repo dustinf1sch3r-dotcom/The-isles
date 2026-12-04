@@ -144,6 +144,16 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   then not saved in sim.revamp, only in isles2.tribe), sets `rv.headman.name` from the family head, and on a fall calls families.js
   `headmanFalls` (the family heir by `headDies`; an emptied household passes to the biggest family of his clan, else the tribe), whose
   { name, rel } names the heir in the banner. The top bar 'Headman's store' reads `rv.treasury`.
+- Houses (Dustin 2026-12-04): four tiers, blocks.js `houseItems(tier, x, y, rot, tint)`: 1 bare mud under turf, 2 unwashed daub with
+  corner posts under thatch (both wood chimneys; wall `style` 'mud' / 'plain' in paintLongWall/paintGable), 3 TODAY'S COTTAGE
+  (`cottageKind(14, 9, tint, true)`, never change it) with a stone chimney, 4 the cottage a storey taller on its plinth under tile,
+  windows centred in the bays (only walls 12+ high get them, so the old cottages stay pixel-identical). Every chimney has a flue.
+  `proto/houses/` shows them (`?nof=1` without the frames). families.js: `f.tier` (own house; longhouse 0), `HOUSE_COST` (2: 20 wood
+  40 grain; 3: +15 stone, 80 grain; 4: 25 wood 20 stone 15 tile 150 grain), `HOUSE_SEASONS`, `stepHouses` each season: a family builds
+  its class's tier (townsfolk 2, wealthy 3), or one above with twice the cost spare; tier 4 only once noble (`grantNobility`, the panel's
+  Make noble); `holdHouse` (panel's Hold back). Lacking goods are bought from families holding them, else for grain. `houseWorth`
+  (HOUSE_WORTH, the tiers' costs) counts in `wealthOf`, so in class. withHome gives 'housing:<tier>'. main.js refreshHouses draws the
+  families' houses (by id, nearest the plaza first) at their tier, a house going up as an addFrame by `f.build`.
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the

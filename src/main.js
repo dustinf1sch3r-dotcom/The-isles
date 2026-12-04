@@ -11,6 +11,7 @@ import { woodUI } from './woodui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { revampFamilies } from './revamp/hook.js';
+import { houseTier } from './revamp/families.js';
 import { makeFolk } from './folk.js';
 import { makeLivingMap } from './livingmap.js';
 import * as Know from './knowledge.js';
@@ -21,7 +22,7 @@ import { makeAmbient } from './ambient.js';
 import { paintMarks, brushTiles, setReeveBuilds } from './marks.js';
 import { placeOn, refusal, preview, STRIPS, BUILDS } from './place.js';
 import { drawTreeIso, drawTreeShadow } from './isoart.js';
-import { makeBlocks, snapTurn, cottageKind, hutKind, bodiesOf, windmillTower, WINDMILL_TOP, dockItems, DOCK_Z } from './blocks.js';
+import { makeBlocks, snapTurn, cottageKind, hutKind, houseItems, bodiesOf, windmillTower, WINDMILL_TOP, dockItems, DOCK_Z } from './blocks.js';
 import { syncLook, visitWorld } from './look.js';
 import { settlementPaths, footprint, nearestOn, boxOf, offBox } from './tracks.js';
 import { makeRevamp } from './revamp.js';
@@ -660,8 +661,9 @@ function refreshHouses() {
   // the map shows the houses the folk have built (a farmstead's barns and byres count in with them)
   const n = farm ? Math.round(st.houses * 3) : st.kind === 'band' ? Math.max(3, Math.round(st.bands.reduce((a, b) => a + b, 0) / 5)) : Math.max(2, st.houses);
   const hk = n + '|' + (farm ? trackKey(st) + ':' + (st.homes || []).length + ':' + (st.fields.length + coppiceTiles(st).length + pastureTiles(st).length) + ':' + (st.works || []).length + ':' + (st.buildings || []).length : '');
-  if (hk === houseKey) return;
-  houseKey = hk; shownHouses = n;
+  const tk = tribeOf()?.state.families.map(f => houseTier(f) + (f.build ? 'b' + f.build.done : '')).join('') || '';
+  if (hk + tk === houseKey) return;
+  houseKey = hk + tk; shownHouses = n;
   const touched = new Set();
   // a farm's new homes go in the empty slots nearest the plaza that no track, field, work or building has taken
   const show = new Set(farm ? coreShown(st, n) : []);
@@ -706,6 +708,21 @@ function refreshHouses() {
     for (const o of show) { const [L, D] = HOUSE_SIZES[o.variant] || [o.size, Math.round(o.size * 0.75)]; const [dx, dy] = coreSpot(o); list.push({ x: dx, y: dy, rot: houseFace.get('c' + houseRank.indexOf(o)) ?? snapTurn(o.rot), door: doorOf('c' + houseRank.indexOf(o)), kind: cottageKind(L, D, o.tint, THATCHED(o.variant)) }); }
     list.push(...propBlocks);
     if (farm) for (const h of (st.homes || []).slice(0, Math.max(0, n - FARM_CORE))) list.push({ x: homeSpot(h)[0], y: homeSpot(h)[1], rot: houseFace.get('g' + h.x + ',' + h.y) ?? snapTurn(h.rot), door: doorOf('g' + h.x + ',' + h.y), kind: cottageKind(...HOUSE_SIZES[h.v], h.t, THATCHED(h.v)) });
+    // revamp: each family with a house of its own lives in one of the homes, nearest the plaza first, drawn at its
+    // house's tier (blocks.js houseItems); a house going up stands as a frame, raised by the seasons it has had
+    const tribe = tribeOf()?.state;
+    if (tribe) {
+      const fams = tribe.families.filter(f => f.house === 'own').sort((a, b) => a.id - b.id);
+      let i = 0;
+      for (let k = 0; k < list.length && i < fams.length; k++) {
+        const it = list[k]; if (it.shape || !it.kind || !it.kind.L) continue;
+        const f = fams[i++], kind = houseItems(houseTier(f), 0, 0)[0].kind;
+        if (f.build) { const nk = houseItems(f.build.tier, 0, 0)[0].kind;
+          list[k] = { shape: 'frame', x: it.x, y: it.y, rot: it.rot, L: nk.L, D: nk.D, H: nk.wall, rise: nk.rise, roof: nk.thatch ? 'thatch' : 'tile', wall: '#c2ad84',
+            progress: Math.min(0.97, (f.build.done + 0.5) / f.build.of), kind: { L: nk.L, D: nk.D } }; }
+        else list[k] = { ...it, kind };
+      }
+    }
     // the cottages as drawn, for the headman to walk round (revamp.js)
     homeBoxes = list.filter(o => o.kind && o.kind.L).map(o => ({ x: o.x, y: o.y, rot: o.rot || 0, L: o.kind.L, D: o.kind.D }));
     if (farm) list.push(...millBlocks);
