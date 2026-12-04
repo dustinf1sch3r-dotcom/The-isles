@@ -139,7 +139,11 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   (granary, bakehouse, workshops 2; mill, longhouse 3; bloomery 1) at a crew of BUILD_HANDS / seasons, all year, winter at
   half pace; `bd.raised` (last season's gain) and `bd.crew`. main.js sets a non-saved `b.shown` each frame so the drawing climbs
   through the season (`__isles.shown(p)` holds it for checks); folk.js stands `crew` builders round the frame.
-- `src/revamp.js` + `src/revamp/encounters.js` (?revamp=1): region, fog, headman, beasts, camps, wounds. Heir hook for the families sim: `rv.onHeadmanFalls(cb)` (cb gets {why, gen, heirs, name}; returns an unsubscribe), `rv.headman` {name (settable), heirs, gen}; `rv.treasury` meat/grain are the headman's own store (Dustin 2026-12-04: not the tribe's; to join the headman family's store when families land).
+- `src/revamp.js` + `src/revamp/encounters.js` (?revamp=1): region, fog, headman, beasts, camps, wounds. Heir hook for the families sim: `rv.onHeadmanFalls(cb)` (cb gets {why, gen, heirs, name}; returns an unsubscribe), `rv.headman` {name (settable), heirs, gen}; `rv.treasury` meat/grain are the headman's own store (Dustin 2026-12-04: never the tribe's): main.js `rv.linkTribe(tribeOf())`
+  makes them a view on the headman family's store in the families sim ('meat:1', 'wheat:1', via hook.js `purse`; encounters `setPurse`, and
+  then not saved in sim.revamp, only in isles2.tribe), sets `rv.headman.name` from the family head, and on a fall calls families.js
+  `headmanFalls` (the family heir by `headDies`; an emptied household passes to the biggest family of his clan, else the tribe), whose
+  { name, rel } names the heir in the banner. The top bar 'Headman's store' reads `rv.treasury`.
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the

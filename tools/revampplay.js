@@ -37,17 +37,20 @@ const HELP = () => {
 
   // 1. hunt a deer; the meat reaches the store at the season turn
   await E(() => { window.__falls = []; window.__rv.onHeadmanFalls(e => window.__falls.push(e)); });
+  const fam = () => { const t = window.__tribe.state, f = t.families.find(f => f.id === t.headman); return { meat: f.store['meat:1'] || 0, grain: f.store['wheat:1'] || 0, head: f.head.name, id: f.id }; };
+  await E(`window.__fam = ${fam}`);
+  const m0 = await E(() => window.__fam().meat);
   const i = await E(() => window.__h.near('deer', 3));
   await W(400);
   await E(j => { const b = window.__rv.enc.beasts[j]; window.__rv.rightClick(b.x, b.y - 4); }, i);
   await W(5000);
-  const hunt = await E(() => ({ meat: window.__rv.treasury.meat, bar: [...document.querySelectorAll('.bar.top .cell')].map(c => c.textContent).find(t => /Headman/.test(t)), banner: window.__h.banner() }));
-  check('deer hunted, meat in the headman store', hunt.meat === 4, hunt);
+  const hunt = await E(() => ({ fam: window.__fam(), meat: window.__rv.treasury.meat, bar: [...document.querySelectorAll('.bar.top .cell')].map(c => c.textContent).find(t => /Headman/.test(t)), banner: window.__h.banner() }));
+  check('deer hunted, meat in the headman family store', Math.abs(hunt.fam.meat - m0 - 4) < 0.01 && hunt.meat === Math.round(hunt.fam.meat * 10) / 10 && hunt.bar.includes(hunt.meat + ' meat'), { m0, ...hunt });
   const s0 = await E(() => window.__isles.sim().settlements[0].store.meat);
   // the season turn: deliver, then the sim eats. Compare with the same season run without the meat.
   const turn = await E(() => { const sim = window.__isles.sim(), copy = JSON.parse(JSON.stringify(sim)); window.__isles.step(1);
-    return { storeAfter: sim.settlements[0].store.meat, treasury: window.__rv.treasury.meat, gave: window.__rv.treasury.gaveMeat }; });
-  check('meat stays in the headman store at the season turn', turn.treasury === 4, { storeBefore: s0, ...turn });
+    return { storeAfter: sim.settlements[0].store.meat, treasury: window.__rv.treasury.meat, fam: window.__fam() }; });
+  check('meat stays with the headman family at the season turn (they may eat it; none to the village store)', turn.treasury === Math.round(turn.fam.meat * 10) / 10 && !(turn.storeAfter > s0), { storeBefore: s0, ...turn });
 
   // 2. a wolf bites (a 0.4 roll: bring one up until one lands)
   await E(() => { window.__h.put(window.__h.toX(144 + 48 + 40), window.__h.toX(144 + 48)); });
@@ -64,25 +67,27 @@ const HELP = () => {
 
   // 4. two wounds: the heir takes the seat, the hook fires
   await E(() => { window.__h.put(window.__h.toX(144 + 48 + 40), window.__h.toX(144 + 48)); });
+  const before = await E(() => window.__fam());
   let falls = 0; tries = 0;
   for (; tries < 60 && !falls; tries++) { await E(() => window.__h.near('wolf', 1)); await W(300); falls = await E(() => window.__falls.length); }
-  const heir = await E(() => ({ falls: window.__falls, headman: { gen: window.__rv.headman.gen, heirs: window.__rv.headman.heirs }, banner: window.__h.banner() }));
-  check('second wound: heir event fires', falls === 1 && heir.headman.gen === 2, { tries, ...heir });
+  const heir = await E(() => ({ falls: window.__falls, headman: { gen: window.__rv.headman.gen, heirs: window.__rv.headman.heirs, name: window.__rv.headman.name }, fam: window.__fam(), banner: window.__h.banner() }));
+  check('second wound: heir event fires, family heir takes the seat', falls === 1 && heir.headman.gen === 2 && heir.fam.head !== before.head && heir.headman.name === heir.fam.head
+    && heir.banner.includes(before.head + ' is dead') && heir.banner.includes(heir.fam.head), { tries, before, ...heir });
 
   // 5. a small camp cleared (grain); the fight is a roll, so try until one is won
   const small = await E(() => window.__rv.enc.camps.findIndex(c => c.k === 'bandit' && c.size < 5));
-  let camp = null; tries = 0;
+  let camp = null; tries = 0; const g0 = await E(() => window.__fam().grain);
   if (small >= 0) for (; tries < 12; tries++) {
     await E(j => { const c = window.__rv.enc.camps[j]; c.found = 1; c.armed = 1; window.__rv.treasury.wounded = 0; window.__h.put(window.__h.toX(c.u - 5), window.__h.toX(c.v)); }, small);
     await W(300);
     await E(j => { const c = window.__rv.enc.camps[j]; window.__rv.rightClick(window.__h.toX(c.u), window.__h.toX(c.v) - 4); }, small);
     await W(5000);
-    camp = await E(j => ({ gone: window.__rv.enc.camps[j].gone, grain: window.__rv.treasury.grain, banner: window.__h.banner() }), small);
+    camp = await E(j => ({ gone: window.__rv.enc.camps[j].gone, grain: window.__fam().grain, banner: window.__h.banner() }), small);
     if (camp.gone) break;
   }
-  check('small camp cleared, grain', !!camp && camp.gone === 1 && camp.grain === 10, { small, tries: tries + 1, ...camp });
-  const g = await E(() => { window.__isles.step(1); return { grain: window.__rv.treasury.grain, gave: window.__rv.treasury.gaveGrain }; });
-  check('grain stays in the headman store at the season turn', g.grain === 10, g);
+  check('small camp cleared, grain', !!camp && camp.gone === 1 && Math.abs(camp.grain - g0 - 10) < 0.01, { small, g0, tries: tries + 1, ...camp });
+  const g = await E(() => { window.__isles.step(1); return { grain: window.__rv.treasury.grain, fam: window.__fam() }; });
+  check('grain stays in the headman family store at the season turn', g.fam.grain > 0 && g.grain === Math.round(g.fam.grain * 10) / 10, g);
 
   // 6. a large camp refuses
   const big = await E(() => window.__rv.enc.camps.findIndex(c => c.k === 'bandit' && c.size >= 5));

@@ -17,7 +17,7 @@
 //
 // All chance comes from a mulberry32 counter kept in state.rng, so a saved game resumes the same way.
 
-import { layTrack, pruneTracks, trackTiles, wayNear, footprint, dropHiddenJoins, buildingBox, boxOf, boxesMeet, boxPoints, boxTiles, lineNearBox } from './tracks.js';
+import { layTrack, pruneTracks, trackTiles, wayNear, footprint, gridTiles, dropHiddenJoins, buildingBox, boxOf, boxesMeet, boxPoints, boxTiles, lineNearBox } from './tracks.js';
 import { reeveLays } from './marks.js';
 import { stepVoices, reeveBoard, workX, birthX, newVoices, ensureVoices } from './voices.js';
 import { HOUSE_SIZES } from './world.js';
@@ -513,6 +513,7 @@ function siteAt(st, world, tile) {
     else if (dep >= 0 && w.dep === dep) return w;
   }
   for (const b of st.buildings || []) {
+    if (b.grid) { if (footprint(world, b).includes(tile)) return b; continue; }
     const dy = ty - Math.floor(b.tile / N), dx = Math.abs(b.tile % N - tx);
     if (WORKSHOPS.includes(b.type) ? (dx <= 1 && (dy === 0 || dy === -1)) : (dy === 0 && dx <= (b.type === 'longhouse' ? 1 : 0))) return b;
   }
@@ -581,6 +582,7 @@ export function whyNotWork(state, world, type, tile) {
     // only the granary stands alone; there may be several of every other building
     if (type === 'granary' && st.buildings.some(b => b.type === type)) return 'There is one already.';
     if (!groundFree(state, world, tile)) return world.tiles[tile] === 2 ? 'Woods stand there.' : world.depositAt[tile] >= 0 ? 'Bare rock there.' : 'Houses or a road stand there.';
+    if (BUILD_TYPES.includes(type)) return roomOnGrid(state, world, type, tile);
     if (WORKSHOPS.includes(type)) { // a yard of three tiles by two, all open ground
       for (const j of [tile - 1, tile + 1, tile - N - 1, tile - N, tile - N + 1, tile]) {
         if (j < 0) return 'No room there.';
@@ -661,6 +663,43 @@ function roomFor(state, world, type, tile) {
   for (const t of st.tracks || []) if (lineNearBox(box, t.pts, t.w || 3) < 1) return 'A track runs there.';
   for (const f of st.foot || []) if (lineNearBox(box, f.pts, 3.5) < 0.5) return 'A path runs there.';
   return null;
+}
+
+// Room on the grid: every tile of the block open ground, none under another building or work, field or way.
+// Side by side is fine; the track out (laid by toggleWork) keeps a way to the door.
+function roomOnGrid(state, world, type, tile) {
+  const st = state.settlements[0], rot = placeTurn(state, world, type, tile);
+  const tiles = gridTiles(world, type, tile, rot);
+  if (tiles.includes(-1)) return 'Off the land.';
+  const taken = new Set(), planted = plantedTiles(st);
+  for (const b of st.buildings || []) { for (const j of footprint(world, b)) taken.add(j); if (!b.grid) for (const j of boxTiles(world, boxOf(world, b))) taken.add(j); }
+  for (const w of st.works || []) for (const j of footprint(world, w)) taken.add(j);
+  // a mill's sails turn over the row of tiles south of it: no other building stands there, nor a mill's sails over one
+  const N0 = world.N, sailRow = ts => { const ys = ts.map(j => Math.floor(j / N0)), y = Math.max(...ys) + 1; return y >= N0 ? [] : ts.filter(j => Math.floor(j / N0) === y - 1).map(j => j + N0); };
+  const sails = new Set((st.buildings || []).filter(b => b.grid && b.type === 'mill').flatMap(b => sailRow(footprint(world, b))));
+  if (tiles.some(j => sails.has(j))) return 'The mill sails turn there.';
+  if (type === 'mill' && sailRow(tiles).some(j => taken.has(j) && (st.buildings || []).some(b => footprint(world, b).includes(j)))) return 'No room for the sails.';
+  for (const j of tiles) {
+    if (taken.has(j)) return 'Something stands there.';
+    if (planted.has(j)) return 'Fields lie there.';
+    if (world.tiles[j] === 1) return 'Not on water.';
+    if (world.depositAt[j] >= 0) return 'Bare rock there.';
+    if (world.rock && world.rock[j]) return 'Crags there.';
+    if (!groundFree(state, world, j)) return world.tiles[j] === 2 ? 'Woods stand there.' : 'Houses or a road stand there.';
+  }
+  if (type === 'tannery' && !nearWater(world, tile, TANNERY_WATER)) return 'A tannery needs water close by.';
+  const N = world.N, T = world.TILE, xs = tiles.map(j => j % N), ys = tiles.map(j => Math.floor(j / N));
+  const x0 = Math.min(...xs), x1 = Math.max(...xs) + 1, y0 = Math.min(...ys), y1 = Math.max(...ys) + 1;
+  const sq = { x: (x0 + x1) * T / 2, y: (y0 + y1) * T / 2, hx: (x1 - x0) * T / 2, hy: (y1 - y0) * T / 2, rot: 0 };
+  for (const r of world.roads) if (lineNearBox(sq, r.shown || r.pts, r.w || 4) < 0.5) return 'Houses or a road stand there.';
+  for (const t of st.tracks || []) if (lineNearBox(sq, t.pts, t.w || 3) < 0.5) return 'A track runs there.';
+  for (const f of st.foot || []) if (lineNearBox(sq, f.pts, 3.5) < 0.5) return 'A path runs there.';
+  return null;
+}
+// The turn a building takes: square to the way it fronts, then as many quarter turns as the player gave (R).
+export function placeTurn(state, world, type, tile) {
+  const q = Math.round(buildingTurn(state, world, type, tile) / (Math.PI / 2)) + (state.turnPick || 0);
+  return (((q % 4) + 4) % 4) * Math.PI / 2;
 }
 
 // A tap that misses by a little: the nearest spot within a couple of tiles where the work will go.
@@ -1057,7 +1096,7 @@ export function toggleWork(state, world, type, tile) {
   }
   if (!canWork(state, world, type, tile)) return false;
   if (BUILD_TYPES.includes(type)) {
-    const b = { type, tile, built: false, progress: 0, paid: false, rot: buildingTurn(state, world, type, tile) };
+    const b = { type, tile, built: false, progress: 0, paid: false, rot: placeTurn(state, world, type, tile), grid: 1 };
     st.buildings.push(b);
     const track = layTrack(world, state, b);
     if (!track) { st.buildings.pop(); state.why = 'No way to the road from there.'; return false; }
