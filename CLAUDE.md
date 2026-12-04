@@ -161,6 +161,8 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   hands with no room reap OVERFLOW 0.5. `reapFields` spreads a farmer's grain by soil and gives SHARE 0.5 of what sharecroppers reap
   to the owner (the headman's half to `state.treasury`). `buyField` (price FIELD_PRICE_YEARS 4 x a field's year, panel's 'Buy a field'
   from the treasury); `familiesBuy` each autumn: wealthy families with BUY_SPARE 1.25 prices of spare grain and goods (`spareWorth`).
+  Fields of any size (Dustin 2026-12-04): drag with the field tool (main.js `fieldDrag`, sim.js `rectPlot`/`layFieldRect`, 4-48 acres);
+  a field takes a hand per ACRES_A_HAND 3 acres (`handsFor`), price and yield follow; families buy the biggest they can afford (`biggestFor`).
   `landMood`: sharecropping -5, common under a third -4 to families holding none. Map: boundary stones at an owned plot's corners
   (art.js `drawStones`, drawFields `opts.owned`); a field's tap names owner and workers (hook.js `fieldWords`). Top bar folk = tribe's.
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and

@@ -53,4 +53,8 @@ for (const kind of ['farm', 'fish', 'band']) for (const seed of [1, 2, 3]) {
   ok(r && r.name && F.headmanFamily(s) === h && F.folkOf(h) === 3 && h.head.age < 20, 'no grown child: the eldest child is headman (' + (r && r.name) + ', ' + h.head.age + ')'); }
 { const s = F.newTribe(1, 'farm'); const h = F.headmanFamily(s); h.bands = [0, 0, 1, 0, 0]; const r = F.headmanFalls(s);
   ok(r && r.rel === 'kinsman' && F.headmanFamily(s) && F.headmanFamily(s) !== h, 'an emptied household passes to kin'); }
+{ const s = F.newTribe(1, 'farm'); L.syncFields(s, [{ id: 1, acres: 30, soil: 1 }, { id: 2, acres: 12, soil: 1 }, { id: 3, acres: 4, soil: 1 }]);
+  const [a, b, c] = s.fields; ok(L.handsFor(a) === 10 && L.handsFor(b) === 4 && L.handsFor(c) === 1, 'hands follow a field\'s size (30, 12, 4 acres -> 10, 4, 1)');
+  ok(Math.abs(L.fieldPrice(s, a) / L.fieldPrice(s, b) - 2.5) < 0.01, 'price follows size');
+  ok(L.biggestFor(s, L.fieldPrice(s, b) + 1) === b, 'a buyer takes the biggest field it can afford'); }
 process.exit(bad ? 1 : 0);

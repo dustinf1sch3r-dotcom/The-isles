@@ -4,7 +4,7 @@ import { makeGrade } from './grade.js';
 import { generateWorld, SIZE, N, TILE, HOUSE_SIZES, distToRoad, WATER } from './world.js';
 import { regionOf, homeLand } from './homeland.js';
 import { drawGround, drawHouse, THATCHED, drawTree, drawWindmillBody, drawSails, drawSailBlade, SAIL_HUB, drawDock, drawBoat, drawFields, drawTent, drawHearth, drawFlame, drawSmoke, drawRack, drawNet, drawHide, drawHut, drawWorks, drawGhost, toTexture, sizeOf, TREE_SUBS, drawWaymark, waymarkAt } from './art.js';
-import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX, BUILD_SEASONS } from './sim.js';
+import { newSim, step, MILL_CREW, folkOf, canFarm, canSettle, settle, upgrade, TERRITORY_R, YARD, toggleField as simToggle, rectPlot, layFieldRect, canWork as simCanWork, whyNotFarm, whyNotWork, toggleWork as simToggleWork, nearestSpot, pickSite, pickField, FARM_CORE, siteAt, leftWords, ironMineAllowed, plantedTiles, coppiceTiles, coppiceAt, whyNotCoppice, pickCoppice, toggleCoppice, COPPICE_FIRST, COPPICE_ROT, pastureTiles, pastureAt, whyNotPasture, pickPasture, togglePasture, pastureBears, grassX, BUILD_SEASONS } from './sim.js';
 import { makeUI } from './ui.js';
 import { offered, quote, buyBuilding, BUILDINGS, WORKS as RV_WORKS } from './revamp/buildings.js';
 import { woodUI } from './woodui.js';
@@ -106,7 +106,7 @@ let sim = loadSim();
 // revamp (families, behind ?revamp=1): the tribe steps beside the sim, its panel opens with V (src/revamp/hook.js)
 let tribeOn = null;
 // the home fields as the tribe's land (src/revamp/land.js): each plot with its soil's yield, on the home map
-const tribePlots = () => sim.settlements[0].plots.map(p => ({ id: p.id, soil: homeWorld.soil ? p.tiles.reduce((a, t) => a + SOIL_YIELD[homeWorld.soil[t]], 0) / p.tiles.length : 1 }));
+const tribePlots = () => sim.settlements[0].plots.map(p => ({ id: p.id, acres: p.tiles.length, soil: homeWorld.soil ? p.tiles.reduce((a, t) => a + SOIL_YIELD[homeWorld.soil[t]], 0) / p.tiles.length : 1 }));
 const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampFamilies({ seed, kind: { village: 'farm', hamlet: 'fish', band: 'band' }[sim.settlements[0].kind], plots: tribePlots })) : null;
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
@@ -1038,6 +1038,10 @@ el.addEventListener('pointerdown', e => {
   startGesture();
   tap = pointers.size === 1 ? { x: local(e)[0], y: local(e)[1], moved: 0 } : null;
   if (e.button === 2) { tap = null; pointers.delete(e.pointerId); startGesture(); return; }
+  // the field tool: a drag lays a field of that size (Dustin 2026-12-04); a plain click still lays the usual one
+  if (ui.worksOpen && ui.works === 'field' && e.button === 0 && pointers.size === 1 && !VISIT && !choosing && !bars.asking() && !(living && inRegion())) {
+    const t = tileUnder(...local(e)); fieldDrag = t >= 0 ? { a: t, b: t, on: false } : null;
+  }
   if (ui.marking && !(living && inRegion()) && pointers.size === 1 && !choosing && !bars.asking()) { tap = null; gesture = null; stroke = local(e); paintAt(stroke); }
   e.preventDefault();
 });
@@ -1051,6 +1055,11 @@ el.addEventListener('pointermove', e => {
     stroke = [x, y]; e.preventDefault(); return;
   }
   if (tap) { const [x, y] = local(e); tap.moved = Math.max(tap.moved, Math.hypot(x - tap.x, y - tap.y)); }
+  if (fieldDrag && pointers.size === 1 && tap && tap.moved >= 6) {
+    const t = tileUnder(...local(e));
+    if (t >= 0 && (t !== fieldDrag.b || !fieldDrag.on)) { fieldDrag.b = t; fieldDrag.on = true; showFieldDrag(); }
+    e.preventDefault(); return;
+  }
   const p = [...pointers.values()];
   if (gesture?.mode === 'pan' && p.length === 1) {
     const dsx = p[0][0] - gesture.x, dsy = p[0][1] - gesture.y;
@@ -1071,6 +1080,15 @@ const up = e => {
   const wasTap = tap && pointers.size === 1 && pointers.has(e.pointerId) && tap.moved < 6 && e.type === 'pointerup';
   pointers.delete(e.pointerId); startGesture();
   if (stroke) { stroke = null; if (!pointers.size) gesture = null; saveSim(); refresh(); return; }
+  if (fieldDrag) {
+    const d = fieldDrag; fieldDrag = null;
+    if (d.on && e.type === 'pointerup') {
+      clearGhost(); tap = null; gesture = null;
+      const ok = withCottages(s => layFieldRect(s, world, d.a, d.b), SAY_WHAT.field || 'this', () => { refreshFields(); saveSim(); refresh(); }, 'field');
+      if (!ok) { const r = rectPlot(sim, world, d.a, d.b); refuse('field', r.why || 'No room for a field there.'); }
+      setCursor(); updateGhost(); return;
+    }
+  }
   if (wasTap && !choosing && !bars.asking()) {
     const { x, y } = dataAt(tap.x, tap.y);
     const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
@@ -1300,7 +1318,30 @@ function tileUnder(sx, sy) {
   return tx < 0 || ty < 0 || tx >= world.N || ty >= world.N ? -1 : ty * world.N + tx;
 }
 // Show the ghost for the cursor, now or soon. Called as the mouse moves, the view moves, or the village changes.
+// the field being dragged out: its tiles as a ghost, and its size and the hands it takes in the tip
+let fieldDrag = null;
+function showFieldDrag() {
+  clearGhost();
+  const r = rectPlot(sim, world, fieldDrag.a, fieldDrag.b);
+  if (r.plot) {
+    const g = drawGhost(world, { fields: [r.plot] }, { iso: ISO });
+    if (g) {
+      const mat = new THREE.MeshBasicMaterial({ map: toTexture(g.canvas), transparent: true, opacity: 0.75, depthTest: false, depthWrite: false });
+      ghost.mesh = new THREE.Mesh(new THREE.PlaneGeometry(g.w, g.h), mat);
+      ghost.mesh.position.set(g.x + g.w / 2, wy(g.y + g.h / 2), 0);
+      ghost.mesh.renderOrder = 29; scene.add(ghost.mesh);
+    }
+  } else {
+    const T = world.TILE;
+    ghost.marks = markMeshes(r.tiles.length ? r.tiles.map(j => ({ x: (j % world.N + 0.5) * T, y: (Math.floor(j / world.N) + 0.5) * T, w: T - 6, h: T - 6 })) : [{ x: (fieldDrag.b % world.N + 0.5) * T, y: (Math.floor(fieldDrag.b / world.N) + 0.5) * T, w: T - 6, h: T - 6 }], refuseTex);
+  }
+  ghost.key = 'drag';
+  ghostTip.style.display = 'block';
+  ghostTip.textContent = r.plot ? `A field of ${r.plot.tiles.length} acres, for ${Math.max(1, Math.round(r.plot.tiles.length / 3))} hands.` : r.why;
+  placeTip?.();
+}
 function updateGhost(soon = true) {
+  if (fieldDrag && fieldDrag.on) return;
   const mode = ui.worksOpen && ui.works;
   if (VISIT || !mode || choosing || ui.menu || !ghost.at || bars.asking() || pointers.size || sim.settlements[0].kind === 'band') { clearGhost(); return; }
   const tile = tileUnder(ghost.at[0], ghost.at[1]);
@@ -1619,6 +1660,7 @@ window.__isles = {
   movers: () => living.movers(),
   phase: v => { phasePeek = v; },
   shown: v => { shownPeek = v; },
+  canFarmAt: (tx, ty) => tx >= 0 && ty >= 0 && tx < world.N && ty < world.N && canFarm(sim, world, ty * world.N + tx) && !sim.settlements[0].fields.includes(ty * world.N + tx),
   centre: (x, y) => { cam.cx = x; cam.cy = y; applyCamera(); },
   dataScreen: (x, y) => { const [a, b] = offScreen(x - snap.cx, y - snap.cy); return [VX + a, VY + b]; },
   regionHome: () => [region.sites[world.site].x, region.sites[world.site].y],

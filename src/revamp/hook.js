@@ -2,7 +2,7 @@
 // isles2.tribe, and its panel over the side panel, opened and shut with V. main.js calls only what is exported here.
 import { newTribe, stepTribe, saveTribe, loadTribe, headmanFamily, headmanFalls, give, take, has, worthOf } from './families.js';
 import { mountFamilyPanel } from './familypanel.js';
-import { syncFields, ownerName, FIELD_HANDS } from './land.js';
+import { syncFields, ownerName, handsFor } from './land.js';
 
 const KEY = 'isles2.tribe';
 const GOOD = { meat: 'meat:1', grain: 'wheat:1' };   // encounters' words -> the families' goods
@@ -45,8 +45,8 @@ export function revampFamilies({ seed, kind, plots }) {
       const who = Object.entries(fl.hands || {}).map(([fid, n]) => { const f = state.families.find(x => x.id === Number(fid)); if (f && fl.owner != null && f.id !== ownerId) crop.push(f); return f ? `${f.head.name}'s family (${n})` : null; }).filter(Boolean);
       const own = ownerName(state, fl);
       const work = who.length ? `Worked by ${who.join(', ')}.${crop.length ? ` ${crop.length > 1 ? 'They give' : crop[0].head.name + "'s give"} half the crop.` : ''}` : 'No one works it this year.';
-      const room = FIELD_HANDS - Object.values(fl.hands || {}).reduce((a, n) => a + n, 0);
-      return `${own ? `Held by ${own}.` : 'Common land.'} ${work}${room > 0 && who.length ? ` Room for ${room} more.` : ''}`;
+      const room = handsFor(fl) - Object.values(fl.hands || {}).reduce((a, n) => a + n, 0);
+      return `${fl.acres ?? ''}${fl.acres ? ' acres, for ' + handsFor(fl) + ' hands. ' : ''}${own ? `Held by ${own}.` : 'Common land.'} ${work}${room > 0 && who.length ? ` Room for ${room} more.` : ''}`;
     },
     // plot ids of fields someone holds (boundary stones on the map)
     owned() { return new Set((state.fields || []).filter(fl => fl.owner != null).map(fl => String(fl.id))); },

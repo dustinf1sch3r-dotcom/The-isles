@@ -7,7 +7,9 @@
 // plot (sim.js st.plots, by id; main.js `syncFields`); headless the tribe keeps as many fields as its farmers need.
 import { has, give, take, worthOf, handsOf, familyById, headmanFamily, folkOf, EAT } from './families.js';
 
-export const FIELD_HANDS = 4;            // hands a field takes; more reap half
+export const FIELD_HANDS = 4;            // hands the usual field (12 acres) takes; more reap half
+export const ACRES_A_HAND = 3;           // fields come in any size (Dustin 2026-12-04): a hand for every 3 acres
+export const handsFor = fl => Math.max(1, Math.round((fl.acres ?? FIELD_HANDS * ACRES_A_HAND) / ACRES_A_HAND));
 export const FIELD_WHEAT = 12;           // a hand's grain a year on fair ground (PROFS.farmer, autumn)
 export const FIELD_PRICE_YEARS = 4;      // a field costs about four years of what it bears
 export const SHARE = 0.5;                // the owner's share of what sharecroppers reap
@@ -17,7 +19,7 @@ export const LANDLESS_GLOOM = 4;
 export const OVERFLOW = 0.5;             // what a hand with no room on a field reaps
 export const BUY_SPARE = 1.25;           // a wealthy family buys with this many prices to spare beyond two seasons of food
 
-export const fieldYear = fl => FIELD_HANDS * FIELD_WHEAT * (fl.soil ?? 1);
+export const fieldYear = fl => handsFor(fl) * FIELD_WHEAT * (fl.soil ?? 1);
 export const fieldPrice = (state, fl) => Math.round(FIELD_PRICE_YEARS * fieldYear(fl) * worthOf(state, 'wheat:1'));
 export const commonShare = state => (state.fields?.length ? state.fields.filter(f => f.owner == null).length / state.fields.length : 1);
 export const fieldsOf = (state, owner) => (state.fields || []).filter(fl => fl.owner === owner);
@@ -33,7 +35,7 @@ export function syncFields(state, plots) {
   const was = new Map((state.fields || []).map(fl => [String(fl.id), fl]));
   state.fields = plots.map(p => {
     const o = was.get(String(p.id));
-    return o ? Object.assign(o, { soil: p.soil ?? 1 }) : { id: p.id, soil: p.soil ?? 1, owner: null, hands: {} };
+    return o ? Object.assign(o, { soil: p.soil ?? 1, acres: p.acres }) : { id: p.id, soil: p.soil ?? 1, acres: p.acres, owner: null, hands: {} };
   });
   state.mapFields = true;
 }
@@ -50,7 +52,7 @@ export function assignFields(state) {
   autoFields(state);
   const fields = state.fields;
   for (const fl of fields) fl.hands = {};
-  const room = fl => FIELD_HANDS - Object.values(fl.hands).reduce((a, n) => a + n, 0);
+  const room = fl => handsFor(fl) - Object.values(fl.hands).reduce((a, n) => a + n, 0);
   const farmers = state.families.filter(f => f.prof === 'farmer');
   const left = new Map(farmers.map(f => [f, handsOf(f)]));
   const put = (f, list) => {
@@ -125,7 +127,10 @@ export function buyField(state, fl, who) {
   return price;
 }
 // The best common field for the money: most grain a year for the price is the same everywhere, so the best soil.
-export const bestCommon = state => (state.fields || []).filter(fl => fl.owner == null).sort((a, b) => (b.soil ?? 1) - (a.soil ?? 1))[0] || null;
+export const bestCommon = state => (state.fields || []).filter(fl => fl.owner == null).sort((a, b) => (b.soil ?? 1) - (a.soil ?? 1) || handsFor(b) - handsFor(a))[0] || null;
+// The biggest common field a purse of this worth can buy (the best soil among the same size), or null.
+export const biggestFor = (state, worth) => (state.fields || []).filter(fl => fl.owner == null && fieldPrice(state, fl) <= worth)
+  .sort((a, b) => handsFor(b) - handsFor(a) || (b.soil ?? 1) - (a.soil ?? 1))[0] || null;
 
 // Each autumn, after the harvest: wealthy families with BUY_SPARE prices to spare (grain and goods beyond their own use) buy one.
 export function familiesBuy(state, note) {
@@ -133,8 +138,8 @@ export function familiesBuy(state, note) {
   for (const fl of state.fields || []) if (fl.owner != null && fl.owner !== 'headman' && !familyById(state, fl.owner)) fl.owner = null;
   for (const f of [...state.families].sort((a, b) => has(b, 'wheat:1') - has(a, 'wheat:1'))) {
     if (f.cls < 2 || f.id === state.headman) continue;
-    const fl = bestCommon(state); if (!fl) return;
-    if (spareWorth(state, f) < BUY_SPARE * fieldPrice(state, fl)) continue;
+    if (!bestCommon(state)) return;
+    const fl = biggestFor(state, spareWorth(state, f) / BUY_SPARE); if (!fl) continue;
     const was = commonShare(state);
     if (buyField(state, fl, f)) {
       note(`${f.head.name}'s family has bought a field. Those who work it now give them half the crop.`);
