@@ -672,6 +672,11 @@ function roomOnGrid(state, world, type, tile) {
   const taken = new Set(), planted = plantedTiles(st);
   for (const b of st.buildings || []) { for (const j of footprint(world, b)) taken.add(j); if (!b.grid) for (const j of boxTiles(world, boxOf(world, b))) taken.add(j); }
   for (const w of st.works || []) for (const j of footprint(world, w)) taken.add(j);
+  // a mill's sails turn over the row of tiles south of it: no other building stands there, nor a mill's sails over one
+  const N0 = world.N, sailRow = ts => { const ys = ts.map(j => Math.floor(j / N0)), y = Math.max(...ys) + 1; return y >= N0 ? [] : ts.filter(j => Math.floor(j / N0) === y - 1).map(j => j + N0); };
+  const sails = new Set((st.buildings || []).filter(b => b.grid && b.type === 'mill').flatMap(b => sailRow(footprint(world, b))));
+  if (tiles.some(j => sails.has(j))) return 'The mill sails turn there.';
+  if (type === 'mill' && sailRow(tiles).some(j => taken.has(j) && (st.buildings || []).some(b => footprint(world, b).includes(j)))) return 'No room for the sails.';
   for (const j of tiles) {
     if (taken.has(j)) return 'Something stands there.';
     if (planted.has(j)) return 'Fields lie there.';
