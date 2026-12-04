@@ -25,6 +25,9 @@ export const BUILDINGS = {
 };
 // Works anyone may lay out from the start (gathering, no toll building).
 export const WORKS = ['field', 'pasture', 'coppice', 'wood', 'quarry', 'claypit', 'mine', 'peatbank'];
+// Works the headman pays for like a building (Dustin 2026-12-04: a quarry costs wood); the stuff is bought the same way.
+export const WORK_COST = { quarry: { wood: 15 } };
+export const costOf = type => BUILDINGS[type]?.cost || WORK_COST[type] || null;
 // Kept in the code, not offered under the revamp.
 export const HIDDEN = [];
 export const TRADE_ONLY = ['clothing:4', 'meat:4'];   // silk and spices come by trade
@@ -42,17 +45,16 @@ export function offered(families) {
   return Object.keys(BUILDINGS);
 }
 export function whyLocked(type, families) {
-  const b = BUILDINGS[type];
-  if (!b) return 'No such building.';
+  if (!costOf(type)) return 'No such building.';
   return null;
 }
 
 // What the materials would cost the headman, bought from the families' spare stock at market price.
 // families: [{store}], price(key) in grain. Returns {grain, short: {kind: n}, from: [{f, key, q}]}.
 export function quote(type, families, price, spareOf = (f, k) => Math.floor(f.store?.[k] || 0)) {
-  const b = BUILDINGS[type], short = {}, from = [];
+  const short = {}, from = [];
   let grain = 0;
-  for (const [k, need] of Object.entries(b.cost)) {
+  for (const [k, need] of Object.entries(costOf(type) || {})) {
     let n = need;
     for (const f of families) {
       if (n <= 0) break;
