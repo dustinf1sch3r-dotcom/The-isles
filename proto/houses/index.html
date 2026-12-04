@@ -12,7 +12,7 @@ const b = makeBlocks(THREE, scene, wy, () => {});
 const rot = 0, items = [], gap = 34, cx = 200, cy = 200;
 // top row: the four tiers; bottom row: today's cottage, then tier 2 and 4 being raised
 [1, 2, 3, 4].forEach((t, i) => items.push(...houseItems(t, cx - 51 + i * gap, cy - 40 , rot, 0)));
-const st = P.get('stage');
+const st = P.get('stage'); if (P.get('nof')) { b.set(items); } else
 if (st) items.push({ shape: 'frame', x: cx + 10, y: cy, rot, L: 16, D: 10, H: 8, rise: 5, progress: +st, wall: '#8c6a44' });
 else items.push({ shape: 'frame', x: cx - 17, y: cy + 8, rot, L: 13, D: 9, H: 6, rise: 5, progress: 0.6, wall: '#b8a07c' },
   { shape: 'frame', x: cx + 51, y: cy + 8, rot, L: 20, D: 11, H: 15, rise: 7, progress: 0.88, roof: 'tile' });
