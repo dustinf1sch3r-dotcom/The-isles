@@ -1024,15 +1024,17 @@ export function dockItems(d, shore, dir = 1) {
   return out;
 }
 
-// Family homes by goods tier (Dustin 2026-12-04): 1 mud and turf, 2 timber boards under thatch, 3 stone under thatch with
-// a chimney, 4 stone under clay tile with a chimney and a lean-to wing. Returns block items about (x, y) turned by rot.
+// Family homes by goods tier (Dustin 2026-12-04): today's cottage is tier 3; below it a plank hut under thatch (2) and a
+// low mud hut under turf (1); above it the cottage grown, on a stone plinth, tiled, with a chimney and a wing (4).
+// Returns block items about (x, y) turned by rot.
 export const HOUSE_TIERS = ['mud', 'wood', 'wood and stone', 'stone and tile'];
 export function houseItems(tier, x, y, rot = 0, tint = 0) {
   const c = Math.cos(rot), s = Math.sin(rot), at = (lx, ly) => [x + c * lx - s * ly, y + s * lx + c * ly];
-  if (tier <= 1) return [{ x, y, rot, kind: { L: 12, D: 9, wall: 5, rise: 5, pal: tint % 2 ? ROOF_TURF : ROOF_THATCH[2], thatch: true, chimney: false, walls: 'mud' } }];
-  if (tier === 2) return [{ x, y, rot, kind: { L: 16, D: 10, wall: 8, rise: 5, pal: ROOF_THATCH[tint % 3], thatch: true, chimney: false, walls: 'board' } }];
-  if (tier === 3) return [{ x, y, rot, kind: { L: 18, D: 11, wall: 9, rise: 6, pal: ROOF_THATCH[(tint + 1) % 3], thatch: true, chimney: true, walls: 'stone' } }];
-  const [wx, wy2] = at(-3, 9);
-  return [{ x, y, rot, kind: { L: 22, D: 12, wall: 11, rise: 6, pal: ROOF_TILE[tint % 3], thatch: false, chimney: true, walls: 'stone' } },
-    { x: wx, y: wy2, rot: rot + Math.PI / 2, kind: { L: 9, D: 8, wall: 7, rise: 4, pal: ROOF_TILE[tint % 3], thatch: false, chimney: false, walls: 'plank', noDoor: true } }];
+  if (tier <= 1) return [{ x, y, rot, kind: { L: 11, D: 8, wall: 4, rise: 5, pal: ROOF_TURF, thatch: true, chimney: false, walls: 'mud' } }];
+  if (tier === 2) return [{ x, y, rot, kind: { L: 13, D: 9, wall: 6, rise: 5, pal: ROOF_THATCH[(tint + 2) % 3], thatch: true, chimney: false, walls: 'plank' } }];
+  if (tier === 3) return [{ x, y, rot, kind: cottageKind(14, 9, tint, true) }];
+  const [wx, wy2] = at(-4, 8.5), k = cottageKind(18, 10, tint, false);
+  return [{ shape: 'box', x, y, rot, L: 19, D: 11, H: 2, mat: 'stone' },
+    { x, y, rot, kind: { ...k, pal: ROOF_TILE[tint % 3], chimney: true, lift: 2 } },
+    { x: wx, y: wy2, rot: rot + Math.PI / 2, kind: { ...cottageKind(8, 7, tint, false), pal: ROOF_TILE[tint % 3], chimney: false, noDoor: true } }];
 }
