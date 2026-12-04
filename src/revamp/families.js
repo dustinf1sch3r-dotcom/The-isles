@@ -89,7 +89,7 @@ export const START_MIN = 60;                            // a new tribe has at le
 export const LAND = { farm:  { farmer: 260, herder: 70, hunter: 35, fisher: 25, woodcutter: 90 },
                       fish:  { farmer: 110, herder: 45, hunter: 25, fisher: 130, woodcutter: 70 },
                       band:  { farmer: 80, herder: 70, hunter: 80, fisher: 15, woodcutter: 60 } };
-export const STONE_DEAR = 3;                            // stone worth (grain) at which a branching son takes up quarrying
+export const STONE_DEAR = 3, QUARRY_GAP = 10;        // ... and at most once in QUARRY_GAP years                            // stone worth (grain) at which a branching son takes up quarrying
 export const RICH_BRANCH = 9, RICH_FOOD = 8;             // a family with RICH_FOOD a head in store branches at 9 folk
 export const HOARD_YEARS = 2, HOARD_MIN = 6, HOARD_LOSS = 0.4;   // goods kept past two years' use (at least 6 a head) waste two fifths a season
 
@@ -727,7 +727,9 @@ function yearEnd(state) {
     const nb = [take3(0), take3(1), 2 + take3(2) - 0, 0, 0];
     f.bands[2] -= 2;
     // a son takes up quarrying when stone is dear and nobody digs it (Dustin 2026-12-04), else his father's work
-    const quarry = worthOf(state, 'stone') >= STONE_DEAR && !state.families.some(o => o.prof === 'quarryman');
+    const quarry = worthOf(state, 'stone') >= STONE_DEAR && !state.families.some(o => o.prof === 'quarryman')
+      && !(state.year - (state.quarryTried ?? -99) < QUARRY_GAP);   // a son who failed at it is not followed at once
+    if (quarry) state.quarryTried = state.year;
     const d = newFamily(state, f.clan, nb, quarry ? 'quarryman' : SHOPS[f.prof] ? 'farmer' : f.prof, true, rng.int(20, 30));   // one family to a shop: a shop family's son farms
     d.skill = f.skill * 0.8; d.happy = f.happy; d.loyal = f.loyal; d.cls = f.cls; d.from = f.id;
     for (const g of Object.keys(f.store)) give(d, g, take(f, g, f.store[g] * BRANCH_SHARE));
