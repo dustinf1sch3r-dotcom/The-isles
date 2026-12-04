@@ -3,6 +3,7 @@
 // the headman, one unit the player walks (right-click) in real time, seeing 6 tiles (+3 from high ground).
 // The home map's 96x96 sits in the middle at the same scale (SCALE home tiles a region tile), so the old village
 // runs on underneath unchanged. No sim state here beyond `sim.revamp` {ex, x, y}.
+import { drawHeadman, LOOKS, CW as HCW, CH as HCH, FOOT as HFOOT } from './revamp/headman.js';
 import { makeRng, valueNoise } from './rand.js';
 import { W as RW, H as RH, T, RIVER_FLOW } from './region/gen.js';
 import { SCALE, WK } from './homeland.js';
@@ -148,15 +149,22 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
   // --- the headman
   const man = { x: world.village.x, y: world.village.y + 10, path: [], tu: -1, tv: -1 };
   if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) { man.x = saved.x; man.y = saved.y; }
-  const manC = document.createElement('canvas'); manC.width = 10; manC.height = 16;
-  { const p = manC.getContext('2d'), f = (x, y, w, h, c) => { p.fillStyle = c; p.fillRect(x, y, w, h); };
-    f(3, 0, 4, 1, '#3a2a1c'); f(3, 1, 4, 3, '#d2a67e'); f(5, 2, 1, 1, '#2a1a10');             // hair, face, eye
-    f(1, 4, 8, 8, '#7a1e18'); f(2, 4, 6, 1, '#a8862c'); f(4, 5, 2, 6, '#5c4a2e');               // red cloak, gold clasp, tunic
-    f(1, 11, 8, 1, '#5a1410'); f(3, 12, 1, 3, '#3b2a18'); f(6, 12, 1, 3, '#3b2a18');            // hem, legs
-    f(2, 15, 2, 1, '#22160c'); f(6, 15, 2, 1, '#22160c'); f(9, 2, 1, 14, '#6a4a28'); }          // shoes, staff
-  const manT = new THREE.CanvasTexture(manC); manT.magFilter = THREE.NearestFilter; manT.minFilter = THREE.NearestFilter; manT.colorSpace = THREE.SRGBColorSpace;
-  const manM = new THREE.Mesh(new THREE.PlaneGeometry(10, 16).translate(0, 8, 0), new THREE.MeshBasicMaterial({ map: manT, transparent: true, alphaTest: 0.5, depthTest: false, depthWrite: false }));
+  const HW = HCW / 4, HH = HCH / 4;   // a cell in world px (4 fine px each)
+  // his look (src/revamp/headman.js): picked on the start screen, kept with the game
+  let lookKey = saved && saved.look; if (!LOOKS[lookKey]) { try { lookKey = localStorage.getItem('isles2.look'); } catch (e) { /* storage off */ } }
+  if (!LOOKS[lookKey]) lookKey = 'a';
+  const manT = new THREE.CanvasTexture(drawHeadman(lookKey)); manT.magFilter = THREE.NearestFilter; manT.minFilter = THREE.NearestFilter; manT.colorSpace = THREE.SRGBColorSpace;
+  manT.repeat.set(1 / 4, 1 / 4);
+  // an upright card at its foot's depth, so a wall or tree in front hides him whole; where hidden, a faint shape shows through
+  const footDepth = m => { m.onBeforeCompile = sh => { sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      { vec4 foot_ = projectionMatrix * modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0); gl_Position.z = foot_.z / foot_.w * gl_Position.w; }`); };
+    m.customProgramCacheKey = () => 'headman-foot'; return m; };
+  const manGeo = new THREE.PlaneGeometry(HW, HH).translate(0, HH / 2 - (HCH - HFOOT) / 4, 0);
+  const manM = new THREE.Mesh(manGeo, footDepth(new THREE.MeshBasicMaterial({ map: manT, transparent: true, alphaTest: 0.5, depthTest: true, depthWrite: true, side: THREE.DoubleSide })));
   manM.renderOrder = 22; manM.frustumCulled = false; root.add(manM);
+  const ghostM = new THREE.Mesh(manGeo, footDepth(new THREE.MeshBasicMaterial({ map: manT, color: 0x302018, transparent: true, opacity: 0.45, alphaTest: 0.5,
+    depthTest: true, depthWrite: false, depthFunc: THREE.GreaterDepth, side: THREE.DoubleSide })));
+  ghostM.renderOrder = 23; ghostM.frustumCulled = false; root.add(ghostM);
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(4, 12), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.3, depthTest: false, depthWrite: false }));
   shadow.scale.set(1.2, 0.6, 1); shadow.renderOrder = 21; root.add(shadow);
 
@@ -198,7 +206,8 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
 
   const enc = makeEncounters(THREE, root, { L, RN, OFF, TILE, idx, seed: g.seed * 31 + site, vil, man, wy, banner, getSim, saved: (saved && saved.enc) || {}, walkTo, vilSight: VILLAGE_SIGHT });
   const treasury = enc.state;   // rv.treasury.meat, .grain
-  let face = 1;
+  let face = 1, row = 0, walkT = 0;
+
   function update(dt, camera, show) {
     root.visible = show;
     if (drawn < chunks.length) drawChunk(chunks[drawn++]);
@@ -208,20 +217,24 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
         const p = man.path[0], [u, v] = tileOf(man.x, man.y), c = cost(idx(clamp(u, 0, RN - 1), clamp(v, 0, RN - 1)));
         const sp = PACE * (man.speed || 1) * TILE / (Number.isFinite(c) ? c : 1), dx = p.x - man.x, dy = p.y - man.y, dd = Math.hypot(dx, dy);
         if (Math.abs(dx - dy) > 0.5) face = dx - dy > 0 ? 1 : -1;
+        if (Math.abs(dx + dy) > 0.5) row = dx + dy > 0 ? 0 : 1;   // toward the view, or away
         if (dd <= sp * left) { man.x = p.x; man.y = p.y; man.path.shift(); left -= dd / sp; } else { man.x += dx / dd * sp * left; man.y += dy / dd * sp * left; left = 0; }
       }
     }
     if (show) enc.update(Math.min(dt, 0.25), camera, seen, performance.now() / 1000);
     const [u, v] = tileOf(man.x, man.y);
     if (u !== man.tu || v !== man.tv) { man.tu = u; man.tv = v; sightFrom(u, v); }
-    const bob = man.path.length ? Math.abs(Math.sin(performance.now() / 120)) * 1 : 0;
-    manM.position.set(man.x, wy(man.y), 1 + bob); manM.quaternion.copy(camera.quaternion); manM.scale.x = face; enc.dress(manM, face);
+    const moving = man.path.length > 0; if (moving) walkT += dt * (man.speed || 1); else walkT = 0;
+    const mounted = enc.dress(manM, face), fr = moving ? Math.floor(walkT * (mounted ? 6 : 7)) % 4 : 0;
+    manT.offset.set(fr / 4, 1 - ((mounted ? 2 : 0) + row + 1) / 4);
+    manM.position.set(man.x, wy(man.y), 1); manM.quaternion.copy(camera.quaternion); manM.scale.x = face;
+    ghostM.position.copy(manM.position); ghostM.quaternion.copy(manM.quaternion); ghostM.scale.x = face; ghostM.visible = root.visible;
     shadow.position.set(man.x + 1, wy(man.y) - 1, 0.5);
   }
 
   function save() {
     let b = ''; for (let i = 0; i < RN * RN; i += 8) { let c = 0; for (let k = 0; k < 8; k++) c |= explored[i + k] << k; b += String.fromCharCode(c); }
-    return { ex: btoa(b), x: Math.round(man.x), y: Math.round(man.y), enc: enc.save() };
+    return { look: lookKey, ex: btoa(b), x: Math.round(man.x), y: Math.round(man.y), enc: enc.save() };
   }
   const bounds = { x0, y0: x0, x1: x0 + RN * TILE, y1: x0 + RN * TILE };
   // fog: true where the land is not yet explored

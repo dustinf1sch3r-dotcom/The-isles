@@ -195,13 +195,8 @@ export function makeEncounters(THREE, root, o) {
       }
     }
   }
-  // after the headman's mesh is placed: the horse under him
-  function dress(manM, face) {
-    horseM.visible = !!state.horse && root.visible;
-    if (!state.horse) return;
-    horseM.position.copy(manM.position); horseM.quaternion.copy(manM.quaternion); horseM.scale.x = face; horseM.position.z -= 0.1;
-    manM.translateY(6);
-  }
+  // the headman's own art carries the pony (src/revamp/headman.js): says whether he rides
+  function dress() { horseM.visible = false; return !!state.horse; }
   function save() {
     const now = performance.now() / 1000;
     return { st: { ...state }, an: beasts.map(b => [Math.round(b.x), Math.round(b.y), b.dead]), cf: camps.map(c => c.found | c.gone << 1 | c.armed << 2 | 8),

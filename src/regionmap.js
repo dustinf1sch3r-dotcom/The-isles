@@ -3,6 +3,7 @@
 import { climateOf, climateLines } from './region/climate.js';
 import { W, H, T } from './region/gen.js';
 import { KIND_WORDS, GOOD_WORDS } from './region/sites.js';
+import { LOOKS, LOOK_KEYS, drawHeadman, CW as HCW, CH as HCH } from './revamp/headman.js';
 import { waysOf, wayBetween, wordsFor } from './region/ways.js';
 
 const P0 = 3; // art pixels per tile in the drawn map
@@ -430,6 +431,7 @@ export function makeStartMap(opts) {
       if (st && st.neighbour >= 0) { const w = wayBetween(g, picked, st.neighbour); side.append(h('p', '', `A near neighbour, ${w ? wordsFor(w) : st.way === 'road' ? 'by road' : 'by sea'}.`)); }
       side.append(h('p', 'note', st ? `Wood, stone and clay${added.includes('copper') ? ', and a little copper,' : ''} are sure to be found here.`
         : 'What this land lacks, its folk must do without until trade comes.'));
+      if (opts.revamp) headmanPick();
       const fit = FITS[s.kind], dock = hasDock(picked);
       for (const [key, title, line] of WAYS) {
         const b = h('button', 'choice' + (key === fit ? ' fit' : '')); b.dataset.start = key;
@@ -447,6 +449,22 @@ export function makeStartMap(opts) {
     other.title = 'Look at other isles';
     other.addEventListener('click', () => { wait.style.display = 'flex'; setTimeout(() => { location.search = `?seed=${opts.seed + 1}`; }, 30); });
     row.append(other); side.append(row);
+  }
+  // the headman's look (Dustin 2026-12-04): three to choose from, remembered for the new game
+  function headmanPick() {
+    let cur = 'a'; try { cur = localStorage.getItem('isles2.look') || 'a'; } catch (e) { /* storage off */ }
+    side.append(h('h3', '', 'Your headman'));
+    const row = h('div', 'looks'); row.style.cssText = 'display:flex;gap:6px';
+    for (const k of LOOK_KEYS) {
+      const b = h('button', 'choice look' + (k === cur ? ' fit' : '')); b.dataset.look = k; b.title = LOOKS[k].line;
+      b.style.cssText = 'flex:1;display:flex;flex-direction:column;align-items:center;padding:0 2px';
+      const c = document.createElement('canvas'); c.width = HCW; c.height = HCH * 0.7; c.style.cssText = 'width:64px;height:53px;image-rendering:pixelated';
+      c.getContext('2d').drawImage(drawHeadman(k), 0, -HCH * 0.15);
+      b.append(c, h('span', '', LOOKS[k].name));
+      b.addEventListener('click', () => { try { localStorage.setItem('isles2.look', k); } catch (e) { /* storage off */ } panel(); });
+      row.append(b);
+    }
+    side.append(row);
   }
   function pick(k) { picked = k; panel(); draw(); }
 
