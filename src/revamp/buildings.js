@@ -8,6 +8,7 @@ import { CLASS_TIER } from './goods.js';
 //         cost (materials bought at market), toll (share of output to the headman), art (existing art reused) }
 export const BUILDINGS = {
   mill:      { cls: 'peasant',   makes: ['flour'], cost: { wood: 35 }, toll: 0.1, art: 'mill', start: true },
+  longhouse: { cls: 'peasant',   makes: [], cost: { wood: 40, stone: 10 }, toll: 0, art: 'longhouse', roofs: 6 },
   granary:   { cls: 'peasant',   makes: [], cost: { stone: 30, wood: 10 }, toll: 0, art: 'granary', keeps: 0.5 },
   bakehouse: { cls: 'townsfolk', makes: ['wheat:2', 'wheat:3', 'wheat:4'], cost: { wood: 25 }, toll: 0.1, art: 'bakehouse' },
   weaver:    { cls: 'townsfolk', makes: ['clothing:2', 'clothing:3'], cost: { wood: 20 }, toll: 0.1, art: 'weaver' },
@@ -23,7 +24,7 @@ export const BUILDINGS = {
 // Works anyone may lay out from the start (gathering, no toll building).
 export const WORKS = ['field', 'pasture', 'coppice', 'wood', 'quarry', 'claypit', 'mine', 'peatbank'];
 // Kept in the code, not offered under the revamp.
-export const HIDDEN = ['longhouse'];
+export const HIDDEN = [];
 export const TRADE_ONLY = ['clothing:4', 'meat:4'];   // silk and spices come by trade
 
 const rank = c => CLASS_TIER[c] || 1;
@@ -90,3 +91,35 @@ export function takeToll(type, made, treasury) {
 }
 // The granary: the headman's tax grain spoils at half the rate while one stands.
 export const spoilX = buildings => (buildings || []).some(b => b.type === 'granary' && b.built !== false) ? 1 - BUILDINGS.granary.keeps : 1;
+
+// The longhouse (Dustin 2026-12-04): the headman may raise one to roof families with no house of their own (up to
+// `roofs` families). Living in it costs happiness; a family leaves once it can pay for a house of its own.
+export const LONGHOUSE_GLOOM = 8;        // happiness lost while a family lives in a longhouse
+export const OWN_HOUSE = { wood: 20 };   // what a family's own mud and wattle house takes
+export const longhouseGloom = fam => fam.house === 'longhouse' ? -LONGHOUSE_GLOOM : 0;
+// Room left in the headman's longhouses.
+export function longhouseRoom(buildings, families) {
+  const n = (buildings || []).filter(b => b.type === 'longhouse' && b.built !== false).length * BUILDINGS.longhouse.roofs;
+  return n - (families || []).filter(f => f.house === 'longhouse').length;
+}
+// Each season: families in the longhouse that can afford a house build it and move out (paying with their own
+// wood, or grain at market price). Returns the families that moved.
+export function leaveLonghouse(families, price) {
+  const moved = [];
+  for (const f of families || []) {
+    if (f.house !== 'longhouse') continue;
+    let grain = 0, ok = true;
+    for (const [k, n] of Object.entries(OWN_HOUSE)) {
+      const lack = Math.max(0, n - (f.store[k] || 0));
+      grain += lack * price(k);
+    }
+    const spare = (f.store['wheat:1'] || 0) - (f.size || 0) * 2;   // keeps two seasons of grain
+    if (grain > spare) ok = false;
+    if (!ok) continue;
+    for (const [k, n] of Object.entries(OWN_HOUSE)) f.store[k] = Math.max(0, (f.store[k] || 0) - n);
+    f.store['wheat:1'] -= grain;
+    f.house = 'own';
+    moved.push(f);
+  }
+  return moved;
+}
