@@ -1044,8 +1044,8 @@ export function dockItems(d, shore, dir = 1) {
 // Returns block items about (x, y) turned by rot; tint as cottageKind's.
 export const HOUSE_TIERS = ['mud', 'wood', 'wood and stone', 'stone and tile'];
 export function houseItems(tier, x, y, rot = 0, tint = 0) {
-  if (tier <= 1) return [{ x, y, rot, kind: { L: 12, D: 8, wall: 4, rise: 5, pal: ROOF_TURF, thatch: true, chimney: false, style: 'mud' } }];
-  if (tier === 2) return [{ x, y, rot, kind: { L: 13, D: 9, wall: 6, rise: 5, pal: ROOF_THATCH[2], thatch: true, chimney: false, style: 'plain' } }];
+  if (tier <= 1) return [{ x, y, rot, kind: { L: 12, D: 8, wall: 4, rise: 5, pal: ROOF_TURF, thatch: true, chimney: true, style: 'mud' } }];
+  if (tier === 2) return [{ x, y, rot, kind: { L: 13, D: 9, wall: 6, rise: 5, pal: ROOF_THATCH[2], thatch: true, chimney: true, style: 'plain' } }];
   if (tier === 3) return [{ x, y, rot, kind: cottageKind(14, 9, tint, true) }];
   return [{ x, y, rot, kind: { ...cottageKind(20, 11, tint, false), wall: 15, rise: 7, pal: ROOF_TILE[tint % 3] } }];
 }
