@@ -46,7 +46,46 @@ export const PROFS = {
   quarryman:  { name: 'Quarrymen',    makes: { stone: [1, 1.2, 1, 0.3] } },   // a third of before (Dustin 2026-12-04: dearer stone)
   claydigger: { name: 'Clay diggers', makes: { clay: [3, 3.5, 3, 0.5] } },
   sanddigger: { name: 'Sand diggers', makes: { sand: [3, 3.5, 3, 1] } },
+  // traders (Dustin 2026-12-04): carry the tribe's glut to the neighbours each summer for grain (carryOut)
+  trader:     { name: 'Traders',      makes: {} },
 };
+// Trade out (Dustin 2026-12-04): each summer a trader's hands carry CARRY pieces each of goods that glut at home (worth
+// under GLUT of their worth abroad) to a neighbour TRADE_DAYS away (state.tradeDays sets it), sold there at their worth
+// (PRICE) for grain. The owners get the grain back, less the trader's TRADER_CUT and the carriers' food on the road.
+export const TRADE_OUT = ['wool', 'hides'], CARRY = 60, GLUT = 0.5, TRADER_CUT = 0.2, TRADE_DAYS = 4, TRADER_PER = 100, TRADER_AT = 0.3;
+export const ABROAD_GRAIN = 250;   // grain the neighbours have to spare for our goods a season, all traders together
+// Barter (Dustin 2026-12-04): past their spare grain the neighbours pay in goods, up to ABROAD_GOODS grain's worth a
+// season, in whichever of BARTER fetches most at home beside its worth abroad.
+export const ABROAD_GOODS = 750, BARTER = ['tools:1', 'pottery:2', 'stone', 'clay', 'meat:1', 'clothing:1'];
+const DAY = 1 / 90;   // a season is 90 days
+function carryOut(state) {
+  const days = state.tradeDays || TRADE_DAYS;
+  let spare = state.abroadGrain ?? ABROAD_GRAIN, goods = state.abroadGoods ?? ABROAD_GOODS;
+  const pay = () => spare >= 1 ? 'wheat:1' : BARTER.reduce((a, g) => worthOf(state, g) / baseWorth(g) > worthOf(state, a) / baseWorth(a) ? g : a);
+  for (const t of state.families) {
+    if (t.prof !== 'trader' || t.idle) continue;
+    let room = workOf(t) * CARRY * (t.toolX || 1) * (state.season === 3 ? 0.5 : 1), got = 0;
+    const road = workOf(t) * days * 2 * EAT * DAY;   // a day's food a carrier, there and back
+    for (const k of TRADE_OUT) {
+      const abroad = PRICE[k] || 1;
+      if (worthOf(state, k) >= abroad * GLUT) continue;
+      for (const f of state.families) {
+        if (room <= 0) break;
+        const by = pay(), left = by === 'wheat:1' ? spare : goods;
+        const q = Math.floor(Math.min(room, left / abroad, has(f, k) - (f === t ? 0 : 2)));
+        if (q <= 0) { if (by !== 'wheat:1') break; continue; }
+        take(f, k, q); room -= q;
+        const g = q * abroad, n = g / baseWorth(by); got += g;
+        if (by === 'wheat:1') spare -= g; else goods -= g;
+        give(f, by, f === t ? n : n * (1 - TRADER_CUT));
+        if (f !== t) give(t, by, n * TRADER_CUT);
+      }
+    }
+    take(t, 'wheat:1', got ? road : 0);
+    t.trade = { got: Math.round(got), days };
+    if (got) note(state, `${t.head.name}'s traders came home with ${Math.round(got)} grain's worth for wool and hides.`);
+  }
+}
 // Shop work (Dustin 2026-12-04): one family to a shop, and only where the headman's shop stands. A hand makes `rate`
 // a season (before skill and tools) from `uses` (each per piece made) out of the family's own store, buying what it lacks
 // from other families. Its skill sets the tier: the shop's lowest below 0.4, the next below 0.8, the best above.
@@ -149,9 +188,9 @@ export function houseCost(state, f, t) {
 }
 // What a family could sell toward a house: goods past what it needs to live (food past a year's eating, firewood,
 // clothes and tools it wears), worth at market. list: [key, n] to sell, the dearest first.
-const foodWorth = (state, f) => EATS.reduce((a, g) => a + has(f, g) * worthOf(state, g) / worthOf(state, 'wheat:1'), 0);
+export const foodWorth = (state, f) => EATS.reduce((a, g) => a + has(f, g) * worthOf(state, g) / worthOf(state, 'wheat:1'), 0);
 // pay n grain's worth in food: grain first, then the rest by worth
-function payFood(state, f, n) {
+export function payFood(state, f, n) {
   for (const g of ['wheat:1', ...EATS.filter(x => x !== 'wheat:1')]) {
     if (n <= 0) break;
     const w = worthOf(state, g) / worthOf(state, 'wheat:1'); n -= take(f, g, n / w) * w;
@@ -626,11 +665,19 @@ export function stepTribe(state) {
     let got = 0;
     for (const f of state.families) {
       if (f.id === state.headman || clanOf(state, f)?.protest) continue;
-      got += take(f, 'wheat:1', has(f, 'wheat:1') * state.dues);
+      // any food pays (Dustin 2026-12-04): the share of each food the family holds
+      for (const g of FOODS) {
+        const n = take(f, g, has(f, g) * state.dues);
+        give(state.treasury, g, n); got += n * worthOf(state, g) / worthOf(state, 'wheat:1');
+      }
     }
-    give(state.treasury, 'wheat:1', got);
+    // ... and where grain is ample, the food that is not grain is sold to the families for grain (Dustin 2026-12-04)
+    const tr = state.treasury, list = FOODS.filter(g => g !== 'wheat:1').map(g => [g, Math.floor(has(tr, g) - folkOf(tr) * EAT * 2)]).filter(x => x[1] > 0);
+    if (list.length) sellFor(state, tr, Infinity, list);
     state.duesLast = got;
   }
+
+  carryOut(state);   // traders go out every season (Dustin 2026-12-04), winter at half load
 
   // home work: the plainest goods are made at the hearth from the family's own wood and hides
   for (const f of state.families) homeMade(f, s);
@@ -778,7 +825,10 @@ function yearEnd(state) {
     const quarry = worthOf(state, 'stone') >= STONE_DEAR && !state.families.some(o => o.prof === 'quarryman')
       && !(state.year - (state.quarryTried ?? -99) < QUARRY_GAP);   // a son who failed at it is not followed at once
     if (quarry) state.quarryTried = state.year;
-    const d = newFamily(state, f.clan, nb, quarry ? 'quarryman' : SHOPS[f.prof] ? 'farmer' : f.prof, true, rng.int(20, 30));   // one family to a shop: a shop family's son farms
+    // ... or trading, when wool or hides glut and the tribe has fewer than one trader family a TRADER_PER folk (Dustin 2026-12-04)
+    const trade = !quarry && TRADE_OUT.some(k => worthOf(state, k) < TRADER_AT * (PRICE[k] || 1))
+      && state.families.filter(o => o.prof === 'trader').length < Math.floor(tribeFolk(state) / TRADER_PER);
+    const d = newFamily(state, f.clan, nb, quarry ? 'quarryman' : trade ? 'trader' : SHOPS[f.prof] ? 'farmer' : f.prof, true, rng.int(20, 30));   // one family to a shop: a shop family's son farms
     d.skill = f.skill * 0.8; d.happy = f.happy; d.loyal = f.loyal; d.cls = f.cls; d.from = f.id;
     for (const g of Object.keys(f.store)) give(d, g, take(f, g, f.store[g] * BRANCH_SHARE));
     // a house of its own if it can pay for one, else the headman's longhouse while there is room (Dustin 2026-12-04)
