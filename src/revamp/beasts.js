@@ -76,22 +76,20 @@ function leg(P, ox, oy, hx, hy, len, kneeDx, footDx, w1, w2, col, low, foot, far
 const gait = fr => [0, 1, 0, -1][fr];
 
 // ---- the beasts (a box from ox, oy; the feet on the box's last row)
-function deer(P, fr, ox, oy) {   // red deer stag: long legs, pale rump, branching antlers
-  const coat = '#8e5230', g = gait(fr) * 3, g2 = -g, bob = fr % 2 ? 0 : 0;
-  const L = (hx, hy, kd, fd, far, hind) => leg(P, ox, oy, hx, hy, 18, kd, fd, hind ? 4 : 3, 2, coat, '#5e3820', { c: '#1a120c' }, far, hind);
-  L(37, 23, g2 * 0.4, g2, true, false); L(16, 22, g * 0.4, g, true, true);
-  body(P, ox, oy + bob, 60, 42, [[26, 20, 12, 5.5], [36, 19, 5.5, 6], [16, 18.5, 6.5, 6.5]],
-    [[[35, 16], [41, 19], [45, 9], [47, 5], [44, 2], [41, 3], [37, 10]], [[43, 3], [46, 1], [49, 3], [55, 7], [55, 9.5], [51, 10], [47, 7], [44, 6]]],
-    (x, y) => (x < 13 && y > 14 && y < 23) ? '#d8c4a0' : (y > 22 && x > 18 && x < 36) ? '#7a4426' : (x > 37 && x < 45 && y > 8 && y < 18) ? '#6e3e24' : coat, 23);
-  P.set(ox + 9, oy + 14, '#3a2616'); P.set(ox + 8, oy + 15, '#3a2616');   // short dark tail over the rump
-  P.set(ox + 49, oy + 4, '#120a06'); P.set(ox + 50, oy + 4, '#120a06'); P.set(ox + 55, oy + 8, '#1a100a');   // eye, nose
-  P.ell(ox + 44, oy + 1.5, 2.2, 1.2, sh(coat, -10)); P.set(ox + 42, oy + 1, sh(coat, -30));                 // ear laid back
-  // antlers: a beam sweeping back and up with tines
-  const A = '#d8c8a4', a = (ax, ay, bx, by) => P.line(ox + ax, oy + ay, ox + bx, oy + by, 1, A);
-  a(46, 1, 44, -5); a(44, -5, 42, -11); a(42, -11, 40, -15); a(45, -3, 49, -6); a(43, -8, 47, -12); a(42, -11, 44, -16); a(40, -15, 38, -17);
-  a(48, 1, 51, -4); a(51, -4, 53, -9); a(52, -6, 55, -8); a(53, -9, 54, -13);
-  L(33, 24, g * 0.4, g, false, false); L(20, 23, g2 * 0.4, g2, false, true);
-  P.line(ox + 31, oy + 26, ox + 32, oy + 23, 1, sh(coat, -24));   // the brisket's fold
+function deer(P, fr, ox, oy) {   // red deer stag: slim, light long legs, short upright neck, white throat, short tail, antlers
+  const coat = '#8e5230', g = gait(fr) * 3, g2 = -g;
+  const L = (hx, hy, kd, fd, far, hind) => leg(P, ox, oy, hx, hy, 18, kd, fd, hind ? 3 : 2, 1, coat, '#5e3820', { c: '#1a120c' }, far, hind);
+  L(36, 23, g2 * 0.4, g2, true, false); L(17, 22, g * 0.4, g, true, true);
+  body(P, ox, oy, 60, 42, [[26, 19.5, 11, 4.2], [35, 19, 4.8, 5], [17, 18.5, 5.5, 5.2]],
+    [[[33, 16], [39, 19], [42, 11], [44, 7], [41, 5], [37, 9]], [[40, 5], [43, 3], [46, 4], [51, 8], [51, 10], [48, 11], [44, 9], [41, 8]]],
+    (x, y) => (x < 14 && y > 14 && y < 22) ? '#d8c4a0' : (x > 38 && x < 44 && y > 8 && y < 17 && x + y > 51) ? '#ece4d4' : (y > 21 && x > 18 && x < 35) ? '#7a4426' : coat, 22);
+  for (let y = 13; y <= 16; y++) { P.set(ox + 11, oy + y, y < 15 ? '#3a2616' : '#e8dcc8'); P.set(ox + 12, oy + y, y < 15 ? '#4a3220' : '#d8ccb4'); }   // short tail, white under
+  P.set(ox + 46, oy + 5, '#120a06'); P.set(ox + 51, oy + 9, '#1a100a');   // eye, nose
+  P.ell(ox + 40.5, oy + 4, 2.2, 1.1, sh(coat, -10));                       // ear
+  const A = '#d8c8a4', a = (ax, ay, bx, by) => P.line(ox + ax, oy + ay + 2, ox + bx, oy + by + 2, 1, A);
+  a(43, 1, 42, -5); a(42, -5, 40, -11); a(40, -11, 38, -15); a(43, -3, 47, -6); a(41, -8, 45, -12); a(40, -11, 42, -16); a(38, -15, 36, -17);
+  a(45, 1, 48, -4); a(48, -4, 50, -9); a(49, -6, 52, -8); a(50, -9, 51, -13);
+  L(33, 23, g * 0.4, g, false, false); L(20, 23, g2 * 0.4, g2, false, true);
 }
 
 function boar(P, fr, ox, oy) {   // wild boar: deep wedge front, high ridge of bristles, short legs, tusks
@@ -113,22 +111,22 @@ function boar(P, fr, ox, oy) {   // wild boar: deep wedge front, high ridge of b
   L(31, 19, g * 0.3, g, false, false); L(17, 19, g2 * 0.3, g2, false, true);
 }
 
-function wolf(P, fr, ox, oy) {   // grey wolf: long legs, dark saddle, pale cheeks, yellow eye, low bushy tail
+function wolf(P, fr, ox, oy) {   // grey wolf: deep chest, slim waist, thick ruff, head carried low, long pointed muzzle
   const coat = '#8a8580', g = gait(fr) * 3, g2 = -g;
-  const L = (hx, hy, kd, fd, far, hind) => leg(P, ox, oy, hx, hy, 13, kd, fd, 3, 2, coat, '#6a6560', { c: '#2a2622', w: 0, dx: 1 }, far, hind);
-  L(32, 17, g2 * 0.4, g2, true, false); L(14, 16, g * 0.4, g, true, true);
-  // tail first, behind the haunch: bushy, hanging, dark tipped
+  const L = (hx, hy, kd, fd, far, hind, len) => leg(P, ox, oy, hx, hy, len, kd, fd, 3, 2, coat, '#6a6560', { c: '#2a2622', w: 0, dx: 1 }, far, hind);
+  L(33, 19, g2 * 0.4, g2, true, false, 11); L(14, 16, g * 0.4, g, true, true, 14);
   for (let i = 0; i < 14; i++) { const t = i / 13, x = 9 - t * 5 + Math.sin(t * 3 + fr) * 0.6, y = 11 + i * 0.9, r = 1.2 + Math.sin(t * Math.PI) * 1.6;
     P.ell(ox + x, oy + y, r, 1.3, t > 0.8 ? '#2e2a26' : '#6e6964'); }
-  body(P, ox, oy, 54, 30, [[23, 14, 10.5, 4.5], [31, 13, 5, 5.5], [14, 13, 5, 5]],
-    [[[29, 11], [36, 16], [40, 9], [40, 4], [36, 3], [31, 6]], [[35, 5], [39, 3], [42, 4], [44, 7], [50, 8.5], [51, 10], [46, 11], [42, 12], [37, 12]]],
-    (x, y) => (y < 12 && x > 11 && x < 31) ? '#55514c' : (x > 42 && y > 9) ? '#c8c0b4' : (y > 15 && x > 30) ? '#b4aca0' : coat, 16);
-  P.poly([[37, 4], [38, -1], [40, 3]].map(([x, y]) => [ox + x, oy + y]), '#5e5a56');   // pricked ears
-  P.poly([[39, 4], [41, 0], [42, 4]].map(([x, y]) => [ox + x, oy + y]), '#6e6a66');
-  P.set(ox + 43, oy + 6, '#e0b830'); P.set(ox + 44, oy + 6, '#1a1410');               // yellow eye
-  P.set(ox + 50, oy + 9, '#1a1410'); P.set(ox + 50, oy + 10, '#1a1410');              // nose
-  P.line(ox + 45, oy + 11, ox + 49, oy + 11, 1, '#3a3632');                            // mouth
-  L(29, 18, g * 0.4, g, false, false); L(17, 17, g2 * 0.4, g2, false, true);
+  body(P, ox, oy, 56, 30, [[23, 12.5, 9, 3.4], [33, 14, 6, 6.5], [14, 13, 5, 4.6]],
+    [[[29, 8], [36, 6], [41, 9], [43, 17], [37, 21], [31, 17]], [[40, 9], [44, 8], [47, 10], [54, 13.5], [53.5, 15.5], [47, 17], [42, 17]]],
+    (x, y) => (y < 11 && x > 11 && x < 30) ? '#55514c' : (x > 46 && y > 13) ? '#c8c0b4' : (x > 34 && x < 43 && y > 8 && y < 21) ? ((x + y) % 3 ? '#a8a29a' : '#948e86') : coat, 16);
+  for (let y = 9; y < 21; y += 2) P.set(ox + 33 + (y % 4), oy + y, '#6e6964');   // ruff's long hair
+  P.poly([[41, 10], [42, 4], [45, 9]].map(([x, y]) => [ox + x, oy + y]), '#5e5a56');   // pricked ears
+  P.poly([[44, 9], [46, 5], [47, 10]].map(([x, y]) => [ox + x, oy + y]), '#6e6a66');
+  P.set(ox + 47, oy + 11, '#e0b830'); P.set(ox + 48, oy + 11, '#1a1410');               // yellow eye
+  P.set(ox + 54, oy + 14, '#1a1410'); P.set(ox + 54, oy + 13, '#1a1410');               // nose
+  P.line(ox + 48, oy + 16, ox + 52, oy + 15.5, 1, '#3a3632');                            // mouth
+  L(30, 20, g * 0.4, g, false, false, 11); L(17, 17, g2 * 0.4, g2, false, true, 14);
 }
 
 function bear(P, fr, ox, oy) {   // brown bear: heavy, shoulder hump, low head, thick legs, pale claws
@@ -232,7 +230,7 @@ function den(P) {
   // cracks between stones and lichen
   const crack = (pts) => { for (let i = 0; i + 1 < pts.length; i++) line(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], 1, '#3e3a34'); };
   crack([[40, G - 30], [46, G - 24], [44, G - 16]]); crack([[86, G - 28], [82, G - 20], [88, G - 12]]); crack([[58, G - 46], [62, G - 40]]); crack([[98, G - 24], [104, G - 18]]);
-  for (let i = 0; i < 30; i++) set(26 + (i * 29) % 80, G - 44 + (i * 13) % 34, i % 2 ? '#8a9a5a' : '#9aa86a');
+  for (let i = 0; i < 30; i++) { const x = 26 + (i * 29) % 80, y = G - 44 + (i * 13) % 34; if (P.get(x, y)) set(x, y, i % 2 ? '#8a9a5a' : '#9aa86a'); }
   // turf and heather on the top
   for (let x = 38; x < 92; x++) { const t = (x - 64) / 27, y = G - 49 + t * t * 12 + Math.sin(x * 1.3) * 1.2;
     for (let k = 0; k < 3; k++) set(x, y + k, k ? '#4e6a30' : '#6a8a40'); if (x % 5 === 0) set(x, y - 1, '#7a5a7a'); }
