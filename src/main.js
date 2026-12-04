@@ -97,7 +97,7 @@ function loadSim() {
   const d = peekSave();
   return d && (d.site ?? null) === site ? upgrade(d, homeWorld) : null;
 }
-let rv = null;   // the revamp's region, fog and headman (?revamp=1)
+let rv = null, rvStore = null;   // the revamp's region, fog and headman (?revamp=1)
 function saveSim() { if (rv) sim.revamp = rv.save(); try { localStorage.setItem(SAVE, JSON.stringify(sim)); } catch (e) { /* storage off */ } }
 let sim = loadSim();
 // revamp (families, behind ?revamp=1): the tribe steps beside the sim, its panel opens with V (src/revamp/hook.js)
@@ -106,7 +106,7 @@ const tribeOf = () => params.get('revamp') === '1' && sim ? (tribeOn ||= revampF
 // No save: start as asked in the address, or show the start screen over a farming village for now.
 let choosing = false;
 const freshGame = !sim; // a new game waits, paused, until the player sets the clock going (Dustin 2026-12-02)
-if (!sim) { sim = newSim(seed, homeWorld, urlStart || 'farm'); sim.site = site; choosing = !urlStart; }
+if (!sim) { sim = newSim(seed, homeWorld, urlStart || 'farm', { revamp: REVAMP }); sim.site = site; choosing = !urlStart; }
 
 // What the map draws: the home game, or when visiting the visited village's look (look.js) with the home's season.
 let look = null, visitCell = null;
@@ -837,8 +837,8 @@ const folk = makeFolk(THREE, scene, world, { dockZ: ISO ? DOCK_Z : 0, homes: () 
 // and an art px across the ground is 2 * scale screen px wide. From zoom 1 up the canvas draws at 1/scale and the
 // browser blows it up with whole pixels (canvas image-rendering: pixelated), so the pixels stay crisp squares.
 // the living map: the region round home, its villages and the fog, seen by zooming out past the whole home map (M)
-const living = ISO && region && world.site != null && !VISIT ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view }) : null;
-if (REVAMP) { rv = makeRevamp(THREE, scene, { g: region, site, world, wy, saved: sim.revamp }); console.log('revamp land', Math.round(rv.buildMs), 'ms'); }
+const living = ISO && region && world.site != null && !VISIT ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view, revamp: REVAMP }) : null;
+if (REVAMP) { rv = makeRevamp(THREE, scene, { g: region, site, world, wy, saved: sim.revamp, banner: (t, l) => bars.banner(t, l), getSim: () => sim }); console.log('revamp land', Math.round(rv.buildMs), 'ms'); window.__rv = rv; }
 let follow = false;   // K: the camera keeps the headman in view
 const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
 let W = 1, H = 1;
@@ -1039,7 +1039,8 @@ const up = e => {
   if (wasTap && !choosing && !bars.asking()) {
     const { x, y } = dataAt(tap.x, tap.y);
     const tx = Math.floor(x / world.TILE), ty = Math.floor(y / world.TILE);
-    if (living && (inRegion() || tx < 0 || ty < 0 || tx >= world.N || ty >= world.N)) regionTap(x, y);
+    if (rv && rv.fogAt(x, y)) bars.banner('Unknown land', 'Walk the headman there to see it.');
+    else if (living && (inRegion() || tx < 0 || ty < 0 || tx >= world.N || ty >= world.N)) regionTap(x, y);
     else if (VISIT) { const v = visitWords(); bars.banner(v.title, v.text); }
     else if (ui.worksOpen && ui.works === 'field') toggleFieldAt(tx, ty, true);
     else if (ui.worksOpen && ui.works === 'coppice') toggleCoppiceAt(tx, ty, true);
@@ -1064,7 +1065,7 @@ el.addEventListener('wheel', e => {
 document.addEventListener('gesturestart', e => e.preventDefault());
 // a right click puts away the work being set
 el.addEventListener('contextmenu', e => { e.preventDefault(); if (ui.marking) { stopMarking(); return; } if (ui.works) { ui.works = null; ui.worksOpen = false; refresh(); return; }
-  if (rv && !choosing && !bars.asking()) { const [sx, sy] = local(e); const p = dataAt(sx, sy); rv.walkTo(p.x, p.y); } });
+  if (rv && !choosing && !bars.asking()) { const [sx, sy] = local(e); const p = dataAt(sx, sy); rv.rightClick(p.x, p.y); } });
 function setCursor() { el.style.cursor = (ui.works || ui.marking) && !choosing ? 'crosshair' : 'default'; }
 function stopMarking() { ui.marking = null; stroke = null; refresh(); }
 
@@ -1446,7 +1447,7 @@ function pastureWords(p) {
 let cardWas = 1;   // the speed to go on at once a card is answered
 function runSeasons(n, onClock = false) {
   const said = [];
-  for (let k = 0; k < n; k++) said.push(...(step(sim, homeWorld) || []));
+  for (let k = 0; k < n; k++) { if (rv) rv.deliver(sim.settlements[0]); said.push(...(step(sim, homeWorld) || [])); }
   tribeOf()?.step(n);
   resyncLook();
   saveSim();
@@ -1468,7 +1469,7 @@ let startMap = null;
 const startScreen = () => startMap || (startMap = makeStartMap({ seed, site, region: () => region || regionOf(seed), homeLand, begin,
   clearSave: () => { try { localStorage.removeItem(SAVE); } catch (e) { /* */ } } }));
 function begin(start) {
-  sim = newSim(seed, homeWorld, start); sim.site = site; choosing = false; ui.speed = 0; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
+  sim = newSim(seed, homeWorld, start, { revamp: REVAMP }); sim.site = site; choosing = false; ui.speed = 0; lastSpeed = 1; ui.worksOpen = false; ui.works = null; ui.menu = false; acc = 0;
   saveSim(); startView(); applyCamera(); refresh();
 }
 woodUI();
@@ -1735,7 +1736,10 @@ function frame() {
       m.scale.setScalar(0.6 + f * 1.1); m.material.opacity = 1 - f;
     });
   }
-  if (rv) { rv.update(dt, camera, !choosing); if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }
+  if (rv) { const tr = rv.treasury, w = `Headman's store: ${tr.meat} meat, ${tr.grain} grain`;
+    if (!rvStore) { rvStore = document.createElement('span'); rvStore.className = 'cell'; rvStore.title = 'What the headman has brought in; it goes to the village store when the season turns'; const c = document.querySelector('.bar.top .cells'); if (c) c.append(rvStore); }
+    if (rvStore.textContent !== w) rvStore.textContent = w;
+    rv.update(dt, camera, !choosing); if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }
   markLay.mesh.visible = marksShown() && markLay.any;
   folk.update(D(), t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
   const [hw, hh] = halfSeen();

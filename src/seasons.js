@@ -21,8 +21,8 @@ export function makeSeasons(THREE) {
     out.set(a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s);
   };
   const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-  // snow: none until late autumn, deep by midwinter, thawing from late winter, gone by the middle of spring
-  const snowAt = p => (p < 1 ? 1 - smooth(-0.3, 0.45, p) : Math.min(smooth(2.7, 3.35, p), 1 - smooth(3.7, 4.45, p)));
+  // snow: none until late autumn, deep by midwinter, thawing through late winter, gone when spring comes
+  const snowAt = p => (p < 1 ? 0 : Math.min(smooth(2.7, 3.35, p), 1 - smooth(3.55, 4, p)));   // spring opens bare (the thaw ends with winter)
 
   function set(p) {
     p = ((p % 4) + 4) % 4;
