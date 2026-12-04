@@ -11,7 +11,7 @@ import { woodUI } from './woodui.js';
 import { answerAsk, plentyShort, GOOD_NAMES, wayWords } from './trade.js';
 import { makeStartMap } from './regionmap.js';
 import { revampFamilies } from './revamp/hook.js';
-import { houseTier, noteWant } from './revamp/families.js';
+import { houseTier, noteWant, tribeBar } from './revamp/families.js';
 import { makeFolk } from './folk.js';
 import { makeLivingMap } from './livingmap.js';
 import * as Know from './knowledge.js';
@@ -1533,6 +1533,7 @@ const bars = makeUI(view, {
   visit: id => goVisit(id),
   climate: () => world.climate || null,
   // the revamp: only the works and the headman's buildings the tribe's classes need (src/revamp/buildings.js)
+  tribeBar: () => { const tr = tribeOf(); return tr ? tribeBar(tr.state) : null; },
   offer: () => { const tr = tribeOf(); return tr ? new Set([...RV_WORKS, ...offered(tr.state.families)]) : null; },
   offerTip: k => { const tr = tribeOf(); if (!tr || !BUILDINGS[k]) return null; const st = tr.state, q = quote(k, sellersOf(st), g => tr.price(g));
     const cost = Object.entries(BUILDINGS[k].cost).map(([g, n]) => `${n} ${g}`).join(', ');
