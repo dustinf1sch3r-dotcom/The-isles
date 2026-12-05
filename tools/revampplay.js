@@ -43,7 +43,7 @@ const HELP = () => {
   const i = await E(() => window.__h.near('deer', 3));
   await W(400);
   await E(j => { const b = window.__rv.enc.beasts[j]; window.__rv.rightClick(b.x, b.y - 4); }, i);
-  await W(5000);
+  for (let t = 0; t < 30 && await E(j => !window.__rv.enc.beasts[j].dead, i); t++) await W(500);
   const hunt = await E(() => ({ fam: window.__fam(), meat: window.__rv.treasury.meat, bar: [...document.querySelectorAll('.bar.top .cell')].map(c => c.textContent).find(t => /Headman/.test(t)), banner: window.__h.banner() }));
   check('deer hunted, meat in the headman family store', Math.abs(hunt.fam.meat - m0 - 4) < 0.01 && hunt.meat === Math.round(hunt.fam.meat * 10) / 10 && hunt.bar.includes(hunt.meat + ' meat'), { m0, ...hunt });
   const s0 = await E(() => window.__isles.sim().settlements[0].store.meat);
@@ -52,33 +52,42 @@ const HELP = () => {
     return { storeAfter: sim.settlements[0].store.meat, treasury: window.__rv.treasury.meat, fam: window.__fam() }; });
   check('meat stays with the headman family at the season turn (they may eat it; none to the village store)', turn.treasury === Math.round(turn.fam.meat * 10) / 10 && !(turn.storeAfter > s0), { storeBefore: s0, ...turn });
 
-  // 2. a wolf bites (a 0.4 roll: bring one up until one lands)
+  // 2. a wolf sets on him: a fight, blows each way, health down, a bar over him
   await E(() => { window.__h.put(window.__h.toX(144 + 48 + 40), window.__h.toX(144 + 48)); });
-  let tries = 0, wounded = 0;
-  for (; tries < 25 && !wounded; tries++) { await E(() => window.__h.near('wolf', 1)); await W(300); wounded = await E(() => window.__rv.treasury.wounded); }
-  check('wolf wounds the headman', wounded === 1, { tries, banner: await E(() => window.__h.banner()), speed: await E(() => window.__rv.man.speed) });
+  const wf = await E(() => window.__h.near('wolf', 1));
+  let tries = 0, hp = 10;
+  for (; tries < 40 && hp >= 10; tries++) { await W(300); hp = await E(() => window.__rv.treasury.hp); }
+  await W(600); for (let k = 0; k < 2; k++) { await page.keyboard.press('='); await W(400); }
+  await page.keyboard.press('k'); await W(800);
+  await page.screenshot({ path: path.join(out, 'play-2-wolf-fight.png') });
+  await page.keyboard.press('k'); for (let k = 0; k < 2; k++) { await page.keyboard.press('-'); await W(300); }
+  const fight = await E(j => ({ hp: window.__rv.treasury.hp, wolf: window.__rv.enc.beasts[j].hp, foe: !!window.__rv.enc.foe, banner: window.__h.banner() }), wf);
+  check('a wolf sets on him and they trade blows', hp < 10 && fight.wolf < 5, { tries, ...fight });
+  for (let t = 0; t < 30 && await E(j => !window.__rv.enc.beasts[j].dead && window.__rv.treasury.hp > 0, wf); t++) await W(500);
+  const wolfEnd = await E(j => ({ dead: window.__rv.enc.beasts[j].dead, hp: window.__rv.treasury.hp, hides: window.__rv.treasury.hides, banner: window.__h.banner() }), wf);
+  check('the wolf fight ends: wolf slain for hides, or the headman fell', wolfEnd.dead > 0 ? wolfEnd.hides >= 2 : true, wolfEnd);
 
-  // 3. heals at exactly one season turn in the village's sight
-  await E(() => window.__h.put(...window.__h.home())); await W(500);
-  const h1 = await E(() => ({ wounded: window.__rv.treasury.wounded, healFrom: window.__rv.treasury.healFrom }));
-  await E(() => window.__isles.step(1)); await W(500);
-  const h2 = await E(() => ({ wounded: window.__rv.treasury.wounded, banner: window.__h.banner() }));
-  check('healed after one season turn at home', h1.wounded === 1 && h2.wounded === 0, { before: h1, after: h2 });
+  // 3. heals at home as days pass (the clock at 8x), not while paused
+  await E(() => { window.__rv.treasury.hp = 3; window.__h.put(...window.__h.home()); }); await W(1500);
+  const h1 = await E(() => ({ hp: window.__rv.treasury.hp, speed: window.__rv.man.speed }));
+  await page.keyboard.press('4'); await W(2500); await page.keyboard.press('Space');
+  const h2 = await E(() => ({ hp: window.__rv.treasury.hp, speed: window.__rv.man.speed }));
+  check('no healing while paused; heals at home as days pass; slow while badly hurt', h1.hp === 3 && h1.speed === 0.5 && h2.hp > 6, { before: h1, after: h2 });
 
   // 4. two wounds: the heir takes the seat, the hook fires
   await E(() => { window.__h.put(window.__h.toX(144 + 48 + 40), window.__h.toX(144 + 48)); });
   const before = await E(() => window.__fam());
   let falls = 0; tries = 0;
-  for (; tries < 60 && !falls; tries++) { await E(() => window.__h.near('wolf', 1)); await W(300); falls = await E(() => window.__falls.length); }
+  for (; tries < 60 && !falls; tries++) { await E(() => { window.__rv.treasury.hp = 1; if (!window.__rv.enc.foe) window.__h.near('wolf', 1); }); await W(500); falls = await E(() => window.__falls.length); }
   const heir = await E(() => ({ falls: window.__falls, headman: { gen: window.__rv.headman.gen, heirs: window.__rv.headman.heirs, name: window.__rv.headman.name }, fam: window.__fam(), banner: window.__h.banner() }));
-  check('second wound: heir event fires, family heir takes the seat', falls === 1 && heir.headman.gen === 2 && heir.fam.head !== before.head && heir.headman.name === heir.fam.head
+  check('falls at 0 health: heir event fires, family heir takes the seat', falls === 1 && heir.headman.gen === 2 && heir.fam.head !== before.head && heir.headman.name === heir.fam.head
     && heir.banner.includes(before.head + ' is dead') && heir.banner.includes(heir.fam.head), { tries, before, ...heir });
 
   // 5. a small camp cleared (grain); the fight is a roll, so try until one is won
   const small = await E(() => window.__rv.enc.camps.findIndex(c => c.k === 'bandit' && c.size < 5));
   let camp = null; tries = 0; const g0 = await E(() => window.__fam().grain);
   if (small >= 0) for (; tries < 12; tries++) {
-    await E(j => { const c = window.__rv.enc.camps[j]; c.found = 1; c.armed = 1; window.__rv.treasury.wounded = 0; window.__h.put(window.__h.toX(c.u - 5), window.__h.toX(c.v)); }, small);
+    await E(j => { const c = window.__rv.enc.camps[j]; c.found = 1; c.armed = 1; window.__rv.treasury.hp = 10; window.__h.put(window.__h.toX(c.u - 5), window.__h.toX(c.v)); }, small);
     await W(300);
     await E(j => { const c = window.__rv.enc.camps[j]; window.__rv.rightClick(window.__h.toX(c.u), window.__h.toX(c.v) - 4); }, small);
     await W(5000);
@@ -106,7 +115,7 @@ const HELP = () => {
 
   // 8. a camp strikes, save, reload: it does not strike again; a bitten beast's calm is kept
   const other = await E(j => window.__rv.enc.camps.findIndex((c, k) => c.k === 'bandit' && !c.gone && k !== j), small);
-  const pre = await E(j => { const c = window.__rv.enc.camps[j]; window.__rv.treasury.wounded = 0; window.__rv.treasury.meat = 6; window.__h.put(window.__h.toX(c.u - 2), window.__h.toX(c.v)); return 0; }, other);
+  const pre = await E(j => { const c = window.__rv.enc.camps[j]; window.__rv.treasury.hp = 10; window.__rv.treasury.meat = 6; window.__h.put(window.__h.toX(c.u - 2), window.__h.toX(c.v)); return 0; }, other);
   await W(800);
   const struck = await E(j => ({ armed: window.__rv.enc.camps[j].armed, rolls: window.__rv.treasury.rolls, meat: window.__rv.treasury.meat, banner: window.__h.banner() }), other);
   const wi = await E(() => window.__h.near('wolf', 30));
@@ -117,6 +126,8 @@ const HELP = () => {
     calmLeft: Math.round(window.__rv.enc.beasts[k].calm - performance.now() / 1000), banner: window.__h.banner() }), [other, wi]);
   check('camp does not re-strike after reload', struck.armed === 0 && after.armed === 0 && after.rolls === struck.rolls && after.meat === struck.meat && after.calmLeft > 0, { other, struck, after });
 
+  // a card the running clock opened (a quarrel) is answered, so it does not cover the map
+  await E(() => { const I = window.__isles; if (I.ruleCard && I.ruleCard()) I.answerRule(0); }); await W(300);
   // 9. fog at the farthest zoom: a left-click tells, a right-click walks
   await E(() => { window.__h.put(...window.__h.home()); window.__isles.zoomOut(); }); await W(1500);
   const fp = await E(() => { const rv = window.__rv; for (let v = 20; v < 364; v += 7) for (let u = 20; u < 364; u += 7) { const x = window.__h.toX(u), y = window.__h.toX(v);
