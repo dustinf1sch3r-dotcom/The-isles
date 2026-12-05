@@ -720,7 +720,7 @@ function clamp() {
       cam.cx = Math.max(b.x0, Math.min(b.x1, cam.cx)); cam.cy = Math.max(b.y0, Math.min(b.y1, cam.cy));
       return;
     }
-    if (Math.abs(cam.scale - isoFit()) < 1e-9) { cam.cx = SIZE / 2; cam.cy = SIZE / 2; }
+    if (!rv && Math.abs(cam.scale - isoFit()) < 1e-9) { cam.cx = SIZE / 2; cam.cy = SIZE / 2; }
     const lo = rv ? rv.bounds.x0 : 0, hi = rv ? rv.bounds.x1 : SIZE;
     cam.cx = Math.max(lo, Math.min(hi, cam.cx)); cam.cy = Math.max(lo, Math.min(hi, cam.cy));
     return;

@@ -96,6 +96,14 @@ const fail = m => { console.log('FAIL', m); process.exitCode = 1; };
   await page.screenshot({ path: path.join(out, 'real-close.png') });
   await zoomTo(0.5); await centre(); await page.waitForTimeout(2500);
   await page.screenshot({ path: path.join(out, 'real-mid.png') });
+  // both villages on the one map: M draws back to the land round home, a step in, then drag the map as a player would
+  await page.keyboard.press('m'); await page.waitForTimeout(3000);
+  await page.keyboard.press('+'); await page.waitForTimeout(1500);
+  for (let k = 0; k < 3; k++) {
+    await page.screenshot({ path: path.join(out, 'real-both-' + k + '.png') });
+    await page.mouse.move(800, 450); await page.mouse.down(); await page.mouse.move(600, 520, { steps: 10 }); await page.mouse.move(450, 560, { steps: 10 }); await page.mouse.up();
+    await page.waitForTimeout(3000);
+  }
   console.log(errs.length ? 'console errors:\n' + errs.join('\n') : 'no console errors');
   if (errs.length) process.exitCode = 1;
   await browser.close();
