@@ -2,10 +2,11 @@
 // isles2.tribe, and its panel over the side panel, opened and shut with V. main.js calls only what is exported here.
 import { newTribe, stepTribe, saveTribe, loadTribe, headmanFamily, headmanFalls, give, take, has, worthOf } from './families.js';
 import { mountFamilyPanel } from './familypanel.js';
+import { damageOf, guardOf, wearKit } from './kit.js';
 import { syncFields, ownerName, handsFor } from './land.js';
 
 const KEY = 'isles2.tribe';
-const GOOD = { meat: 'meat:1', grain: 'wheat:1' };   // encounters' words -> the families' goods
+const GOOD = { meat: 'meat:1', grain: 'wheat:1', hides: 'hides' };   // encounters' words -> the families' goods
 
 export function revampFamilies({ seed, kind, plots, land, saveAll }) {
   let state = null;
@@ -54,6 +55,8 @@ export function revampFamilies({ seed, kind, plots, land, saveAll }) {
     },
     // plot ids of fields someone holds (boundary stones on the map)
     owned() { return new Set((state.fields || []).filter(fl => fl.owner != null).map(fl => String(fl.id))); },
+    // the headman's weapon and armour (kit.js), kept on the tribe so his heir takes them up
+    kit: { dmg: () => damageOf(state), guard: () => guardOf(state), wear: slot => { const b = wearKit(state, slot); if (b) both(); return b; } },
     get headName() { return headmanFamily(state)?.head.name || null; },
     // the headman fell in the land: his family's heir by the families rule takes over
     falls() { const r = headmanFalls(state); both(); if (this.open) panel.refresh(); return r; },

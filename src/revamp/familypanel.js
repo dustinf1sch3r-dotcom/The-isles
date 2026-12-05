@@ -5,6 +5,7 @@ import { PROFS, PROF_KEYS, tribeFolk, headmanFamily, tribeLoyalty, familiesOf, c
   setProfession, SHOPS, shopFree, priestFree, setDues, giveGift, CLAN_BONUS, houseTier, nextHouse, holdHouse, grantNobility, HOUSE_WORD, wealthOf, folkOf, CLASS_AT, CLASSES } from './families.js';
 import { P } from '../woodui.js';
 import { feast, feastCost, feastHeld, STEP_WORDS, stepOf, clanWhy, worship, openRuleCard } from './rule.js';
+import { KIT, kitOf, kitOffers, buyKit, wornWord } from './kit.js';
 import { bestCommon, buyField, fieldPrice, fieldsOf, commonShare, SHARE } from './land.js';
 
 const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
@@ -117,6 +118,7 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     const fam = () => state.families.find(f => f.id === Number(b.dataset.id));
     if (b.dataset.act === 'hold') { const f = fam(); if (f) holdHouse(f); }
     if (b.dataset.act === 'noble') { const f = fam(); if (f) grantNobility(state, f); }
+    if (b.dataset.act === 'kit') buyKit(state, b.dataset.id);
     if (b.dataset.act === 'buyfield') buyField(state, bestCommon(state), 'headman');
     if (b.dataset.act === 'feast') feast(state, b.dataset.id === 'tribe' ? 'tribe' : Number(b.dataset.id));
     if (b.dataset.act === 'gift') { const c = state.clans.find(c => c.id === Number(b.dataset.id)); if (c) giveGift(state, c, 'wheat:1', 10); }
@@ -198,6 +200,11 @@ export function mountFamilyPanel(el, state, { onChange } = {}) {
     const can = best && (state.treasury.store['wheat:1'] || 0) >= price;
     h += `<div class="row"><span class="g">Fields: ${fields.length}, ${common} common${fieldsOf(state, 'headman').length ? `, ${fieldsOf(state, 'headman').length} yours` : ''}${fields.length && commonShare(state) < 1 / 3 ? ' <span class="red">(the landless grumble)</span>' : ''}</span>
       ${best ? `<button class="btn" data-act="buyfield" ${can ? '' : 'disabled'} title="Buy the best common field for ${price} grain from the treasury. Those who work it then give you ${SHARE === 0.5 ? 'half' : SHARE} the crop.">Buy a field (${price})</button>` : ''}</div>`;
+    // the headman's weapon and armour (kit.js): made by the tribe's smiths and hide-workers, paid from his store
+    const kit = kitOf(state), wn = (id, w) => KIT[id].price ? `${KIT[id].name} (${wornWord(w)})` : KIT[id].name;
+    h += `<div class="ln"><span class="tip" data-tip="A blow from him does ${KIT[kit.weapon].dmg} harm; his armour takes ${KIT[kit.armour].guard} off each blow he takes. Kit wears with every blow and passes to his heir."><b class="lbl">Arms</b> ${esc(wn(kit.weapon, kit.ww))}, ${esc(wn(kit.armour, kit.aw))}</span></div>`;
+    const offers = kitOffers(state);
+    if (offers.length) h += `<div class="row">${offers.map(o => `<button class="btn" data-act="kit" data-id="${o.id}" ${o.why === null ? '' : 'disabled'} title="${esc(`${o.slot === 'weapon' ? `A blow of ${o.dmg}` : `Takes ${o.guard} off each blow`}, for ${o.price} grain from your store. ${o.why || `Made by ${o.maker.head.name}'s family.`}`)}">${kit[o.slot] === o.id ? 'New ' : ''}${esc(cap(o.name))} (${o.price})</button>`).join('')}</div>`;
     // feasts (rule.js): the harvest feast the folk look for by winter, and the shrine
     const tc = feastCost(state, 'tribe'), w = worship(state);
     const costWords = c => `${c.allGrain} grain${c.useMeat ? `, ${c.useMeat} meat` : ''}`;
