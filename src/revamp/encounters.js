@@ -13,7 +13,7 @@ const KINDS = {
   wolf: { bite: 0.4, pace: 0.55, w: 12, h: 8 },
   bear: { bite: 0.7, pace: 0.3, w: 14, h: 11 },
 };
-const SAFE = 30, CAMP_FAR = 60, BITE_R = 2, ROB_R = 3, HUNT_R = 1.1, HORSE_FLOCK = 10;
+const HOME_KEEP = 22, TOWN_KEEP = 14, SAFE = 30, CAMP_FAR = 60, BITE_R = 2, ROB_R = 3, HUNT_R = 1.1, HORSE_FLOCK = 10;
 
 export function makeEncounters(THREE, root, o) {
   const { L, RN, OFF, TILE, idx, seed, vil, man, wy, banner, getSim, saved = {}, walkTo, look } = o;
@@ -21,6 +21,9 @@ export function makeEncounters(THREE, root, o) {
   const G = { SEA: 1, LAKE: 2 };
   const toX = u => (u - OFF + 0.5) * TILE, toU = x => Math.floor(x / TILE) + OFF;
   const dVil = (u, v) => Math.hypot(u - vil.u, v - vil.v);
+  // Dustin 2026-12-05: no beast is placed in or wanders into a village, ours (HOME_KEEP tiles) or another (TOWN_KEEP)
+  const towns = o.towns || [];
+  const nearTown = (u, v) => dVil(u, v) < HOME_KEEP || towns.some(([a, c]) => Math.hypot(u - a, v - c) < TOWN_KEEP);
   const dry = i => !L.wk[i] && L.gr[i] !== 4;
   const shut = (x, y) => { const u = toU(x), v = toU(y); return u < 0 || v < 0 || u >= RN || v >= RN || !dry(idx(u, v)) || blocked(x, y); };
   // the whole body, not just the feet: the feet and a step each way along the body (bear the widest)
@@ -62,7 +65,7 @@ export function makeEncounters(THREE, root, o) {
   for (let n = 0; n < 4000 && beasts.length < 140; n++) {
     const u = pr.int(0, RN - 1), v = pr.int(0, RN - 1), i = idx(u, v), gr = L.gr[i];
     if (L.wk[i] || (gr !== 1 && gr !== 2)) continue;
-    const d = dVil(u, v); if (d < 10) continue;
+    const d = dVil(u, v); if (nearTown(u, v)) continue;
     const r = pr(); let k;
     if (d < SAFE) k = r < 0.65 ? 'deer' : 'boar';
     else k = gr === 1 ? (r < 0.4 ? 'deer' : r < 0.65 ? 'boar' : r < 0.88 ? 'wolf' : 'bear') : (r < 0.55 ? 'deer' : r < 0.85 ? 'wolf' : 'boar');
@@ -72,14 +75,14 @@ export function makeEncounters(THREE, root, o) {
   const camps = [];
   for (let n = 0; n < 6000 && camps.length < 3 + (seed % 3); n++) {
     const u = pr.int(4, RN - 5), v = pr.int(4, RN - 5), i = idx(u, v);
-    if (L.wk[i] || !(L.gr[i] === 1 || L.gr[i] === 2 || L.hill[i]) || L.gr[i] === 4 || dVil(u, v) < CAMP_FAR) continue;
+    if (L.wk[i] || !(L.gr[i] === 1 || L.gr[i] === 2 || L.hill[i]) || L.gr[i] === 4 || dVil(u, v) < CAMP_FAR || nearTown(u, v)) continue;
     if (camps.some(c => Math.hypot(c.u - u, c.v - v) < 40)) continue;
     camps.push({ u, v, found: 0, armed: 1, k: 'bandit', size: pr() < 0.5 ? pr.int(2, 3) : pr.int(5, 7), gone: 0 });
   }
   // wolves' dens and bears' lairs: small camps of beasts, far off in the woods and moor
   for (let n = 0, want = 3 + (seed % 2); n < 6000 && camps.filter(c => c.k !== 'bandit').length < want; n++) {
     const u = pr.int(4, RN - 5), v = pr.int(4, RN - 5), i = idx(u, v);
-    if (L.wk[i] || (L.gr[i] !== 1 && L.gr[i] !== 2) || dVil(u, v) < 45) continue;
+    if (L.wk[i] || (L.gr[i] !== 1 && L.gr[i] !== 2) || dVil(u, v) < 45 || nearTown(u, v)) continue;
     if (camps.some(c => Math.hypot(c.u - u, c.v - v) < 25)) continue;
     camps.push({ u, v, found: 0, armed: 1, k: L.gr[i] === 1 && pr() < 0.4 ? 'bear' : 'wolf', size: 2, gone: 0 });
   }
@@ -159,13 +162,13 @@ export function makeEncounters(THREE, root, o) {
       const K = KINDS[b.k], dx = b.tx - b.x, dy = b.ty - b.y, dd = Math.hypot(dx, dy), sp = K.pace * TILE * (b.calm > now ? 3 : 1);
       if (dd > 0.5) { const s = Math.min(dd, sp * dt), nx = b.x + dx / dd * s, ny = b.y + dy / dd * s;
         // a step onto water, crag or a building stops it there (it picks another way next); one already on such ground may walk off
-        if (shutBody(nx, ny, b.k) && !shutBody(b.x, b.y, b.k)) { b.tx = b.x; b.ty = b.y; b.walk = 0; }
+        if ((shutBody(nx, ny, b.k) || nearTown(toU(nx), toU(ny))) && !(shutBody(b.x, b.y, b.k) || nearTown(toU(b.x), toU(b.y)))) { b.tx = b.x; b.ty = b.y; b.walk = 0; }
         else { b.walk += dt; b.x = nx; b.y = ny; if (Math.abs(dx - dy) > 0.3) b.face = dx - dy > 0 ? 1 : -1; } }
-      else if (shutBody(b.x, b.y, b.k) && (b.x !== toX(b.hu) || b.y !== toX(b.hv))) { b.tx = toX(b.hu); b.ty = toX(b.hv); }   // stood on a house (one raised under it): off home
+      else if ((shutBody(b.x, b.y, b.k) || nearTown(toU(b.x), toU(b.y))) && (b.x !== toX(b.hu) || b.y !== toX(b.hv))) { b.tx = toX(b.hu); b.ty = toX(b.hv); }   // stood on a house (one raised under it): off home
       else if ((b.walk = 0, b.wait -= dt) <= 0) {
         b.wait = 3 + pr() * 6;
         const u = b.hu + pr.int(-6, 6), v = b.hv + pr.int(-6, 6);
-        if (u >= 0 && v >= 0 && u < RN && v < RN && dry(idx(u, v)) && !shutBody(toX(u), toX(v), b.k) && (KINDS[b.k].meat || dVil(u, v) >= SAFE)) { b.tx = toX(u); b.ty = toX(v); }
+        if (u >= 0 && v >= 0 && u < RN && v < RN && dry(idx(u, v)) && !nearTown(u, v) && !shutBody(toX(u), toX(v), b.k) && (KINDS[b.k].meat || dVil(u, v) >= SAFE)) { b.tx = toX(u); b.ty = toX(v); }
       }
       const bu = toU(b.x), bv = toU(b.y), vis = bu >= 0 && bv >= 0 && bu < RN && bv < RN && !!seen[idx(bu, bv)];
       b.m.visible = vis; b.m.shadow.visible = vis;
@@ -229,5 +232,5 @@ export function makeEncounters(THREE, root, o) {
     if (state.grain) { store.grain = (store.grain || 0) + state.grain; state.gaveGrain += state.grain; state.grain = 0; }
   }
   const onFalls = cb => { falls.push(cb); return () => { const i = falls.indexOf(cb); if (i >= 0) falls.splice(i, 1); }; };
-  return { update, pick, clear, dress, save, deliver, onFalls, setPurse, state, beasts, camps };
+  return { nearTown, update, pick, clear, dress, save, deliver, onFalls, setPurse, state, beasts, camps };
 }

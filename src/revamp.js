@@ -218,7 +218,10 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
     }
     return false;
   }
-  const enc = makeEncounters(THREE, root, { L, RN, OFF, TILE, idx, seed: g.seed * 31 + site, vil, man, wy, banner, getSim, saved: (saved && saved.enc) || {}, walkTo, vilSight: VILLAGE_SIGHT, blocked });
+  // the other villages on this land (region sites and spare sites), in its tiles: beasts keep away from them
+  const toU = (X, Y) => [(X - s.x - 0.5) * SCALE + HN / 2 + OFF - 0.5, (Y - s.y - 0.5) * SCALE + HN / 2 + OFF - 0.5];
+  const towns = [...(g.sites || []), ...(g.spare || [])].filter(t => t && t !== s).map(t => toU(t.x, t.y)).filter(([u, v]) => u > -20 && v > -20 && u < RN + 20 && v < RN + 20);
+  const enc = makeEncounters(THREE, root, { L, RN, OFF, TILE, idx, seed: g.seed * 31 + site, vil, man, wy, banner, getSim, saved: (saved && saved.enc) || {}, walkTo, vilSight: VILLAGE_SIGHT, blocked, towns });
   const treasury = enc.state;   // rv.treasury.meat, .grain: a view on the headman family's store once main.js links the tribe (linkTribe)
   let face = 1, row = 0, walkT = 0;
 
