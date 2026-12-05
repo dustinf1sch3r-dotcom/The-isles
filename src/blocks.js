@@ -382,7 +382,7 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
     if (!K.noDoor && K.wall >= 3) {
       let lx = -hL * 0.25, ly = hD;
       if (door) { const ddx = door[0] - x, ddy = door[1] - y; lx = c * ddx + s * ddy; ly = -s * ddx + c * ddy; }
-      const dh = K.style ? Math.min(5, eaveZ - 1.2) : Math.min(5, K.wall - 1.4), dw = 2.5, out = 0.12;   // the poor huts: the door kept under the eaves
+      const mud = K.style === 'mud', dh = mud ? Math.max(4, eaveZ - 0.4) : K.style ? Math.min(5, eaveZ - 1.2) : Math.min(5, K.wall - 1.4), dw = mud ? 3.5 : 2.5, out = 0.12;   // the poor huts: the door kept under the eaves
       let it;
       if (Math.abs(ly) / hD >= Math.abs(lx) / hL) {   // a long wall
         const sg = ly >= 0 ? 1 : -1, ax = Math.max(-hL + 2, Math.min(hL - 2, lx)), q = P(ax, sg * (hD + out), 0);
