@@ -1,4 +1,5 @@
 // All pixel art, drawn in code onto small canvases. Original art for The Isles.
+import { villagerCell } from './villagers.js';
 import * as THREE from 'three';
 import { TILE, N, SIZE, WATER, FOREST, HOUSE_SIZES, ART_AS } from './world.js';
 import { makeRng } from './rand.js';
@@ -2969,14 +2970,21 @@ const EMB_S = ['#3a1c10', '#7a3418', '#a8481e', '#c8582a', '#e08a3a', '#f0b860']
 // an outfit for the work (straw hat, leather apron, cap, spear), winter (hood and cloak) and rags.
 // Figures face right; the tool is in the front hand. Each has a thin dark edge and a soft shadow at the feet.
 export const FOLK_CELL = [10, 12];
-export const FOLK_FOOT = 2.5;     // world px from the cell's foot up to where the feet stand
+export const FOLK_FOOT = 0.75;     // world px from the cell's foot up to where the feet stand
 export const FOLK_FRAMES = 4;
 // hammer, scrape and loom bring their own block, hide or loom; the bare forms are for a workshop, where the anvil,
 // the drying frames and the loom are drawn already
-export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep', 'hammerBare', 'scrapeBare', 'loomBare', 'carry', 'sheepWalk'];
+// (2026-12-05: the villagers redrawn in villagers.js; walking also toward the view (F) and away (B); the bare forms are the same art)
+export const FOLK_POSES = ['walk', 'hoe', 'reap', 'axe', 'pick', 'hammer', 'scrape', 'loom', 'row', 'idle', 'child', 'sheep', 'carry', 'sheepWalk', 'walkF', 'walkB', 'childF', 'childB', 'carryF', 'carryB', 'idleF'];
+// loads carried home from work: a block of rows under the folk, one row a look and season (folkLoadRow), columns load x facing x frame
+export const FOLK_LOADS = ['sheaf', 'logs', 'stone', 'fish', 'bale', 'hides', 'yoke'];
+export const LOAD_FACES = ['side', 'front', 'back'];
 export const FOLK_LOOKS = 8;      // 0-4 grown folk in dyed wool, 5 an elder, 6-7 the band in hides
 export const FOLK_OUTFITS = ['plain', 'hat', 'apron', 'cap', 'spear'];
-export const FOLK_COLS = FOLK_POSES.length * FOLK_FRAMES, FOLK_ROWS = 2 * 2 * FOLK_OUTFITS.length * FOLK_LOOKS;
+const FOLK_MAIN = 2 * 2 * FOLK_OUTFITS.length * FOLK_LOOKS;
+export const FOLK_COLS = Math.max(FOLK_POSES.length, FOLK_LOADS.length * 3) * FOLK_FRAMES, FOLK_ROWS = FOLK_MAIN + 4 * FOLK_LOOKS;
+export const folkLoadRow = (look, winter, ragged) => FOLK_MAIN + ((ragged ? 2 : 0) + (winter ? 1 : 0)) * FOLK_LOOKS + look;
+export const folkLoadCol = (load, face, fr) => ((Math.max(0, FOLK_LOADS.indexOf(load)) * 3 + LOAD_FACES.indexOf(face)) * FOLK_FRAMES) + fr;
 export const folkRow = (look, outfit, winter, ragged) => (((ragged ? 2 : 0) + (winter ? 1 : 0)) * FOLK_OUTFITS.length + outfit) * FOLK_LOOKS + look;
 
 const FW = 40, FH = 48;            // a cell in fine pixels (RES 4); figures stand on a 32 x 40 frame set 4 in from the left, 2 down
@@ -3362,32 +3370,55 @@ function drawSheepFigure(fr, coat) {
   return px;
 }
 
+// a sheet row's villager: the look's dye and hair, the work's outfit, winter's hood and cloak, rags
+function villagerOf(look, outfit, winter, ragged) {
+  const L = LOOKS[look], band = look >= 6;
+  const rag = c => ragged ? mixHex(c, RAGGED, 0.5) : c;
+  const [dye, trim] = winter && !ragged ? L.wdye : L.dye;
+  const O = { tunic: rag(dye), belt: rag(shadeHex(trim, -30)), hose: rag(winter ? shadeHex(L.hose, -12) : L.hose) };
+  if (band) { O.hide = 1; O.tunic = rag(dye); if (!winter) O.bare = 1; }
+  if (outfit === 1) O.hat = 'straw';
+  if (outfit === 2) O.apron = LEATHER;
+  if (outfit === 3) O.cap = CAP;
+  if (outfit === 4) { O.hide = 1; O.bare = !winter; O.spear = 1; }
+  if (winter && !ragged) { O.cloak = L.cloak; O.hood = 1; O.hoodC = shadeHex(L.cloak, 6); }
+  return { kind: L.elder ? 'elder' : L.kirtle ? 'woman' : 'man', O, dress: rag(dye), hairC: L.hair, hunter: outfit === 4 };
+}
+const FACE_OF = { walk: ['walk', 'side'], walkF: ['walk', 'front'], walkB: ['walk', 'back'], child: ['walk', 'side'], childF: ['walk', 'front'], childB: ['walk', 'back'],
+  carry: ['carry', 'side'], carryF: ['carry', 'front'], carryB: ['carry', 'back'], idle: ['idle', 'side'], idleF: ['idle', 'front'] };
 export function drawFolkSheet() {
   const cwF = FW, chF = FH, W = FOLK_COLS * cwF, Hh = FOLK_ROWS * chF;
   const [c, g] = canvas(W / RES, Hh / RES);
   const img = g.createImageData(W, Hh), D = img.data;
   const cache = new Map(), RGB = h => { let v = cache.get(h); if (!v) cache.set(h, v = rgb(h)); return v; };
-  const blit = (px, ox, oy) => {
+  const blit = (px, ox, oy, shade) => {
     const at = (x, y) => x >= 0 && y >= 0 && x < cwF && y < chF && px[y * cwF + x];
     for (let y = 0; y < chF; y++) for (let x = 0; x < cwF; x++) {
       const k = px[y * cwF + x]; if (!k) continue;
       const v = RGB(k), o = ((oy + y) * W + ox + x) * 4;
       let m = 1, add = 0;
-      if (!at(x, y + 1)) m *= 0.8; else if (!at(x + 1, y)) m *= 0.9;
-      if (!at(x, y - 1)) add = 8;
+      if (shade) { if (!at(x, y + 1)) m *= 0.8; else if (!at(x + 1, y)) m *= 0.9; if (!at(x, y - 1)) add = 8; }
       D[o] = Math.min(255, v[0] * m + add); D[o + 1] = Math.min(255, v[1] * m + add); D[o + 2] = Math.min(255, v[2] * m + add * 0.7); D[o + 3] = 255;
     }
   };
-  for (let row = 0; row < FOLK_ROWS; row++) {
+  const fig = (v, pose, fr, face, load) => villagerCell({ kind: v.kind, O: v.O, dress: v.dress, hairC: v.hairC, hunter: v.hunter, pose, fr, face, load });
+  for (let row = 0; row < FOLK_MAIN; row++) {
     const look = row % FOLK_LOOKS, outfit = Math.floor(row / FOLK_LOOKS) % FOLK_OUTFITS.length, wr = Math.floor(row / (FOLK_LOOKS * FOLK_OUTFITS.length));
-    const winter = wr % 2 === 1, ragged = wr >= 2;
+    const v = villagerOf(look, outfit, wr % 2 === 1, wr >= 2);
     FOLK_POSES.forEach((pose, p) => {
       for (let fr = 0; fr < FOLK_FRAMES; fr++) {
         const ox = (p * FOLK_FRAMES + fr) * cwF, oy = row * chF;
-        if (pose === 'sheep' || pose === 'sheepWalk') { blit(drawSheepFigure(fr + (pose === 'sheepWalk' ? 4 : 0), look % SHEEP_COATS), ox, oy); continue; }
-        blit(drawFolkFigure(pose, fr, look, outfit, winter, ragged), ox, oy);
+        if (pose === 'sheep' || pose === 'sheepWalk') { blit(drawSheepFigure(fr + (pose === 'sheepWalk' ? 4 : 0), look % SHEEP_COATS), ox, oy, true); continue; }
+        const fc = FACE_OF[pose], child = pose.startsWith('child');
+        const w = child ? { ...v, kind: 'child' } : v;
+        blit(fig(w, fc ? fc[0] : pose, fr, fc ? fc[1] : 'side', fc && fc[0] === 'carry' ? 'pack' : null), ox, oy);
       }
     });
+  }
+  for (let r = 0; r < 4 * FOLK_LOOKS; r++) {
+    const look = r % FOLK_LOOKS, wr = Math.floor(r / FOLK_LOOKS), v = villagerOf(look, 0, wr % 2 === 1, wr >= 2);
+    FOLK_LOADS.forEach((ld, li) => LOAD_FACES.forEach((face, fi) => { for (let fr = 0; fr < FOLK_FRAMES; fr++)
+      blit(fig(ld === 'yoke' && v.kind === 'man' && look < 5 ? { ...v, kind: 'woman' } : v, 'carry', fr, face, ld), ((li * 3 + fi) * FOLK_FRAMES + fr) * cwF, (FOLK_MAIN + r) * chF); }));
   }
   g.putImageData(img, 0, 0);
   return c;
