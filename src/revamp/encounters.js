@@ -69,15 +69,19 @@ export function makeEncounters(THREE, root, o) {
   const room = (u, v, k) => u >= 0 && v >= 0 && u < RN && v < RN && dry(idx(u, v)) && !nearTown(u, v) && !shutBody(toX(u), toX(v), k);
   const beast = (k, u, v, lead) => { const b = { k, hu: u, hv: v, x: toX(u), y: toX(v), tx: toX(u), ty: toX(v), dead: 0, calm: 0, face: 1, wait: pr() * 5, walk: 0, lead };
     beasts.push(b); return b; };
-  for (let n = 0; n < 8000 && beasts.length < 140; n++) {
+  // Dustin 2026-12-05: twice the deer (DEER_MAX), the rest as before (OTHER_MAX)
+  const DEER_MAX = 130, OTHER_MAX = 75, isDeer = b => b.k === 'deer' || b.k === 'hind' || b.k === 'fawn';
+  let nDeer = 0, nOther = 0; const count = () => { nDeer = beasts.filter(isDeer).length; nOther = beasts.length - nDeer; };
+  for (let n = 0; n < 16000 && (nDeer < DEER_MAX || nOther < OTHER_MAX); n++, count()) {
     const u = pr.int(0, RN - 1), v = pr.int(0, RN - 1), i = idx(u, v), gr = L.gr[i];
     if (L.wk[i] || (gr !== 1 && gr !== 2)) continue;
     const d = dVil(u, v); if (nearTown(u, v)) continue;
     const r = pr(); let k;
     if (d < SAFE) k = r < 0.65 ? 'deer' : 'boar';
     else k = gr === 1 ? (r < 0.4 ? 'deer' : r < 0.65 ? 'boar' : r < 0.88 ? 'wolf' : 'bear') : (r < 0.55 ? 'deer' : r < 0.85 ? 'wolf' : 'boar');
+    if (k === 'deer' ? nDeer >= DEER_MAX : nOther >= OTHER_MAX) continue;
     if (k === 'wolf' || k === 'bear') { beast(k, u, v, null); continue; }
-    if (pr() > (k === 'deer' ? 1 / 9 : 1 / 3)) continue;
+    if (pr() > (k === 'deer' ? 2 / 9 : 1 / 3)) continue;
     if (!room(u, v, k === 'deer' ? 'hind' : k)) continue;
     let kinds;
     if (k === 'boar') kinds = new Array(pr.int(2, 4)).fill('boar');

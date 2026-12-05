@@ -87,6 +87,10 @@ function deer(P, fr, ox, oy, o = {}) {   // red deer stag: slim, light long legs
   for (let y = 13; y <= 16; y++) { P.set(ox + 11, oy + y, y < 15 ? '#3a2616' : '#e8dcc8'); P.set(ox + 12, oy + y, y < 15 ? '#4a3220' : '#d8ccb4'); }   // short tail, white under
   P.set(ox + 46, oy + 5, '#120a06'); P.set(ox + 51, oy + 9, '#1a100a');   // eye, nose
   P.ell(ox + 40.5, oy + 4, 2.2, 1.1, sh(coat, -10));                       // ear
+  if (o.antlers === false) {   // a hind's big upright ears, the far one darker, the inner pale
+    P.poly([[ox + 40, oy + 5], [ox + 42.5, oy + 5], [ox + 40.5, oy - 2]], sh(coat, -22));
+    P.poly([[ox + 42, oy + 5], [ox + 45, oy + 5], [ox + 44, oy - 2.5]], coat); P.set(ox + 43.5, oy + 2, '#e8d8c0'); P.set(ox + 43.6, oy + 1, '#e8d8c0');
+  }
   if (o.antlers !== false) { const A = '#d8c8a4', a = (ax, ay, bx, by) => P.line(ox + ax, oy + ay + 2, ox + bx, oy + by + 2, 1, A);
   a(43, 1, 42, -5); a(42, -5, 40, -11); a(40, -11, 38, -15); a(43, -3, 47, -6); a(41, -8, 45, -12); a(40, -11, 42, -16); a(38, -15, 36, -17);
   a(45, 1, 48, -4); a(48, -4, 50, -9); a(49, -6, 52, -8); a(50, -9, 51, -13); }
