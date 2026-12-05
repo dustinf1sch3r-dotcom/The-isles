@@ -40,6 +40,14 @@ export function makeSatViews(ctx) {
 
   function makeView(s) {
     const land = rv.satLand(s.u, s.v), world = generateWorld(ctx.seed * 7919 + s.id * 104729 + s.u * 31 + s.v, land);
+    // no main roads at a new village (Dustin 2026-12-05): only a dirt track out toward home, as far as the village's round
+    {
+      const [ox0, oy0] = rv.dataOf(land.origin.u, land.origin.v), cx = world.village.x, cy = world.village.y;
+      const toHome = Math.atan2(48 * 16 - oy0 - cy, 48 * 16 - ox0 - cx), off = r => Math.abs(((r.ang - toHome + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+      const mains = world.roads.filter(r => r.kind === 'road' && r.ang != null), keep = mains.reduce((b, r) => (!b || off(r) < off(b) ? r : b), null);
+      world.roads = world.roads.filter(r => r.kind !== 'road');
+      if (keep) world.roads.push({ kind: 'path', w: 4, pts: keep.pts.filter(([x, y]) => Math.hypot(x - cx, y - cy) <= 19 * 16) });
+    }
     const sim = newSim(ctx.seed + s.id, world, 'farm', { revamp: true });
     const st = sim.settlements[0];
     const allPlots = st.plots.slice();
