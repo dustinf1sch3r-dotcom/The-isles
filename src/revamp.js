@@ -10,7 +10,7 @@ import { landLimitsGrid } from './revamp/land.js';
 import { SCALE, WK } from './homeland.js';
 import { WATER, FOREST } from './world.js';
 import { makeEncounters } from './revamp/encounters.js';
-import { landCost, findPath as findPathGrid, satRoute, roadLook } from './revamp/roads.js';
+import { landCost, findPath as findPathGrid, satRoute, roadLook, roadLevel } from './revamp/roads.js';
 import { drawWays } from './art.js';
 
 export const RN = 384;              // revamp tiles a side
@@ -421,5 +421,50 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
     for (const [id, r] of roadMeshes) if (!live.has(id)) { dropRoad(r); roadMeshes.delete(id); }
   }
 
-  return { satRoad, setRoads, roads: roadMeshes, placeCheck, placeHere, landAt, freeSpot, manTile, satLand, dataOf, setOutposts, satDays: days, fogAt, headman, onHeadmanFalls, linkTribe, deliver, update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
+  // --- the roads drawn as a map when zoomed out (cam.scale under OVER_AT): home's main roads, the roads out to our
+  // satellites by their wear and each satellite's track, as one ribbon in the dirt's colour with a darker edge, at least
+  // a few screen px wide whatever the zoom, so they read end to end; faded where the land is not explored
+  const OVER_AT = 0.3, lin = c => c.map(v => Math.pow(v, 2.2)), OVER_FILL = lin([0.66, 0.55, 0.38]), OVER_EDGE = lin([0.27, 0.2, 0.13]);
+  const overMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+  const overMesh = new THREE.Mesh(new THREE.BufferGeometry(), overMat); overMesh.renderOrder = 6.5; overMesh.frustumCulled = false; overMesh.visible = false; root.add(overMesh);
+  let overKey = '';
+  const seenA = (x, y) => { const [u, v] = tileOf(x, y); return u >= 0 && v >= 0 && u < RN && v < RN && explored[idx(u, v)] ? 1 : 0.15; };
+  // lines [{pts (data px), w (data px, half width), rank 0 road / 1 track}], drawn edge first then fill, roads over tracks
+  function ribbons(lines) {
+    const pos = [], col = [];
+    const quad = (a, b, c, d, ca, cb, cc, cd) => { for (const [p, q] of [[a, ca], [b, cb], [c, cc], [a, ca], [c, cc], [d, cd]]) { pos.push(p[0], wy(p[1]), 0); col.push(...q); } };
+    const disc = (p, r, c) => { const n = 10; for (let i = 0; i < n; i++) { const a0 = i / n * 2 * Math.PI, a1 = (i + 1) / n * 2 * Math.PI;
+      for (const q of [p, [p[0] + Math.cos(a0) * r, p[1] + Math.sin(a0) * r], [p[0] + Math.cos(a1) * r, p[1] + Math.sin(a1) * r]]) { pos.push(q[0], wy(q[1]), 0); col.push(...c); } } };
+    const pass = (l, w, rgb) => {
+      const P = l.pts, A = P.map(p => [...rgb, seenA(p[0], p[1])]);
+      for (let i = 1; i < P.length; i++) {
+        const a = P[i - 1], b = P[i], dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy); if (d < 1e-6) continue;
+        const nx = -dy / d * w, ny = dx / d * w;
+        quad([a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny], A[i - 1], A[i], A[i], A[i - 1]);
+        disc(b, w, A[i]);   // round joins, so bends and the meeting of two lines leave no gap
+      }
+      disc(P[0], w, A[0]);
+    };
+    const order = lines.slice().sort((a, b) => b.rank - a.rank);
+    for (const l of order) pass(l, l.w + l.edge, OVER_EDGE);
+    for (const l of order) pass(l, l.w, OVER_FILL);
+    return [pos, col];
+  }
+  // each frame (main.js): scale is cam.scale, ppd screen px a data px across the ground; tracks [[x, y]] the satellites' own
+  function setOverview(sats, tracks, scale, ppd) {
+    const show = scale < OVER_AT; overMesh.visible = show; if (!show) return;
+    const lines = [], k = 1 / Math.max(1e-6, ppd);
+    const add = (pts, px, rank) => { if (pts && pts.length > 1) lines.push({ pts, w: px / 2 * k, edge: Math.max(0.7, px / 3) * k, rank }); };
+    for (const r of world.roads) if (r.kind === 'road') add(r.pts, 3.5, 0);
+    for (const s of sats) if (!s.gone && s.road) { const l = roadLevel(s.trod); add(s.road, l >= 2 ? 3.5 : 3, l >= 2 ? 0 : 1); }
+    for (const t of tracks) add(t, 2, 1);
+    let n = 0; for (const l of lines) for (const p of l.pts) n += seenA(p[0], p[1]) === 1 ? 1 : 0;
+    const key = scale.toFixed(5) + ':' + lines.map(l => l.pts.length + '/' + l.rank).join(',') + ':' + n;
+    if (key === overKey) return; overKey = key;
+    const [pos, col] = ribbons(lines), g2 = new THREE.BufferGeometry();
+    g2.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g2.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+    overMesh.geometry.dispose(); overMesh.geometry = g2;
+  }
+
+  return { satRoad, setRoads, setOverview, roads: roadMeshes, placeCheck, placeHere, landAt, freeSpot, manTile, satLand, dataOf, setOutposts, satDays: days, fogAt, headman, onHeadmanFalls, linkTribe, deliver, update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
 }

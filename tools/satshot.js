@@ -148,6 +148,19 @@ const fail = m => { console.log('FAIL', m); process.exitCode = 1; };
   await page.evaluate(() => { const s = window.__tribe.state.satellites[0], v = window.__satViews.views.get(s.id), t = v.trackLine; const e = t[t.length - 1]; window.__isles.centre(e[0] + v.ox, e[1] + v.oy); });
   await page.waitForTimeout(3000);
   await page.screenshot({ path: path.join(out, 'road-close.png') });
+  // the farther step: M only, then home dragged to the middle as a player would, so the road out to the village shows whole
+  await page.keyboard.press('m'); await page.waitForTimeout(2000);
+  for (let k = 0; k < 3; k++) {
+    const [hx, hy] = await page.evaluate(() => window.__isles.dataScreen(768, 768));
+    const fx = canvasBox.x + hx, fy = canvasBox.y + hy, tx = canvasBox.x + canvasBox.w / 2, ty = canvasBox.y + canvasBox.h / 2;
+    if (Math.hypot(fx - tx, fy - ty) < 30) break;
+    const sx = Math.max(canvasBox.x + 20, Math.min(canvasBox.x + canvasBox.w - 20, fx)), sy = Math.max(canvasBox.y + 60, Math.min(canvasBox.y + canvasBox.h - 40, fy));
+    await page.mouse.move(sx, sy); await page.mouse.down(); await page.mouse.move(sx + (tx - fx) / 2, sy + (ty - fy) / 2, { steps: 10 }); await page.mouse.move(sx + tx - fx, sy + ty - fy, { steps: 10 }); await page.mouse.up();
+    await page.waitForTimeout(800);
+  }
+  await page.waitForTimeout(2000);
+  console.log('far zoom', await page.evaluate(() => window.__isles.zoom()));
+  await page.screenshot({ path: path.join(out, 'road-far.png') });
   console.log(errs.length ? 'console errors:\n' + errs.join('\n') : 'no console errors');
   if (errs.length) process.exitCode = 1;
   await browser.close();

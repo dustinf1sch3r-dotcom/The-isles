@@ -1700,6 +1700,10 @@ function frame() {
       if (r.changed) { satBlocks = r.blocks; satSmoke = r.smoke; if (blocks) blocks.set([...homeBlocks, ...workBlocks, ...satBlocks]); }
       rv.setRoads(satsOf(tribeOn.state));   // the roads out to them, worn by the porters, and the porters on them
     }
+    // zoomed out, every road drawn as a map line (home's, the roads out and the satellites' tracks)
+    { const sats = tribeOn ? satsOf(tribeOn.state) : [], tracks = [];
+      for (const s of sats) { const v = satViews && satViews.views.get(s.id); if (v && v.trackLine) tracks.push(v.trackLine.map(([x, y]) => [x + v.ox, y + v.oy])); }
+      rv.setOverview(sats, tracks, ISO ? cam.scale : 1, ISO_A * cam.scale * 0.6); }
     // a wound (or its healing) is saved at once, so a reload can't undo it
     { const wk = (rv.treasury.wounded ? 1 : 0) + ':' + rv.headman.heirs; if (wk !== rvWoundKey) { if (rvWoundKey !== null) saveSim(); rvWoundKey = wk; } } if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }
   markLay.mesh.visible = marksShown() && markLay.any;
