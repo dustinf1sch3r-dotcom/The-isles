@@ -130,7 +130,8 @@ function load(P, kind, face, x, y, layer) {
 // one figure. o: { kind 'man'|'woman'|'child'|'elder', outfit, dress, skin, hair, face, pose, fr, load }
 export function villagerCell(o) {
   const P = painter(), { set, ell, poly, limb } = P;
-  const O = OUTFITS[o.outfit] || OUTFITS.farmer, skin = SKINS[o.skin || 0], hair = o.kind === 'elder' ? '#c8c0b4' : HAIRS[o.hair || 0];
+  const O = o.O || OUTFITS[o.outfit] || OUTFITS.farmer, skin = SKINS[o.skin || 0], hair = o.kind === 'elder' ? '#c8c0b4' : o.hairC || HAIRS[o.hair || 0];
+  const spear = O.spear || o.outfit === 'hunter', crook = o.outfit === 'herder';
   const woman = o.kind === 'woman', child = o.kind === 'child', elder = o.kind === 'elder';
   const pose = o.pose || 'walk', fr = o.fr || 0, W = WORK[pose] && WORK[pose][fr];
   const face = W ? 'side' : (o.face || 'front'), S = face === 'side', B = face === 'back';
@@ -210,11 +211,11 @@ export function villagerCell(o) {
     if (elder && !hood) ell(hd[0] + (S ? 1.5 : 0), hd[1] + 3.2, S ? 2.2 : 3, 2.2, '#d8d2c6');
   }
   // an elder's stick, a herder's crook, a hunter's spear, when walking or standing
-  if (!W && !ld && (elder || o.outfit === 'herder' || o.outfit === 'hunter')) {
-    const hx = S ? cx - sw * 0.9 + lean : cx + 7.5 * (B ? -1 : 1), top = o.outfit === 'hunter' ? 8 : 18;
+  if (!W && !ld && (elder || crook || spear)) {
+    const hx = S ? cx - sw * 0.9 + lean : cx + 7.5 * (B ? -1 : 1), top = spear ? 8 : 18;
     limb(X(hx), Y(top + bob), X(hx), Y(44), 2 * k, '#7a5634');
-    if (o.outfit === 'herder') for (let a = 0; a < 6; a++) set(X(hx) + 1.5 - Math.cos(a / 5 * Math.PI) * 1.8, Y(top + bob) - Math.sin(a / 5 * Math.PI) * 2.2, '#7a5634');
-    if (o.outfit === 'hunter') poly([[X(hx) - 1, Y(top)], [X(hx) + 2, Y(top)], [X(hx) + 0.5, Y(top - 6)]], '#c8ccd0', false);
+    if (crook) for (let a = 0; a < 6; a++) set(X(hx) + 1.5 - Math.cos(a / 5 * Math.PI) * 1.8, Y(top + bob) - Math.sin(a / 5 * Math.PI) * 2.2, '#7a5634');
+    if (spear) poly([[X(hx) - 1, Y(top)], [X(hx) + 2, Y(top)], [X(hx) + 0.5, Y(top - 6)]], '#c8ccd0', false);
   }
   // the dark rim
   const px = P.px, out = px.slice();

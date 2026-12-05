@@ -1,6 +1,6 @@
 // Little folk at work, seen only close up. Purely for show: the settlement is counted in the sim;
 // these figures follow its share of hands (about one hand to a figure) to the fields, works and shops.
-import { RES, drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_FRAMES, FOLK_COLS, FOLK_ROWS, FOLK_LOOKS, FOLK_FOOT, folkRow, toTexture, waymarkAt, drawBoat, sizeOf } from './art.js';
+import { RES, drawFolkSheet, FOLK_CELL, FOLK_POSES, FOLK_FRAMES, FOLK_COLS, FOLK_ROWS, FOLK_LOOKS, FOLK_FOOT, folkRow, folkLoadRow, folkLoadCol, toTexture, waymarkAt, drawBoat, sizeOf } from './art.js';
 import { SIZE, WATER, FOREST, HOUSE_SIZES } from './world.js';
 import { buildingBox, boxOf, offBox, pivotOf } from './tracks.js';
 import { snapTurn } from './blocks.js';
@@ -16,6 +16,18 @@ const COMMUTE = new Set(['field', 'wood', 'quarry', 'claypit', 'mine', 'tannery'
 // (Dustin 2026-12-02); rows are folkRow(coat, 0)
 const sheepRow = (n, season) => { const h = hash(n, 31); return folkRow(h < 0.1 ? 2 : h < 0.27 ? 1 : 0, 0, false, false); };
 const POSE = Object.fromEntries(FOLK_POSES.map((p, i) => [p, i * FOLK_FRAMES]));
+POSE.hammerBare = POSE.hammer; POSE.scrapeBare = POSE.scrape; POSE.loomBare = POSE.loom;  // the new folk bring no props of their own
+// a walker's facing from where they went this frame: toward the view (F), away (B) or across (side), with a little hold
+// so a slant walker doesn't flicker; iso: screen across is x - y, down the screen x + y
+function headingOf(f, dx, dy, iso) {
+  const a = iso ? dx - dy : dx, b = iso ? (dx + dy) * 0.5 : dy;
+  if (Math.abs(a) + Math.abs(b) < 1e-4) return f.hd || 'S';
+  const k = f.hd === 'S' ? 1.4 : 0.8;
+  return f.hd = Math.abs(b) > Math.abs(a) * k ? (b > 0 ? 'F' : 'B') : 'S';
+}
+// what a worker carries home from the work, by the job and the pose at it
+const loadOf = (f, season) => f.job === 'field' ? (season >= 1 && season <= 2 ? 'sheaf' : null) : f.job === 'wood' ? (f.pose === 'axe' ? 'logs' : f.pose === 'pick' ? 'stone' : null)
+  : f.job === 'fish' ? 'fish' : f.job === 'hunt' ? 'hides' : f.job === 'build' ? 'logs' : null;
 // what each work wears: a straw hat in the fields, a leather apron at the forge and the tannery, a cap at the boats, a spear for the hunt
 const OUTFIT = { field: 1, smithy: 2, tannery: 2, fish: 3, hunt: 4 };
 const STEP = [1, 2, 3, 0]; // the walk: one foot out, passing, the other out, passing
@@ -219,7 +231,9 @@ export function makeFolk(THREE, scene, world, opts = {}) {
 
   // --- the mesh: one instanced quad per figure or sheep, its cell picked per instance ---
   const [cw, ch] = FOLK_CELL, MAX = CAP + SHEEP + 90; // room besides for those walking home when their work ends
-  const geo = new THREE.PlaneGeometry(cw, ch).translate(0, ch / 2 - FOLK_FOOT, 0); // feet at the origin
+  // drawn at the headman's scale (revamp.js HS 0.75), so a fine px of a villager is a fine px of his (2026-12-05)
+  const FS = 0.75;
+  const geo = new THREE.PlaneGeometry(cw * FS, ch * FS).translate(0, (ch / 2 - FOLK_FOOT) * FS, 0); // feet at the origin
   const cell = new Float32Array(MAX * 2);
   const cellAttr = new THREE.InstancedBufferAttribute(cell, 2);
   cellAttr.setUsage(THREE.DynamicDrawUsage);
@@ -723,7 +737,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
     const n = figs.length;
     for (let i = 0; i < n; i++) {
       const f = figs[i];
-      let x = f.x, y = f.y, face = f.face, moving = false, indoors = false;
+      let x = f.x, y = f.y, face = f.face, moving = false, indoors = false, homeward = false;
       const e = t - f.t0;
       if (f.trip || f.sail != null) {
         // out over the first half of the season, back over the second, again each season's worth of time
@@ -746,7 +760,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         // the day's round: at the work, the walk home, a while about the door, the walk back
         const Lt = f.loop.len / WALK, C = AT_WORK + 2 * Lt + AT_HOME, tau = (t - f.loopT0) % C;
         if (tau < AT_WORK) { /* at work */ }
-        else if (tau < AT_WORK + Lt) { along(f.loop.path, (tau - AT_WORK) * WALK, true); x = A[0]; y = A[1]; face = A[2]; moving = true; }
+        else if (tau < AT_WORK + Lt) { along(f.loop.path, (tau - AT_WORK) * WALK, true); x = A[0]; y = A[1]; face = A[2]; moving = true; homeward = true; }
         else if (tau < AT_WORK + Lt + AT_HOME) { x = f.loop.path[0][0]; y = f.loop.path[0][1]; indoors = true; }
         else { along(f.loop.path, (tau - AT_WORK - Lt - AT_HOME) * WALK, false); x = A[0]; y = A[1]; face = A[2]; moving = true; }
       } else if (f.wander) {
@@ -754,9 +768,12 @@ export function makeFolk(THREE, scene, world, opts = {}) {
         const P = f.wander.P || (f.wander.far ? 16 : f.wander.slow ? 9 : 7), tau = Math.max(0, t - f.wander.t0), kk = Math.floor(tau / P), within = tau - kk * P;
         const a0 = wanderPoint(f, kk - 1), ax = a0[0], ay = a0[1];
         const b = wanderPoint(f, kk);
-        const bx = b[0], by = b[1], sp = f.wander.slow ? AMBLE * 0.6 : f.wander.far ? WALK : AMBLE;
+        let bx = b[0], by = b[1]; const sp = f.wander.slow ? AMBLE * 0.6 : f.wander.far ? WALK : AMBLE;
         // never across the water: where the straight way would wet their feet, they go round by the middle
         const cx = f.wander.cx, cy = f.wander.cy, round = f.wander.rk === kk ? f.wander.rr : (f.wander.rk = kk, f.wander.rr = !clearLine(ax, ay, bx, by) && clearLine(ax, ay, cx, cy));
+        // no way round either (a house between): they stay where they are this turn rather than walk over a roof
+        if (!round && f.wander.rk === kk && !clearLine(ax, ay, bx, by)) { bx = ax; by = ay; }
+        else if (round && !clearLine(cx, cy, bx, by)) { bx = cx; by = cy; }
         const L1 = round ? Math.hypot(cx - ax, cy - ay) : 0, L = L1 + Math.hypot(bx - (round ? cx : ax), by - (round ? cy : ay));
         const d = within * Math.max(sp, L / (P * 0.8)); // a long way is walked briskly, so no one is cut short at the turn
         if (round && d < L1) { const u = L1 ? d / L1 : 1; x = ax + (cx - ax) * u; y = ay + (cy - ay) * u; face = cx >= ax ? 1 : -1; }
@@ -773,8 +790,21 @@ export function makeFolk(THREE, scene, world, opts = {}) {
       posX[i] = x; posY[i] = y;
       // no one ever goes out of sight: those at home stand about their door until there is work again
       if ((indoors || (f.gone && t >= f.t0 + f.len / WALK)) && f.pose !== 'sheep') col = POSE.idle;
+      if (f.job !== 'fish' && !f.boat && f.sail == null && block[cellOf(x, y)] === 1 && !wet(x, y)) {
+        const c = openCell(x, y); if (c >= 0) { x = posX[i] = (c % G) * 4 + 2; y = posY[i] = ((c / G) | 0) * 4 + 2; }
+      }
+      let row = f.row;
+      if (f.pose !== 'sheep' && !f.boat) {
+        const hd = moving ? headingOf(f, x - (f.lx ?? x), y - (f.ly ?? y), ISO) : (f.hd = 'S');
+        const fc = hd === 'F' ? 'front' : hd === 'B' ? 'back' : 'side';
+        const ld = homeward && moving ? loadOf(f, sim.season) : null;
+        if (ld) { row = folkLoadRow(f.row % FOLK_LOOKS, Math.floor(f.row / (FOLK_LOOKS * 5)) % 2 === 1, Math.floor(f.row / (FOLK_LOOKS * 10)) >= 1); col = folkLoadCol(ld, fc, col % FOLK_FRAMES); }
+        else if (hd !== 'S' && moving) { const base = col - (col % FOLK_FRAMES); const p = base === POSE.child ? 'child' : base === POSE.carry ? 'carry' : 'walk'; col = POSE[p + hd] + (col % FOLK_FRAMES); }
+        if (hd !== 'S' && moving) face = 1;
+      }
+      f.lx = x; f.ly = y;
       f.col = col;
-      faceAt[i] = face; colAt[i] = col; rowAt[i] = f.row;
+      faceAt[i] = face; colAt[i] = col; rowAt[i] = row;
     }
     // they share one depth test without writing depth, so overlapping figures show in the order drawn:
     // farthest first (in iso the view looks from the south-east, so farther is less x + y; flat, less y)
@@ -798,6 +828,7 @@ export function makeFolk(THREE, scene, world, opts = {}) {
 
   function stats(withPos) {
     if (withPos === 3) return boxes.map(b => ({ ...b }));
+    if (withPos === 4) { const on = []; for (let i = 0; i < figs.length; i++) { if (figs[i].job === 'fish') continue; const c = cellOf(posX[i], posY[i]); if (c >= 0 && block[c] === 1 && !wet(posX[i], posY[i]) && !figs[i].boat && figs[i].sail == null) on.push([figs[i].job, Math.round(posX[i]), Math.round(posY[i])]); } return on; }  // folk on a roof (checks)
     if (withPos === 2) return figs.map(f => [f.key, !!f.carried, !!f.path, !!f.fromDoor, Math.round(f.x), Math.round(f.y), f.wander ? [Math.round(f.wander.sx), Math.round(f.wander.sy), +(f.wander.t0||0).toFixed(1)] : null, +(f.t0||0).toFixed(1)]);
     if (withPos) return { n: figs.length, pos: figs.map((f, i) => [Math.round(posX[i]), Math.round(posY[i]), faceAt[i] === 0 ? 1 : 0, f.key || ('g' + i), f.col, f.job]) };
     return { rebuildMs, routes, noWay, shown: shown && mesh.visible, count: figs.filter(f => f.job !== 'sheep' && !f.gone).length, byJob: { ...byJob }, at: figs.filter(f => f.job !== 'sheep' && !f.gone).map(f => [f.job, Math.round(f.x), Math.round(f.y)]) };
