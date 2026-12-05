@@ -380,15 +380,15 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
     b.face([P(hL + o, 0, top), P(-hL - o, 0, top), P(-hL - o, -hD - o, eaveZ), P(hL + o, -hD - o, eaveZ)], [[0, 0], [1, 0], [1, 1], [0, 1]], K.roofB, N3(0, -K.rise, hD));
     // the door: where the way comes in (door: a data point on or past the wall), else the front's middle-left
     if (!K.noDoor && K.wall >= 3) {
-      let lx = -hL * 0.25, ly = hD;
+      let lx = 0, ly = hD;   // Dustin 2026-12-05: the door in the middle of its wall
       if (door) { const ddx = door[0] - x, ddy = door[1] - y; lx = c * ddx + s * ddy; ly = -s * ddx + c * ddy; }
       const mud = K.style === 'mud', dh = mud ? Math.max(4, eaveZ - 0.4) : K.style ? Math.min(5, eaveZ - 1.2) : Math.min(5, K.wall - 1.4), dw = mud ? 3.5 : 2.5, out = 0.12;   // the poor huts: the door kept under the eaves
       let it;
       if (Math.abs(ly) / hD >= Math.abs(lx) / hL) {   // a long wall
-        const sg = ly >= 0 ? 1 : -1, ax = Math.max(-hL + 2, Math.min(hL - 2, lx)), q = P(ax, sg * (hD + out), 0);
+        const sg = ly >= 0 ? 1 : -1, ax = 0, q = P(ax, sg * (hD + out), 0);
         it = { x: q[0], y: wyInv(q[1]), rot: sg > 0 ? rot : rot + Math.PI };
       } else {                                           // a gable end
-        const sg = lx >= 0 ? 1 : -1, ay = Math.max(-hD + 1.8, Math.min(hD - 1.8, ly)), q = P(sg * (hL + out), ay, 0);
+        const sg = lx >= 0 ? 1 : -1, ay = 0, q = P(sg * (hL + out), ay, 0);
         it = { x: q[0], y: wyInv(q[1]), rot: rot + sg * Math.PI / 2 };
       }
       addCard(b, { ...it, W: dw, H: dh, z0: z0, key: 'door', paint: paintDoorCard, shadow: false });
