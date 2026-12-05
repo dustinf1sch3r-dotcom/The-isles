@@ -144,6 +144,15 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   then not saved in sim.revamp, only in isles2.tribe), sets `rv.headman.name` from the family head, and on a fall calls families.js
   `headmanFalls` (the family heir by `headDies`; an emptied household passes to the biggest family of his clan, else the tribe), whose
   { name, rel } names the heir in the banner. The top bar 'Headman's store' reads `rv.treasury`.
+- Health and fighting (Dustin 2026-12-05): encounters.js `MAX_HP` 10 for the headman; KINDS hp deer 4, boar 6, wolf 5, bear 14, hit 0/2/2/4.
+  A wolf or bear within BITE_R sets on him (`foe`); a right-clicked beast is fought once within REACH. A blow each way every BLOW 1 s
+  (base +-1 one time in four; his by kit, theirs less his armour), a deer runs instead, walking LEAVE 4 tiles off breaks it. Kills give meat
+  (deer, boar) or hides (wolf 2, bear 4) to his family store. At 0 he falls (heir); under half he goes at half pace; heals 1 a game day at
+  home, a sixth abroad (`o.days`, from the clock's speed, none paused). Bandits and dens hurt him by the same harm. Bars over him and hurt beasts,
+  a short lunge for each blow (`man.lunge`). `src/revamp/kit.js`: `state.kit` on the tribe (so the heir keeps it): club / copper spear
+  (forge smith, 30) / iron sword (master forge smith, shopTier 4, 80); none / leather jerkin (hide-workers, 20) / iron mail (master forge
+  smith, 100); bought from the headman's grain in the family panel (Arms line), paid to the making family; WEAR 0.04 a blow, spent at 1.
+  hook.js `kit` links it. `tools/fightshot.js <dir>` shots of a fight; `tools/revampplay.js` checks it.
 - `src/revamp/beasts.js` encounter art (Dustin 2026-12-04): deer, boar, wolf, bear, bare pony, three bandits (club, spear, axe) in the headman's 64x76 cells, 4 walk frames; camp and den 128x96 stills (BIG_FOOT). encounters.js draws them at the headman's scale (`HS`), one atlas a kind; still no depth test (a beast behind a house shows over it). Mockup: proto/beasts/.
 - Houses (Dustin 2026-12-04): four tiers, blocks.js `houseItems(tier, x, y, rot, tint)`: 1 bare mud under turf, 2 unwashed daub with
   corner posts under thatch (both wood chimneys; wall `style` 'mud' / 'plain' in paintLongWall/paintGable), 3 TODAY'S COTTAGE
