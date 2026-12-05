@@ -4,7 +4,7 @@
 // beastCell(kind, fr) -> { px, w, h } (px: a colour or null per fine px); drawBeasts() -> { kind: atlas canvas }.
 import { CW, CH, FOOT, man, pony } from './headman.js';
 
-export const KINDS = ['deer', 'boar', 'wolf', 'bear', 'horse', 'bandit1', 'bandit2', 'bandit3', 'camp', 'den'];
+export const KINDS = ['deer', 'hind', 'fawn', 'boar', 'wolf', 'bear', 'horse', 'bandit1', 'bandit2', 'bandit3', 'camp', 'den'];
 export const BIG = { camp: [128, 96], den: [128, 96] };   // still scenery, one frame
 export const BIG_FOOT = 88;                                // the ground's row in a big cell
 const EDGE = '#3a2a1c';
@@ -76,19 +76,20 @@ function leg(P, ox, oy, hx, hy, len, kneeDx, footDx, w1, w2, col, low, foot, far
 const gait = fr => [0, 1, 0, -1][fr];
 
 // ---- the beasts (a box from ox, oy; the feet on the box's last row)
-function deer(P, fr, ox, oy) {   // red deer stag: slim, light long legs, short upright neck, white throat, short tail, antlers
-  const coat = '#8e5230', g = gait(fr) * 3, g2 = -g;
+function deer(P, fr, ox, oy, o = {}) {   // red deer stag: slim, light long legs, short upright neck, white throat, short tail, antlers
+  const coat = o.coat || '#8e5230', g = gait(fr) * 3, g2 = -g, dark = o.dark || '#7a4426';
+  const spot = (x, y) => o.spots && y > 15 && y < 22 && x > 14 && x < 36 && ((Math.floor(x / 2) * 3 + Math.floor(y / 2) * 5) % 7 === 0);
   const L = (hx, hy, kd, fd, far, hind) => leg(P, ox, oy, hx, hy, 18, kd, fd, hind ? 3 : 2, 1, coat, '#5e3820', { c: '#1a120c' }, far, hind);
   L(36, 23, g2 * 0.4, g2, true, false); L(17, 22, g * 0.4, g, true, true);
   body(P, ox, oy, 60, 42, [[26, 19.5, 11, 4.2], [35, 19, 4.8, 5], [17, 18.5, 5.5, 5.2]],
     [[[33, 16], [39, 19], [42, 11], [44, 7], [41, 5], [37, 9]], [[40, 5], [43, 3], [46, 4], [51, 8], [51, 10], [48, 11], [44, 9], [41, 8]]],
-    (x, y) => (x < 14 && y > 14 && y < 22) ? '#d8c4a0' : (x > 38 && x < 44 && y > 8 && y < 17 && x + y > 51) ? '#ece4d4' : (y > 21 && x > 18 && x < 35) ? '#7a4426' : coat, 22);
+    (x, y) => (x < 14 && y > 14 && y < 22) ? '#d8c4a0' : (x > 38 && x < 44 && y > 8 && y < 17 && x + y > 51) ? '#ece4d4' : spot(x, y) ? '#ecdcbc' : (y > 21 && x > 18 && x < 35) ? dark : coat, 22);
   for (let y = 13; y <= 16; y++) { P.set(ox + 11, oy + y, y < 15 ? '#3a2616' : '#e8dcc8'); P.set(ox + 12, oy + y, y < 15 ? '#4a3220' : '#d8ccb4'); }   // short tail, white under
   P.set(ox + 46, oy + 5, '#120a06'); P.set(ox + 51, oy + 9, '#1a100a');   // eye, nose
   P.ell(ox + 40.5, oy + 4, 2.2, 1.1, sh(coat, -10));                       // ear
-  const A = '#d8c8a4', a = (ax, ay, bx, by) => P.line(ox + ax, oy + ay + 2, ox + bx, oy + by + 2, 1, A);
+  if (o.antlers !== false) { const A = '#d8c8a4', a = (ax, ay, bx, by) => P.line(ox + ax, oy + ay + 2, ox + bx, oy + by + 2, 1, A);
   a(43, 1, 42, -5); a(42, -5, 40, -11); a(40, -11, 38, -15); a(43, -3, 47, -6); a(41, -8, 45, -12); a(40, -11, 42, -16); a(38, -15, 36, -17);
-  a(45, 1, 48, -4); a(48, -4, 50, -9); a(49, -6, 52, -8); a(50, -9, 51, -13);
+  a(45, 1, 48, -4); a(48, -4, 50, -9); a(49, -6, 52, -8); a(50, -9, 51, -13); }
   L(33, 23, g * 0.4, g, false, false); L(20, 23, g2 * 0.4, g2, false, true);
 }
 
@@ -246,11 +247,22 @@ function den(P) {
   ell(78, G - 2, 3, 2.4, '#e8e0cc'); set(77, G - 2, '#3a2e22'); set(79, G - 2, '#3a2e22'); line(80, G - 1, 83, G - 1, 1, '#d8d0bc');
 }
 
+// a smaller beast: drawn full size into its own cell, then shrunk by s about the feet (nearest pixel), so the shading
+// stays the pony's and the rim is laid after, as for every beast
+function shrunk(P, s, draw) {
+  const Q = painter(); draw(Q); const cx = CW / 2;
+  for (let y = 0; y < CH; y++) for (let x = 0; x < CW; x++) {
+    const c = Q.get(Math.floor(cx + (x + 0.5 - cx) / s), Math.floor(FOOT + (y + 0.5 - FOOT) / s)); if (c) P.set(x, y, c); }
+}
+const HIND = { coat: '#b07c52', dark: '#966640', antlers: false };   // the hind: paler, no antlers
+
 // ---- cells and atlases
 export function beastCell(kind, fr = 0) {
   if (BIG[kind]) { const [W, H] = BIG[kind], P = painter(W, H); (kind === 'camp' ? camp : den)(P); return { px: edge(P.px, W, H), w: W, h: H }; }
   const P = painter();
   if (kind === 'deer') deer(P, fr, 3, FOOT - 41);
+  else if (kind === 'hind') shrunk(P, 0.88, Q => deer(Q, fr, 3, FOOT - 41, HIND));
+  else if (kind === 'fawn') shrunk(P, 0.6, Q => deer(Q, fr, 3, FOOT - 41, { coat: '#a8683a', dark: '#90582e', antlers: false, spots: 1 }));
   else if (kind === 'boar') boar(P, fr, 4, FOOT - 27);
   else if (kind === 'wolf') wolf(P, fr, 5, FOOT - 31);
   else if (kind === 'bear') bear(P, fr, 1, FOOT - 40);

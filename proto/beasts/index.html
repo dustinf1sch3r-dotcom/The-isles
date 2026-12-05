@@ -36,7 +36,7 @@ const add = (el, src, sx, sy, sw, shh, label) => { const d = document.createElem
   const c = document.createElement('canvas'); c.width = sw; c.height = shh; c.style.width = sw * Z + 'px'; c.style.height = shh * Z + 'px';
   c.getContext('2d').drawImage(src, sx, sy, sw, shh, 0, 0, sw, shh); d.appendChild(c); if (label) { const s = document.createElement('div'); s.textContent = label; d.appendChild(s); } el.appendChild(d); };
 const A = drawBeasts(), hm = drawHeadman('a'), N = document.getElementById('new');
-const groups = [['deer', 'horse'], ['boar', 'wolf', 'bear'], ['bandit1', 'bandit2', 'bandit3'], ['camp', 'den']];
+const groups = [['deer', 'horse'], ['hind', 'fawn'], ['boar', 'wolf', 'bear'], ['bandit1', 'bandit2', 'bandit3'], ['camp', 'den']];
 for (const g of groups) { const r = document.createElement('div'); r.className = 'row'; N.appendChild(r);
   add(r, hm, 0, 0, CW, CH, 'headman');
   for (const k of g) { const cv = A[k]; if (BIG[k]) add(r, cv, 0, 0, cv.width, cv.height, k);
