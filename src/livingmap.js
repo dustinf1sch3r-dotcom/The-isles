@@ -114,6 +114,9 @@ export function makeLivingMap(THREE, scene, o) {
     // unknown as 0..1 on the fine grid, then a box blur twice each way (about a tile and a half of feather)
     const a = new Float32Array(FW * FH), t = new Float32Array(FW * FH);
     for (let y = 0; y < FH; y++) { const r = ((y / FP) | 0) * RW; for (let x = 0; x < FW; x++) a[y * FW + x] = mask[r + ((x / FP) | 0)] ? 0 : 1; }
+    // ?revamp=1: the home region (revamp.js, 384 home tiles round home) keeps its own fog over its own ground, so no parchment on it
+    if (o.revamp) { const h = 192 / SCALE, x0 = Math.round((s.x + 0.5 - h) * FP), x1 = Math.round((s.x + 0.5 + h) * FP), y0 = Math.round((s.y + 0.5 - h) * FP), y1 = Math.round((s.y + 0.5 + h) * FP);
+      for (let y = Math.max(0, y0); y < Math.min(FH, y1); y++) for (let x = Math.max(0, x0); x < Math.min(FW, x1); x++) a[y * FW + x] = 0; }
     const R = 3, n = 2 * R + 1;
     const blur = (src, dst, len, lines, step, lstep) => {
       for (let l = 0; l < lines; l++) {
@@ -499,7 +502,8 @@ export function makeLivingMap(THREE, scene, o) {
   let shown = [], lastKey = '', moverKey = '', scaleUp = 1, ring = 1, seasonWas = -1, freeKey = '', freeShown = [];
   function update(state, f) {
     const { t, phase, scale, homeFit, camera, project, region } = f;
-    if (!fineMade && region) { fineMade = true; makeFine(); }
+    if (!fineMade && region && !o.revamp) {   // ?revamp=1 draws the land round home itself (revamp.js)
+      fineMade = true; makeFine(); }
     // what is shown: every village we know (and still stands as we know it); rebuilt when that changes
     allPos = (state.neighbours || []).map(nb => ({ id: nb.id, x: nb.x, y: nb.y }));
     const list = [], mask0 = K.seenMask ? K.seenMask(state) : null;

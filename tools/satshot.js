@@ -14,6 +14,8 @@ const fail = m => { console.log('FAIL', m); process.exitCode = 1; };
   await page.goto('http://localhost:8000/?revamp=1&seed=1&start=farm');
   await page.waitForFunction(() => window.__rv && window.__rv.ready(), null, { timeout: 120000 });
   await page.waitForTimeout(1000);
+  // the region's ground is painted a chunk a frame as the view needs it: wait till the view's chunks are drawn
+  const painted = async () => { await page.waitForFunction(() => window.__rv.stats().waiting === 0, null, { timeout: 60000 }).catch(() => fail('region chunks still waiting')); await page.waitForTimeout(800); };
   const shut = async () => { for (let i = 0; i < 8; i++) { const b = await page.$('.voicecard button'); if (!b || !(await b.isVisible())) break; await b.click(); await page.waitForTimeout(300); } };
   await shut();
   const panelOpen = () => page.evaluate(() => !!document.querySelector('.fpanel') && document.querySelector('.fpanel').style.display !== 'none');
@@ -108,9 +110,9 @@ const fail = m => { console.log('FAIL', m); process.exitCode = 1; };
   // the village close (zoom 1) and a step out
   const centre = () => page.evaluate(() => { const s = window.__tribe.state.satellites[0], v = window.__satViews.views.get(s.id); window.__isles.centre(v.ox + v.cx, v.oy + v.cy); });
   const zoomTo = async z => { for (let i = 0; i < 8; i++) { const s = await page.evaluate(() => window.__isles.zoom ? window.__isles.zoom() : null); if (s == null || Math.abs(s - z) < 1e-6) break; await page.keyboard.press(s < z ? '+' : '-'); await page.waitForTimeout(250); } };
-  await zoomTo(1); await centre(); await page.waitForTimeout(2500);
+  await zoomTo(1); await centre(); await page.waitForTimeout(2500); await painted();
   await page.screenshot({ path: path.join(out, 'real-close.png') });
-  await zoomTo(0.5); await centre(); await page.waitForTimeout(2500);
+  await zoomTo(0.5); await centre(); await page.waitForTimeout(2500); await painted();
   await page.screenshot({ path: path.join(out, 'real-mid.png') });
   // both villages on the one map: M draws back to the land round home, a step in, then drag the map as a player would
   await page.keyboard.press('m'); await page.waitForTimeout(3000);
@@ -142,12 +144,35 @@ const fail = m => { console.log('FAIL', m); process.exitCode = 1; };
   }
   await page.keyboard.press('m'); await page.waitForTimeout(2000); await page.keyboard.press('+'); await page.waitForTimeout(1000);
   await page.evaluate(() => { const s = window.__tribe.state.satellites[0], R = s.road; const m = R[Math.floor(R.length / 2)]; window.__isles.centre(m[0], m[1]); });
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(3000); await painted();
   await page.screenshot({ path: path.join(out, 'road-both.png') });
   await zoomTo(0.5);
   await page.evaluate(() => { const s = window.__tribe.state.satellites[0], v = window.__satViews.views.get(s.id), t = v.trackLine; const e = t[t.length - 1]; window.__isles.centre(e[0] + v.ox, e[1] + v.oy); });
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(3000); await painted();
   await page.screenshot({ path: path.join(out, 'road-close.png') });
+  // the region at the home map's own detail: zoom 0.5 midway along the road, then zoom 1 on woods by a river
+  await page.evaluate(() => { const R = window.__tribe.state.satellites[0].road, m = R[Math.floor(R.length / 2)]; window.__isles.centre(m[0], m[1]); });
+  await page.waitForTimeout(2000); await painted();
+  await page.screenshot({ path: path.join(out, 'region-detail-mid.png') });
+  {
+    // the nearest woods by a river out past the home map; the headman walks there (right-click), as a player would
+    const spot = await page.evaluate(() => { const L = window.__rv.land, N = 384, m = window.__rv.man, mu = m.x / 16 + 144, mv = m.y / 16 + 144; let best = null, bd = Infinity;
+      for (let v = 3; v < N - 3; v++) for (let u = 3; u < N - 3; u++) { const i = v * N + u; if (L.gr[i] !== 1 || L.wk[i] || (u >= 140 && v >= 140 && u < 244 && v < 244)) continue;
+        let river = false, woods = 0; for (let b = -3; b <= 3; b++) for (let a = -3; a <= 3; a++) { const j = (v + b) * N + u + a; if (L.wk[j] === 3) river = true; if (L.gr[j] === 1 && !L.wk[j]) woods++; }
+        if (!river || woods < 20) continue; const d = (u - mu) ** 2 + (v - mv) ** 2; if (d < bd) { bd = d; best = [(u - 144 + 0.5) * 16, (v - 144 + 0.5) * 16]; } }
+      return best; });
+    if (!spot) fail('no woods by a river in the region');
+    else {
+      const ok = await page.evaluate(([x, y]) => window.__rv.walkTo(x, y), spot);
+      console.log('walking to woods by a river at', spot.map(Math.round), ok ? '' : '(no way)');
+      const t2 = Date.now();
+      while (Date.now() - t2 < 240000) { const p = await page.evaluate(() => window.__rv.man.path.length); if (!p) break; await page.evaluate(() => window.__isles.centre(window.__rv.man.x, window.__rv.man.y)); await page.waitForTimeout(1000); }
+      await zoomTo(1); await page.evaluate(([x, y]) => window.__isles.centre(x, y), spot);
+      await page.waitForTimeout(2000); await painted();
+      await page.screenshot({ path: path.join(out, 'region-detail-close.png') });
+    }
+  }
+  console.log('region', JSON.stringify(await page.evaluate(() => window.__rv.stats())));
   // the farther step: M only, then home dragged to the middle as a player would, so the road out to the village shows whole
   await page.keyboard.press('m'); await page.waitForTimeout(2000);
   for (let k = 0; k < 3; k++) {

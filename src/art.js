@@ -61,6 +61,11 @@ const SAND = hex('#b8a874'), SAND_D = hex('#9c9462'), WET = hex('#77845a'), FOAM
 const BEACH = ['#dcc28a', '#d2b47a', '#c6a66c', '#b8975f'].map(hex), BEACH_WET = hex('#a68a5a'), BEACH_WET_D = hex('#8f774d');
 const SHALLOW = ['#7fb4b0', '#6aa3a6', '#5a939f'].map(hex), SURF = hex('#e6eee6'), SURF_D = hex('#b9d2d2');
 function hashI(x, y, s) { let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+// A ground painted as a piece of a larger land (revamp.js's region chunks, a satellite's village): world.n tiles a side
+// (else the home map's N), world.org its corner in the home map's world px and world.nseed the home map's seed, so
+// the noise, dither and tufts run on unbroken across the pieces and the home map.
+const N96 = N;
+const noiseSeed = world => (world.nseed ?? world.seed) * 31 + 5;
 function smallNoise(seed) {
   const r = makeRng(seed), T = new Float32Array(256 * 256);
   for (let i = 0; i < T.length; i++) T[i] = r();
@@ -93,11 +98,12 @@ function noiseRows(nz, G, ox, oy, cell) {
 // How watery the map is at a pixel: tile water blended between tile centres and roughened with noise.
 // Over 0.5 is water; the shoreline is where it crosses 0.5. The ground and the swells both follow it.
 export function coastField(world) {
-  const { tiles } = world, T = TILE, nz = smallNoise(world.seed * 31 + 5);
+  const { tiles } = world, T = TILE, nz = smallNoise(noiseSeed(world)), N = world.n || N96, [OX, OY] = world.org || [0, 0];
   const cl = (v, a, b) => v < a ? a : v > b ? b : v;
   const isW = (x, y) => tiles[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)] === WATER ? 1 : 0;
-  return (px, py) => {
-    const fx = px / T - 0.5, fy = py / T - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), u = fx - x0, v = fy - y0;
+  return (px0, py0) => {
+    const px = px0 + OX, py = py0 + OY;
+    const fx = px0 / T - 0.5, fy = py0 / T - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), u = fx - x0, v = fy - y0;
     const b = (isW(x0, y0) * (1 - u) + isW(x0 + 1, y0) * u) * (1 - v) + (isW(x0, y0 + 1) * (1 - u) + isW(x0 + 1, y0 + 1) * u) * v;
     return b + (nz(px, py, 9) - 0.5) * 0.5 + (nz(px + 500, py, 4) - 0.5) * 0.22;
   };
@@ -108,15 +114,17 @@ export function coastField(world) {
 // the sward, with a ragged pointed top (blades), its tips lit on the west side and its east edge a touch darker;
 // the dark sward shows in the gaps between clumps. The clumps go lighter and darker in broad drifts. Colours are
 // the sward's own colour there, shaded, so soil tints carry through. Far tufts first, so near ones overlap them.
-function isoTufts(px, mask, W, Ng, X0, XU, G) {
+function isoTufts(px, mask, W, Ng, X0, XU, G, FO = [0, 0]) {
   const CW = 8, CH = 4;                                   // one tuft to a cell of 8 x 4 screen px
   const at = (X, Y) => { const r = 2 * Y + (X & 1), fx = (r + X) >> 1, fy = (r - X) >> 1; return fx < 0 || fy < 0 || fx >= W || fy >= W ? -1 : fy * W + fx; };
   const mul = (j, br, bg, bb, k) => { const o = j * 4; px[o] = Math.min(255, br * k); px[o + 1] = Math.min(255, bg * k); px[o + 2] = Math.min(255, bb * k); };
   const swd = (fx, fy) => { const x0 = X0[fx], u = XU[fx], y0 = X0[fy], v = XU[fy], j = y0 * G + x0; return Ng[j] * (1 - u) * (1 - v) + Ng[j + 1] * u * (1 - v) + Ng[j + G] * (1 - u) * v + Ng[j + G + 1] * u * v; };
-  const cols = Math.ceil(2 * W / CW);
-  for (let cy = 0; cy < W / CH + 2; cy++) for (let cx = -cols / 2 - 1; cx < cols / 2 + 1; cx++) {
+  // cells on the whole land's screen grid (FO: this piece's corner in fine px), so pieces' tufts run on unbroken
+  const dX = FO[0] - FO[1], dY = (FO[0] + FO[1]) / 2, cy0 = Math.floor(dY / CH) - 2, cx0 = Math.floor((dX - W) / CW) - 2, cx1 = Math.ceil((dX + W) / CW) + 2;
+  for (let cy = cy0; cy < cy0 + W / CH + 4; cy++) for (let cx = cx0; cx < cx1; cx++) {
     const h1 = hashI(cx, cy, 41), h2 = hashI(cx, cy, 42), h3 = hashI(cx, cy, 43);
-    const X = Math.round(cx * CW + (cy & 1) * CW / 2 + (h1 - 0.5) * CW * 0.7), Y = Math.round(cy * CH + (h2 - 0.5) * CH * 0.8);
+    const XG = Math.round(cx * CW + (cy & 1) * CW / 2 + (h1 - 0.5) * CW * 0.7), YG = Math.round(cy * CH + (h2 - 0.5) * CH * 0.8);
+    const X = XG - dX, Y = YG - dY;
     const foot = at(X, Y); if (foot < 0 || mask[foot] !== 1) continue;
     const fx = foot % W, fy = (foot / W) | 0, n = swd(fx, fy);
     if (h3 < 0.22) continue;                              // a gap here and there
@@ -125,7 +133,7 @@ function isoTufts(px, mask, W, Ng, X0, XU, G) {
     const lift = 1.1 + Math.max(0, Math.min(1, (n - 0.45) * 1.6)) * 0.16;
     const half = 3 + ((h3 * 7) | 0) % 2, tall = 4 + ((h3 * 13) | 0) % 3;
     for (let dx = -half; dx <= half; dx++) {
-      const e = Math.abs(dx) / (half + 0.5), hb = hashI(X + dx, Y, 44);
+      const e = Math.abs(dx) / (half + 0.5), hb = hashI(XG + dx, YG, 44);
       // a ragged top: each column a blade, the middle ones tallest
       const len = Math.max(1, Math.round(tall * (1 - e * e) + (hb < 0.3 ? -1 : hb > 0.75 ? 1 : 0)));
       for (let k = 0; k < len; k++) {
@@ -142,13 +150,13 @@ function isoTufts(px, mask, W, Ng, X0, XU, G) {
 
 // Iso water at 64 px: small wavelets on the screen's own pixel grid (as the tufts): short strokes lying level on
 // the screen, a lit crest over a darker trough, in loose rows; out at sea (mask 4) a few longer, brighter ones.
-function isoWaves(px, mask, W) {
+function isoWaves(px, mask, W, FO = [0, 0]) {
   const at = (X, Y) => { const r = 2 * Y + (X & 1), fx = (r + X) >> 1, fy = (r - X) >> 1; return fx < 0 || fy < 0 || fx >= W || fy >= W ? -1 : fy * W + fx; };
   const mul = (j, k) => { const o = j * 4; px[o] = Math.min(255, px[o] * k); px[o + 1] = Math.min(255, px[o + 1] * k); px[o + 2] = Math.min(255, px[o + 2] * k); };
-  const CW = 11, CH = 5, cols = Math.ceil(2 * W / CW);
-  for (let cy = 0; cy < W / CH + 2; cy++) for (let cx = -cols / 2 - 1; cx < cols / 2 + 1; cx++) {
+  const CW = 11, CH = 5, dX = FO[0] - FO[1], dY = (FO[0] + FO[1]) / 2, cy0 = Math.floor(dY / CH) - 2, cx0 = Math.floor((dX - W) / CW) - 2, cx1 = Math.ceil((dX + W) / CW) + 2;
+  for (let cy = cy0; cy < cy0 + W / CH + 4; cy++) for (let cx = cx0; cx < cx1; cx++) {
     const h1 = hashI(cx, cy, 51), h2 = hashI(cx, cy, 52), h3 = hashI(cx, cy, 53);
-    const X = Math.round(cx * CW + (cy & 1) * 5 + (h1 - 0.5) * 8), Y = Math.round(cy * CH + (h2 - 0.5) * 3);
+    const X = Math.round(cx * CW + (cy & 1) * 5 + (h1 - 0.5) * 8) - dX, Y = Math.round(cy * CH + (h2 - 0.5) * 3) - dY;
     const j0 = at(X, Y); if (j0 < 0 || mask[j0] < 3) continue;
     if (h3 < 0.35) continue;
     const deep = mask[j0] === 4, L = 3 + ((h3 * 17) | 0) % (deep ? 5 : 3);
@@ -162,14 +170,14 @@ function isoWaves(px, mask, W) {
 }
 
 function paintTerrain(g, world, rng, iso = false) {
-  const { tiles, shade } = world, T = TILE;
-  const nz = smallNoise(world.seed * 31 + 5);
+  const { tiles, shade } = world, T = TILE, N = world.n || N96, SIZE = N * TILE, [OX, OY] = world.org || [0, 0], FO = [OX * RES, OY * RES];
+  const nz = smallNoise(noiseSeed(world));
   const cl = (v, a, b) => v < a ? a : v > b ? b : v;
   const tAt = (x, y) => tiles[cl(y, 0, N - 1) * N + cl(x, 0, N - 1)];
   // per tile: water depth in tiles (from land), and a smoothed shade
-  const depth = new Float32Array(N * N).fill(99);
+  const depth = world.depth || new Float32Array(N * N).fill(99);
   const q = [];
-  for (let i = 0; i < N * N; i++) if (tiles[i] !== WATER) { depth[i] = 0; q.push(i); }
+  if (!world.depth) for (let i = 0; i < N * N; i++) if (tiles[i] !== WATER) { depth[i] = 0; q.push(i); }
   for (let h = 0; h < q.length; h++) {
     const i = q[h], x = i % N, y = (i / N) | 0;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -200,7 +208,7 @@ function paintTerrain(g, world, rng, iso = false) {
   // point, in the same order, so the picture is unchanged; it is only quicker.)
   const G = SIZE + 1, Bg = new Float32Array(G * G), Wg = new Float32Array(G * G), Dg = new Float32Array(G * G), Fg = new Float32Array(G * G), Ng = new Float32Array(G * G), Sg = new Float32Array(G * G);
   {
-    const rows = [[0, 0, 9], [500, 0, 4], [0, 900, 22], [200, 300, 7], [0, 0, 3], [0, 0, 30], [77, 11, 5]].map(([ox, oy, c]) => noiseRows(nz, G, ox, oy, c));
+    const rows = [[0, 0, 9], [500, 0, 4], [0, 900, 22], [200, 300, 7], [0, 0, 3], [0, 0, 30], [77, 11, 5]].map(([ox, oy, c]) => noiseRows(nz, G, ox + OX, oy + OY, c));
     const [n9, n4, n22, n7, n3, n30, n5] = rows.map(() => new Float64Array(G));
     // per tile, clamped at the map's edge: water, depth, woods and shade
     const M = N + 2, tB = new Float64Array(M * M), tW = new Float64Array(M * M), tD = new Float64Array(M * M), tF = new Float64Array(M * M), tS = new Float64Array(M * M);
@@ -296,7 +304,7 @@ function paintTerrain(g, world, rng, iso = false) {
         const bb = Bg[j00] * a00 + Bg[j10] * a10 + Bg[j01] * a01 + Bg[j11] * a11;
         if (bb > 0.4 && dd < 2.2) {
           // off a beach: surf breaking on the sand, a band of teal shallows, a second line of foam further out
-          const wob = (hashI(fx >> 3, fy >> 3, 3) - 0.5) * 0.02;
+          const wob = (hashI((fx + FO[0]) >> 3, (fy + FO[1]) >> 3, 3) - 0.5) * 0.02;
           if (w < 0.525 + wob) { set(i, th < 0.65 ? SURF : SURF_D); continue; }
           if (w < 0.62) { set(i, SHALLOW[w < 0.565 ? 0 : th < 0.5 ? 0 : 1]); continue; }
           if (w < 0.74) { const fo = Math.abs(w - 0.67 - (n2w(fx, fy) - 0.5) * 0.05) < 0.006; set(i, fo && th < 0.7 ? SURF_D : SHALLOW[w < 0.68 ? 1 : th < 0.5 ? 2 : 1]); continue; }
@@ -317,7 +325,7 @@ function paintTerrain(g, world, rng, iso = false) {
       // a beach: wet sand at the water, dry golden sand above it, and the turf's ragged edge behind
       const wide = 0.24 * Math.min(1, (bb - 0.4) * 2.5), edge = 0.44 - wide + (n2 - 0.6) * 0.06;
       if (w > 0.47) { set(i, th < 0.55 ? BEACH_WET : BEACH_WET_D); continue; }
-      if (w > edge) { mask[i >> 2] = 2; const sp = hashI(fx, fy, 22), k2 = cl((w - edge) / (0.47 - edge) * 2.2 + th * 1.4 - 0.5 + (hashI(fx >> 1, fy, 21) - 0.5) * 0.8 + (sp < 0.07 ? 1.2 : sp > 0.96 ? -1.2 : 0), 0, 3) | 0; set(i, BEACH[k2]); continue; }
+      if (w > edge) { mask[i >> 2] = 2; const sp = hashI(fx + FO[0], fy + FO[1], 22), k2 = cl((w - edge) / (0.47 - edge) * 2.2 + th * 1.4 - 0.5 + (hashI((fx + FO[0]) >> 1, fy + FO[1], 21) - 0.5) * 0.8 + (sp < 0.07 ? 1.2 : sp > 0.96 ? -1.2 : 0), 0, 3) | 0; set(i, BEACH[k2]); continue; }
       if (w > edge - 0.03 && th < 0.5) { mask[i >> 2] = 1; set(i, GR[0]); continue; }
     }
     // grass: the old tile shades, blended smooth, with drifts of lighter and darker sward
@@ -338,13 +346,13 @@ function paintTerrain(g, world, rng, iso = false) {
     else if (w > 0.38) col = th < 0.5 ? WET : col;              // damp ground behind it
     if (bl !== 1) shadeSet(i, col[0], col[1], col[2], bl); else set(i, col);
   }}
-  if (iso) { isoTufts(px, mask, W, Ng, X0, XU, G); isoWaves(px, mask, W); }
+  if (iso) { isoTufts(px, mask, W, Ng, X0, XU, G, FO); isoWaves(px, mask, W, FO); }
   g.putImageData(img, 0, 0);
   // tufts, in fine pixels: a dark blade or two with a sunlit tip, a few low flowers, leaf litter in the woods,
   // and calm ripples on the sea
   const lit = hex('#b4b778'), dk = hex('#7a844a'), dk2 = hex('#6e7a44'), fl = ['#d8cfa6', '#c9b46a', '#a99ab0', '#e0d6b8'].map(hex);
   const P = painter(g), h = 1 / RES;
-  for (let k = 0; k < 42000; k++) {
+  for (let k = 0, kn = Math.round(42000 * (N / N96) ** 2); k < kn; k++) {
     const x = rng.int(RES, SIZE * RES - 2 * RES) * h, y = rng.int(RES, SIZE * RES - 2 * RES) * h;
     const ti = Math.floor(y / T) * N + Math.floor(x / T), t = tiles[ti];
     if (t === WATER || wAt(x, y) > 0.4) continue;
@@ -363,6 +371,20 @@ function paintTerrain(g, world, rng, iso = false) {
     g.fillStyle = rng.chance(0.5) ? (iso ? 'rgba(120,160,195,0.22)' : 'rgba(120,160,195,0.5)') : 'rgba(40,75,110,0.45)'; g.fillRect(x, y, L, h);
     if (rng.chance(0.5)) { g.fillStyle = iso ? 'rgba(150,185,215,0.15)' : 'rgba(150,185,215,0.35)'; g.fillRect(x + 1, y - h, L - 2, h); }
   }
+}
+
+// The bare ground of a piece of a larger land (no roads): drawGround's terrain, for a world-shaped piece
+// { n, tiles, shade, wkind, soil, moor, rock, depth?, org, nseed, seed } (revamp.js's region chunks). pad: tiles
+// round the edge painted only so the blends, banks and tufts at the edge come out as in the whole; the canvas
+// returned is the middle, (n - 2 pad) tiles a side, at RES.
+export function drawTerrain(world, pad = 0, iso = true) {
+  const S = world.n * TILE, [tc, tg] = canvas(S, S);
+  paintTerrain(tg, world, makeRng(world.seed * 7 + 3), iso);
+  if (!pad) return tc;
+  const P = pad * TILE, [c, g] = canvas(S - 2 * P, S - 2 * P);
+  g.drawImage(tc, P * RES, P * RES, (S - 2 * P) * RES, (S - 2 * P) * RES, 0, 0, S - 2 * P, S - 2 * P);
+  tc.width = tc.height = 0;
+  return c;
 }
 
 // opts.town: the farming village's roads, plaza and well. opts.paths: footpaths [{pts, w}] drawn instead.

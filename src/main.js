@@ -214,7 +214,7 @@ function addLayer(canvas, items, order, off = [1, -1], parent = scene) {
   items = [...items];
   const geo = new THREE.PlaneGeometry(...sizeOf(canvas));
   geo.translate(off[0], off[1], 0);
-  const mesh = new THREE.InstancedMesh(geo, material(toTexture(canvas)), items.length);
+  const mesh = new THREE.InstancedMesh(geo, material(canvas._tex || toTexture(canvas)), items.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(1, 1, 1), z = new THREE.Vector3(0, 0, 1);
   items.sort((a, b) => a.y - b.y).forEach((o, i) => {
     q.setFromAxisAngle(z, -o.rot);
@@ -558,7 +558,7 @@ function footDepth(mat) {
 function addStanding(cv, items, order, parent = scene) {
   if (!items.length) return null;
   const [w, h] = sizeOf(cv), geo = new THREE.PlaneGeometry(w, h).translate(0, h / 2 - (cv.footY || 0), 0);
-  const mat = material(toTexture(cv)); mat.alphaTest = 0.5; mat.depthWrite = true; // stays in three's transparent list, so it draws after the ground layers (renderOrder)
+  const mat = material(cv._tex || toTexture(cv)); mat.alphaTest = 0.5; mat.depthWrite = true; // stays in three's transparent list, so it draws after the ground layers (renderOrder)
   const mesh = new THREE.InstancedMesh(geo, mat, items.length);
   const R = Math.SQRT1_2, UP = 1 / Math.cos(Math.PI / 6);
   items.forEach((o, i) => {
@@ -569,15 +569,18 @@ function addStanding(cv, items, order, parent = scene) {
   return mesh;
 }
 // a world's trees (each o.mesh / o.index / o.matrix set, iso with its shadow o.shade), under parent
+// The trees' art is drawn once and its textures shared by every call (the region's chunks plant many).
+const treeArt = new Map(), artOf = (k, f) => { let c = treeArt.get(k); if (!c) { c = f(); c._tex = toTexture(c); treeArt.set(k, c); } return c; };
 function addTrees(list, parent = scene) {
   for (let v = 0; v < 4; v++) for (let sb = 0; sb < TREE_SUBS; sb++) {
     const items = list.filter(o => o.type === 'tree' && o.variant === v && (Math.round(o.x * 7 + o.y * 13) % TREE_SUBS) === sb);
-    if (ISO && items.length) {
+    if (!items.length) continue;
+    if (ISO) {
       const shades = items.map(o => ({ x: o.x, y: o.y, rot: 0 }));
-      addLayer(drawTreeShadow(v, sb), shades, 3.5, [0, 0], parent);
+      addLayer(artOf('s' + v + sb, () => drawTreeShadow(v, sb)), shades, 3.5, [0, 0], parent);
       items.forEach((o, i) => { o.shade = shades[i]; });
     }
-    const m = ISO ? addStanding(drawTreeIso(v, sb), items, 4, parent) : addLayer(drawTree(v, sb), items, 4, undefined, parent);
+    const m = ISO ? addStanding(artOf('i' + v + sb, () => drawTreeIso(v, sb)), items, 4, parent) : addLayer(artOf('t' + v + sb, () => drawTree(v, sb)), items, 4, undefined, parent);
     if (m) { seasons.patch(m.material, 'tree'); if (ISO) footDepth(m.material); }
   }
 }
@@ -672,7 +675,7 @@ const folk = makeFolk(THREE, scene, world, { dockZ: ISO ? DOCK_Z : 0, homes: () 
 // browser blows it up with whole pixels (canvas image-rendering: pixelated), so the pixels stay crisp squares.
 // the living map: the region round home, its villages and the fog, seen by zooming out past the whole home map (M)
 const living = ISO && region && world.site != null && !VISIT ? makeLivingMap(THREE, scene, { world, g: region, wy, patch: (m, kind) => seasons.patch(m, kind), view, revamp: REVAMP }) : null;
-if (REVAMP) { rv = makeRevamp(THREE, scene, { g: region, site, world, wy, saved: sim.revamp, banner: (t, l) => bars.banner(t, l), getSim: () => sim, homeBoxes: () => homeBoxes }); console.log('revamp land', Math.round(rv.buildMs), 'ms'); window.__rv = rv; window.__tribe = tribeOf(); rv.linkTribe(window.__tribe);
+if (REVAMP) { rv = makeRevamp(THREE, scene, { g: region, site, world, wy, saved: sim.revamp, banner: (t, l) => bars.banner(t, l), getSim: () => sim, homeBoxes: () => homeBoxes, patch: (m, kind) => seasons.patch(m, kind), addTrees: ISO ? addTrees : null }); console.log('revamp land', Math.round(rv.buildMs), 'ms'); window.__rv = rv; window.__tribe = tribeOf(); rv.linkTribe(window.__tribe);
   satViews = makeSatViews({ THREE, scene, wy, rv, seed, material, addTrees, folkOpts: { dockZ: 0, tint: seasons.uniforms.uGround, period: () => PERIOD / Math.max(1, ui.speed || 1), iso: true } }); window.__satViews = satViews; }
 let follow = false;   // K: the camera keeps the headman in view
 const cam = { cx: world.village.x, cy: world.village.y, scale: ISO ? 2 : 1 };
@@ -1694,7 +1697,7 @@ function frame() {
   if (rv) { const tr = rv.treasury, w = `${innerWidth < 1400 ? 'His store' : "Headman's store"}: ${tr.meat} meat, ${tr.grain} grain`;
     if (!rvStore) { rvStore = document.createElement('span'); rvStore.className = 'cell'; rvStore.title = "The headman's own store, kept by his family: what he hunts and takes"; const c = document.querySelector('.bar.top .cells'); if (c) c.append(rvStore); }
     if (rvStore.textContent !== w) rvStore.textContent = w;
-    rv.update(dt, camera, !choosing);
+    rv.update(dt, camera, !choosing, ISO ? cam.scale : 1);
     if (tribeOn) {
       const r = satViews.sync(satsOf(tribeOn.state), sim, { camera, folk: !choosing, t, dt, scale: ISO_A * cam.scale });
       if (r.changed) { satBlocks = r.blocks; satSmoke = r.smoke; if (blocks) blocks.set([...homeBlocks, ...workBlocks, ...satBlocks]); }

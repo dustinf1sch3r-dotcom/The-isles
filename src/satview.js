@@ -42,6 +42,7 @@ export function makeSatViews(ctx) {
   function makeView(s) {
     let trackLine = null;
     const land = rv.satLand(s.u, s.v), world = generateWorld(ctx.seed * 7919 + s.id * 104729 + s.u * 31 + s.v, land);
+    if (rv.matchGround) rv.matchGround(world, land.origin.u, land.origin.v);   // the region's own sward and noise here: no seam
     // no main roads at a new village (Dustin 2026-12-05): only a dirt track out toward home, as far as the village's round
     {
       const [ox0, oy0] = rv.dataOf(land.origin.u, land.origin.v), cx = world.village.x, cy = world.village.y;
