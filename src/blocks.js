@@ -382,7 +382,8 @@ export function makeBlocks(THREE, scene, wy, patch, opts = {}) {
     if (!K.noDoor && K.wall >= 3) {
       let lx = 0, ly = hD;   // Dustin 2026-12-05: the door in the middle of its wall
       if (door) { const ddx = door[0] - x, ddy = door[1] - y; lx = c * ddx + s * ddy; ly = -s * ddx + c * ddy; }
-      const mud = K.style === 'mud', dh = mud ? Math.max(4, eaveZ - 0.4) : K.style ? Math.min(5, eaveZ - 1.2) : Math.min(5, K.wall - 1.4), dw = mud ? 3.5 : 2.5, out = 0.12;   // the poor huts: the door kept under the eaves
+      // Dustin 2026-12-05: every house's door the mud hut's size (under the hut's eaves, 3.5 wide)
+      const dh = Math.min(Math.max(4, eaveZ - 0.4), 4.6, K.wall + (K.style ? 0.6 : -0.4)), dw = 3.5, out = 0.12;   // the poor huts: the door kept under the eaves
       let it;
       if (Math.abs(ly) / hD >= Math.abs(lx) / hL) {   // a long wall
         const sg = ly >= 0 ? 1 : -1, ax = 0, q = P(ax, sg * (hD + out), 0);

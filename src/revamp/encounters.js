@@ -23,6 +23,8 @@ export function makeEncounters(THREE, root, o) {
   const dVil = (u, v) => Math.hypot(u - vil.u, v - vil.v);
   const dry = i => !L.wk[i] && L.gr[i] !== 4;
   const shut = (x, y) => { const u = toU(x), v = toU(y); return u < 0 || v < 0 || u >= RN || v >= RN || !dry(idx(u, v)) || blocked(x, y); };
+  // the whole body, not just the feet: the feet and a step each way along the body (bear the widest)
+  const shutBody = (x, y, k) => { const r = k === 'bear' ? 8 : 5; return shut(x, y) || shut(x + r, y - r) || shut(x - r, y + r) || shut(x + r * 0.6, y + r * 0.6) || shut(x - r * 0.6, y - r * 0.6); };
 
   // --- meshes: one atlas a kind (beasts.js; walkers four frames across), at the headman's scale (4 fine px a world px x HS),
   // the plane's anchor on the feet; each walker has its own texture copy so its frame (UV offset) is its own
@@ -38,17 +40,18 @@ export function makeEncounters(THREE, root, o) {
       { vec4 foot_ = projectionMatrix * modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0); gl_Position.z = foot_.z / foot_.w * gl_Position.w; }`); };
     mt.customProgramCacheKey = () => 'beast-foot'; return mt; };
   // its shadow: a dark oval on the ground, thrown a little down-right from the west light (as the headman's)
-  const shGeo = new THREE.CircleGeometry(4, 12), shMat = new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.3, depthTest: true, depthWrite: false });
-  const SHW = { deer: [1.3, 0.55], boar: [1.2, 0.55], wolf: [1.2, 0.5], bear: [1.6, 0.7], horse: [2.4, 0.9], camp: [3.6, 1.6], den: [3.2, 1.4] };
+  const shGeo = new THREE.CircleGeometry(4, 12), shMat = new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.42, depthTest: true, depthWrite: false });
+  // half the body's length along the view and half its width, in quarters of a world px over HS: a long shadow under the whole body
+  const SHW = { deer: [1.25, 0.45], boar: [1.15, 0.5], wolf: [1.25, 0.45], bear: [1.8, 0.65], horse: [1.9, 0.6], camp: [4.2, 1.8], den: [3.8, 1.6] };
   const mesh = (k, order) => { const t = BIG[k] ? tex[k] : tex[k].clone();
     const m = new THREE.Mesh(geos[k], footDepth(new THREE.MeshBasicMaterial({ map: t, transparent: true, alphaTest: 0.5, depthTest: true, depthWrite: true, side: THREE.DoubleSide })));
     m.renderOrder = order; m.frustumCulled = false; m.visible = false; m.matrixAutoUpdate = false; root.add(m);
-    const sh = new THREE.Mesh(shGeo, shMat), [sx, sy] = SHW[k] || [0.9, 0.5]; sh.scale.set(sx * HS, sy * HS, 1);
+    const sh = new THREE.Mesh(shGeo, shMat), [sx, sy] = SHW[k] || [0.9, 0.5]; sh.scale.set(sx * HS, sy * HS, 1); sh.rotation.z = Math.PI / 4;   // along the body as it stands across the view
     sh.renderOrder = 21; sh.frustumCulled = false; sh.visible = false; root.add(sh); m.shadow = sh;
     return m; };
   // stood upright across the view like the headman (revamp.js), feet on (x, y), turned by face; fr the walk frame
   const stand = (m, x, y, z, face, fr) => { m.matrix.set(face * R, 0, R, x, face * R, 0, -R, wy(y), 0, UP, 0, z, 0, 0, 0, 1); m.matrixWorldNeedsUpdate = true;
-    m.shadow.position.set(x + 1.5, wy(y), 0.2);
+    m.shadow.position.set(x + 0.8, wy(y - 0.4), 0.2);
     if (fr != null) m.material.map.offset.set(fr / 4, 0); };
 
   // --- the beasts: placed from the seed on woods and moor
@@ -153,12 +156,13 @@ export function makeEncounters(THREE, root, o) {
       const K = KINDS[b.k], dx = b.tx - b.x, dy = b.ty - b.y, dd = Math.hypot(dx, dy), sp = K.pace * TILE * (b.calm > now ? 3 : 1);
       if (dd > 0.5) { const s = Math.min(dd, sp * dt), nx = b.x + dx / dd * s, ny = b.y + dy / dd * s;
         // a step onto water, crag or a building stops it there (it picks another way next); one already on such ground may walk off
-        if (shut(nx, ny) && !shut(b.x, b.y)) { b.tx = b.x; b.ty = b.y; b.walk = 0; }
+        if (shutBody(nx, ny, b.k) && !shutBody(b.x, b.y, b.k)) { b.tx = b.x; b.ty = b.y; b.walk = 0; }
         else { b.walk += dt; b.x = nx; b.y = ny; if (Math.abs(dx - dy) > 0.3) b.face = dx - dy > 0 ? 1 : -1; } }
+      else if (shutBody(b.x, b.y, b.k) && (b.x !== toX(b.hu) || b.y !== toX(b.hv))) { b.tx = toX(b.hu); b.ty = toX(b.hv); }   // stood on a house (one raised under it): off home
       else if ((b.walk = 0, b.wait -= dt) <= 0) {
         b.wait = 3 + pr() * 6;
         const u = b.hu + pr.int(-6, 6), v = b.hv + pr.int(-6, 6);
-        if (u >= 0 && v >= 0 && u < RN && v < RN && dry(idx(u, v)) && !blocked(toX(u), toX(v)) && (KINDS[b.k].meat || dVil(u, v) >= SAFE)) { b.tx = toX(u); b.ty = toX(v); }
+        if (u >= 0 && v >= 0 && u < RN && v < RN && dry(idx(u, v)) && !shutBody(toX(u), toX(v), b.k) && (KINDS[b.k].meat || dVil(u, v) >= SAFE)) { b.tx = toX(u); b.ty = toX(v); }
       }
       const bu = toU(b.x), bv = toU(b.y), vis = bu >= 0 && bv >= 0 && bu < RN && bv < RN && !!seen[idx(bu, bv)];
       b.m.visible = vis; b.m.shadow.visible = vis;
