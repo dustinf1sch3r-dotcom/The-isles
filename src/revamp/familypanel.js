@@ -30,6 +30,7 @@ html body .fp .row { display: flex; align-items: center; gap: 6px; height: ${P}p
 html body .fp .row > .g { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 html body .fp .fam { margin-top: ${P}px; }
 html body .fp .ind { padding-left: 12px; }
+html body .fp .ln.wrap { height: auto; white-space: normal; }   /* runs on over whole planks: line-height stays P */
 html body .fp .dim { opacity: 0.8; }
 html body .fp .red { color: #ff7a5c; }
 html body .fp .gold { color: #e8c35a; }
@@ -194,20 +195,26 @@ export function mountFamilyPanel(el, state, { onChange, here, landFor } = {}) {
   function hereLine() {
     if (!here) return '';
     const h = here(state);
-    if (h.ok && h.join) return `<div class="ln">Where you stand: by ${esc(h.place.name)}, ours. Send a family below to join them.</div>`;
-    return h.ok ? `<div class="ln">Where you stand: fit to settle, ${h.place.days} day${h.place.days === 1 ? '' : 's'} from home. Settle here with a family below.</div>`
-      : `<div class="ln dim">Where you stand: ${esc(h.why)}</div>`;
+    if (h.ok && h.join) return `<div class="ln wrap">Where you stand: by ${esc(h.place.name)}, ours. Send a family below to join them.</div>`;
+    return h.ok ? `<div class="ln wrap">Where you stand: fit to settle, ${h.place.days} day${h.place.days === 1 ? '' : 's'} from home. Settle here with a family below.</div>`
+      : `<div class="ln wrap dim">Where you stand: ${esc(h.why)}</div>`;
   }
   // our villages: folk, main work, loyalty, standing orders and gifts
   function villagesRows() {
     const sats = liveSats(state).filter(x => !x.independent);
+    // villages that were ours and broke away, or are gone, stay named (dim) so the player sees what became of them
+    const lost = satsOf(state).filter(x => x.broke || (x.gone && !x.independent));
     let h = `<h3>Villages</h3>` + hereLine();
-    if (!sats.length) return h + `<div class="ln dim">None yet. Walk out to good land and send a family to settle.</div>`;
+    for (const x of lost) h += `<div class="ln dim">${esc(x.name)}: ${x.gone ? 'no more' : `broke away, ${x.tribe ? satWords(state, x).folk : 0} folk`}</div>`;
+    if (!sats.length) return h + `<div class="ln wrap dim">None yet. Walk out to good land and send a family to settle.</div>`;
     for (const x of sats) {
       const w = satWords(state, x);
       h += `<div class="ln"><b class="lbl">${esc(w.name)}</b>, ${w.folk} folk, ${esc(w.main)}, ${esc(w.road)}</div>
         <div class="row"><span class="g">${cap(w.loyal)}${w.leader ? `, led by ${esc(w.leader)}` : ''}</span>
           <button class="btn" data-act="satgift" data-sat="${x.id}" title="Send 20 grain from your store as a gift; the porters eat on the road">Gift 20</button></div>`;
+      const gl = x.giftLast;
+      if (gl && gl.year === state.year && gl.season === state.season)
+        h += `<div class="ln ind dim">${gl.q ? `Gift of ${gl.q} ${goodWord('wheat:1')} sent.` : `No gift sent: ${esc(gl.why || 'nothing to send')}.`}</div>`;
       x.orders.forEach((o, i) => { h += `<div class="row ind"><span class="g dim">${esc(w.orders[i])}</span><button class="btn" data-act="unorder" data-sat="${x.id}" data-i="${i}" title="Stop this order">Stop</button></div>`; });
       h += `<div class="row ind">${sel('n', [5, 10, 20, 40].map(n => `<option value="${n}">${n}</option>`).join(''))}
         ${sel('good', ORDER_GOODS.map(g => `<option value="${g}">${esc(goodWord(g))}</option>`).join(''))}

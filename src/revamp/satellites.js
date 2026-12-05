@@ -11,11 +11,12 @@
 // No DOM; runs under node. Satellite tribes draw on their own counted rngs, seeded from home's seed and the satellite
 // id, so home's rolls never move.
 import { newTribe, stepTribe, saveTribe, loadTribe, tribeFolk, tribeLoyalty, folkOf, wealthOf, worthOf, has, give, take,
-  payFood, foodWorth, headmanFamily, PROFS, CARRY, EAT, DUES } from './families.js';
+  payFood, foodWorth, headmanFamily, PROFS, CARRY, EAT, EATS, DUES } from './families.js';
 import { feast, feastCost, feastHeld } from './rule.js';
 
 export const MAIN_WORKS = ['quarryman', 'woodcutter', 'fisher', 'herder', 'hunter', 'claydigger', 'farmer'];
 export const ROAD_FREE = 2, ROAD_PULL = 1;      // loyalty lost a day of road past two
+export const ORDER_KEEP = 2;   // seasons of its own eating a household keeps back from a standing order
 export const REFUSE_AT = 35, BREAK_AT = 20, BREAK_SEASONS = 8;
 export const LIFT_FADE = 0.9, GIFT_LIFT = 6, LIFT_MAX = 30, TAKE_PULL = 60, TAKE_MAX = 30;
 export const ORDER_GOODS = ['wheat:1', 'wood', 'stone', 'clay', 'hides', 'wool', 'fish:1', 'meat:1', 'tools:1', 'clothing:1', 'pottery:1'];
@@ -114,7 +115,8 @@ export function sendFamilies(home, families, place, main, land) {
 
 // A clan that has left the tribe founds a free village of its own (not ours: no orders, no loyalty to us).
 export function clanLeaves(home, clan, families, place = null, land = null) {
-  if (!families || !families.length) return null;
+  families = (families || []).filter(f => folkOf(f) > 0);   // a household already died out founds nothing
+  if (!families.length) return null;
   for (const f of families) if (!home.families.includes(f)) home.families.push(f);   // yearEnd has already taken them out
   const P = place || { key: 'free' + clan.id, name: `${cap(clan.name)}'s steading`, days: 5, by: 'land' };
   const sat = newSatellite(home, families, P, families[0].prof, land, true);
@@ -134,14 +136,23 @@ export function setOrder(home, sat, good, n, dir = 'home') {
 }
 export function removeOrder(sat, i) { if (i >= 0 && i < sat.orders.length) sat.orders.splice(i, 1); }
 
-// Carry q of a good from one store to another; the sender feeds the porters. Returns {q, food} or null.
-function carry(fromState, from, to, good, n, days) {
+// Carry q of a good from one store to another; the sender feeds the porters. Returns {q, food, why?}.
+// keep: seasons of the sending household's own eating it holds back (orders keep ORDER_KEEP, so a standing order
+// never eats the headman's or the leader's household out of food; a gift is the player's one-off and keeps none).
+function carry(fromState, from, to, good, n, days, keep = 0) {
   let q = Math.floor(Math.min(n, has(from, good)));
   if (q <= 0) return { q: 0, food: 0, why: 'none to send' };
   let { food } = porterFood(q, days);
-  // the porters' food comes out of the sender's food; if the good is the food itself, less goes
-  const left = foodWorth(fromState, from) - (good === 'wheat:1' ? q : 0);
-  if (left < food) { if (good !== 'wheat:1') return { q: 0, food: 0, why: 'no food for porters' }; q = Math.floor(q - (food - left)); if (q <= 0) return { q: 0, food: 0, why: 'no food for porters' }; food = porterFood(q, days).food; }
+  // the porters' food comes out of the sender's food; any food sent (grain, fish, meat) is not there to feed them
+  const isFood = EATS.includes(good), w = isFood ? worthOf(fromState, good) / worthOf(fromState, 'wheat:1') : 0;
+  const spare = foodWorth(fromState, from) - folkOf(from) * EAT * keep;
+  if (spare - q * w < food) {
+    const why = keep && spare <= 0 ? 'food kept for the household' : 'no food for porters';
+    if (!isFood) return { q: 0, food: 0, why };
+    q = Math.floor(q - (food - (spare - q * w)) / Math.max(0.01, w));
+    if (q > 0) food = porterFood(q, days).food;
+    if (q <= 0 || spare - q * w < food) return { q: 0, food: 0, why };
+  }
   take(from, good, q); give(to, good, q);
   payFood(fromState, from, food);
   return { q, food };
@@ -161,8 +172,9 @@ function gather(t, good, n) {
 }
 // A one-off gift from the headman's store: carried like an order, and remembered (lift fades LIFT_FADE a season)
 export function giftTo(home, sat, good = 'wheat:1', n = 20) {
-  if (sat.gone) return 0;
+  if (sat.gone || sat.independent) return 0;
   const r = carry(home, home.treasury, sat.tribe.treasury, good, n, sat.days);
+  sat.giftLast = { q: r.q, why: r.why || null, year: home.year, season: home.season };   // the panel's line on it
   if (!r.q) return 0;
   const w = r.q * worthOf(home, good) / Math.max(1, tribeFolk(sat.tribe));
   sat.lift = clamp(sat.lift + w * GIFT_LIFT, -1e9, LIFT_MAX);
@@ -189,6 +201,9 @@ export function stepSatellites(home, ctx = {}) {
       if (short > 0) give(f, 'wheat:1', take(t.treasury, 'wheat:1', short));
     }
     stepTribe(t);
+    // a village has no player to lose the game: when its folk overthrow their leader (a rising, or long disloyalty),
+    // the largest family left leads it on; only a village with no one left is no more
+    if (t.over && t.families.some(f => folkOf(f) > 0)) newLeader(home, sat);
     if (t.over || !t.families.length) { sat.gone = 'died'; say(home, `${sat.name} is no more.`); continue; }
     if (sat.independent) continue;
     const winter = home.season === 0 ? 0.5 : 1;   // home has already turned the season: 0 means the step was winter
@@ -197,7 +212,7 @@ export function stepSatellites(home, ctx = {}) {
       if (o.dir === 'home' && sat.refusing) { o.last = { q: 0, food: 0, why: 'refusing' }; continue; }
       if (o.dir === 'home') gather(t, o.good, o.n * winter);
       const [fs, from, to] = o.dir === 'home' ? [t, t.treasury, home.treasury] : [home, home.treasury, t.treasury];
-      o.last = carry(fs, from, to, o.good, o.n * winter, sat.days);
+      o.last = carry(fs, from, to, o.good, o.n * winter, sat.days, ORDER_KEEP);
       if (o.last.q > 0) porters += porterFood(o.last.q, sat.days).carriers;
       const w = o.last.q * worthOf(home, o.good);
       if (o.dir === 'home') took += w; else gave += w;
@@ -217,6 +232,18 @@ export function stepSatellites(home, ctx = {}) {
     sat.low = sat.loyal < BREAK_AT ? sat.low + 1 : 0;
     if (sat.low >= BREAK_SEASONS) breakAway(home, sat);
   }
+}
+
+// The leader is cast out (families.js endGame set t.over): the largest family leads, its store the village's treasury.
+function newLeader(home, sat) {
+  const t = sat.tribe, was = headmanFamily(t);
+  const live = t.families.filter(f => folkOf(f) > 0 && f !== was);
+  const lead = (live.length ? live : t.families.filter(f => folkOf(f) > 0)).reduce((a, f) => (folkOf(f) > folkOf(a) ? f : a));
+  t.headman = lead.id; t.headClan = lead.clan; t.over = null; t.low = 0;
+  if (t.rule) t.rule.card = null;
+  for (const c of t.clans) { c.lowYears = 0; c.risen = false; c.lowRise = 0; c.loyal = Math.max(c.loyal, 40); }
+  for (const f of t.families) f.loyal = Math.max(f.loyal, 40);
+  say(home, `In ${sat.name} the folk have cast out ${was ? was.head.name : 'their leader'}; ${lead.head.name} leads them now.`);
 }
 
 // It breaks away: out of our villages, but it stays where it stands in the region, a village of its own, stepped on.

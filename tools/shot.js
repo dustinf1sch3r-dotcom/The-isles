@@ -26,6 +26,7 @@ async function open(browser, url, vp, opts = {}) {
   const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 1, serviceWorkers: 'block', ...opts });
   const page = await ctx.newPage();
   page.on('console', m => { if (m.type() === 'error') fail('console: ' + m.text()); });
+  page.on('crash', () => fail('the page crashed (renderer gone): ' + url));
   page.on('pageerror', e => fail('pageerror: ' + e.message));
   // the checks below were written for the flat view; iso is the default, so they ask for flat unless they name a view
   if (!/view=/.test(url)) url += (url.includes('?') ? '&' : '?') + 'view=flat';
