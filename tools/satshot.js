@@ -71,6 +71,22 @@ const fail = m => { console.log('FAIL', m); process.exitCode = 1; };
   await page.evaluate(() => { const el = [...document.querySelectorAll('.fpanel .ln, .fpanel h3, .fpanel b')].find(e => /Villages|ours/.test(e.textContent)); if (el) el.scrollIntoView(); });
   await page.waitForTimeout(400);
   await page.screenshot({ path: path.join(out, 'real-panel.png') });
+  // a standing order through the panel's order row: 10 grain a season home
+  {
+    const row = await page.$('.fpanel button[data-act=order]');
+    if (!row) fail('no order row in the panel');
+    else {
+      await row.scrollIntoViewIfNeeded();
+      const r = await row.evaluateHandle(b => b.closest('.row'));
+      await (await r.$('select[data-pick=n]')).selectOption('10');
+      await (await r.$('select[data-pick=good]')).selectOption('wheat:1');
+      await (await r.$('select[data-pick=dir]')).selectOption('home');
+      await row.click(); await page.waitForTimeout(500);
+      const orders = await page.evaluate(() => window.__tribe.state.satellites[0].orders.map(o => `${o.n} ${o.good} ${o.dir}`));
+      console.log('orders', JSON.stringify(orders));
+      if (!orders.length) fail('the order was not set');
+    }
+  }
   await closePanel();
 
   // two years at 8x
@@ -104,6 +120,34 @@ const fail = m => { console.log('FAIL', m); process.exitCode = 1; };
     await page.mouse.move(800, 450); await page.mouse.down(); await page.mouse.move(600, 520, { steps: 10 }); await page.mouse.move(450, 560, { steps: 10 }); await page.mouse.up();
     await page.waitForTimeout(3000);
   }
+  // the road between home and the village: M, a step in, centred between them; then close where it meets the village
+  const road = await page.evaluate(() => { const s = window.__tribe.state.satellites[0]; const o = s.orders[0];
+    return { pts: s.road ? s.road.length : 0, trod: s.trod, porters: s.porters, last: o && o.last, look: window.__rv.roads.get(s.id) ? window.__rv.roads.get(s.id).key : null }; });
+  console.log('road', JSON.stringify(road));
+  if (!road.pts) fail('no road to the satellite');
+  if (!(road.trod > 0)) fail('the road was never trodden');
+  // the headman walks home along the road by right-clicks on it, as a player following it would (so it is all explored)
+  {
+    await zoomTo(0.5);
+    const R = await page.evaluate(() => window.__tribe.state.satellites[0].road);
+    for (let k = R.length - 1; k >= 0; k -= 4) {
+      const p = await man(), q = R[Math.max(0, k)];
+      await page.evaluate(([x, y]) => window.__isles.centre(x, y), p); await page.waitForTimeout(150);
+      const [sx, sy] = await page.evaluate(([x, y]) => window.__isles.dataScreen(x, y), q);
+      await page.mouse.click(Math.max(canvasBox.x + 20, Math.min(canvasBox.x + canvasBox.w - 20, canvasBox.x + sx)), Math.max(canvasBox.y + 60, Math.min(canvasBox.y + canvasBox.h - 40, canvasBox.y + sy)), { button: 'right' });
+      let last = p; for (let j = 0; j < 30; j++) { await page.waitForTimeout(500); const r = await man(); if (Math.hypot(r[0] - last[0], r[1] - last[1]) < 1) break; last = r; }
+      if (k > 0 && k < 4) k = 4;
+    }
+    console.log('walked home along the road to', (await man()).map(Math.round));
+  }
+  await page.keyboard.press('m'); await page.waitForTimeout(2000); await page.keyboard.press('+'); await page.waitForTimeout(1000);
+  await page.evaluate(() => { const s = window.__tribe.state.satellites[0], R = s.road; const m = R[Math.floor(R.length / 2)]; window.__isles.centre(m[0], m[1]); });
+  await page.waitForTimeout(3000);
+  await page.screenshot({ path: path.join(out, 'road-both.png') });
+  await zoomTo(0.5);
+  await page.evaluate(() => { const s = window.__tribe.state.satellites[0], v = window.__satViews.views.get(s.id), t = v.trackLine; const e = t[t.length - 1]; window.__isles.centre(e[0] + v.ox, e[1] + v.oy); });
+  await page.waitForTimeout(3000);
+  await page.screenshot({ path: path.join(out, 'road-close.png') });
   console.log(errs.length ? 'console errors:\n' + errs.join('\n') : 'no console errors');
   if (errs.length) process.exitCode = 1;
   await browser.close();

@@ -496,13 +496,7 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
     g.putImageData(img, bx, by);
   };
   // a road's surface, per fine pixel: grain, darker worn patches and a few pale pebbles
-  const dirt = (fx, fy) => {
-    const n = hash(fx, fy, 1);
-    if (n < 0.012) return PEBBLE;
-    if (n < 0.06) return ROAD_D;
-    if (lowNoise(fx, fy, 9, 7) < 0.3) return n < 0.5 ? ROAD_D : ROAD;
-    return n > 0.93 ? ROAD_L : ROAD;
-  };
+  const dirt = roadDirt;
   const stroke = (mg, pts, w, style) => {
     for (const p of pts) grow(p[0] - w / 2 - 1, p[1] - w / 2 - 1, p[0] + w / 2 + 1, p[1] + w / 2 + 1);
     mg.strokeStyle = style; mg.lineWidth = w; mg.beginPath();
@@ -561,6 +555,44 @@ export function drawGround(world, opts = { town: true, paths: [] }) {
   ford(world.roads.map(r => ({ pts: line(r), w: r.w })).concat(minor.map(r => ({ pts: r.pts, w: r.w }))));
   keep();
   trodden();
+  return c;
+}
+
+// a road's surface, per fine pixel: grain, darker worn patches and a few pale pebbles
+function roadDirt(fx, fy) {
+  const n = hash(fx, fy, 1);
+  if (n < 0.012) return PEBBLE;
+  if (n < 0.06) return ROAD_D;
+  if (lowNoise(fx, fy, 9, 7) < 0.3) return n < 0.5 ? ROAD_D : ROAD;
+  return n > 0.93 ? ROAD_L : ROAD;
+}
+
+// Ways out over the home region (the roads to our satellites, revamp.js): drawGround's road look on a clear canvas
+// of the box {x0, y0, x1, y1} (world px) at res canvas px a world px. ways [{pts, w, kind}]: kind 'track' a faint
+// trodden way (as the tracks to the works), 'path' and 'road' the village's pale roads. wet(x, y): true on a river,
+// where the way fords it (pale shallows over gravel). The grain is the home map's, fine pixel for fine pixel.
+export function drawWays(ways, box, res = RES, wet = null) {
+  const W = Math.ceil((box.x1 - box.x0) * res), H = Math.ceil((box.y1 - box.y0) * res);
+  const c = document.createElement('canvas'); c.width = W; c.height = H; c.w = box.x1 - box.x0; c.h = box.y1 - box.y0;
+  const mc = document.createElement('canvas'); mc.width = W; mc.height = H;
+  const mg = mc.getContext('2d'), g = c.getContext('2d'), img = g.createImageData(W, H), d = img.data;
+  mg.setTransform(res, 0, 0, res, -box.x0 * res, -box.y0 * res); mg.lineCap = 'round'; mg.lineJoin = 'round';
+  const line = (pts, w, style) => { mg.strokeStyle = style; mg.lineWidth = w; mg.beginPath(); pts.forEach((p, i) => (i ? mg.lineTo(p[0], p[1]) : mg.moveTo(p[0], p[1]))); mg.stroke(); };
+  for (const r of ways) line(r.pts, r.kind === 'track' ? r.w + 2 : r.w + 3, 'rgb(255,0,0)');
+  for (const r of ways) line(r.pts, r.kind === 'track' ? Math.max(1, r.w - 1.5) : Math.max(1, r.w - 1), 'rgb(0,255,0)');
+  const faint = ways.every(r => r.kind === 'track'), md = mg.getImageData(0, 0, W, H).data;
+  for (let i = 0; i < md.length; i += 4) {
+    if (md[i + 3] < 40) continue;
+    const q = i >> 2, px = q % W, py = (q / W) | 0, x = box.x0 + (px + 0.5) / res, y = box.y0 + (py + 0.5) / res;
+    const fx = Math.floor(x * RES), fy = Math.floor(y * RES), core = md[i + 1] > 128;
+    let col, al;
+    if (wet && wet(x, y)) { col = core ? (hash(fx, fy, 23) < 0.04 ? FORD_STONE_L : FORD_SHALLOW_L) : FORD_RIPPLE; al = core ? 0.8 : 0.5; }
+    else if (core) { col = roadDirt(fx, fy); al = faint ? 0.5 : 0.72; }
+    else { col = ROAD; al = faint ? (hash(fx, fy, 3) < 0.5 ? 0.26 : 0.16) : (hash(fx, fy, 3) < 0.5 ? 0.42 : 0.3); }
+    d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = Math.round(al * 255 * Math.min(1, md[i + 3] / 255));
+  }
+  g.putImageData(img, 0, 0);
+  mc.width = mc.height = 0;
   return c;
 }
 

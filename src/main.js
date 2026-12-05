@@ -1698,6 +1698,7 @@ function frame() {
     if (tribeOn) {
       const r = satViews.sync(satsOf(tribeOn.state), sim, { camera, folk: !choosing, t, dt, scale: ISO_A * cam.scale });
       if (r.changed) { satBlocks = r.blocks; satSmoke = r.smoke; if (blocks) blocks.set([...homeBlocks, ...workBlocks, ...satBlocks]); }
+      rv.setRoads(satsOf(tribeOn.state));   // the roads out to them, worn by the porters, and the porters on them
     }
     // a wound (or its healing) is saved at once, so a reload can't undo it
     { const wk = (rv.treasury.wounded ? 1 : 0) + ':' + rv.headman.heirs; if (wk !== rvWoundKey) { if (rvWoundKey !== null) saveSim(); rvWoundKey = wk; } } if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }

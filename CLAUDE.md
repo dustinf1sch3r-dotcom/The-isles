@@ -221,8 +221,20 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   `state.leaving`) founds a free village at ctx.freeSpot (`clanLeaves`, independent). Panel's Villages: 'Where you stand' (fit, or why
   not, or 'by X, ours' within JOIN_R 10 tiles of a village of ours); each family's 'Send to settle' picks the main work and 'Settle here'
   (or 'Join them': `joinSatellite`, the family moves into that village's tribe). main.js `satHooks` {here, landFor, freeSpot}.
+  Roads home (Dustin 2026-12-05): `src/revamp/roads.js` (no DOM) holds the region's `landCost` and `findPath` (the headman's
+  walks use them too) and `satRoute(grid, ends, village, track)`: from the tail of home's main road that points the satellite's way
+  (revamp.js `homeEnds`, from two tiles inside the map's edge) over the land (no sea, lakes or crags; rivers forded; easy ground
+  first) to the satellite's own track, rounded off by tracks.js `smoothLine` (gap 8), then on in along the track to where the
+  village's round fades. Kept on the satellite as `s.road` [[x, y]] in home data px (saved with it; made once by satview.js
+  makeView through `rv.satRoad(s, track)`, so new villages, joined ones and old saves all get it; null when no way). Wear:
+  satellites.js counts porter loads (`porterFood` carriers) each season in `s.porters` and adds them to `s.trod`; `roadLook(trod)`
+  (ROAD_WEAR 0/4/24) gives a faint trodden track w3, a path w4, a road w9. revamp.js `setRoads(sats)` (main.js each frame) paints it
+  with art.js `drawWays` (drawGround's road and track look, fords pale over rivers) on a plane under the villages (renderOrder
+  -8.4), masked by an alphaMap of explored tiles, and walks up to 4 porters (s.porters) along it; satview.js draws the
+  village's own track with the same look (`look.level` in its key), so they meet. `__rv.roads` (sat id -> mesh) for checks.
   `tools/satcheck.mjs`; `tools/satshot.js [outdir]` (server on :8000) plays it: walks the headman out by right-clicks until fit, sends
-  and joins a family through the panel, runs two years at 8x, shoots real-close/real-mid/real-panel (default /mnt/project-files/satellites).
+  and joins a family through the panel, runs two years at 8x, shoots real-close/real-mid/real-panel (default /mnt/project-files/satellites); it also sets 10 grain a season home through the order row, walks the
+  headman home along the road and shoots road-both (M, a step in) and road-close (zoom 0.5 where the road meets the village).
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the

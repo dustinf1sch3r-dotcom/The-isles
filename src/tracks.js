@@ -293,6 +293,17 @@ export function layTrack(world, state, thing) {
     pts.push([(t % N + 0.5 + (hash(t, 1) - 0.5) * 0.45) * TILE, (Math.floor(t / N) + 0.5 + (hash(t, 2) - 0.5) * 0.45) * TILE]);
   }
   pts.push([meet.x, meet.y]);
+  const thin = smoothLine(pts);
+  const isWork = !!thing.crew || thing.type === 'wood' || thing.dep != null;
+  st.nextTrack = (st.nextTrack || 0) + 1;
+  const track = { id: st.nextTrack, from: thing.tile, to: meet.id, w: isWork ? 3 : 4, pts: thin.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]) };
+  st.tracks.push(track);
+  return track;
+}
+
+// A tile-centre line rounded off twice (three passes of corner cutting), points closer than 3 px dropped: how a
+// trodden way is laid (gap: the least px between points kept) (layTrack here, the satellites' roads in revamp/roads.js)
+export function smoothLine(pts, gap = 3) {
   for (let it = 0; it < 3; it++) {
     const out = [pts[0]];
     for (let k = 0; k < pts.length - 1; k++) {
@@ -303,15 +314,10 @@ export function layTrack(world, state, thing) {
     out.push(pts[pts.length - 1]);
     pts = out;
   }
-  // drop points closer than 3 px
   const thin = [pts[0]];
-  for (let k = 1; k < pts.length - 1; k++) if (Math.hypot(pts[k][0] - thin[thin.length - 1][0], pts[k][1] - thin[thin.length - 1][1]) >= 3) thin.push(pts[k]);
+  for (let k = 1; k < pts.length - 1; k++) if (Math.hypot(pts[k][0] - thin[thin.length - 1][0], pts[k][1] - thin[thin.length - 1][1]) >= gap) thin.push(pts[k]);
   thin.push(pts[pts.length - 1]);
-  const isWork = !!thing.crew || thing.type === 'wood' || thing.dep != null;
-  st.nextTrack = (st.nextTrack || 0) + 1;
-  const track = { id: st.nextTrack, from: thing.tile, to: meet.id, w: isWork ? 3 : 4, pts: thin.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]) };
-  st.tracks.push(track);
-  return track;
+  return thin;
 }
 
 // Saves from before tracks kept to the drawn roads: a track or lane that joins a road where it is not

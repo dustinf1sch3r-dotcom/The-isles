@@ -12,6 +12,7 @@ import { makeTown, familyHomes } from './town.js';
 import { cottageKind, snapTurn } from './blocks.js';
 import { makeFolk } from './folk.js';
 import { houseTier, tribeFolk } from './revamp/families.js';
+import { roadLook } from './revamp/roads.js';
 
 const CROP = 19, FEATHER = 4;   // tiles from the village's heart shown, the last FEATHER fading out
 const BANDS = [0.12, 0.2, 0.38, 0.19, 0.11];   // a satellite's folk by age band, for the folk drawn
@@ -39,6 +40,7 @@ export function makeSatViews(ctx) {
   const drop = (view, m) => { if (!m) return; view.group.remove(m); m.geometry.dispose(); if (m.material.map) m.material.map.dispose(); m.material.dispose(); };
 
   function makeView(s) {
+    let trackLine = null;
     const land = rv.satLand(s.u, s.v), world = generateWorld(ctx.seed * 7919 + s.id * 104729 + s.u * 31 + s.v, land);
     // no main roads at a new village (Dustin 2026-12-05): only a dirt track out toward home, as far as the village's round
     {
@@ -46,7 +48,11 @@ export function makeSatViews(ctx) {
       const toHome = Math.atan2(48 * 16 - oy0 - cy, 48 * 16 - ox0 - cx), off = r => Math.abs(((r.ang - toHome + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
       const mains = world.roads.filter(r => r.kind === 'road' && r.ang != null), keep = mains.reduce((b, r) => (!b || off(r) < off(b) ? r : b), null);
       world.roads = world.roads.filter(r => r.kind !== 'road');
-      if (keep) world.roads.push({ kind: 'path', w: 4, pts: keep.pts.filter(([x, y]) => Math.hypot(x - cx, y - cy) <= 19 * 16) });
+      const far = p => Math.hypot(p[0] - cx, p[1] - cy);
+      if (keep) trackLine = keep.pts.filter(p => far(p) <= CROP * 16).sort((a, b) => far(a) - far(b));
+      // the road home (revamp/roads.js) runs on from the track's end; it is laid under the round's fading edge too
+      if (trackLine) world.roads.push({ kind: 'path', home: true, w: 4, pts: trackLine });
+      if (trackLine) rv.satRoad(s, trackLine.filter(p => far(p) >= (CROP - FEATHER - 1) * 16).map(([x, y]) => [x + ox0, y + oy0]));
     }
     const sim = newSim(ctx.seed + s.id, world, 'farm', { revamp: true });
     const st = sim.settlements[0];
@@ -54,7 +60,7 @@ export function makeSatViews(ctx) {
     const town = makeTown(world, { iso: true, st: () => st });
     const [ox, oy] = rv.dataOf(land.origin.u, land.origin.v);
     const group = new THREE.Group(); group.position.set(ox, -oy, 0); ctx.scene.add(group);
-    const view = { s, world, sim, st, town, group, ox, oy, allPlots, cx: world.village.x, cy: world.village.y, key: '', fieldKey: '', homes: [], blocks: [], smoke: [] };
+    const view = { s, world, sim, st, town, group, ox, oy, allPlots, cx: world.village.x, cy: world.village.y, key: '', fieldKey: '', trackLine, homes: [], blocks: [], smoke: [] };
     // trees: those in the village's round, off the first house slots and the fields
     const R = (CROP - 1) * world.TILE, slots = town.houseRank.slice(0, 40), T = world.TILE, N = world.N;
     const planted = new Set(allPlots.flatMap(p => p.tiles));
@@ -88,7 +94,9 @@ export function makeSatViews(ctx) {
     st.herd = tribe ? tribe.families.filter(f => f.prof === 'herder').length * 12 : 0;   // a flock only with herders
     st.plots = view.allPlots.slice(0, Math.max(1, Math.min(view.allPlots.length, farmers)));
     st.fields = st.plots.flatMap(p => p.tiles); st.sown = st.fields.length;
-    const key = fams.map(f => houseTier(f) + (f.build ? 'b' + f.build.done : '')).join('') + '|' + st.plots.length + '|' + (s.broke ? 'b' : '') + s.name;
+    // the track out to the road home, as worn as the road (a faint trodden way, a path, as wide as a road)
+    const look = roadLook(s.trod);
+    const key = fams.map(f => houseTier(f) + (f.build ? 'b' + f.build.done : '')).join('') + '|' + st.plots.length + '|' + (s.broke ? 'b' : '') + s.name + '|' + look.level;
     const fk = season + ':' + st.plots.length;
     let changed = false;
     if (key !== view.key) {
@@ -99,7 +107,11 @@ export function makeSatViews(ctx) {
         return { key: k, o, x, y, w, h, rot: snapTurn(o.rot || 0) }; });
       const bent = town.fixRoads().bent, foot = town.footpaths(st, cottages, bent);
       drop(view, view.ground);
-      view.ground = plane(view, cropped(drawGround(world, { iso: true, town: true, paths: [], tracks: st.tracks || [], foot: foot.map(f => ({ ...f, w: 5.5 })), bent }), view.cx, view.cy, CROP * world.TILE), 0, 'ground');
+      const homeWay = world.roads.find(r => r.home); if (homeWay) homeWay.w = look.w;
+      const allRoads = world.roads; if (homeWay && look.kind === 'track') world.roads = allRoads.filter(r => r !== homeWay);   // drawn as a trodden track instead
+      const tracks = (st.tracks || []).concat(view.trackLine && look.kind === 'track' ? [{ pts: view.trackLine, w: look.w }] : []);
+      view.ground = plane(view, cropped(drawGround(world, { iso: true, town: true, paths: [], tracks, foot: foot.map(f => ({ ...f, w: 5.5 })), bent }), view.cx, view.cy, CROP * world.TILE), 0, 'ground');
+      world.roads = allRoads;
       world._terrain = null; world._groundBase = null;   // whole-map canvases: not kept
       const doorOf = k => { const f = foot.find(p => p.k === k); return f && f.pts.length > 1 ? f.pts[1] : null; };
       const list = cottages.map(c => ({ x: c.x, y: c.y, rot: town.houseFace.get(c.key) ?? c.rot, door: doorOf(c.key), kind: cottageKind(c.w, c.h, c.o.tint, THATCHED(c.o.variant)) }));

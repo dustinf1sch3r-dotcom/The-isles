@@ -2,6 +2,7 @@
 import * as F from '../src/revamp/families.js';
 import * as S from '../src/revamp/satellites.js';
 import { landLimitsGrid } from '../src/revamp/land.js';
+import * as R from '../src/revamp/roads.js';
 
 let bad = 0; const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) bad++; };
 const LAND = { farmer: 40, herder: 20, hunter: 15, fisher: 0, woodcutter: 20, quarryman: 12 };
@@ -94,5 +95,38 @@ ok(key(a) === key(c), 'saved and loaded at season 50, the same after');
   ok(f.prof === 'quarryman' && f.house === 'own', 'it takes up the village\'s work, a house of its own');
   for (let i = 0; i < 8; i++) season(h);
   ok(sat.tribe.families.includes(f) && F.tribeFolk(sat.tribe) > 0, 'the joined village runs on');
+}
+// the road home: routed over the land, kept on the satellite, worn by the porters
+{
+  // a grid with a lake to cross round (gap at its east end), a river across the way (forded) and a crag ridge
+  const G2 = { N, wk: new Uint8Array(N * N), gr: new Uint8Array(N * N) };
+  for (let v = 0; v < N; v++) for (let u = 0; u < N; u++) { const i = v * N + u;
+    if (v >= 100 && v <= 110 && u < 220) G2.wk[i] = 2; if (v === 80 && u !== 180) G2.wk[i] = 3; if (u === 180 && v > 40 && v < 95) G2.gr[i] = 4; }
+  const D = (u, v) => [(u - R.ROFF + 0.5) * R.RTILE, (v - R.ROFF + 0.5) * R.RTILE];
+  const ends = [[[768, 64], [768, -20]], [[64, 768], [-20, 768]]], track = [D(160, 58), D(158, 56)];
+  const road = R.satRoute(G2, ends, [768, 768], track);
+  ok(!!road && road.length > 10, `a road is routed (${road && road.length} points)`);
+  const tileOf = p => [Math.floor(p[0] / R.RTILE) + R.ROFF, Math.floor(p[1] / R.RTILE) + R.ROFF];
+  ok(road && road[0][0] === 768 && road[0][1] === 64 && road[road.length - 1].join() === track[0].join(), 'it runs from the north road\'s end to the village\'s track');
+  const wet = road ? road.map(tileOf).map(([u, v]) => G2.wk[v * N + u]) : [];
+  ok(road && !wet.some(w => w === 1 || w === 2) && road.map(tileOf).every(([u, v]) => G2.gr[v * N + u] !== 4), 'it keeps off the lake and the crags');
+  ok(road && R.roadDry(G2, road), 'roadDry agrees');
+  ok(wet.includes(3), 'it fords the river');
+  ok(JSON.stringify(road) === JSON.stringify(R.satRoute(G2, ends, [768, 768], track)), 'the same road every time');
+  ok(R.satRoute(G2, ends, [768, 768], [D(100, 105)]) !== null, 'a village whose track ends in the lake still gets a road (nearest open tile)');
+  // kept on the satellite, through save and load
+  const { h, r } = setup(5), sat = r.sat; sat.road = road;
+  const back = JSON.parse(JSON.stringify(S.saveSatellites(h))); const h2 = F.newTribe(5, 'farm'); S.loadSatellites(h2, back);
+  ok(JSON.stringify(S.satsOf(h2)[0].road) === JSON.stringify(road), 'saved and loaded with the satellite');
+  // worn by porters' loads: none without orders, more with them
+  for (let i = 0; i < 8; i++) season(h);
+  ok(!(sat.trod > 0), `no orders, no wear (trod ${sat.trod || 0})`);
+  S.setOrder(h, sat, 'stone', 6, 'home'); S.setOrder(h, sat, 'wheat:1', 10, 'out');
+  const levels = [];
+  for (let i = 0; i < 40; i++) { season(h); levels.push(R.roadLevel(sat.trod)); }
+  console.log('  trod after 10 years of orders', sat.trod, 'levels', levels.filter((l, i) => i === 0 || l !== levels[i - 1]).join(' -> '));
+  ok(sat.trod > 0 && sat.porters >= 0, `trod grows with the orders (${sat.trod})`);
+  ok(levels.every((l, i) => !i || l >= levels[i - 1]) && levels[levels.length - 1] > levels[0], 'the road only wears in: a track, then wider');
+  ok(R.roadLook(0).kind === 'track' && R.roadLook(5).kind === 'path' && R.roadLook(100).w === 9, 'three looks: track, path, road');
 }
 process.exit(bad ? 1 : 0);

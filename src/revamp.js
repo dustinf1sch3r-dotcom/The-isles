@@ -10,6 +10,8 @@ import { landLimitsGrid } from './revamp/land.js';
 import { SCALE, WK } from './homeland.js';
 import { WATER, FOREST } from './world.js';
 import { makeEncounters } from './revamp/encounters.js';
+import { landCost, findPath as findPathGrid, satRoute, roadLook } from './revamp/roads.js';
+import { drawWays } from './art.js';
 
 export const RN = 384;              // revamp tiles a side
 const HN = 96, OFF = (RN - HN) / 2; // the home map's 96 in the middle
@@ -180,32 +182,9 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
   shadow.scale.set(1.2, 0.6, 1); shadow.renderOrder = 21; root.add(shadow);
 
   const tileOf = (x, y) => [Math.floor(x / TILE) + OFF, Math.floor(y / TILE) + OFF];
-  // the cost of a step onto a tile (Infinity: never): sea, lakes and crags shut; rivers forded slowly
-  const cost = i => { const w = L.wk[i]; if (w === G.SEA || w === G.LAKE) return Infinity; if (w === G.RIVER) return 4; const r = L.gr[i];
-    return r === 4 ? Infinity : r === 1 ? 1.6 : r === 3 ? 2.2 : r === 2 ? 1.3 : 1; };
-
-  // A* on the tile grid, eight ways (no cutting corners past shut tiles)
-  function findPath(su, sv, gu, gv) {
-    const n = RN * RN, gs = new Float32Array(n).fill(Infinity), from = new Int32Array(n).fill(-1), shut = new Uint8Array(n);
-    const heap = [], push = (f, i) => { heap.push([f, i]); let k = heap.length - 1; while (k) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
-    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { const a = 2 * k + 1, b = a + 1; let m = k; if (a < heap.length && heap[a][0] < heap[m][0]) m = a; if (b < heap.length && heap[b][0] < heap[m][0]) m = b; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
-    const H = (u, v) => { const a = Math.abs(u - gu), b = Math.abs(v - gv); return Math.max(a, b) + 0.414 * Math.min(a, b); };
-    const s0 = idx(su, sv), goal = idx(gu, gv); gs[s0] = 0; push(H(su, sv), s0);
-    while (heap.length) {
-      const [, i] = pop(); if (shut[i]) continue; shut[i] = 1;
-      if (i === goal) break;
-      const u = i % RN, v = (i / RN) | 0;
-      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
-        if (!a && !b) continue; const uu = u + a, vv = v + b; if (uu < 0 || vv < 0 || uu >= RN || vv >= RN) continue;
-        const j = idx(uu, vv), c = cost(j); if (c === Infinity || shut[j]) continue;
-        if (a && b && (cost(idx(u + a, v)) === Infinity || cost(idx(u, v + b)) === Infinity)) continue;
-        const ng = gs[i] + c * (a && b ? 1.414 : 1);
-        if (ng < gs[j]) { gs[j] = ng; from[j] = i; push(ng + H(uu, vv), j); }
-      }
-    }
-    if (from[goal] < 0 && goal !== s0) return null;
-    const out = []; for (let i = goal; i !== s0 && i >= 0; i = from[i]) out.push(i); return out.reverse();
-  }
+  // the cost of a step onto a tile (Infinity: never): sea, lakes and crags shut; rivers forded slowly (revamp/roads.js)
+  const cost = landCost({ wk: L.wk, gr: L.gr });
+  const findPath = (su, sv, gu, gv) => findPathGrid(RN, cost, su, sv, gu, gv);
   function walkTo(x, y) {
     const [gu, gv] = tileOf(x, y), [su, sv] = tileOf(man.x, man.y);
     if (gu < 0 || gv < 0 || gu >= RN || gv >= RN || cost(idx(gu, gv)) === Infinity) return false;
@@ -351,5 +330,96 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
   }
   // the home map's data px for region tile (u, v)'s corner
   const dataOf = (u, v) => [(u - OFF) * TILE, (v - OFF) * TILE];
-  return { placeCheck, placeHere, landAt, freeSpot, manTile, satLand, dataOf, setOutposts, satDays: days, fogAt, headman, onHeadmanFalls, linkTribe, deliver, update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
+  // --- the roads out to our satellites (revamp/roads.js): routed once, kept on the satellite (s.road), drawn with the
+  // home map's road art under the villages' rounds, only where explored, as worn as the porters have made them
+  // home's main roads' outer ends: each road's tail outward from two tiles inside the home map's edge (under home's
+  // ground, so the road out runs on from where the main road leaves the map)
+  const homeEnds = world.roads.filter(r => r.kind === 'road' && r.pts.length > 1).map(r => {
+    const vx = world.village.x, vy = world.village.y, P = r.pts;
+    const out = Math.hypot(P[0][0] - vx, P[0][1] - vy) > Math.hypot(P[P.length - 1][0] - vx, P[P.length - 1][1] - vy) ? P.slice().reverse() : P;
+    const inside = p => Math.min(p[0], p[1], HN * TILE - p[0], HN * TILE - p[1]) >= 2 * TILE;
+    let k = out.length - 1; while (k > 0 && !inside(out[k - 1])) k--;
+    return out.slice(Math.max(0, k - 1)); });
+  // track: the satellite's own track from where its ground fades to its end (satview.js), outward, in data px
+  function satRoad(s, track) {
+    if (s.road !== undefined) return s.road;
+    s.road = satRoute({ N: RN, wk: L.wk, gr: L.gr }, homeEnds, [world.village.x, world.village.y], track) || null;
+    return s.road;
+  }
+  const roadMeshes = new Map();   // sat id -> { key, mesh, mask, maskT, tiles, seenN, box, walkers }
+  const walkerTex = (() => {      // a porter side-on with a pack on his back
+    const c = document.createElement('canvas'); c.width = 8; c.height = 12; const x2 = c.getContext('2d');
+    const p = (x, y, w, h, col) => { x2.fillStyle = col; x2.fillRect(x, y, w, h); };
+    p(3, 1, 2, 2, '#c9a07a'); p(2, 0, 4, 1, '#5a4630'); p(2, 3, 4, 5, '#6e5a3a'); p(5, 3, 2, 4, '#9a7a4a'); p(2, 8, 1, 4, '#3b2a18'); p(5, 8, 1, 4, '#3b2a18');
+    const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  const walkerGeo = new THREE.PlaneGeometry(6, 9).translate(0, 4.5, 0);
+  function dropRoad(r) {
+    root.remove(r.mesh); r.mesh.geometry.dispose(); r.mesh.material.map.dispose(); r.maskT.dispose(); r.mesh.material.dispose();
+    for (const w of r.walkers) { root.remove(w); w.material.dispose(); }
+  }
+  function makeRoad(s, look) {
+    const P = s.road, pad = 12;
+    const box = { x0: Math.min(...P.map(p => p[0])) - pad, y0: Math.min(...P.map(p => p[1])) - pad, x1: Math.max(...P.map(p => p[0])) + pad, y1: Math.max(...P.map(p => p[1])) + pad };
+    const res = Math.min(4, 3072 / Math.max(box.x1 - box.x0, box.y1 - box.y0));
+    const wet = (x, y) => { const [u, v] = tileOf(x, y); return u >= 0 && v >= 0 && u < RN && v < RN && L.wk[idx(u, v)] === G.RIVER; };
+    const c = drawWays([{ pts: P, w: look.w, kind: look.kind }], box, res, wet);
+    // the explored land under the road's box, a tile to a mask pixel (white: explored)
+    const tu0 = Math.floor(box.x0 / TILE) + OFF, tv0 = Math.floor(box.y0 / TILE) + OFF, tu1 = Math.floor(box.x1 / TILE) + OFF, tv1 = Math.floor(box.y1 / TILE) + OFF;
+    const mask = document.createElement('canvas'); mask.width = tu1 - tu0 + 1; mask.height = tv1 - tv0 + 1;
+    const maskT = new THREE.CanvasTexture(mask); maskT.minFilter = THREE.LinearFilter; maskT.magFilter = THREE.LinearFilter; maskT.generateMipmaps = false;
+    // the mask covers whole tiles: its uv runs over the tiles' box, mapped onto the road's box
+    const ux = (box.x0 - (tu0 - OFF) * TILE) / (mask.width * TILE), uy = (box.y0 - (tv0 - OFF) * TILE) / (mask.height * TILE);
+    maskT.repeat.set((box.x1 - box.x0) / (mask.width * TILE), (box.y1 - box.y0) / (mask.height * TILE));
+    maskT.offset.set(ux, 1 - uy - maskT.repeat.y);
+    const tiles = [...new Set(P.map(p => { const [u, v] = tileOf(p[0], p[1]); return idx(clamp(u, 0, RN - 1), clamp(v, 0, RN - 1)); }))];
+    const mesh = plane(box.x1 - box.x0, box.y1 - box.y0, (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, tex(c), -8.4, true);
+    mesh.material.alphaMap = maskT; mesh.material.needsUpdate = true;
+    // the road's length, for the porters on it
+    const len = []; let L0 = 0; for (let i = 0; i < P.length; i++) { if (i) L0 += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); len.push(L0); }
+    return { key: '', mesh, mask, maskT, tiles, seenN: -1, box, tu0, tv0, walkers: [], len, total: L0 };
+  }
+  function paintMask(r) {
+    const x2 = r.mask.getContext('2d'), img = x2.createImageData(r.mask.width, r.mask.height), d = img.data;
+    for (let y = 0; y < r.mask.height; y++) for (let x = 0; x < r.mask.width; x++) {
+      const u = r.tu0 + x, v = r.tv0 + y, o = (y * r.mask.width + x) * 4, e = u >= 0 && v >= 0 && u < RN && v < RN && explored[idx(u, v)] ? 255 : 0;
+      d[o] = d[o + 1] = d[o + 2] = e; d[o + 3] = 255;
+    }
+    x2.putImageData(img, 0, 0); r.maskT.needsUpdate = true;
+  }
+  const at = (r, P, t) => {   // the point at distance t along the road
+    let i = 1; while (i < P.length - 1 && r.len[i] < t) i++;
+    const a = P[i - 1], b = P[i], f = (t - r.len[i - 1]) / Math.max(1e-6, r.len[i] - r.len[i - 1]);
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, b[0] - a[0], b[1] - a[1]];
+  };
+  // each frame (main.js, with the satellites): roads drawn, masked to the explored land, porters walking them
+  function setRoads(sats, t = performance.now() / 1000) {
+    const live = new Set();
+    for (const s of sats) {
+      if (s.gone || !s.road || s.road.length < 2) continue;
+      live.add(s.id);
+      const look = roadLook(s.trod), key = look.level + ':' + s.road.length;
+      let r = roadMeshes.get(s.id);
+      if (r && r.key !== key) { dropRoad(r); r = null; }
+      if (!r) { r = makeRoad(s, look); r.key = key; roadMeshes.set(s.id, r); }
+      let n = 0; for (const i of r.tiles) n += explored[i]; if (n !== r.seenN) { r.seenN = n; paintMask(r); }
+      // porters: as many as carried loads last season (a few at most), walking there and back, only on explored land
+      const want = s.independent || s.broke ? 0 : Math.min(4, s.porters || 0);
+      while (r.walkers.length < want) {
+        const m = new THREE.Mesh(walkerGeo, new THREE.MeshBasicMaterial({ map: walkerTex, transparent: true, alphaTest: 0.5, depthWrite: false, side: THREE.DoubleSide }));
+        m.renderOrder = 4.4; m.frustumCulled = false; m.matrixAutoUpdate = false; root.add(m); r.walkers.push(m);
+      }
+      while (r.walkers.length > want) { const m = r.walkers.pop(); root.remove(m); m.material.dispose(); }
+      r.walkers.forEach((m, j) => {
+        const lap = r.total * 2, d = (t * TILE * 0.8 + j * lap / Math.max(1, want) + s.id * 97) % lap, back = d > r.total;
+        const [x, y, dx, dy] = at(r, s.road, back ? lap - d : d), sgn = (back ? -1 : 1) * (dx - dy >= 0 ? 1 : -1);
+        const [u, v] = tileOf(x, y); m.visible = u >= 0 && v >= 0 && u < RN && v < RN && !!explored[idx(u, v)];
+        const R = Math.SQRT1_2, UP = 1 / Math.cos(Math.PI / 6);
+        m.matrix.set(sgn * R, 0, R, x, sgn * R, 0, -R, wy(y), 0, UP, 0, 0, 0, 0, 0, 1); m.matrixWorldNeedsUpdate = true;
+      });
+    }
+    for (const [id, r] of roadMeshes) if (!live.has(id)) { dropRoad(r); roadMeshes.delete(id); }
+  }
+
+  return { satRoad, setRoads, roads: roadMeshes, placeCheck, placeHere, landAt, freeSpot, manTile, satLand, dataOf, setOutposts, satDays: days, fogAt, headman, onHeadmanFalls, linkTribe, deliver, update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
 }

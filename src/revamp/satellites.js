@@ -6,6 +6,7 @@
 // BREAK two whole years, it breaks away: it stays where it stands in the home region, its own village (independent,
 // broke), stepped on, no orders. A clan that leaves home (families.js yearEnd puts it in state.leaving) founds a free
 // village of its own (clanLeaves) at ctx.freeSpot (revamp.js: the nearest land FREE_OUT tiles past home).
+// Its road from home (revamp/roads.js) is kept as s.road, worn by s.trod, the porters' loads carried on it.
 // Places are tiles of the 384 home region: { key, u, v, name, days, by: 'land' } (revamp.js placeHere).
 // No DOM; runs under node. Satellite tribes draw on their own counted rngs, seeded from home's seed and the satellite
 // id, so home's rolls never move.
@@ -191,15 +192,18 @@ export function stepSatellites(home, ctx = {}) {
     if (t.over || !t.families.length) { sat.gone = 'died'; say(home, `${sat.name} is no more.`); continue; }
     if (sat.independent) continue;
     const winter = home.season === 0 ? 0.5 : 1;   // home has already turned the season: 0 means the step was winter
-    let took = 0, gave = 0;
+    let took = 0, gave = 0, porters = 0;
     for (const o of sat.orders) {
       if (o.dir === 'home' && sat.refusing) { o.last = { q: 0, food: 0, why: 'refusing' }; continue; }
       if (o.dir === 'home') gather(t, o.good, o.n * winter);
       const [fs, from, to] = o.dir === 'home' ? [t, t.treasury, home.treasury] : [home, home.treasury, t.treasury];
       o.last = carry(fs, from, to, o.good, o.n * winter, sat.days);
+      if (o.last.q > 0) porters += porterFood(o.last.q, sat.days).carriers;
       const w = o.last.q * worthOf(home, o.good);
       if (o.dir === 'home') took += w; else gave += w;
     }
+    // the road home wears in with every load carried on it (revamp/roads.js roadLook): s.trod loads all told, s.porters last season's
+    sat.porters = porters; sat.trod = (sat.trod || 0) + porters;
     // loyalty: their own, less the road, plus gifts and goods sent out, less heavy taking (about a year's worth)
     sat.took = sat.took * 0.75 + took; sat.gave = sat.gave * 0.75 + gave; sat.lift *= LIFT_FADE;
     const folk = Math.max(1, tribeFolk(t)), wealth = Math.max(1, t.families.reduce((a, f) => a + wealthOf(t, f), 0));
