@@ -9,6 +9,7 @@ import { W as RW, H as RH, T, RIVER_FLOW } from './region/gen.js';
 import { SCALE, WK } from './homeland.js';
 import { WATER, FOREST } from './world.js';
 import { makeEncounters } from './revamp/encounters.js';
+import { siteAt } from './sim.js';
 
 export const RN = 384;              // revamp tiles a side
 const HN = 96, OFF = (RN - HN) / 2; // the home map's 96 in the middle
@@ -204,7 +205,20 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
     return true;
   }
 
-  const enc = makeEncounters(THREE, root, { L, RN, OFF, TILE, idx, seed: g.seed * 31 + site, vil, man, wy, banner, getSim, saved: (saved && saved.enc) || {}, walkTo, vilSight: VILLAGE_SIGHT });
+  // a house, work or building of the home map at (x, y): beasts keep off them (and the windmill)
+  function blocked(x, y) {
+    const N = world.N, tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+    if (tx < 0 || ty < 0 || tx >= N || ty >= N) return false;
+    if ((world.objects || []).some(o => o.type === 'windmill' && Math.abs(o.x - x) < TILE && Math.abs(o.y - y) < TILE)) return true;
+    const s = getSim(), st = s && s.settlements && s.settlements[0];
+    if (st && siteAt(st, world, ty * N + tx)) return true;
+    for (const h of homeBoxes()) {
+      const c = Math.cos(h.rot), sn = Math.sin(h.rot), dx = x - h.x, dy = y - h.y;
+      if (Math.abs(dx * c + dy * sn) < h.L / 2 + 6 && Math.abs(-dx * sn + dy * c) < h.D / 2 + 6) return true;
+    }
+    return false;
+  }
+  const enc = makeEncounters(THREE, root, { L, RN, OFF, TILE, idx, seed: g.seed * 31 + site, vil, man, wy, banner, getSim, saved: (saved && saved.enc) || {}, walkTo, vilSight: VILLAGE_SIGHT, blocked });
   const treasury = enc.state;   // rv.treasury.meat, .grain: a view on the headman family's store once main.js links the tribe (linkTribe)
   let face = 1, row = 0, walkT = 0;
 

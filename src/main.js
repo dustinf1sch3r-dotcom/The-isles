@@ -1688,6 +1688,7 @@ window.__isles = {
   placeAt: (mode, tx, ty, say = true) => placeAt(mode, tx, ty, say),
   grade: (mix, edge) => { grade.mat.uniforms.uMix.value = mix; if (edge != null) grade.mat.uniforms.uEdge.value = edge; },
   theWorld: () => world,
+  homeBoxes: () => homeBoxes,
   region: () => inRegion(),
   toggleRegion: () => toggleRegion(),
   zoomOut: () => { const st = isoSteps(); cam.scale = st[0]; applyCamera(); },
