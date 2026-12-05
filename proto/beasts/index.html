@@ -1,0 +1,49 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Encounter art</title>
+<style>body{margin:0;background:#7f9a5a;font:14px Georgia;color:#f4ecd8;text-shadow:1px 1px 0 #2a1c10;padding:12px}
+canvas{image-rendering:pixelated;display:block}.row{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-end;margin-bottom:14px}
+.it{display:flex;flex-direction:column;align-items:center}h2{margin:6px 0;font-size:16px;color:#ecc860}</style></head><body>
+<h2>New (4 fine px a world px, shown x3 (?z=N); headman for scale)</h2><div id="new"></div>
+<h2>Old sprites (encounters.js ART, same scale)</h2><div class="row" id="old"></div>
+<script type="module">
+import { drawBeasts, KINDS, BIG } from '../../src/revamp/beasts.js';
+import { drawHeadman, CW, CH } from '../../src/revamp/headman.js';
+const ART = {
+  deer: f => { f(2, 4, 8, 3, '#8a5a32'); f(2, 6, 7, 1, '#6e4626'); f(9, 2, 2, 3, '#8a5a32'); f(10, 1, 2, 2, '#8a5a32'); f(11, 2, 1, 1, '#2a1a10');
+    f(9, 0, 1, 1, '#5a4028'); f(11, 0, 1, 1, '#5a4028'); f(1, 4, 1, 1, '#e8dcc8'); f(3, 7, 1, 4, '#5e3c20'); f(8, 7, 1, 4, '#5e3c20'); f(4, 5, 4, 1, '#a8744a'); },
+  boar: f => { f(1, 2, 8, 4, '#4a3a2e'); f(2, 1, 5, 1, '#3a2c22'); f(8, 3, 3, 2, '#5a4636'); f(10, 4, 1, 1, '#d8ccb0'); f(9, 3, 1, 1, '#1a120c');
+    f(2, 6, 1, 2, '#2e241c'); f(7, 6, 1, 2, '#2e241c'); f(0, 3, 1, 1, '#3a2c22'); },
+  wolf: f => { f(2, 2, 7, 3, '#7a7570'); f(2, 4, 6, 1, '#5e5a56'); f(8, 1, 3, 3, '#7a7570'); f(8, 0, 1, 1, '#5e5a56'); f(10, 0, 1, 1, '#5e5a56');
+    f(10, 2, 1, 1, '#d8b040'); f(11, 3, 1, 1, '#3a3632'); f(0, 1, 2, 2, '#6a6560'); f(3, 5, 1, 3, '#4e4a46'); f(7, 5, 1, 3, '#4e4a46'); },
+  bear: f => { f(1, 2, 10, 6, '#4e3622'); f(2, 1, 7, 1, '#5e4430'); f(10, 2, 4, 4, '#5a3e28'); f(10, 1, 1, 1, '#4e3622'); f(13, 4, 1, 1, '#1a120c');
+    f(12, 3, 1, 1, '#1a120c'); f(2, 8, 2, 3, '#3a2818'); f(8, 8, 2, 3, '#3a2818'); },
+  tent: f => { // two hide tents and a fire
+    for (let r = 0; r < 8; r++) { f(5 - (r >> 1), 2 + r, 1 + (r & ~1), 1, r & 1 ? '#7a6248' : '#8a7052'); }
+    f(5, 6, 1, 4, '#2a1e14');
+    for (let r = 0; r < 6; r++) f(13 - (r >> 1), 4 + r, 1 + (r & ~1), 1, '#6a5440');
+    f(9, 10, 3, 1, '#3a2a1a'); f(10, 9, 1, 1, '#d87a2a'); f(10, 8, 1, 1, '#e8b040'); },
+  bandit: f => { f(2, 0, 4, 4, '#2e2a24'); f(3, 2, 2, 1, '#c89a74'); f(1, 4, 6, 6, '#4a4436'); f(1, 9, 6, 1, '#3a342a');
+    f(2, 10, 1, 3, '#2a2218'); f(5, 10, 1, 3, '#2a2218'); f(7, 3, 1, 8, '#8a8a8a'); },
+  den: f => { f(2, 6, 12, 5, '#5a5048'); f(4, 4, 8, 2, '#6a6058'); f(6, 3, 4, 1, '#7a7068'); f(6, 7, 4, 4, '#1a1410'); f(1, 10, 3, 1, '#d8d0c0'); f(12, 10, 2, 1, '#d8d0c0'); },
+  horse: f => { f(2, 4, 11, 4, '#6a4a30'); f(12, 1, 3, 4, '#6a4a30'); f(14, 2, 2, 2, '#5a3c26'); f(12, 0, 1, 1, '#3a2618'); f(11, 2, 1, 3, '#2e1e12');
+    f(1, 4, 1, 4, '#2e1e12'); f(3, 8, 1, 4, '#4a3220'); f(5, 8, 1, 4, '#4a3220'); f(10, 8, 1, 4, '#4a3220'); f(12, 8, 1, 4, '#4a3220');
+    f(5, 3, 4, 2, '#7a2420'); },
+};
+const SIZE = { deer: [12, 11], boar: [11, 8], wolf: [12, 8], bear: [14, 11], tent: [16, 12], den: [16, 12], bandit: [8, 13], horse: [16, 12] };
+
+
+const Z = +(new URLSearchParams(location.search).get('z') || 3);
+const add = (el, src, sx, sy, sw, shh, label) => { const d = document.createElement('div'); d.className = 'it';
+  const c = document.createElement('canvas'); c.width = sw; c.height = shh; c.style.width = sw * Z + 'px'; c.style.height = shh * Z + 'px';
+  c.getContext('2d').drawImage(src, sx, sy, sw, shh, 0, 0, sw, shh); d.appendChild(c); if (label) { const s = document.createElement('div'); s.textContent = label; d.appendChild(s); } el.appendChild(d); };
+const A = drawBeasts(), hm = drawHeadman('a'), N = document.getElementById('new');
+const groups = [['deer', 'horse'], ['boar', 'wolf', 'bear'], ['bandit1', 'bandit2', 'bandit3'], ['camp', 'den']];
+for (const g of groups) { const r = document.createElement('div'); r.className = 'row'; N.appendChild(r);
+  add(r, hm, 0, 0, CW, CH, 'headman');
+  for (const k of g) { const cv = A[k]; if (BIG[k]) add(r, cv, 0, 0, cv.width, cv.height, k);
+    else for (let f = 0; f < 4; f++) add(r, cv, f * CW, 0, CW, CH, f ? '' : k); } }
+const O = document.getElementById('old');
+add(O, hm, 0, 0, CW, CH, 'headman');
+for (const k in ART) { const [w, h] = SIZE[k], c = document.createElement('canvas'); c.width = w * 4; c.height = h * 4; const p = c.getContext('2d');
+  ART[k]((x, y, ww, hh, col) => { p.fillStyle = col; p.fillRect(x * 4, y * 4, ww * 4, hh * 4); }); add(O, c, 0, 0, w * 4, h * 4, k); }
+window.done = true;
+</script></body></html>

@@ -9,6 +9,7 @@ import { W as RW, H as RH, T, RIVER_FLOW } from './region/gen.js';
 import { SCALE, WK } from './homeland.js';
 import { WATER, FOREST } from './world.js';
 import { makeEncounters } from './revamp/encounters.js';
+import { siteAt } from './sim.js';
 
 export const RN = 384;              // revamp tiles a side
 const HN = 96, OFF = (RN - HN) / 2; // the home map's 96 in the middle
@@ -79,7 +80,7 @@ const COL = { sea: [49, 87, 128], lake: [58, 104, 138], river: [64, 116, 146],
   ground: [[112, 128, 66], [52, 78, 40], [128, 120, 84], [86, 104, 72], [128, 124, 116], [196, 178, 128]] };
 const hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
-export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = () => {}, getSim = () => null, homeBoxes = () => [] }) {
+export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = () => {}, getSim = () => null, homeBoxes = () => [], days = () => 1 }) {
   const s = g.sites[site];
   const t0 = performance.now();
   const L = buildLand(g, s, world);
@@ -204,7 +205,23 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
     return true;
   }
 
-  const enc = makeEncounters(THREE, root, { L, RN, OFF, TILE, idx, seed: g.seed * 31 + site, vil, man, wy, banner, getSim, saved: (saved && saved.enc) || {}, walkTo, vilSight: VILLAGE_SIGHT });
+  // a house, work or building of the home map at (x, y): beasts keep off them (and the windmill)
+  function blocked(x, y) {
+    const N = world.N, tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+    if (tx < 0 || ty < 0 || tx >= N || ty >= N) return false;
+    if ((world.objects || []).some(o => o.type === 'windmill' && Math.abs(o.x - x) < TILE && Math.abs(o.y - y) < TILE)) return true;
+    const s = getSim(), st = s && s.settlements && s.settlements[0];
+    if (st && siteAt(st, world, ty * N + tx)) return true;
+    for (const h of homeBoxes()) {
+      const c = Math.cos(h.rot), sn = Math.sin(h.rot), dx = x - h.x, dy = y - h.y;
+      if (Math.abs(dx * c + dy * sn) < h.L / 2 + 6 && Math.abs(-dx * sn + dy * c) < h.D / 2 + 6) return true;
+    }
+    return false;
+  }
+  // the other villages on this land (region sites and spare sites), in its tiles: beasts keep away from them
+  const toU = (X, Y) => [(X - s.x - 0.5) * SCALE + HN / 2 + OFF - 0.5, (Y - s.y - 0.5) * SCALE + HN / 2 + OFF - 0.5];
+  const towns = [...(g.sites || []), ...(g.spare || [])].filter(t => t && t !== s).map(t => toU(t.x, t.y)).filter(([u, v]) => u > -20 && v > -20 && u < RN + 20 && v < RN + 20);
+  const enc = makeEncounters(THREE, root, { L, RN, OFF, TILE, idx, seed: g.seed * 31 + site, vil, man, wy, banner, getSim, saved: (saved && saved.enc) || {}, walkTo, vilSight: VILLAGE_SIGHT, blocked, towns, days });
   const treasury = enc.state;   // rv.treasury.meat, .grain: a view on the headman family's store once main.js links the tribe (linkTribe)
   let face = 1, row = 0, walkT = 0;
 
@@ -243,7 +260,7 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
     manT.offset.set(fr / 4, 1 - ((mounted ? 2 : 0) + row + 1) / 4);
     // stood upright on his feet like the folk (folk.js place): across the view, up the z axis, feet on the ground point
     const R = Math.SQRT1_2, UP = 1 / Math.cos(Math.PI / 6);
-    for (const m of [manM, ghostM]) { m.matrixAutoUpdate = false; m.matrix.set(face * R, 0, R, man.x, face * R, 0, -R, wy(man.y), 0, UP, 0, 0, 0, 0, 0, 1); m.matrixWorldNeedsUpdate = true; }
+    for (const m of [manM, ghostM]) { m.matrixAutoUpdate = false; const lx = man.lunge ? man.lunge[0] : 0, ly = man.lunge ? man.lunge[1] : 0; m.matrix.set(face * R, 0, R, man.x + lx, face * R, 0, -R, wy(man.y + ly), 0, UP, 0, 0, 0, 0, 0, 1); m.matrixWorldNeedsUpdate = true; }
     ghostM.visible = root.visible;
     shadow.position.set(man.x + 0.5, wy(man.y), 0.2); shadow.scale.set(mounted ? 2.4 : 0.9, mounted ? 0.9 : 0.5, 1);
   }
@@ -275,7 +292,7 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
   // store, his name is the family head's, and when he falls the family's heir takes over
   function linkTribe(tr) {
     if (!tr) return;
-    enc.setPurse(tr.purse);
+    enc.setPurse(tr.purse); if (tr.kit) enc.setKit(tr.kit);
     if (tr.headName) headman.name = tr.headName;
     return onHeadmanFalls(() => tr.falls());
   }
