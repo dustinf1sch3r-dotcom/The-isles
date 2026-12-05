@@ -67,6 +67,15 @@ const HELP = () => {
   const wolfEnd = await E(j => ({ dead: window.__rv.enc.beasts[j].dead, hp: window.__rv.treasury.hp, hides: window.__rv.treasury.hides, banner: window.__h.banner() }), wf);
   check('the wolf fight ends: wolf slain for hides, or the headman fell', wolfEnd.dead > 0 ? wolfEnd.hides >= 2 : true, wolfEnd);
 
+  // 2b. once a wolf fights back there is no walking off (Dustin 2026-12-05)
+  await E(() => { window.__rv.treasury.hp = 10; window.__h.put(window.__h.toX(144 + 48 + 40), window.__h.toX(144 + 48)); });
+  const w2 = await E(() => { const j = window.__h.near('wolf', 1); window.__rv.enc.beasts[j].hp = 40; return j; });
+  for (let t = 0; t < 30 && !(await E(() => window.__rv.enc.locked())); t++) await W(200);
+  const flee = await E(() => { const rv = window.__rv, x0 = rv.man.x; rv.rightClick(rv.man.x - 200, rv.man.y); return { locked: rv.enc.locked(), path: rv.man.path.length, banner: window.__h.banner() }; });
+  await W(1500); const moved = await E(() => window.__rv.enc.locked());
+  check('no walking off once the wolf fights', flee.locked && flee.path === 0 && moved && /cannot break off/.test(flee.banner), flee);
+  await E(j => { window.__rv.enc.beasts[j].hp = 1; window.__rv.treasury.hp = 10; }, w2);
+  for (let t = 0; t < 20 && await E(() => window.__rv.enc.locked()); t++) await W(300);
   // 3. heals at home as days pass (the clock at 8x), not while paused
   await E(() => { window.__rv.treasury.hp = 3; window.__h.put(...window.__h.home()); }); await W(1500);
   const h1 = await E(() => ({ hp: window.__rv.treasury.hp, speed: window.__rv.man.speed }));

@@ -146,7 +146,7 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   { name, rel } names the heir in the banner. The top bar 'Headman's store' reads `rv.treasury`.
 - Health and fighting (Dustin 2026-12-05): encounters.js `MAX_HP` 10 for the headman; KINDS hp deer 4, boar 6, wolf 5, bear 14, hit 0/2/2/4.
   A wolf or bear within BITE_R sets on him (`foe`); a right-clicked beast is fought once within REACH. A blow each way every BLOW 1 s
-  (base +-1 one time in four; his by kit, theirs less his armour), a deer runs instead, walking LEAVE 4 tiles off breaks it. Kills give meat
+  (base +-1 one time in four; his by kit, theirs less his armour), a deer runs instead; walking LEAVE 4 tiles off breaks it only while the beast has not fought back (Dustin 2026-12-05: once a wolf, bear or struck boar fights, it is to the death; `locked()`, walks and right-clicks refused). Kills give meat
   (deer, boar) or hides (wolf 2, bear 4) to his family store. At 0 he falls (heir); under half he goes at half pace; heals 1 a game day at
   home, a sixth abroad (`o.days`, from the clock's speed, none paused). Bandits and dens hurt him by the same harm. Bars over him and hurt beasts,
   a short lunge for each blow (`man.lunge`). `src/revamp/kit.js`: `state.kit` on the tribe (so the heir keeps it): club / copper spear

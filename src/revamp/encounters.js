@@ -2,7 +2,7 @@
 // Wild beasts wander the woods and moor (deer and boar to hunt, wolves and bears to fear, none of those within
 // SAFE tiles of the village), bandit camps lie far off on rough ground, and the headman rides once a pasture holds a flock of HORSE_FLOCK.
 // Health (Dustin 2026-12-05): he has MAX_HP, each beast its kind's hp; in a fight they trade a blow every BLOW s (his by
-// his weapon, less nothing; theirs by kind, less his armour: kit.js through the tribe), walking off breaks it, at 0 he
+// his weapon, less nothing; theirs by kind, less his armour: kit.js through the tribe), walking off breaks it only before the beast fights back, at 0 he
 // falls and his heir takes the seat; under half he goes at half pace; he heals a day's worth a day at home, a sixth abroad.
 // Placement is seeded (rand.js); the rolls come from their own rng, replayed on load by its count.
 import { makeRng } from '../rand.js';
@@ -144,6 +144,7 @@ export function makeEncounters(THREE, root, o) {
 
   // a right click: an animal under it (seen) is hunted; returns true if taken
   function pick(x, y) {
+    if (locked()) { banner('In the fight', 'He cannot break off now: it ends when he or the beast falls.'); return true; }
     let best = null, bd = TILE * 1.4;
     for (const b of beasts) { if (b.dead || !b.m.visible) continue; const d = Math.hypot(b.x - x, b.y - y - 4); if (d < bd) { bd = d; best = b; } }
     if (!best) {
@@ -158,9 +159,11 @@ export function makeEncounters(THREE, root, o) {
     return true;
   }
 
+  // Dustin 2026-12-05: once a beast fights back there is no walking off; it ends when he or the beast falls
+  const locked = () => !!(foe && foe.angry && !foe.dead);
   // one beast fought: break off when he is LEAVE tiles away, else a blow each way every BLOW s within REACH
   function fight(b, K, dm, now, sn) {
-    if (dm > LEAVE) { foe = null; if (hunt === b) hunt = null; if (b.angry) { b.calm = now + 40; b.angry = 0; flee(b); } return; }
+    if (!b.angry && dm > LEAVE) { foe = null; if (hunt === b) hunt = null; if (b.angry) { b.calm = now + 40; b.angry = 0; flee(b); } return; }
     if (dm > REACH || now < nextBlow) return;
     nextBlow = now + BLOW;
     const d = Math.max(1, spread(kit.dmg())); b.hp -= d; b.hurtT = now; man.strikeT = now; man.at = [b.x, b.y];
@@ -241,10 +244,10 @@ export function makeEncounters(THREE, root, o) {
       const dm = Math.hypot(b.x - man.x, b.y - man.y) / TILE;
       if (!foe && K.bite && b.calm <= now && dm <= BITE_R) {   // wolves and bears set on him
         foe = b; b.angry = 1; nextBlow = now + BLOW * 0.5;
-        banner(b.k === 'bear' ? 'A bear!' : 'A wolf!', `A ${b.k} sets on the headman. Stand and fight, or walk him off.`);
+        banner(b.k === 'bear' ? 'A bear!' : 'A wolf!', `A ${b.k} sets on the headman. There is no fleeing now: it is him or the beast.`);
       }
       if (hunt === b && !foe && dm <= REACH) { foe = b; nextBlow = now; }
-      if (foe === b) fight(b, K, dm, now, sn);
+      if (foe === b) { if (locked()) man.path = []; fight(b, K, dm, now, sn); }
       bars(b, vis && (b.hp < K.hp || foe === b), b.x, b.y, b.hp / K.hp, now);
     }
     if (hunt && !hunt.dead && now > rehunt) { rehunt = now + 1.5; walkTo(hunt.x, hunt.y); }
@@ -289,7 +292,7 @@ export function makeEncounters(THREE, root, o) {
       calm: beasts.map(b => Math.max(0, Math.round((b.calm - now) * 10) / 10)) };
   }
   // a walk elsewhere: no more hunting; a fight breaks off once he is LEAVE tiles away
-  const clear = () => { hunt = null; raid = null; };
+  const clear = () => { if (locked()) return; hunt = null; raid = null; };
   // unused since the headman keeps his own store (Dustin 2026-12-04); kept for the old village store path
   function deliver(store) {
     if (!store) return;
@@ -297,5 +300,5 @@ export function makeEncounters(THREE, root, o) {
     if (state.grain) { store.grain = (store.grain || 0) + state.grain; state.gaveGrain += state.grain; state.grain = 0; }
   }
   const onFalls = cb => { falls.push(cb); return () => { const i = falls.indexOf(cb); if (i >= 0) falls.splice(i, 1); }; };
-  return { nearTown, update, pick, clear, dress, save, deliver, onFalls, setPurse, setKit, state, beasts, camps, get foe() { return foe; } };
+  return { locked, nearTown, update, pick, clear, dress, save, deliver, onFalls, setPurse, setKit, state, beasts, camps, get foe() { return foe; } };
 }
