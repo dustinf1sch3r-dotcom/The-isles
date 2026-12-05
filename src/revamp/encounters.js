@@ -11,6 +11,8 @@ import { CW, CH, FOOT } from './headman.js';
 
 const KINDS = {
   deer: { meat: 4, hp: 4, hit: 0, pace: 0.5, w: 12, h: 11 },
+  hind: { meat: 4, hp: 4, hit: 0, pace: 0.5, w: 11, h: 10 },
+  fawn: { meat: 2, hp: 2, hit: 0, pace: 0.5, w: 7, h: 7 },
   boar: { meat: 6, hp: 6, hit: 2, pace: 0.35, w: 11, h: 8 },              // fights back once struck
   wolf: { bite: 1, hides: 2, hp: 5, hit: 2, pace: 0.55, w: 12, h: 8 },     // sets on him unbidden
   bear: { bite: 1, hides: 4, hp: 14, hit: 4, pace: 0.3, w: 14, h: 11 },
@@ -50,7 +52,7 @@ export function makeEncounters(THREE, root, o) {
   const shGeo = new THREE.CircleGeometry(4, 12), shMat = new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.55, depthTest: true, depthWrite: false });
   // half the body's length along the view and half its width, in quarters of a world px over HS: a long shadow under the whole body
   const ctMat = new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.35, depthTest: true, depthWrite: false });
-  const SHW = { deer: [1.25, 0.45], boar: [1.15, 0.5], wolf: [1.25, 0.45], bear: [1.8, 0.65], horse: [1.9, 0.6], camp: [4.2, 1.8], den: [3.8, 1.6] };
+  const SHW = { deer: [1.25, 0.45], hind: [1.1, 0.4], fawn: [0.75, 0.3], boar: [1.15, 0.5], wolf: [1.25, 0.45], bear: [1.8, 0.65], horse: [1.9, 0.6], camp: [4.2, 1.8], den: [3.8, 1.6] };
   const mesh = (k, order) => { const t = BIG[k] ? tex[k] : tex[k].clone();
     const m = new THREE.Mesh(geos[k], footDepth(new THREE.MeshBasicMaterial({ map: t, transparent: true, alphaTest: 0.5, depthTest: true, depthWrite: true, side: THREE.DoubleSide })));
     m.renderOrder = order; m.frustumCulled = false; m.visible = false; m.matrixAutoUpdate = false; root.add(m);
@@ -64,17 +66,41 @@ export function makeEncounters(THREE, root, o) {
     m.shadow.position.set(x - 1.2, wy(y - 1.8), 0.2);   // centred on the feet as drawn
     if (fr != null) m.material.map.offset.set(fr / 4, 0); };
 
-  // --- the beasts: placed from the seed on woods and moor
-  const pr = makeRng(seed * 7919 + 31), beasts = [];
-  for (let n = 0; n < 4000 && beasts.length < 140; n++) {
+  // --- the beasts: placed from the seed on woods and moor. Deer go in herds (Dustin 2026-12-05: 5-12, about a stag to four
+  // hinds, up to two fawns), boar in sounders of 2-4; a spot that rolls deer or boar takes a herd only now and then, so the
+  // deer and boar come to about as many as before, in fewer, bigger groups. All from the placement rng (pr).
+  const pr = makeRng(seed * 7919 + 31), beasts = [], HERD = 3;
+  const room = (u, v, k) => u >= 0 && v >= 0 && u < RN && v < RN && dry(idx(u, v)) && !nearTown(u, v) && !shutBody(toX(u), toX(v), k);
+  const beast = (k, u, v, lead) => { const b = { k, hu: u, hv: v, x: toX(u), y: toX(v), tx: toX(u), ty: toX(v), dead: 0, calm: 0, face: 1, wait: pr() * 5, walk: 0, lead, hp: KINDS[k].hp, angry: 0 };
+    beasts.push(b); return b; };
+  // Dustin 2026-12-05: twice the deer (DEER_MAX), the rest as before (OTHER_MAX)
+  const DEER_MAX = 130, OTHER_MAX = 75, isDeer = b => b.k === 'deer' || b.k === 'hind' || b.k === 'fawn';
+  let nDeer = 0, nOther = 0; const count = () => { nDeer = beasts.filter(isDeer).length; nOther = beasts.length - nDeer; };
+  for (let n = 0; n < 16000 && (nDeer < DEER_MAX || nOther < OTHER_MAX); n++, count()) {
     const u = pr.int(0, RN - 1), v = pr.int(0, RN - 1), i = idx(u, v), gr = L.gr[i];
     if (L.wk[i] || (gr !== 1 && gr !== 2)) continue;
     const d = dVil(u, v); if (nearTown(u, v)) continue;
     const r = pr(); let k;
     if (d < SAFE) k = r < 0.65 ? 'deer' : 'boar';
     else k = gr === 1 ? (r < 0.4 ? 'deer' : r < 0.65 ? 'boar' : r < 0.88 ? 'wolf' : 'bear') : (r < 0.55 ? 'deer' : r < 0.85 ? 'wolf' : 'boar');
-    beasts.push({ k, hu: u, hv: v, x: toX(u), y: toX(v), tx: toX(u), ty: toX(v), dead: 0, calm: 0, face: 1, wait: pr() * 5, walk: 0, hp: KINDS[k].hp, angry: 0 });
+    if (k === 'deer' ? nDeer >= DEER_MAX : nOther >= OTHER_MAX) continue;
+    if (k === 'wolf' || k === 'bear') { beast(k, u, v, null); continue; }
+    if (pr() > (k === 'deer' ? 2 / 9 : 1 / 3)) continue;
+    if (!room(u, v, k === 'deer' ? 'hind' : k)) continue;
+    let kinds;
+    if (k === 'boar') kinds = new Array(pr.int(2, 4)).fill('boar');
+    else { const n = pr.int(5, 12), f = pr.int(0, 2), st = Math.max(1, Math.round((n - f) / 5));
+      kinds = ['hind']; for (let j = 1; j < n; j++) kinds.push(j <= st ? 'deer' : j > n - 1 - f ? 'fawn' : 'hind'); }
+    const lead = beast(kinds[0], u, v, null); lead.herd = [lead];
+    for (const kk of kinds.slice(1)) {
+      for (let t = 0; t < 12; t++) { const a = u + pr.int(-HERD, HERD), c = v + pr.int(-HERD, HERD);
+        if (room(a, c, kk)) { const b = beast(kk, a, c, lead); b.herd = lead.herd; lead.herd.push(b); b.x += pr() * 8 - 4; b.y += pr() * 8 - 4; b.tx = b.x; b.ty = b.y; break; } }
+    }
   }
+  // one of a herd takes fright: they all bolt the same way, from (x, y)
+  const bolt = (b, x, y, now) => { const a = Math.atan2(b.y - y, b.x - x);
+    for (const m of b.herd || [b]) { if (m.dead) continue; m.calm = Math.max(m.calm, now + 6); m.wait = 2 + pr() * 2;
+      m.tx = m.x + Math.cos(a) * 8 * TILE + (pr() - 0.5) * TILE * 2; m.ty = m.y + Math.sin(a) * 8 * TILE + (pr() - 0.5) * TILE * 2; } };
   // --- bandit camps: far off on rough ground
   const camps = [];
   for (let n = 0; n < 6000 && camps.length < 3 + (seed % 3); n++) {
@@ -169,7 +195,7 @@ export function makeEncounters(THREE, root, o) {
     const d = Math.max(1, spread(kit.dmg())); b.hp -= d; b.hurtT = now; man.strikeT = now; man.at = [b.x, b.y];
     const br = kit.wear('weapon'); if (br) banner('Weapon spent', `His ${br} broke in the fight. He takes up a club.`);
     if (b.hp <= 0) {
-      b.dead = sn + 4; b.angry = 0; foe = null; hunt = null; man.path = [];
+      b.dead = sn + 4; b.angry = 0; if (b.herd) bolt(b, man.x, man.y, now); foe = null; hunt = null; man.path = [];
       if (K.meat) { state.meat += K.meat; banner('A kill', `The headman brought down a ${b.k}: ${K.meat} meat for his own store.`); }
       else { state.hides += K.hides; banner('A kill', `The headman slew a ${b.k}: ${K.hides} hides for his own store.`); }
       return;
@@ -235,8 +261,9 @@ export function makeEncounters(THREE, root, o) {
       else if ((shutBody(b.x, b.y, b.k) || nearTown(toU(b.x), toU(b.y))) && (b.x !== toX(b.hu) || b.y !== toX(b.hv))) { b.tx = toX(b.hu); b.ty = toX(b.hv); }   // stood on a house (one raised under it): off home
       else if ((b.walk = 0, b.wait -= dt) <= 0) {
         b.wait = 3 + pr() * 6;
-        const u = b.hu + pr.int(-6, 6), v = b.hv + pr.int(-6, 6);
-        if (u >= 0 && v >= 0 && u < RN && v < RN && dry(idx(u, v)) && !nearTown(u, v) && !shutBody(toX(u), toX(v), b.k) && (KINDS[b.k].meat || dVil(u, v) >= SAFE)) { b.tx = toX(u); b.ty = toX(v); }
+        const ld = b.lead && !b.lead.dead ? b.lead : null, cu = ld ? toU(ld.tx) : b.hu, cv = ld ? toU(ld.ty) : b.hv, rr = ld ? HERD : 6;
+        const u = cu + pr.int(-rr, rr), v = cv + pr.int(-rr, rr);
+        if (u >= 0 && v >= 0 && u < RN && v < RN && dry(idx(u, v)) && !nearTown(u, v) && !shutBody(toX(u), toX(v), b.k) && (KINDS[b.k].meat || dVil(u, v) >= SAFE)) { b.tx = toX(u) + (ld ? pr() * 8 - 4 : 0); b.ty = toX(v) + (ld ? pr() * 8 - 4 : 0); }
       }
       const bu = toU(b.x), bv = toU(b.y), vis = bu >= 0 && bv >= 0 && bu < RN && bv < RN && !!seen[idx(bu, bv)];
       b.m.visible = vis; b.m.shadow.visible = vis;

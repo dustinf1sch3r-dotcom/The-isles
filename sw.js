@@ -1,5 +1,5 @@
 // Keeps The Isles playable offline: the game is a page and its scripts, cached on first visit and refreshed when online.
-const CACHE = 'the-isles-v53';
+const CACHE = 'the-isles-v54';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png',
   'lib/three.module.js', 'lib/three.core.js', 'src/rand.js', 'src/world.js', 'src/art.js', 'src/villagers.js', 'src/main.js',
   'src/sim.js', 'src/ui.js', 'src/tracks.js', 'src/ambient.js', 'src/folk.js', 'src/seasons.js', 'src/place.js', 'src/homeland.js', 'src/rough.js', 'src/trade.js', 'src/villages.js', 'src/knowledge.js', 'src/livingmap.js', 'src/voices.js', 'src/revamp/goods.js', 'src/revamp/market.js', 'src/revamp/land.js', 'src/revamp/buildings.js', 'src/revamp/encounters.js', 'src/revamp/families.js', 'src/revamp/familypanel.js', 'src/revamp/hook.js', 'src/revamp/rule.js', 'lib/fonts/alegreya-400.ttf', 'lib/fonts/alegreya-700.ttf', 'src/marks.js', 'src/daughters.js', 'src/look.js', 'src/woodui.js',
