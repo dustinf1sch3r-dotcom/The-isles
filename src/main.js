@@ -201,7 +201,7 @@ function refreshWorks() {
   refreshMills(st);
   if (blocks) {
     workBlocks = st.kind === 'band' ? [] : (st.buildings || []).flatMap(b => bodiesOf(b, world));
-    blocks.set([...homeBlocks, ...workBlocks]);
+    blocks.set([...homeBlocks, ...workBlocks, ...satBlocks]);
   }
   refreshTrees();
 }
@@ -275,7 +275,7 @@ function pool(name, cv, cap, order = 3) {
 const blocks = ISO ? makeBlocks(THREE, scene, wy, m => seasons.patch(m, 'thing')) : null;
 const ghostBlocks = ISO ? makeBlocks(THREE, scene, wy, m => seasons.patch(m, 'thing'), { ghost: true }) : null;
 let homeBoxes = [];
-let homeBlocks = [], workBlocks = [], lastFoot = [];   // iso: the blocks standing for homes (and the windmill), and for works' buildings
+let homeBlocks = [], workBlocks = [], lastFoot = [], satBlocks = [], satSmoke = [];   // iso: the blocks standing for homes (and the windmill), and for works' buildings
 const MAX_HOMES = 45;
 [0, 1, 2].forEach(v => pool('hut' + v, drawHut(v), MAX_HOMES));
 [0, 1, 2].forEach(v => pool('house' + v, drawHouse(...HOUSE_SIZES[v], v, THATCHED(v)), MAX_HOMES));
@@ -762,7 +762,7 @@ function refreshHouses() {
     if (farm) list.push(...millBlocks);
     if (dock && st.kind !== 'band') list.push(...dockItems(dock, dockShore, DIR));
     homeBlocks = list;
-    blocks.set([...homeBlocks, ...workBlocks]);
+    blocks.set([...homeBlocks, ...workBlocks, ...satBlocks]);
   }
   for (const [name, pl] of Object.entries(pools)) { for (let i = used[name] || 0; i < pl.cap; i++) pl.mesh.setMatrixAt(i, HIDDEN); pl.mesh.instanceMatrix.needsUpdate = true; }
 }
@@ -1914,14 +1914,18 @@ function frame() {
     if (!rvStore) { rvStore = document.createElement('span'); rvStore.className = 'cell'; rvStore.title = "The headman's own store, kept by his family: what he hunts and takes"; const c = document.querySelector('.bar.top .cells'); if (c) c.append(rvStore); }
     if (rvStore.textContent !== w) rvStore.textContent = w;
     rv.update(dt, camera, !choosing);
-    if (tribeOn) rv.syncSats(satsOf(tribeOn.state), x => (x.tribe ? tribeFolk(x.tribe) : 0));
+    if (tribeOn) {
+      const r = rv.syncSats(satsOf(tribeOn.state), x => (x.tribe ? tribeFolk(x.tribe) : 0), {
+        tiers: x => (x.tribe ? x.tribe.families.map(f => houseTier(f)) : [1]), farmers: x => (x.tribe ? x.tribe.families.filter(f => f.prof === 'farmer').length : 1), season: sim.season, camera });
+      if (r.changed) { satBlocks = r.blocks; satSmoke = r.smoke; if (blocks) blocks.set([...homeBlocks, ...workBlocks, ...satBlocks]); }
+    }
     // a wound (or its healing) is saved at once, so a reload can't undo it
     { const wk = (rv.treasury.wounded ? 1 : 0) + ':' + rv.headman.heirs; if (wk !== rvWoundKey) { if (rvWoundKey !== null) saveSim(); rvWoundKey = wk; } } if (follow && !choosing) { cam.cx = rv.man.x; cam.cy = rv.man.y; clamp(); } }
   markLay.mesh.visible = marksShown() && markLay.any;
   if (rv && folk.avoid) { const m = rv.man, ride = rv.treasury.horse; Object.assign(folk.avoid, { x: m.x, y: m.y, w: ride ? 12 : 9, d: ride ? 26 : 24 }); }
   folk.update(D(), t, dt, choosing ? 0 : ISO ? ISO_A * cam.scale : cam.scale);
   const [hw, hh] = halfSeen();
-  ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, ambientHouses, seasons.uniforms.uSnow.value, settings.flakes === false ? 0 : seasons.uniforms.uSnow.value);
+  ambient.update(t, dt, { cx: cam.cx, cy: cam.cy, hw, hh }, satSmoke.length ? [...ambientHouses, ...satSmoke] : ambientHouses, seasons.uniforms.uSnow.value, settings.flakes === false ? 0 : seasons.uniforms.uSnow.value);
   if (living) living.update(sim, { t, phase: choosing ? 0 : phasePeek ?? Math.min(1, acc / PERIOD), scale: cam.scale, homeFit: isoFit(), camera, region: inRegion() && !choosing,
     project: (x, y) => { const [a, b] = offScreen(x - snap.cx, y - snap.cy); return [VX + a, VY + b]; } });
   grade.render(scene, camera, ISO && settings.look !== false);

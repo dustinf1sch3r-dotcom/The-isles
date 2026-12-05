@@ -9,6 +9,7 @@ import { W as RW, H as RH, T, RIVER_FLOW, namer } from './region/gen.js';
 import { landLimitsGrid } from './revamp/land.js';
 import { SCALE, WK } from './homeland.js';
 import { WATER, FOREST } from './world.js';
+import { houseItems } from './blocks.js';
 import { makeEncounters } from './revamp/encounters.js';
 
 export const RN = 384;              // revamp tiles a side
@@ -321,51 +322,90 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
     }
     return best < 0 ? null : placeAt(best % RN, (best / RN) | 0, sats.map(s => s.name));
   }
-  // drawn: a patch of fields and huts (folk/10, 1..8) on the ground, its name on a card that faces the view; only where explored
+  // drawn like home (Dustin 2026-12-04): a trodden round green with its well, the families' houses standing round it
+  // (blocks.js houseItems at each family's tier, fronts to the green; main.js puts them in the one blocks mesh), the
+  // farmers' fields beside it, chimney smoke, and the name on the green; only where explored
   const satMeshes = new Map();
-  function satArt(n, seed, broke) {
-    const S = 12, c = document.createElement('canvas'); c.width = c.height = S * PX * 2;
-    const x2 = c.getContext('2d'), r = makeRng(seed), k = PX * 2;
-    for (let j = 0; j < 2 + (n > 4 ? 1 : 0); j++) {   // fields: furrowed strips
-      const fx = r.int(0, 6) + j * 0.5, fy = j % 2 ? 0.5 : 3, fw = 3 + r.int(0, 2), fh = 2 + r.int(0, 1);
-      x2.fillStyle = broke ? '#8a7a52' : '#a08848'; x2.fillRect(fx * k, fy * k, fw * k, fh * k);
-      x2.fillStyle = 'rgba(70,52,28,0.35)'; for (let t = 0; t < fh * 2; t++) x2.fillRect(fx * k, (fy + t / 2) * k, fw * k, 2);
+  const GREEN_R = 22, SAT_PX = 15 * TILE;   // the green's radius and the ground patch's side, in data px
+  const FIELD_PAL = [['#6f5a39', '#675335', '#76603e', '#4e3e28'], ['#7c8949', '#748247', '#838e4f', '#5d6a39'], ['#d2bb5c', '#cab255', '#d8c266', '#97793a'], ['#a39474', '#9b8c6c', '#a99a7b', '#887a5a']];
+  const HEDGE = ['#5c6a3a', '#54623a', '#66733f', '#75823f', '#46542f'];
+  function satFields(n, seed) {   // [{x, y, w, h}] in data px from the green's centre, outside the ring of houses
+    const r = makeRng(seed), out = [], spots = [[1, 0], [0, 1], [1, 1], [-1, 1], [1, -1], [-1, 0]];
+    for (let k = 0; k < n; k++) {
+      const [a, b] = spots[k % spots.length], w = 2 * TILE + r.int(0, 1) * TILE, h = 2 * TILE + r.int(0, 1) * 8;
+      const cx = a * (GREEN_R + 44 + w / 2), cy = b * (GREEN_R + 40 + h / 2);
+      out.push({ x: Math.round(cx - w / 2), y: Math.round(cy - h / 2), w, h });
     }
-    for (let j = 0; j < n; j++) {   // huts: a shadow, daub walls, a turf or thatch roof with its ridge and a smoke hole
-      const hx = 0.5 + (j % 4) * 2.8 + r.range(0, 0.4), hy = 6 + Math.floor(j / 4) * 2.8 + r.range(0, 0.6), w = k * 2.4, d = k * 2;
-      x2.fillStyle = 'rgba(0,0,0,0.35)'; x2.fillRect(hx * k + k * 0.4, hy * k + k * 0.5, w, d);
-      x2.fillStyle = '#7a6448'; x2.fillRect(hx * k, hy * k + d * 0.55, w, d * 0.45);
-      x2.fillStyle = broke ? '#6e5a3c' : '#a8843e'; x2.fillRect(hx * k - 2, hy * k, w + 4, d * 0.62);
-      x2.fillStyle = broke ? '#4e3e28' : '#6a5028'; x2.fillRect(hx * k - 2, hy * k + d * 0.28, w + 4, 3);
-      x2.fillStyle = '#2a2018'; x2.fillRect(hx * k + w * 0.4, hy * k + d * 0.7, w * 0.18, d * 0.3);
+    return out;
+  }
+  function satGround(fields, season, seed) {
+    const R = 4, S = SAT_PX * R, c = document.createElement('canvas'); c.width = c.height = S;
+    const x2 = c.getContext('2d'), img = x2.createImageData(S, S), d = img.data, m = S / 2;
+    const put = (i, hx, a) => { const v = parseInt(hx.slice(1), 16); d[i] = v >> 16; d[i + 1] = (v >> 8) & 255; d[i + 2] = v & 255; d[i + 3] = a; };
+    const pal = FIELD_PAL[season & 3];
+    for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) {
+      const i = (py * S + px) * 4, X = (px + 0.5) / R - SAT_PX / 2, Y = (py + 0.5) / R - SAT_PX / 2, rr = Math.hypot(X, Y);
+      const wob = 1.2 * Math.sin(Math.atan2(Y, X) * 5 + seed);
+      if (rr < 1.7) { put(i, rr < 1.2 ? '#22394f' : '#2f4a66', 255); continue; }   // the well
+      if (rr < 3.3) { const l = -(X + Y) / rr; put(i, l > 0.5 ? '#aea796' : l < -0.5 ? '#6c6557' : '#8b8577', 255); continue; }
+      if (rr < GREEN_R - 3 + wob) { put(i, hash(px, py * 9) < 0.06 ? '#b8a678' : hash(px >> 2, (py >> 2) + 77) < 0.15 ? '#c8b98e' : '#d3c49a', 235); continue; }
+      if (rr < GREEN_R + 2 + wob) { put(i, hash(px, py) < 0.5 ? '#b8a678' : '#c9b98a', hash(px + 3, py) < 0.5 ? 170 : 120); continue; }
+      for (const f of fields) {
+        const fx = X - f.x, fy = Y - f.y; if (fx < 0 || fy < 0 || fx >= f.w || fy >= f.h) continue;
+        const e = Math.min(fx, fy, f.w - fx, f.h - fy) - 0.6 * Math.sin((fx + fy) * 0.4 + seed);
+        if (e < 0.4) break;
+        if (e < 1.6) { const k = hash(px >> 1, py >> 1); put(i, HEDGE[k < 0.2 ? 3 : k > 0.85 ? 4 : (k * 3) | 0], 255); break; }   // hedgerow
+        const rowY = fy % 2, tone = pal[(hash(f.x, f.y) * 3) | 0];
+        put(i, rowY < 0.5 ? pal[3] : rowY > 1.5 ? pal[(hash(px, py) * 3) | 0] : tone, 255);   // crop rows along x, a dark furrow every 2 px
+        if (rowY >= 0.5 && rowY < 0.75) { d[i] *= 1.1; d[i + 1] *= 1.1; d[i + 2] *= 1.08; }
+        break;
+      }
     }
-    return c;
+    x2.putImageData(img, 0, 0); return c;
   }
   function labelCard(text) {
     const c = document.createElement('canvas'); c.width = 256; c.height = 48;
-    const x2 = c.getContext('2d'); x2.font = 'bold 26px Georgia'; x2.textAlign = 'center'; x2.textBaseline = 'middle';
+    const x2 = c.getContext('2d'); x2.font = 'bold 24px Georgia'; x2.textAlign = 'center'; x2.textBaseline = 'middle';
     x2.lineWidth = 6; x2.strokeStyle = 'rgba(30,20,10,0.9)'; x2.strokeText(text, 128, 24); x2.fillStyle = '#f0e2c0'; x2.fillText(text, 128, 24);
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex(c), transparent: true, depthTest: false, depthWrite: false }));
-    sp.scale.set(192, 36, 1); sp.renderOrder = 19; return sp;
+    sp.center.set(0.5, -0.25); sp.renderOrder = 19; return sp;   // its foot a little above the green's centre
   }
-  // sats: satellites.js's list ({ id, u, v, name, broke, tribe }), folk: a satellite's folk
-  function syncSats(sats, folk = () => 10) {
-    const live = new Set();
+  // sats: satellites.js's list ({ id, u, v, name, broke, tribe }), folk: a satellite's folk; o.tiers(s): each family's
+  // house tier, o.farmers(s): its farming families, o.season. Returns { changed, blocks, smoke } for main.js.
+  let satOut = { blocks: [], smoke: [] };
+  function syncSats(sats, folk = () => 10, o = {}) {
+    const live = new Set(); let changed = false;
     for (const s of sats) {
       if (s.u == null || s.gone) continue;
-      const n = Math.max(1, Math.min(8, Math.ceil(folk(s) / 10))), key = `${n}${s.broke ? 'b' : ''}${s.name}`;
+      const tiers = (o.tiers ? o.tiers(s) : [1, 1]).map(t => Math.max(1, t || 1)), nf = Math.max(1, Math.min(6, Math.ceil((o.farmers ? o.farmers(s) : 1) / 2)));
+      const shown = !!explored[idx(s.u, s.v)], key = `${tiers.join('')}|${nf}|${o.season & 3}|${shown}|${s.broke ? 'b' : ''}${s.name}`;
       live.add(s.id);
       let m = satMeshes.get(s.id);
-      if (!m || m.key !== key) {
-        if (m) { root.remove(m.ground); root.remove(m.label); }
-        const x = (s.u - OFF + 0.5) * TILE, y = (s.v - OFF + 0.5) * TILE;
-        const ground = plane(12 * TILE, 12 * TILE, x, y, tex(satArt(n, g.seed * 17 + s.id, s.broke)), -8.4, true);
-        const label = labelCard(s.name + (s.broke ? ' (free)' : '')); label.position.set(x, wy(y + 9 * TILE), 40); root.add(label);
-        m = { key, ground, label, i: idx(s.u, s.v) }; satMeshes.set(s.id, m);
-      }
-      m.ground.visible = m.label.visible = !!explored[m.i];
+      if (m && m.key === key) continue;
+      changed = true;
+      if (m) { root.remove(m.ground); root.remove(m.label); }
+      const x = (s.u - OFF + 0.5) * TILE, y = (s.v - OFF + 0.5) * TILE, seed = g.seed * 17 + s.id;
+      const ground = plane(SAT_PX, SAT_PX, x, y, tex(satGround(satFields(nf, seed), o.season | 0, s.id)), -8.4, true);
+      const label = labelCard(s.name + (s.broke ? ' (free)' : '')); label.position.set(x, wy(y), 6); root.add(label);
+      // the houses, ringed round the green, each turned square with its long front to the green and its door on it
+      const blocks = [], smoke = [], n = tiers.length, rad = GREEN_R + 12 + Math.max(0, n - 6) * 2;
+      tiers.forEach((t, k) => {
+        const a = -Math.PI * 0.75 + k * 2 * Math.PI / Math.max(n, 3) + (n > 6 ? (k % 2) * 0.1 : 0);
+        const hx = Math.round(x + Math.cos(a) * rad), hy = Math.round(y + Math.sin(a) * rad);
+        const rot = Math.round((a + Math.PI / 2) / (Math.PI / 2)) * (Math.PI / 2);
+        for (const it of houseItems(t, hx, hy, rot, (s.id + k) % 3)) blocks.push({ ...it, door: [x, y] });
+        smoke.push({ x: hx, y: hy, rot, variant: t <= 1 ? 0 : t === 2 ? 1 : 2 });
+      });
+      m = { key, ground, label, blocks, smoke }; satMeshes.set(s.id, m);
+      ground.visible = label.visible = shown;
     }
-    for (const [id, m] of satMeshes) if (!live.has(id)) { root.remove(m.ground); root.remove(m.label); satMeshes.delete(id); }
+    for (const [id, m] of satMeshes) if (!live.has(id)) { root.remove(m.ground); root.remove(m.label); satMeshes.delete(id); changed = true; }
+    if (o.camera) {   // the name the same size on screen at every zoom: 128 x 24 css px
+      const c = o.camera, px = (c.top - c.bottom) / c.zoom / Math.max(1, o.viewH || innerHeight);
+      for (const m of satMeshes.values()) m.label.scale.set(240 * px, 45 * px, 1);   // (the iso view's px come out at about 0.43 of these)
+    }
+    if (changed) { const ms = [...satMeshes.values()].filter(m => m.ground.visible); satOut = { blocks: ms.flatMap(m => m.blocks), smoke: ms.flatMap(m => m.smoke) }; }
+    return { changed, ...satOut };
   }
   return { placeCheck, placeHere, landAt, freeSpot, manTile, syncSats, satDays: days, fogAt, headman, onHeadmanFalls, linkTribe, deliver, update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
 }

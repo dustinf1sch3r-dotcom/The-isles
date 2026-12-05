@@ -209,8 +209,10 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   satellites; revamp.js `placeHere(sats)` ({ok, why} or {ok, place {key, u, v, name (gen.js `namer`, seeded by the tile), days =
   ceil(tiles from home's centre / ROAD_TILES 24), by 'land'}}), `placeCheck(u, v, others)`, `landAt(u, v)` (land.js `landLimitsGrid` on
   wk/gr: plough plain 1, wet 0.5, sand 0.75 within 16; same rates as landLimits), `freeSpot(sats)` (nearest land FREE_OUT 40+ past home,
-  explored or not), `syncSats` (main loop: a painted patch of fields and huts, ceil(folk/10) up to 8, and a name card, only where explored;
-  broken-away ones too, '(free)'). A clan leaving home (families.js yearEnd puts it in `state.leaving`) founds a free village at
+  explored or not), `syncSats` (main loop, only where explored: a round trodden green with its well and the farmers' fields (1-6, hedged, season's
+  colours) on one ground plane, a house per family at its tier (`houseItems`) ringed round the green facing it, returned as `{changed, blocks, smoke}`
+  for main.js to put in the one blocks mesh (`satBlocks`) and the chimney smoke; the name sprite on the green, sized per zoom; rebuilt only when
+  tiers, fields, season or fog change; broken-away ones '(free)'). A clan leaving home (families.js yearEnd puts it in `state.leaving`) founds a free village at
   ctx.freeSpot (`clanLeaves`, independent). Panel's Villages: 'Where you stand' (fit, or why not); each family's 'Send to settle' picks the
   main work and 'Settle here'. main.js `satHooks` {here, landFor, freeSpot}. `tools/satcheck.mjs`; `tools/satshot.js <dir>` (server on :8000).
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
