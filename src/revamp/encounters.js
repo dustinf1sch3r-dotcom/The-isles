@@ -40,18 +40,21 @@ export function makeEncounters(THREE, root, o) {
       { vec4 foot_ = projectionMatrix * modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0); gl_Position.z = foot_.z / foot_.w * gl_Position.w; }`); };
     mt.customProgramCacheKey = () => 'beast-foot'; return mt; };
   // its shadow: a dark oval on the ground, thrown a little down-right from the west light (as the headman's)
-  const shGeo = new THREE.CircleGeometry(4, 12), shMat = new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.42, depthTest: true, depthWrite: false });
+  const shGeo = new THREE.CircleGeometry(4, 12), shMat = new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.55, depthTest: true, depthWrite: false });
   // half the body's length along the view and half its width, in quarters of a world px over HS: a long shadow under the whole body
+  const ctMat = new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.35, depthTest: true, depthWrite: false });
   const SHW = { deer: [1.25, 0.45], boar: [1.15, 0.5], wolf: [1.25, 0.45], bear: [1.8, 0.65], horse: [1.9, 0.6], camp: [4.2, 1.8], den: [3.8, 1.6] };
   const mesh = (k, order) => { const t = BIG[k] ? tex[k] : tex[k].clone();
     const m = new THREE.Mesh(geos[k], footDepth(new THREE.MeshBasicMaterial({ map: t, transparent: true, alphaTest: 0.5, depthTest: true, depthWrite: true, side: THREE.DoubleSide })));
     m.renderOrder = order; m.frustumCulled = false; m.visible = false; m.matrixAutoUpdate = false; root.add(m);
     const sh = new THREE.Mesh(shGeo, shMat), [sx, sy] = SHW[k] || [0.9, 0.5]; sh.scale.set(sx * HS, sy * HS, 1); sh.rotation.z = Math.PI / 4;   // along the body as it stands across the view
     sh.renderOrder = 21; sh.frustumCulled = false; sh.visible = false; root.add(sh); m.shadow = sh;
+    // where the feet touch: a smaller, darker patch, so the beast stands on the ground and not over its shadow
+    const ct = new THREE.Mesh(shGeo, ctMat); ct.scale.set(0.7, 0.55, 1); ct.renderOrder = 21; ct.frustumCulled = false; ct.position.z = 0.25; sh.add(ct); ct.position.set(0, 0, 0.05);
     return m; };
   // stood upright across the view like the headman (revamp.js), feet on (x, y), turned by face; fr the walk frame
   const stand = (m, x, y, z, face, fr) => { m.matrix.set(face * R, 0, R, x, face * R, 0, -R, wy(y), 0, UP, 0, z, 0, 0, 0, 1); m.matrixWorldNeedsUpdate = true;
-    m.shadow.position.set(x + 0.8, wy(y - 0.4), 0.2);
+    m.shadow.position.set(x - 1.2, wy(y - 1.8), 0.2);   // centred on the feet as drawn
     if (fr != null) m.material.map.offset.set(fr / 4, 0); };
 
   // --- the beasts: placed from the seed on woods and moor

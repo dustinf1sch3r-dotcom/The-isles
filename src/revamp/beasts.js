@@ -131,7 +131,7 @@ function wolf(P, fr, ox, oy) {   // grey wolf: deep chest, slim waist, thick ruf
 
 function bear(P, fr, ox, oy) {   // brown bear: heavy, shoulder hump, low head, thick legs, pale claws
   const coat = '#5e3e24', g = gait(fr) * 2.5, g2 = -g;
-  const L = (hx, hy, kd, fd, far, hind) => leg(P, ox, oy, hx, hy, 12, kd, fd, 7, 6, coat, '#4a3018', { c: '#d8ccb0', w: 0, dx: 1 }, far, hind);
+  const L = (hx, hy, kd, fd, far, hind) => leg(P, ox, oy, hx, hy, 12, kd, fd, 7, 6, coat, '#4a3018', { c: '#2a1a0e', w: 0, dx: 1 }, far, hind);
   L(42, 26, g2 * 0.3, g2, true, false); L(16, 26, g * 0.3, g, true, true);
   body(P, ox, oy, 62, 40, [[29, 20, 17, 10.5], [37, 15, 9, 8.5], [15, 21, 9.5, 9.5]],
     [[[43, 15], [49, 13], [53, 15], [59, 20], [58, 23], [52, 24], [45, 23]]],
