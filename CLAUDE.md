@@ -209,12 +209,20 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   satellites; revamp.js `placeHere(sats)` ({ok, why} or {ok, place {key, u, v, name (gen.js `namer`, seeded by the tile), days =
   ceil(tiles from home's centre / ROAD_TILES 24), by 'land'}}), `placeCheck(u, v, others)`, `landAt(u, v)` (land.js `landLimitsGrid` on
   wk/gr: plough plain 1, wet 0.5, sand 0.75 within 16; same rates as landLimits), `freeSpot(sats)` (nearest land FREE_OUT 40+ past home,
-  explored or not), `syncSats` (main loop, only where explored: a round trodden green with its well and the farmers' fields (1-6, hedged, season's
-  colours) on one ground plane, a house per family at its tier (`houseItems`) ringed round the green facing it, returned as `{changed, blocks, smoke}`
-  for main.js to put in the one blocks mesh (`satBlocks`) and the chimney smoke; the name sprite on the green, sized per zoom; rebuilt only when
-  tiers, fields, season or fog change; broken-away ones '(free)'). A clan leaving home (families.js yearEnd puts it in `state.leaving`) founds a free village at
-  ctx.freeSpot (`clanLeaves`, independent). Panel's Villages: 'Where you stand' (fit, or why not); each family's 'Send to settle' picks the
-  main work and 'Settle here'. main.js `satHooks` {here, landFor, freeSpot}. `tools/satcheck.mjs`; `tools/satshot.js <dir>` (server on :8000).
+  explored or not). Drawn as real villages (Dustin 2026-12-05: no hand-painted mock-ups): `src/satview.js` `makeSatViews` (main.js
+  `satViews.sync` each frame) cuts each satellite's land from the region tiles round it (revamp.js `satLand(u, v)`, a homeland-shaped land, the
+  spot at its middle) and lays it out with `generateWorld` (plaza, roads, house slots, trees), a look sim (`newSim` 'farm': start fields, one
+  per farming family; bands from its folk; herd only with herders), and `src/town.js` `makeTown(world, {iso, st})` (the home village's own
+  code, moved out of main.js: house ranks, bent roads, `spotOf`, `coreShown`, `footpaths` and `houseFace`; `familyHomes(list, fams, tierOf)`
+  gives each family its house tier or frame, used by main.js refreshHouses too). Drawn by drawGround/drawFields iso (cropped to a round of
+  CROP 19 tiles, its edge feathered into the region ground), main.js `addTrees(list, parent)` and makeFolk, in a THREE.Group set at
+  `rv.dataOf(origin)`; houses as offset items in the one blocks mesh (`satBlocks`), chimney smoke, a name sprite by the plaza. Our
+  satellites keep their land in sight like home (`rv.setOutposts`, VILLAGE_SIGHT). A clan leaving home (families.js yearEnd puts it in
+  `state.leaving`) founds a free village at ctx.freeSpot (`clanLeaves`, independent). Panel's Villages: 'Where you stand' (fit, or why
+  not, or 'by X, ours' within JOIN_R 10 tiles of a village of ours); each family's 'Send to settle' picks the main work and 'Settle here'
+  (or 'Join them': `joinSatellite`, the family moves into that village's tribe). main.js `satHooks` {here, landFor, freeSpot}.
+  `tools/satcheck.mjs`; `tools/satshot.js [outdir]` (server on :8000) plays it: walks the headman out by right-clicks until fit, sends
+  and joins a family through the panel, runs two years at 8x, shoots real-close/real-mid/real-panel (default /mnt/project-files/satellites).
 - `src/grade.js` the colour grade over the iso scene (`makeGrade`): drawn into a target, then one pass deepening greens, blues and
   browns, a warm light and darker view edges; Settings 'Warm light and shaded edges' (`settings.look`) turns it off.
 - `tools/` the check scripts above (`ONLY=region node tools/simcheck.mjs` runs just the region starts). `proto/region/` the

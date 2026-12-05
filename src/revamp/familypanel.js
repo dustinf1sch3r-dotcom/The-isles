@@ -188,12 +188,13 @@ export function mountFamilyPanel(el, state, { onChange, here, landFor } = {}) {
     const h = here(state);
     if (!h.ok) return `<div class="row"><span class="g dim">${esc(h.why)}</span><button class="btn" data-act="settle" data-id="${f.id}">Stay</button></div>`;
     return `<div class="row">${sel('main', MAIN_WORKS.map(k => `<option value="${k}"${k === f.prof ? ' selected' : ''}>${esc(PROFS[k].name)}</option>`).join(''))}
-      <button class="btn" data-act="go" data-id="${f.id}" title="They go to ${esc(h.place.name)}, ${h.place.days} day${h.place.days === 1 ? '' : 's'} from home, with all they hold, and live by the work chosen">Settle here</button></div>`;
+      <button class="btn" data-act="go" data-id="${f.id}" title="They go to ${esc(h.place.name)}, ${h.place.days} day${h.place.days === 1 ? '' : 's'} from home, with all they hold, and live by the work chosen">${h.join ? 'Join them' : 'Settle here'}</button></div>`;
   }
   // where the headman stands: fit to settle, or why not
   function hereLine() {
     if (!here) return '';
     const h = here(state);
+    if (h.ok && h.join) return `<div class="ln">Where you stand: by ${esc(h.place.name)}, ours. Send a family below to join them.</div>`;
     return h.ok ? `<div class="ln">Where you stand: fit to settle, ${h.place.days} day${h.place.days === 1 ? '' : 's'} from home. Settle here with a family below.</div>`
       : `<div class="ln dim">Where you stand: ${esc(h.why)}</div>`;
   }

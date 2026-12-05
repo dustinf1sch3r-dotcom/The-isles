@@ -84,4 +84,15 @@ ok(key(a) === key(c), 'saved and loaded at season 50, the same after');
   ok(l.woodcutter > m.woodcutter && l.fisher > m.fisher, 'woods and water near the spot count');
   ok(m.farmer > l.farmer, 'open plain gives more plough land');
 }
+// a second family sent to the same place joins the village there (the panel's 'Join them')
+{
+  const { h, r } = setup(4), sat = r.sat, n0 = sat.tribe.families.length, home0 = h.families.length;
+  const f = h.families.find(x => x.id !== h.headman);
+  const j = S.sendFamilies(h, [f], { ...PLACE }, 'quarryman', LAND);
+  ok(j.ok && j.sat === sat && S.satsOf(h).filter(s => !s.gone).length === 1, 'a family sent to our village joins it, no second village');
+  ok(sat.tribe.families.length === n0 + 1 && h.families.length === home0 - 1 && sat.tribe.families.includes(f), `it leaves home and lives there (${n0} -> ${sat.tribe.families.length} families)`);
+  ok(f.prof === 'quarryman' && f.house === 'own', 'it takes up the village\'s work, a house of its own');
+  for (let i = 0; i < 8; i++) season(h);
+  ok(sat.tribe.families.includes(f) && F.tribeFolk(sat.tribe) > 0, 'the joined village runs on');
+}
 process.exit(bad ? 1 : 0);

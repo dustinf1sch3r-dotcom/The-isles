@@ -46,15 +46,8 @@ export function canSend(home, families, place, main) {
   return { ok: true };
 }
 
-// A new satellite from home's families. place {key, name, days, by, P?}; main a profession; land a landLimits object.
-export function newSatellite(home, families, place, main = 'farmer', land = null, independent = false) {
-  const sats = satsOf(home);
-  const id = (home.satNext = (home.satNext || 0) + 1);
-  const t = newTribe(homeSeed(home) * 31 + id * 1009, 'farm');
-  // newTribe's own folk are set aside: the families sent are the village
-  t.families = []; t.clans = []; t.fields = []; t.log = []; t.buildings = []; t.dues = DUES; t.low = 0;
-  t.year = home.year; t.season = home.season; t.main = main;
-  if (land) t.land = land;
+// families move from home into a village's tribe t, their clans with them; home keeps only clans it still has
+function takeIn(home, t, families) {
   for (const f of families) {
     home.families.splice(home.families.indexOf(f), 1);
     if (!t.clans.some(c => c.id === f.clan)) {
@@ -65,6 +58,32 @@ export function newSatellite(home, families, place, main = 'farmer', land = null
     t.families.push(f);
   }
   home.clans = home.clans.filter(c => home.families.some(f => f.clan === c.id));
+}
+
+// More families go to one of our villages where it stands (the headman beside it, 'Settle here' in the panel): they
+// join its tribe and take up its main work (a food work kept as at founding).
+export function joinSatellite(home, sat, families, main = sat.main) {
+  if (!sat || sat.gone || sat.independent || sat.broke || !sat.tribe) return { ok: false, why: 'That village is not ours to send to.' };
+  if (!families.length) return { ok: false, why: 'No one to send.' };
+  if (families.some(f => f.id === home.headman)) return { ok: false, why: 'Your own household stays at home.' };
+  if (home.families.length - families.length < 2) return { ok: false, why: 'Home would be left too few.' };
+  takeIn(home, sat.tribe, families);
+  for (const f of families) if (f.prof !== main) { f.prof = main; f.skill = Math.min(f.skill, 0.3); f.part = {}; f.shop = null; }
+  const n = families.reduce((a, f) => a + folkOf(f), 0);
+  say(home, `${n} of our folk have gone to join ${sat.name}.`);
+  return { ok: true, sat };
+}
+
+// A new satellite from home's families. place {key, name, days, by, P?}; main a profession; land a landLimits object.
+export function newSatellite(home, families, place, main = 'farmer', land = null, independent = false) {
+  const sats = satsOf(home);
+  const id = (home.satNext = (home.satNext || 0) + 1);
+  const t = newTribe(homeSeed(home) * 31 + id * 1009, 'farm');
+  // newTribe's own folk are set aside: the families sent are the village
+  t.families = []; t.clans = []; t.fields = []; t.log = []; t.buildings = []; t.dues = DUES; t.low = 0;
+  t.year = home.year; t.season = home.season; t.main = main;
+  if (land) t.land = land;
+  takeIn(home, t, families);
   // the largest family leads (it is that village's headman, its store the village's treasury)
   const lead = families.reduce((a, f) => (folkOf(f) > folkOf(a) ? f : a), families[0]);
   t.headman = lead.id; t.headClan = lead.clan;
@@ -83,6 +102,8 @@ export function newSatellite(home, families, place, main = 'farmer', land = null
 }
 
 export function sendFamilies(home, families, place, main, land) {
+  const at = place && satsOf(home).find(s => !s.gone && s.key === place.key);
+  if (at) return joinSatellite(home, at, families, main);
   const c = canSend(home, families, place, main); if (!c.ok) return c;
   const n = families.reduce((a, f) => a + folkOf(f), 0);
   const sat = newSatellite(home, families, place, main, land);

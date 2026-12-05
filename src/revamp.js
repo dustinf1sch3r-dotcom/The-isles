@@ -9,7 +9,6 @@ import { W as RW, H as RH, T, RIVER_FLOW, namer } from './region/gen.js';
 import { landLimitsGrid } from './revamp/land.js';
 import { SCALE, WK } from './homeland.js';
 import { WATER, FOREST } from './world.js';
-import { houseItems } from './blocks.js';
 import { makeEncounters } from './revamp/encounters.js';
 
 export const RN = 384;              // revamp tiles a side
@@ -19,7 +18,7 @@ const SIGHT = 6, HILL_SIGHT = 3, PACE = 2; // tiles; tiles a second on open grou
 const VILLAGE_SIGHT = 18;
 // satellites (revamp/satellites.js) are settled out in the region: SAT_OUT tiles past the home map's edge, SAT_GAP from
 // each other, a day's road a ROAD_TILES; a clan that leaves goes FREE_OUT tiles out at least
-export const SAT_OUT = 20, SAT_GAP = 30, ROAD_TILES = 24, FREE_OUT = 40;
+export const SAT_OUT = 20, SAT_GAP = 30, ROAD_TILES = 24, FREE_OUT = 40, JOIN_R = 10;   // JOIN_R: standing this near a village of ours, families sent join it
 const G = { LAND: 0, SEA: 1, LAKE: 2, RIVER: 3 };
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
@@ -144,9 +143,16 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
     }
     fx2.putImageData(fogImg, 0, 0); fogT.needsUpdate = true;
   }
+  let outposts = [], outKey = '';
+  // the villages of ours out in the region, [[u, v]] (main.js, each frame): kept in sight like home
+  function setOutposts(list) {
+    const k = list.join(';'); if (k === outKey) return;
+    outKey = k; outposts = list; const [u, v] = tileOf(man.x, man.y); sightFrom(u, v);
+  }
   function sightFrom(u, v) {
     seen.fill(0);
     look(vil.u, vil.v, VILLAGE_SIGHT);
+    for (const [ou, ov] of outposts) look(ou, ov, VILLAGE_SIGHT);   // our satellites see their own land, as home does
     look(u, v, SIGHT + (L.hill[idx(u, v)] ? HILL_SIGHT : 0) + (man.sightBonus || 0));
     paintFog();
   }
@@ -307,7 +313,11 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
   const manTile = () => tileOf(man.x, man.y);
   // where the headman stands now: { ok, why, place }
   function placeHere(sats = []) {
-    const [u, v] = manTile(), c = placeCheck(u, v, sats.filter(s => !s.gone));
+    const [u, v] = manTile();
+    // beside one of our own villages: more families may go to join it
+    const near = sats.find(s => !s.gone && !s.independent && !s.broke && s.u != null && Math.hypot(s.u - u, s.v - v) <= JOIN_R);
+    if (near) return { ok: true, join: true, place: { key: near.key, u: near.u, v: near.v, name: near.name, days: near.days, by: near.by } };
+    const c = placeCheck(u, v, sats.filter(s => !s.gone));
     return c.ok ? { ok: true, place: placeAt(u, v, sats.map(s => s.name)) } : c;
   }
   // a free spot for a clan that leaves: the nearest land FREE_OUT past home, explored or not, clear of the others
@@ -322,90 +332,24 @@ export function makeRevamp(THREE, scene, { g, site, world, wy, saved, banner = (
     }
     return best < 0 ? null : placeAt(best % RN, (best / RN) | 0, sats.map(s => s.name));
   }
-  // drawn like home (Dustin 2026-12-04): a trodden round green with its well, the families' houses standing round it
-  // (blocks.js houseItems at each family's tier, fronts to the green; main.js puts them in the one blocks mesh), the
-  // farmers' fields beside it, chimney smoke, and the name on the green; only where explored
-  const satMeshes = new Map();
-  const GREEN_R = 22, SAT_PX = 15 * TILE;   // the green's radius and the ground patch's side, in data px
-  const FIELD_PAL = [['#6f5a39', '#675335', '#76603e', '#4e3e28'], ['#7c8949', '#748247', '#838e4f', '#5d6a39'], ['#d2bb5c', '#cab255', '#d8c266', '#97793a'], ['#a39474', '#9b8c6c', '#a99a7b', '#887a5a']];
-  const HEDGE = ['#5c6a3a', '#54623a', '#66733f', '#75823f', '#46542f'];
-  function satFields(n, seed) {   // [{x, y, w, h}] in data px from the green's centre, outside the ring of houses
-    const r = makeRng(seed), out = [], spots = [[1, 0], [0, 1], [1, 1], [-1, 1], [1, -1], [-1, 0]];
-    for (let k = 0; k < n; k++) {
-      const [a, b] = spots[k % spots.length], w = 2 * TILE + r.int(0, 1) * TILE, h = 2 * TILE + r.int(0, 1) * 8;
-      const cx = a * (GREEN_R + 44 + w / 2), cy = b * (GREEN_R + 40 + h / 2);
-      out.push({ x: Math.round(cx - w / 2), y: Math.round(cy - h / 2), w, h });
+  // A satellite's own land, as a home map (homeland.js's shape) cut from this region's tiles round (u, v), the village
+  // standing at its middle: generateWorld(seed, satLand(u, v)) lays it out as the home village is laid out
+  // (satview.js draws it in place). Tiles past the region are sea.
+  const SOIL_OF = [0, 0, 2, 3, 2, 2];   // ground kind -> soil (fair; moor, crag and sand thin; wet)
+  function satLand(u, v) {
+    const n = HN, tiles = new Uint8Array(n * n), wkind = new Uint8Array(n * n), soil = new Uint8Array(n * n), rock = new Uint8Array(n * n), moor = new Uint8Array(n * n);
+    const u0 = u - n / 2, v0 = v - n / 2;
+    for (let ty = 0; ty < n; ty++) for (let tx = 0; tx < n; tx++) {
+      const h = ty * n + tx, uu = u0 + tx, vv = v0 + ty;
+      if (uu < 0 || vv < 0 || uu >= RN || vv >= RN) { tiles[h] = WATER; wkind[h] = G.SEA; continue; }
+      const i = idx(uu, vv), w = L.wk[i], gk = L.gr[i];
+      if (w) { tiles[h] = WATER; wkind[h] = w; continue; }
+      tiles[h] = gk === 1 ? FOREST : 0; soil[h] = SOIL_OF[gk]; rock[h] = gk === 4 ? 1 : 0; moor[h] = gk === 2 ? 1 : 0;
     }
-    return out;
+    return { site: null, regionSeed: g.seed, climate: world.climate, start: null, tiles, wkind, soil, rock, moor, high: null,
+      centre: { tx: n / 2, ty: n / 2 }, plan: [], added: [], towards: [], dock: null, neighbours: [], origin: { u: u0, v: v0 } };
   }
-  function satGround(fields, season, seed) {
-    const R = 4, S = SAT_PX * R, c = document.createElement('canvas'); c.width = c.height = S;
-    const x2 = c.getContext('2d'), img = x2.createImageData(S, S), d = img.data, m = S / 2;
-    const put = (i, hx, a) => { const v = parseInt(hx.slice(1), 16); d[i] = v >> 16; d[i + 1] = (v >> 8) & 255; d[i + 2] = v & 255; d[i + 3] = a; };
-    const pal = FIELD_PAL[season & 3];
-    for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) {
-      const i = (py * S + px) * 4, X = (px + 0.5) / R - SAT_PX / 2, Y = (py + 0.5) / R - SAT_PX / 2, rr = Math.hypot(X, Y);
-      const wob = 1.2 * Math.sin(Math.atan2(Y, X) * 5 + seed);
-      if (rr < 1.7) { put(i, rr < 1.2 ? '#22394f' : '#2f4a66', 255); continue; }   // the well
-      if (rr < 3.3) { const l = -(X + Y) / rr; put(i, l > 0.5 ? '#aea796' : l < -0.5 ? '#6c6557' : '#8b8577', 255); continue; }
-      if (rr < GREEN_R - 3 + wob) { put(i, hash(px, py * 9) < 0.06 ? '#b8a678' : hash(px >> 2, (py >> 2) + 77) < 0.15 ? '#c8b98e' : '#d3c49a', 235); continue; }
-      if (rr < GREEN_R + 2 + wob) { put(i, hash(px, py) < 0.5 ? '#b8a678' : '#c9b98a', hash(px + 3, py) < 0.5 ? 170 : 120); continue; }
-      for (const f of fields) {
-        const fx = X - f.x, fy = Y - f.y; if (fx < 0 || fy < 0 || fx >= f.w || fy >= f.h) continue;
-        const e = Math.min(fx, fy, f.w - fx, f.h - fy) - 0.6 * Math.sin((fx + fy) * 0.4 + seed);
-        if (e < 0.4) break;
-        if (e < 1.6) { const k = hash(px >> 1, py >> 1); put(i, HEDGE[k < 0.2 ? 3 : k > 0.85 ? 4 : (k * 3) | 0], 255); break; }   // hedgerow
-        const rowY = fy % 2, tone = pal[(hash(f.x, f.y) * 3) | 0];
-        put(i, rowY < 0.5 ? pal[3] : rowY > 1.5 ? pal[(hash(px, py) * 3) | 0] : tone, 255);   // crop rows along x, a dark furrow every 2 px
-        if (rowY >= 0.5 && rowY < 0.75) { d[i] *= 1.1; d[i + 1] *= 1.1; d[i + 2] *= 1.08; }
-        break;
-      }
-    }
-    x2.putImageData(img, 0, 0); return c;
-  }
-  function labelCard(text) {
-    const c = document.createElement('canvas'); c.width = 256; c.height = 48;
-    const x2 = c.getContext('2d'); x2.font = 'bold 24px Georgia'; x2.textAlign = 'center'; x2.textBaseline = 'middle';
-    x2.lineWidth = 6; x2.strokeStyle = 'rgba(30,20,10,0.9)'; x2.strokeText(text, 128, 24); x2.fillStyle = '#f0e2c0'; x2.fillText(text, 128, 24);
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex(c), transparent: true, depthTest: false, depthWrite: false }));
-    sp.center.set(0.5, -0.25); sp.renderOrder = 19; return sp;   // its foot a little above the green's centre
-  }
-  // sats: satellites.js's list ({ id, u, v, name, broke, tribe }), folk: a satellite's folk; o.tiers(s): each family's
-  // house tier, o.farmers(s): its farming families, o.season. Returns { changed, blocks, smoke } for main.js.
-  let satOut = { blocks: [], smoke: [] };
-  function syncSats(sats, folk = () => 10, o = {}) {
-    const live = new Set(); let changed = false;
-    for (const s of sats) {
-      if (s.u == null || s.gone) continue;
-      const tiers = (o.tiers ? o.tiers(s) : [1, 1]).map(t => Math.max(1, t || 1)), nf = Math.max(1, Math.min(6, Math.ceil((o.farmers ? o.farmers(s) : 1) / 2)));
-      const shown = !!explored[idx(s.u, s.v)], key = `${tiers.join('')}|${nf}|${o.season & 3}|${shown}|${s.broke ? 'b' : ''}${s.name}`;
-      live.add(s.id);
-      let m = satMeshes.get(s.id);
-      if (m && m.key === key) continue;
-      changed = true;
-      if (m) { root.remove(m.ground); root.remove(m.label); }
-      const x = (s.u - OFF + 0.5) * TILE, y = (s.v - OFF + 0.5) * TILE, seed = g.seed * 17 + s.id;
-      const ground = plane(SAT_PX, SAT_PX, x, y, tex(satGround(satFields(nf, seed), o.season | 0, s.id)), -8.4, true);
-      const label = labelCard(s.name + (s.broke ? ' (free)' : '')); label.position.set(x, wy(y), 6); root.add(label);
-      // the houses, ringed round the green, each turned square with its long front to the green and its door on it
-      const blocks = [], smoke = [], n = tiers.length, rad = GREEN_R + 12 + Math.max(0, n - 6) * 2;
-      tiers.forEach((t, k) => {
-        const a = -Math.PI * 0.75 + k * 2 * Math.PI / Math.max(n, 3) + (n > 6 ? (k % 2) * 0.1 : 0);
-        const hx = Math.round(x + Math.cos(a) * rad), hy = Math.round(y + Math.sin(a) * rad);
-        const rot = Math.round((a + Math.PI / 2) / (Math.PI / 2)) * (Math.PI / 2);
-        for (const it of houseItems(t, hx, hy, rot, (s.id + k) % 3)) blocks.push({ ...it, door: [x, y] });
-        smoke.push({ x: hx, y: hy, rot, variant: t <= 1 ? 0 : t === 2 ? 1 : 2 });
-      });
-      m = { key, ground, label, blocks, smoke }; satMeshes.set(s.id, m);
-      ground.visible = label.visible = shown;
-    }
-    for (const [id, m] of satMeshes) if (!live.has(id)) { root.remove(m.ground); root.remove(m.label); satMeshes.delete(id); changed = true; }
-    if (o.camera) {   // the name the same size on screen at every zoom: 128 x 24 css px
-      const c = o.camera, px = (c.top - c.bottom) / c.zoom / Math.max(1, o.viewH || innerHeight);
-      for (const m of satMeshes.values()) m.label.scale.set(240 * px, 45 * px, 1);   // (the iso view's px come out at about 0.43 of these)
-    }
-    if (changed) { const ms = [...satMeshes.values()].filter(m => m.ground.visible); satOut = { blocks: ms.flatMap(m => m.blocks), smoke: ms.flatMap(m => m.smoke) }; }
-    return { changed, ...satOut };
-  }
-  return { placeCheck, placeHere, landAt, freeSpot, manTile, syncSats, satDays: days, fogAt, headman, onHeadmanFalls, linkTribe, deliver, update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
+  // the home map's data px for region tile (u, v)'s corner
+  const dataOf = (u, v) => [(u - OFF) * TILE, (v - OFF) * TILE];
+  return { placeCheck, placeHere, landAt, freeSpot, manTile, satLand, dataOf, setOutposts, satDays: days, fogAt, headman, onHeadmanFalls, linkTribe, deliver, update, walkTo, rightClick, treasury, enc, save, bounds, man, buildMs, ready: () => drawn >= chunks.length, explored, seen };
 }
