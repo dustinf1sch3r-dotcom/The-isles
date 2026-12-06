@@ -19,6 +19,10 @@ export const ROAD_FREE = 2, ROAD_PULL = 1;      // loyalty lost a day of road pa
 export const ORDER_KEEP = 2;   // seasons of its own eating a household keeps back from a standing order
 export const REFUSE_AT = 35, BREAK_AT = 20, BREAK_SEASONS = 8;
 export const LIFT_FADE = 0.9, GIFT_LIFT = 6, LIFT_MAX = 30, TAKE_PULL = 60, TAKE_MAX = 30;
+// resentment (sat.grudge): what is taken beyond what the village can spare (SPARE of its wealth a season) is
+// remembered, fading only GRUDGE_FADE a season; orders still standing while it refuses add to it ('they keep
+// asking'); gifts and goods sent out ease it. It pulls loyalty down (at most GRUDGE_MAX) even while nothing is taken.
+export const SPARE = 0.01, GRUDGE_PULL = 80, GRUDGE_FADE = 0.97, GRUDGE_ASK = 2, GRUDGE_EASE = 60, GRUDGE_MAX = 60, BITTER_AT = 5, BASIS_HEAD = 50;
 export const ORDER_GOODS = ['wheat:1', 'wood', 'stone', 'clay', 'hides', 'wool', 'fish:1', 'meat:1', 'tools:1', 'clothing:1', 'pottery:1'];
 const DAY = 1 / 90;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -178,8 +182,12 @@ export function giftTo(home, sat, good = 'wheat:1', n = 20) {
   if (!r.q) return 0;
   const w = r.q * worthOf(home, good) / Math.max(1, tribeFolk(sat.tribe));
   sat.lift = clamp(sat.lift + w * GIFT_LIFT, -1e9, LIFT_MAX);
+  sat.grudge = Math.max(0, (sat.grudge || 0) - r.q * worthOf(home, good) / wealthAll(sat.tribe) * GRUDGE_EASE);
   return r.q;
 }
+
+// what a village's spare is measured against: its wealth, but never under BASIS_HEAD a head (a poor young village)
+const wealthAll = t => Math.max(BASIS_HEAD * tribeFolk(t), 1, t.families.reduce((a, f) => a + wealthOf(t, f), 0));
 
 // --- each season, after home's stepTribe ---
 export function stepSatellites(home, ctx = {}) {
@@ -207,9 +215,9 @@ export function stepSatellites(home, ctx = {}) {
     if (t.over || !t.families.length) { sat.gone = 'died'; say(home, `${sat.name} is no more.`); continue; }
     if (sat.independent) continue;
     const winter = home.season === 0 ? 0.5 : 1;   // home has already turned the season: 0 means the step was winter
-    let took = 0, gave = 0, porters = 0;
+    let took = 0, gave = 0, porters = 0, asked = 0;
     for (const o of sat.orders) {
-      if (o.dir === 'home' && sat.refusing) { o.last = { q: 0, food: 0, why: 'refusing' }; continue; }
+      if (o.dir === 'home' && sat.refusing) { o.last = { q: 0, food: 0, why: 'refusing' }; asked += o.n * worthOf(home, o.good); continue; }
       if (o.dir === 'home') gather(t, o.good, o.n * winter);
       const [fs, from, to] = o.dir === 'home' ? [t, t.treasury, home.treasury] : [home, home.treasury, t.treasury];
       o.last = carry(fs, from, to, o.good, o.n * winter, sat.days, ORDER_KEEP);
@@ -222,10 +230,15 @@ export function stepSatellites(home, ctx = {}) {
     // loyalty: their own, less the road, plus gifts and goods sent out, less heavy taking (about a year's worth)
     sat.took = sat.took * 0.75 + took; sat.gave = sat.gave * 0.75 + gave; sat.lift *= LIFT_FADE;
     const folk = Math.max(1, tribeFolk(t)), wealth = Math.max(1, t.families.reduce((a, f) => a + wealthOf(t, f), 0));
+    // resentment: taken beyond what it can spare, asked while refusing, eased by goods sent out
+    const basis = wealthAll(t), spare = SPARE * basis;
+    let g = (sat.grudge || 0) * GRUDGE_FADE + Math.max(0, took - spare) / basis * GRUDGE_PULL;
+    if (asked > 0) g += GRUDGE_ASK * Math.min(1, asked / spare);
+    sat.grudge = Math.max(0, g - gave / basis * GRUDGE_EASE);
     const road = Math.max(0, sat.days - ROAD_FREE) * ROAD_PULL;
     const gifts = Math.min(LIFT_MAX, sat.gave / folk * GIFT_LIFT) + sat.lift;
     const taking = Math.min(TAKE_MAX, sat.took / wealth * TAKE_PULL);
-    sat.loyal = clamp(tribeLoyalty(t) - road + gifts - taking, 0, 100);
+    sat.loyal = clamp(tribeLoyalty(t) - road + gifts - taking - Math.min(GRUDGE_MAX, sat.grudge), 0, 100);
     const was = sat.refusing; sat.refusing = sat.loyal < REFUSE_AT;
     if (sat.refusing && !was) say(home, `${sat.name} will send us nothing more.`);
     if (!sat.refusing && was) say(home, `${sat.name} sends to us again.`);
@@ -269,6 +282,7 @@ export function satWords(home, sat) {
   return {
     name: sat.name, folk: t ? tribeFolk(t) : 0, families: t ? t.families.length : 0,
     main: PROFS[sat.main]?.name || sat.main, loyal: sat.gone ? 'gone' : sat.broke ? 'broken away' : sat.independent ? 'beholden to no one' : loyalWord(sat.loyal),
+    bitter: !sat.gone && !sat.independent && (sat.grudge || 0) >= BITTER_AT ? 'bitter at what is taken' : null,
     road: `${sat.days} day${sat.days === 1 ? '' : 's'} ${sat.by === 'sea' ? 'sail' : 'walk'}`,
     leader: t && headmanFamily(t) ? headmanFamily(t).head.name : null,
     store: t ? Math.floor(has(t.treasury, 'wheat:1')) : 0,

@@ -210,7 +210,7 @@ export function mountFamilyPanel(el, state, { onChange, here, landFor } = {}) {
     for (const x of sats) {
       const w = satWords(state, x);
       h += `<div class="ln"><b class="lbl">${esc(w.name)}</b>, ${w.folk} folk, ${esc(w.main)}, ${esc(w.road)}</div>
-        <div class="row"><span class="g">${cap(w.loyal)}${w.leader ? `, led by ${esc(w.leader)}` : ''}</span>
+        <div class="row"><span class="g">${cap(w.loyal)}${w.bitter ? `, ${w.bitter}` : ''}${w.leader ? `, led by ${esc(w.leader)}` : ''}</span>
           <button class="btn" data-act="satgift" data-sat="${x.id}" title="Send 20 grain from your store as a gift; the porters eat on the road">Gift 20</button></div>`;
       const gl = x.giftLast;
       if (gl && gl.year === state.year && gl.season === state.season)

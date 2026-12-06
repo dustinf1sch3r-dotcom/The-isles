@@ -79,7 +79,7 @@ export function makeSatViews(ctx) {
     x2.lineWidth = 6; x2.strokeStyle = 'rgba(30,20,10,0.9)'; x2.strokeText(text, 128, 24); x2.fillStyle = '#f0e2c0'; x2.fillText(text, 128, 24);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false, depthWrite: false }));
-    sp.center.set(0.5, 1); sp.renderOrder = 19; return sp;
+    sp.center.set(0.5, 1); sp.renderOrder = 32; return sp;   // above the fog plane (20) and the blocks (30), as the living map's labels
   }
 
   // the village as its families stand now: fields for its farmers, a house a family at its tier, footpaths, folk

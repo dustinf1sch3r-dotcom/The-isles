@@ -203,7 +203,7 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   Kept in `home.satellites` (non-enumerable, `satsOf`), saved beside the tribe in isles2.tribe (`sats`, saveSatellites/loadSatellites).
   `stepSatellites(home, { freeSpot, landFor })` after stepTribe (hook.js): harvest feast by the leader, stepTribe, orders {good, n, dir home|out} carried
   between home.treasury and the leader's store (the leader buys the goods from his families; porters ceil(n/CARRY) eat days x2 x EAT/90, paid by the
-  sender with payFood; winter half), loyalty = tribeLoyalty - (days-2) + gifts (`giftTo`, lift fades 0.9) - heavy taking; under 35 refuses, under 20
+  sender with payFood; winter half), loyalty = tribeLoyalty - (days-2) + gifts (`giftTo`, lift fades 0.9) - heavy taking; less resentment (`s.grudge`, Dustin 2026-12-06: what is taken beyond SPARE 1% of its wealth (floor BASIS_HEAD 50 a head) a season x GRUDGE_PULL 80, plus GRUDGE_ASK 2 a season while it refuses a standing home order, eased by gifts and goods out, fading GRUDGE_FADE 0.97, at most GRUDGE_MAX 60; panel 'bitter at what is taken'; 400 grain a season breaks a farm village in ~6-10 years, 10 a season never); under 35 refuses, under 20
   two years breaks away (`breakAway`: stays where it stands, `broke` + `independent`, stepped on, no orders). Places are tiles of the 384
   home region (Dustin 2026-12-04): the headman stands on explored land SAT_OUT 20+ tiles past the home 96 and SAT_GAP 30 from other
   satellites; revamp.js `placeHere(sats)` ({ok, why} or {ok, place {key, u, v, name (gen.js `namer`, seeded by the tile), days =
@@ -216,7 +216,7 @@ tiers 3-4, silver); 9 characters, soldiers, war, nation. Phases 2 and 4 (with st
   code, moved out of main.js: house ranks, bent roads, `spotOf`, `coreShown`, `footpaths` and `houseFace`; `familyHomes(list, fams, tierOf)`
   gives each family its house tier or frame, used by main.js refreshHouses too). Drawn by drawGround/drawFields iso (cropped to a round of
   CROP 19 tiles, its edge feathered into the region ground), main.js `addTrees(list, parent)` and makeFolk, in a THREE.Group set at
-  `rv.dataOf(origin)`; houses as offset items in the one blocks mesh (`satBlocks`), chimney smoke, a name sprite by the plaza. Our
+  `rv.dataOf(origin)`; houses as offset items in the one blocks mesh (`satBlocks`), chimney smoke, a name sprite by the plaza (renderOrder 32, over the fog). Our
   satellites keep their land in sight like home (`rv.setOutposts`, VILLAGE_SIGHT). A clan leaving home (families.js yearEnd puts it in
   `state.leaving`) founds a free village at ctx.freeSpot (`clanLeaves`, independent). Panel's Villages: 'Where you stand' (fit, or why
   not, or 'by X, ours' within JOIN_R 10 tiles of a village of ours); each family's 'Send to settle' picks the main work and 'Settle here'

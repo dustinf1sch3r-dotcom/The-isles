@@ -1,5 +1,5 @@
 // Satellites under stress (headless): 5 seeds x 3 starts, 60 years. Two or three villages founded at different times
-// with different main works, orders both ways, gifts, then gifts stopped and heavy taking so some break away, a clan
+// with different main works, orders both ways, gifts, then gifts stopped and heavy taking (400 grain a season) so some break away from the taking alone, a clan
 // forced to leave, a save and load midway. Checks stores, empty families, home fed, porters paid, no blow-ups,
 // determinism and the time a season.  node tools/satstress.mjs [years]
 import * as F from '../src/revamp/families.js';
@@ -57,9 +57,7 @@ function run(seed, kind, cut = null) {
       }
       // gifts for ten years, then none and heavy taking for the second and third villages
       if (i - s.bornAt < 40 && i % 4 === 1) S.giftTo(h, s, 'wheat:1', 25);
-      // the third is wronged past bearing (as a long run of slights would): it must refuse, then break away
-      if (k === 2 && i - s.bornAt >= 44 && i - s.bornAt < 64) s.lift = -300;
-      if (k > 0 && i - s.bornAt === 40) { S.setOrder(h, s, 'wheat:1', 400, 'home'); S.removeOrder(s, s.orders.findIndex(o => o.dir === 'out')); }
+      if (k > 0 && i - s.bornAt === 40) { s.heavyAt = i; S.setOrder(h, s, 'wheat:1', 400, 'home'); S.removeOrder(s, s.orders.findIndex(o => o.dir === 'out')); }
     }
     // a clan forced to leave in year 25
     if (i === 100 && !forced) {
@@ -79,6 +77,7 @@ function run(seed, kind, cut = null) {
       porterFood += o.last.food; if (!(o.last.food > 0)) porterPaid = false;
     }
     for (const s of S.satsOf(h)) {
+      if (s.broke && !s.brokeAt) { s.brokeAt = i; console.log(`   ${s.name} broke away ${s.heavyAt != null ? `${((i - s.heavyAt) / 4).toFixed(1)} years after 400 grain a season home began` : 'under its first orders only'} (folk ${F.tribeFolk(s.tribe)}, grudge ${s.grudge.toFixed(0)}, lift ${s.lift.toFixed(0)})`); }
       if (s.independent && !s.broke && !s.seenFree) { s.seenFree = 1; s.freeAt = i; s.folk0 = s.tribe ? F.tribeFolk(s.tribe) : 0; if (process.env.WHY) console.log('   free', s.name, h.year, s.tribe.families.map(f => F.folkOf(f) + ':' + f.bands.map(Math.round) + ' ' + f.prof + ' food ' + F.foodWorth(s.tribe, f).toFixed(0))); }
       if (s.gone === 'died' && !s.diedAt) { s.diedAt = i; if (process.env.WHY) console.log('  ', s.name, 'died y' + h.year, s.tribe.over, s.tribe.families.length, JSON.stringify(s.tribe.log.slice(-4).map(l => l.text))); if (i - (s.bornAt ?? s.freeAt ?? i) < 8 && (s.folk0 || 99) >= 4) instant.push(s.name); }
       if (!s.gone && s.tribe && F.tribeFolk(s.tribe) > 3000) seen.add(`satellite ${s.name} exploded: ${F.tribeFolk(s.tribe)} folk`);
@@ -100,7 +99,7 @@ for (const seed of [1, 2, 3, 4, 5]) for (const kind of ['farm', 'fish', 'band'])
   if (a.seen.size > 6) fail(`${tag}: ... ${a.seen.size - 6} more`);
   if (!a.porterPaid) fail(`${tag}: a load went with no porter food paid`);
   if (a.instant.length) fail(`${tag}: died at once: ${a.instant}`);
-  if (a.stats.founded >= 3 && !a.stats.broke && !a.h.over) fail(`${tag}: the wronged village never broke away`);
+  if (a.stats.founded >= 3 && !a.stats.broke && !a.h.over) fail(`${tag}: no village broke away under heavy taking`);
   if (a.stats.founded < 2) fail(`${tag}: only ${a.stats.founded} founded`);
   if (a.hungry > 8) fail(`${tag}: the headman's household went hungry ${a.hungry} seasons`);
   if (a.ms > 60 || a.maxMs > 1500) fail(`${tag}: slow, ${a.ms.toFixed(1)} ms a season, max ${a.maxMs.toFixed(0)}`);

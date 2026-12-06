@@ -65,6 +65,28 @@ ok(key(a) === key(c), 'saved and loaded at season 50, the same after');
   ok(S.setOrder(h, sat, 'stone', 5) === null && !sat.orders.length, 'no orders to it');
   ok(S.satWords(h, sat).loyal === 'broken away', 'named broken away');
 }
+// taking: heavy orders breed a lasting grudge and a break-away; a moderate one never does
+function taken(seed, n, years = 30) {
+  const h = F.newTribe(seed, 'farm'); for (let i = 0; i < 40; i++) season(h);
+  const fams = [...h.families].filter(f => f.id !== h.headman).sort((a, b) => F.folkOf(b) - F.folkOf(a)).slice(0, 2);
+  const sat = S.sendFamilies(h, fams, PLACE, 'farmer', LAND).sat;
+  for (let i = 0; i < 60; i++) season(h);
+  S.setOrder(h, sat, 'wheat:1', n, 'home');
+  let bitter = false, i = 0, q = 0;
+  for (; i < years * 4 && !sat.broke && !sat.gone; i++) { season(h); bitter ||= !!S.satWords(h, sat).bitter; q += sat.orders[0]?.last?.q || 0; }
+  return { sat, years: i / 4, bitter, q };
+}
+for (const seed of [2, 3, 4]) {
+  const hv = taken(seed, 400);
+  ok(hv.sat.broke && hv.years <= 15 && hv.bitter, `seed ${seed}: 400 grain a season home breaks it away from the taking alone (${hv.years} years, grudge ${hv.sat.grudge.toFixed(0)}, 'bitter' shown ${hv.bitter})`);
+  const md = taken(seed, 10, 40);
+  ok(!md.sat.broke && !md.sat.gone && !md.sat.refusing && md.sat.grudge < 1, `seed ${seed}: 10 grain a season (${md.q} in 40 years) never does (loyal ${md.sat.loyal.toFixed(0)}, grudge ${md.sat.grudge.toFixed(1)})`);
+}
+{ // gifts ease the grudge
+  const { h, r } = setup(2); const sat = r.sat; sat.grudge = 30;
+  const g0 = sat.grudge; S.giftTo(h, sat, 'wheat:1', 40);
+  ok(sat.grudge < g0, `a gift eases the grudge (${g0} -> ${sat.grudge.toFixed(1)})`);
+}
 // a clan that leaves home founds a free village
 {
   const h = F.newTribe(4, 'farm'); for (let i = 0; i < 8; i++) season(h);
